@@ -13,7 +13,6 @@ class _ENVS(BaseSettings):
     ENVIRONMENT: Environment
     POSTGRESQL: schemas.PostgreSQL
     FASTAPI: schemas.FastAPI
-    JWT: schemas.JWT
 
 
 ENVS = _ENVS()  # type: ignore

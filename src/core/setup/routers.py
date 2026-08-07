@@ -1,8 +1,8 @@
 from fastapi import APIRouter
 
-# from src.modules.auth.entrypoint import auth_router_v1
 from src.core.config import ENVS
+from src.modules.identity_provider.entrypoint import v1_auth_router
 
 router = APIRouter(prefix=f"{ENVS.FASTAPI.ENDPOINT_PREFIX}")
 
-# router.include_router(router=auth_router_v1)
+router.include_router(router=v1_auth_router)

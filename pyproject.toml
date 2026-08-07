@@ -13,6 +13,9 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.0.51",
     "python-json-logger>=4.1.0",
     "uuid6>=2025.0.1",
+    "passlib[bcrypt]==1.7.4",
+    "types-passlib>=1.7.7.20260211",
+    "asyncpg>=0.31.0",
 ]
 
 [tool.mypy]
@@ -26,4 +29,4 @@ warn_redundant_casts = true
 warn_untyped_defs = true
 
 [tool.ruff.lint]
-ignore = ["UP046", "UP047"]
+ignore = ["UP046", "UP047", "RUF012", "BLE001"]

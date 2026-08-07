@@ -6,14 +6,19 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
+from src.core.config import ENVS
+from src.modules.identity_provider.infra import db_models  # noqa # type: ignore
+from src.shared.infra import BaseModel
 
 config = context.config
+
+config.set_main_option("sqlalchemy.url", ENVS.POSTGRESQL.get_url)
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 
-target_metadata = None
+target_metadata = BaseModel.metadata
 
 
 def run_migrations_offline() -> None:
