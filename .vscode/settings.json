@@ -1,7 +1,12 @@
 {
-    "python.analysis.typeCheckingMode": "standard",
     "[python]": {
+        "editor.defaultFormatter": "charliermarsh.ruff",
         "editor.formatOnSave": true,
-        "editor.defaultFormatter": "charliermarsh.ruff"
-    }
+        "editor.codeActionsOnSave": {
+            "source.fixAll.ruff": "explicit",
+            "source.organizeImports.ruff": "explicit"
+        }
+    },
+    "ruff.fixAll": true,
+    "ruff.organizeImports": true
 }
