@@ -13,6 +13,7 @@ class _ENVS(BaseSettings):
     ENVIRONMENT: Environment
     POSTGRESQL: schemas.PostgreSQL
     FASTAPI: schemas.FastAPI
+    VALIDATION: schemas.Validation
 
 
 ENVS = _ENVS()  # type: ignore

@@ -18,3 +18,13 @@ class RegisterIn(BaseModel):
 
 class RegisterOut(BaseModel):
     user_id: UserID
+
+
+class LoginIn(BaseModel):
+    phone_number: Annotated[StrippedStr, Field(max_length=255)]
+    password: Annotated[StrippedStr, Field(max_length=255)]
+
+
+class LoginOut(BaseModel):
+    access_token: str
+    refresh_token: str

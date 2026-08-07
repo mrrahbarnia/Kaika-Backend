@@ -41,3 +41,11 @@ class UserRepo:
 
         user_id = await session.scalar(stmt)
         return user_id
+
+    async def get_by_phone_number(
+        self, session: AsyncSession, phone_number: str
+    ) -> User | None:
+        stmt = sa.select(User).where(User.phone_number == phone_number).limit(1)
+
+        user = await session.scalar(stmt)
+        return user

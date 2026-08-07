@@ -16,6 +16,7 @@ dependencies = [
     "passlib[bcrypt]==1.7.4",
     "types-passlib>=1.7.7.20260211",
     "asyncpg>=0.31.0",
+    "pyjwt>=2.13.0",
 ]
 
 [tool.mypy]
