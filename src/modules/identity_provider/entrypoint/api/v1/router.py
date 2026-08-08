@@ -157,7 +157,7 @@ async def refresh_tokens(
 
         return HTTPResponse[dtos.RefreshOut](
             success=True,
-            message="Logged in successfully.",
+            message="Tokens refreshed successfully.",
             data=dtos.RefreshOut(
                 access_token=access_token,
             ),
@@ -165,6 +165,27 @@ async def refresh_tokens(
 
     except AppBaseException:
         raise
+
+    except Exception as ex:
+        logger.error(traceback.format_exc())
+        raise ServerError(data=str(ex))
+
+
+@auth_router.post("/logout", status_code=status.HTTP_200_OK)
+async def logout(response: Response) -> HTTPResponse[None]:
+    try:
+        response.delete_cookie(
+            key="refresh_token",
+            path="/",
+            httponly=True,
+            secure=ENVS.JWT.REFRESH_TOKEN_SECURE,
+            samesite=ENVS.JWT.REFRESH_TOKEN_SAME_SITE,
+        )
+        return HTTPResponse[None](
+            success=True,
+            message="Logged out successfully.",
+            data=None,
+        )
 
     except Exception as ex:
         logger.error(traceback.format_exc())
