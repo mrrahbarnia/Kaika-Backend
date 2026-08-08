@@ -2,9 +2,10 @@ import logging
 import traceback
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.core.config import ENVS
 from src.shared.entrypoint import (
     AppBaseException,
     HTTPResponse,
@@ -14,7 +15,8 @@ from src.shared.entrypoint import (
 from src.shared.entrypoint.dependencies import get_session_maker
 
 from ....application import services
-from ....infra import UserRepo
+from ....infra import JWT, PasswordEncryptor, UserRepo
+from ....types import RefreshTokenPayload
 from . import dependencies as dc
 from . import dtos
 
@@ -30,12 +32,18 @@ async def register(
     session_maker: Annotated[
         async_sessionmaker[AsyncSession], Depends(get_session_maker)
     ],
+    jwt_service: Annotated[JWT, Depends(dc.get_jwt_service)],
+    password_encryptor: Annotated[
+        PasswordEncryptor, Depends(dc.get_password_encryptor)
+    ],
     repo: Annotated[UserRepo, Depends(dc.get_repo)],
-    auth_service: Annotated[services.AuthService, Depends(dc.get_auth_service)],
 ) -> HTTPResponse[dtos.RegisterOut]:
     try:
-        service_result = await services.UserService(
-            auth_service=auth_service, repo=repo, session_maker=session_maker
+        service_result = await services.AuthService(
+            repo=repo,
+            session_maker=session_maker,
+            jwt=jwt_service,
+            password_encryptor=password_encryptor,
         ).register(
             req=services.RegisterRequest(
                 first_name=payload.first_name,
@@ -64,15 +72,22 @@ async def register(
 @auth_router.post("/login", status_code=status.HTTP_200_OK)
 async def login(
     payload: dtos.LoginIn,
+    response: Response,
     session_maker: Annotated[
         async_sessionmaker[AsyncSession], Depends(get_session_maker)
     ],
+    jwt_service: Annotated[JWT, Depends(dc.get_jwt_service)],
+    password_encryptor: Annotated[
+        PasswordEncryptor, Depends(dc.get_password_encryptor)
+    ],
     repo: Annotated[UserRepo, Depends(dc.get_repo)],
-    auth_service: Annotated[services.AuthService, Depends(dc.get_auth_service)],
 ) -> HTTPResponse[dtos.LoginOut]:
     try:
-        service_result = await services.UserService(
-            auth_service=auth_service, repo=repo, session_maker=session_maker
+        service_result = await services.AuthService(
+            repo=repo,
+            session_maker=session_maker,
+            jwt=jwt_service,
+            password_encryptor=password_encryptor,
         ).login(
             services.LoginRequest(
                 phone_number=payload.phone_number,
@@ -82,12 +97,69 @@ async def login(
 
         res = handle_service_errors(service_result)
 
+        response.set_cookie(
+            key="refresh_token",
+            value=res.refresh_token,
+            httponly=True,
+            secure=ENVS.JWT.REFRESH_TOKEN_SECURE,
+            samesite=ENVS.JWT.REFRESH_TOKEN_SAME_SITE,
+            max_age=ENVS.JWT.REFRESH_TOKEN_EXPIRES_DAY * 24 * 60 * 60,
+            path="/",
+        )
+
         return HTTPResponse[dtos.LoginOut](
             success=True,
             message="Logged in successfully.",
             data=dtos.LoginOut(
                 access_token=res.access_token,
-                refresh_token=res.refresh_token,
+            ),
+        )
+
+    except AppBaseException:
+        raise
+
+    except Exception as ex:
+        logger.error(traceback.format_exc())
+        raise ServerError(data=str(ex))
+
+
+@auth_router.post("/refresh", status_code=status.HTTP_200_OK)
+async def refresh_tokens(
+    response: Response,
+    refresh_token_payload: Annotated[
+        RefreshTokenPayload, Depends(dc.get_refresh_token_payload)
+    ],
+    jwt_service: Annotated[JWT, Depends(dc.get_jwt_service)],
+) -> HTTPResponse[dtos.RefreshOut]:
+    try:
+        # TODO - Later check the service for user role and put role into access_token
+
+        print(f"{refresh_token_payload=}")
+
+        access_token = jwt_service.create_access_token(
+            token_payload={"user_id": refresh_token_payload["user_id"]},
+            access_token_expires_minute=ENVS.JWT.ACCESS_TOKEN_EXPIRES_MINUTE,
+        )
+        refresh_token = jwt_service.create_refresh_token(
+            token_payload={"user_id": refresh_token_payload["user_id"]},
+            refresh_token_expires_day=ENVS.JWT.REFRESH_TOKEN_EXPIRES_DAY,
+        )
+
+        response.set_cookie(
+            key="refresh_token",
+            value=refresh_token,
+            httponly=True,
+            secure=ENVS.JWT.REFRESH_TOKEN_SECURE,
+            samesite=ENVS.JWT.REFRESH_TOKEN_SAME_SITE,
+            max_age=ENVS.JWT.REFRESH_TOKEN_EXPIRES_DAY * 24 * 60 * 60,
+            path="/",
+        )
+
+        return HTTPResponse[dtos.RefreshOut](
+            success=True,
+            message="Logged in successfully.",
+            data=dtos.RefreshOut(
+                access_token=access_token,
             ),
         )
 

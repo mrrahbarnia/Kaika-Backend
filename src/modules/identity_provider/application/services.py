@@ -2,6 +2,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.core.config import ENVS
 from src.shared.service import Error
 
 from ..domain import UserID
@@ -34,39 +35,17 @@ class LoginResponse:
 
 
 class AuthService:
-    def __init__(self, jwt: JWT, password_encryptor: PasswordEncryptor):
-        self._password_encryptor = password_encryptor
-        self._jwt = jwt
-
-    def encrypt_password(self, password: str) -> str:
-        return self._password_encryptor.encrypt_password(password)
-
-    def verify_password(self, password: str, hashed_password: str) -> bool:
-        return self._password_encryptor.verify_password(password, hashed_password)
-
-    def create_access_token(self, user_id: UserID) -> str:
-        return self._jwt.create_access_token(
-            token_payload={"user_id": user_id},
-            access_token_expires_minute=15,
-        )
-
-    def create_refresh_token(self, user_id: UserID) -> str:
-        return self._jwt.create_refresh_token(
-            token_payload={"user_id": user_id},
-            refresh_token_expires_day=7,
-        )
-
-
-class UserService:
     def __init__(
         self,
-        auth_service: AuthService,
         repo: UserRepo,
         session_maker: async_sessionmaker[AsyncSession],
-    ) -> None:
-        self._auth_service = auth_service
+        jwt: JWT,
+        password_encryptor: PasswordEncryptor,
+    ):
         self._repo = repo
         self._session_maker = session_maker
+        self._password_encryptor = password_encryptor
+        self._jwt = jwt
 
     async def register(self, req: RegisterRequest) -> RegisterResponse | Error:
         async with self._session_maker.begin() as session:
@@ -85,7 +64,7 @@ class UserService:
                 first_name=req.first_name,
                 last_name=req.last_name,
                 phone_number=req.phone_number,
-                hashed_password=self._auth_service.encrypt_password(req.password),
+                hashed_password=self._password_encryptor.encrypt_password(req.password),
             )
             if not created_user_id:
                 return Error.internal_error(details="Database internal error")
@@ -103,9 +82,11 @@ class UserService:
                     field_name="phone_number",
                     field_value=req.phone_number,
                 )
+            if user.is_active is False:
+                return Error.validation_error(message="Activate the account first")
 
-            is_password_valid = self._auth_service.verify_password(
-                password=req.password, hashed_password=user.hashed_password
+            is_password_valid = self._password_encryptor.verify_password(
+                plain_password=req.password, hashed_password=user.hashed_password
             )
             if not is_password_valid:
                 return Error.not_found(
@@ -114,6 +95,17 @@ class UserService:
                     field_value=req.phone_number,
                 )
 
-        access_token = self._auth_service.create_access_token(user.id)
-        refresh_token = self._auth_service.create_refresh_token(user.id)
+        access_token = self._jwt.create_access_token(
+            {"user_id": user.id}, ENVS.JWT.ACCESS_TOKEN_EXPIRES_MINUTE
+        )
+        refresh_token = self._jwt.create_refresh_token(
+            {"user_id": user.id},
+            ENVS.JWT.REFRESH_TOKEN_EXPIRES_DAY,
+        )
         return LoginResponse(access_token=access_token, refresh_token=refresh_token)
+
+
+class UserService:
+    def __init__(
+        self,
+    ) -> None: ...

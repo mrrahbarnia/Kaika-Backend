@@ -1,4 +1,5 @@
 from .fastapi import FastAPI
+from .jwt import JWT
 from .postgresql import PostgreSQL
 from .validation import Validation
 
