@@ -3,7 +3,14 @@ from typing import Any
 
 import jwt
 
+from ..domain import UserID
 from ..types import AccessTokenPayload, RefreshTokenPayload
+
+
+class InvalidRefreshToken(Exception): ...
+
+
+class InvalidAccessToken(Exception): ...
 
 
 class JWT:
@@ -27,7 +34,7 @@ class JWT:
             "type": "access",
         }
 
-        return jwt.encode(
+        return jwt.encode(  # # type: ignore[misc]
             payload=payload,
             key=self._secret_key,
             algorithm=self._algorithm,
@@ -49,8 +56,54 @@ class JWT:
             "type": "refresh",
         }
 
-        return jwt.encode(
+        return jwt.encode(  # # type: ignore[misc]
             payload=payload,
             key=self._secret_key,
             algorithm=self._algorithm,
         )
+
+    def verify_refresh_token(self, refresh_token: str | None) -> RefreshTokenPayload:
+        if refresh_token is None:
+            raise InvalidRefreshToken
+
+        try:
+            decoded = jwt.decode(  # # type: ignore[misc]
+                refresh_token,
+                key=self._secret_key,
+                algorithms=[self._algorithm],
+                options={
+                    "verify_signature": True,
+                    "verify_exp": True,
+                },
+            )
+
+            if decoded.get("type") != "refresh":
+                raise ValueError("Token is not a refresh token")
+
+            return RefreshTokenPayload(
+                user_id=UserID(decoded["user_id"]), role=decoded["role"]
+            )
+
+        except Exception:
+            raise InvalidRefreshToken
+
+    def verify_access_token(self, access_token: str) -> AccessTokenPayload:
+        try:
+            decoded: AccessTokenPayload = jwt.decode(  # type: ignore
+                access_token,
+                key=self._secret_key,
+                algorithms=[self._algorithm],
+                options={
+                    "verify_signature": True,
+                    "verify_exp": True,
+                },
+            )
+
+            payload = AccessTokenPayload(
+                user_id=decoded["user_id"], role=decoded["role"]
+            )
+
+            return payload
+
+        except Exception:
+            raise InvalidAccessToken

@@ -12,9 +12,13 @@ from src.shared.entrypoint import (
     ServerError,
     handle_service_errors,
 )
-from src.shared.entrypoint.dependencies import get_session_maker
+from src.shared.entrypoint.dependencies import (
+    get_session_maker,
+    get_token_payload,
+)
 
 from ....application import services
+from ....domain import UserID
 from ....infra import JWT, PasswordEncryptor, UserRepo
 from ....types import RefreshTokenPayload
 from . import dependencies as dc
@@ -134,14 +138,18 @@ async def refresh_tokens(
     try:
         # TODO - Later check the service for user role and put role into access_token
 
-        print(f"{refresh_token_payload=}")
-
         access_token = jwt_service.create_access_token(
-            token_payload={"user_id": refresh_token_payload["user_id"]},
+            token_payload={
+                "user_id": refresh_token_payload["user_id"],
+                "role": refresh_token_payload["role"],
+            },
             access_token_expires_minute=ENVS.JWT.ACCESS_TOKEN_EXPIRES_MINUTE,
         )
         refresh_token = jwt_service.create_refresh_token(
-            token_payload={"user_id": refresh_token_payload["user_id"]},
+            token_payload={
+                "user_id": refresh_token_payload["user_id"],
+                "role": refresh_token_payload["role"],
+            },
             refresh_token_expires_day=ENVS.JWT.REFRESH_TOKEN_EXPIRES_DAY,
         )
 
@@ -172,7 +180,9 @@ async def refresh_tokens(
 
 
 @auth_router.post("/logout", status_code=status.HTTP_200_OK)
-async def logout(response: Response) -> HTTPResponse[None]:
+async def logout(
+    response: Response, _: Annotated[UserID, Depends(get_token_payload)]
+) -> HTTPResponse[None]:
     try:
         response.delete_cookie(
             key="refresh_token",

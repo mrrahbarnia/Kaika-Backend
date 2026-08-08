@@ -96,10 +96,11 @@ class AuthService:
                 )
 
         access_token = self._jwt.create_access_token(
-            {"user_id": user.id}, ENVS.JWT.ACCESS_TOKEN_EXPIRES_MINUTE
+            {"user_id": user.id, "role": user.role_name},
+            ENVS.JWT.ACCESS_TOKEN_EXPIRES_MINUTE,
         )
         refresh_token = self._jwt.create_refresh_token(
-            {"user_id": user.id},
+            {"user_id": user.id, "role": user.role_name},
             ENVS.JWT.REFRESH_TOKEN_EXPIRES_DAY,
         )
         return LoginResponse(access_token=access_token, refresh_token=refresh_token)

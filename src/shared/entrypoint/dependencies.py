@@ -1,30 +1,25 @@
-# from typing import Annotated
+from typing import Annotated
 
-# from fastapi import Security
-# from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi import Depends, Security
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-# from src.modules.auth.infra import JWT_INSTANCE
-# from src.modules.auth.types import UserID
+from src.modules.identity_provider.entrypoint.api.v1.dependencies import get_jwt_service
+from src.modules.identity_provider.infra import JWT
+from src.modules.identity_provider.types import AccessTokenPayload
+
 from ..infra import SESSION_MAKER
 
-# security = HTTPBearer(auto_error=True)
+security = HTTPBearer(auto_error=True)
 
 
-class InvalidToken(Exception): ...
+def get_token_payload(
+    jwt_service: Annotated[JWT, Depends(get_jwt_service)],
+    credentials: Annotated[HTTPAuthorizationCredentials, Security(security)],
+) -> AccessTokenPayload:
+    token = credentials.credentials
 
-
-# def get_authenticated_user_id(
-#     credentials: Annotated[HTTPAuthorizationCredentials, Security(security)],
-# ) -> UserID:
-#     token = credentials.credentials
-
-#     payload = JWT_INSTANCE.verify_token(token)
-
-#     if payload is None:
-#         raise InvalidToken
-
-#     return payload.get("user_id")
+    return jwt_service.verify_access_token(token)
 
 
 def get_session_maker() -> async_sessionmaker[AsyncSession]:
