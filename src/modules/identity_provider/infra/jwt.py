@@ -3,7 +3,6 @@ from typing import Any
 
 import jwt
 
-from ..domain import UserID
 from ..types import AccessTokenPayload, RefreshTokenPayload
 
 
@@ -29,6 +28,7 @@ class JWT:
 
         payload: dict[str, Any] = {
             "user_id": str(token_payload["user_id"]),
+            "role": token_payload["role"],
             "iat": now,
             "exp": expire_time,
             "type": "access",
@@ -51,6 +51,7 @@ class JWT:
 
         payload: dict[str, Any] = {
             "user_id": str(token_payload["user_id"]),
+            "role": token_payload["role"],
             "iat": now,
             "exp": expire_time,
             "type": "refresh",
@@ -81,7 +82,8 @@ class JWT:
                 raise ValueError("Token is not a refresh token")
 
             return RefreshTokenPayload(
-                user_id=UserID(decoded["user_id"]), role=decoded["role"]
+                user_id=decoded["user_id"],
+                role=decoded["role"],
             )
 
         except Exception:
@@ -100,7 +102,8 @@ class JWT:
             )
 
             payload = AccessTokenPayload(
-                user_id=decoded["user_id"], role=decoded["role"]
+                user_id=decoded["user_id"],
+                role=decoded["role"],
             )
 
             return payload

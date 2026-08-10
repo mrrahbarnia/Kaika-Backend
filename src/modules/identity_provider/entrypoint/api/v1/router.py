@@ -18,16 +18,15 @@ from src.shared.entrypoint.dependencies import (
 )
 
 from ....application import services
-from ....domain import UserID
 from ....infra import JWT, PasswordEncryptor, UserRepo
-from ....types import RefreshTokenPayload
+from ....types import AccessTokenPayload, RefreshTokenPayload
 from . import dependencies as dc
 from . import dtos
 
 logger = logging.getLogger(__name__)
 
-auth_router = APIRouter(prefix="/auth")
-user_router = APIRouter(prefix="/users")
+auth_router = APIRouter(prefix="/auth", tags=["auth"])
+user_router = APIRouter(prefix="/users", tags=["users"])
 
 
 @auth_router.post("/register", status_code=status.HTTP_201_CREATED)
@@ -181,7 +180,7 @@ async def refresh_tokens(
 
 @auth_router.post("/logout", status_code=status.HTTP_200_OK)
 async def logout(
-    response: Response, _: Annotated[UserID, Depends(get_token_payload)]
+    response: Response, _: Annotated[AccessTokenPayload, Depends(get_token_payload)]
 ) -> HTTPResponse[None]:
     try:
         response.delete_cookie(

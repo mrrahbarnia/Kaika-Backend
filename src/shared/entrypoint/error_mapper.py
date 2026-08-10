@@ -23,6 +23,9 @@ def map_errors_to_http_exceptions(
     elif error.code == ErrorCode.VALIDATION_ERROR:
         return exc.BadRequestException(message=error.message, data=error.details)
 
+    elif error.code == ErrorCode.FORBIDDEN:
+        return exc.ForbiddenException(message=error.message, data=error.details)
+
     else:
         return exc.ServerError(message=error.message, data=error.details)
 

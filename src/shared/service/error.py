@@ -8,6 +8,7 @@ class ErrorCode(StrEnum):
     VALIDATION_ERROR = auto()
     ALREADY_EXIST = auto()
     INTERNAL_ERROR = auto()
+    FORBIDDEN = auto()
 
 
 @dataclass(frozen=True)
@@ -15,6 +16,10 @@ class Error:
     code: ErrorCode
     message: str
     details: Any | None = None
+
+    @classmethod
+    def forbidden(cls, message: str) -> Self:
+        return cls(code=ErrorCode.FORBIDDEN, message=message)
 
     @classmethod
     def already_exist(
