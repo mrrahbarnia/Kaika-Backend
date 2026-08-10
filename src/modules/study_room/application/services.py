@@ -155,6 +155,18 @@ class StudyRoomService:
             if room_id is None:
                 return Error.internal_error(details="Database internal error")
 
+            owner_member = domain.RoomMember.create(
+                room_id=room_id,
+                user_id=requested_user_id,
+                status=domain.RoomMemberStatus.ACTIVE,
+                role=domain.RoomMemberRole.OWNER,
+            )
+
+            if not await self._room_repo.add_member(
+                session=session, member=owner_member
+            ):
+                return Error.internal_error(details="Database internal error")
+
             await self._room_repo.add_categories(
                 session=session, room_id=room_id, category_ids=req.category_ids
             )

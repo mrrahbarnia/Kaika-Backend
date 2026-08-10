@@ -106,6 +106,9 @@ async def create_room(
     except AppBaseException:
         raise
 
+    except DomainError as ex:
+        raise BadRequestException(data=ex.message)
+
     except Exception as ex:
         logger.error(traceback.format_exc())
         raise ServerError(data=str(ex))
@@ -148,6 +151,9 @@ async def enter_room(
 
     except AppBaseException:
         raise
+
+    except DomainError as ex:
+        raise BadRequestException(data=ex.message)
 
     except Exception as ex:
         logger.error(traceback.format_exc())

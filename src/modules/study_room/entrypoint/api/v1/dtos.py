@@ -10,7 +10,7 @@ from .... import domain
 
 class CreateRoomIn(BaseModel):
     name: Annotated[StrippedStr, Field(max_length=255)]
-    description: StrippedStr
+    description: StrippedStr | None = None
     privacy: domain.RoomPrivacy
     category_ids: list[domain.CategoryID]
 
