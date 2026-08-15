@@ -4,9 +4,9 @@ from fastapi import Depends, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.modules.identity_provider.entrypoint.api.v1.dependencies import get_jwt_service
-from src.modules.identity_provider.infra import JWT
-from src.modules.identity_provider.types import AccessTokenPayload
+from src.modules.identity.entrypoint.api.v1.dependencies import get_jwt_service
+from src.modules.identity.infra import JWT
+from src.modules.identity.types import AccessTokenPayload
 
 from ..infra import SESSION_MAKER
 

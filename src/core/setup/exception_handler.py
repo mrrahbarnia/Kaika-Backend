@@ -1,7 +1,7 @@
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
-from src.modules.identity_provider.infra.jwt import (
+from src.modules.identity.infra.jwt import (
     InvalidAccessToken,
     InvalidRefreshToken,
 )

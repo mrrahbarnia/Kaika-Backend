@@ -1,0 +1,423 @@
+from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum, auto
+
+from src.shared.const import AggregateRoot
+
+from . import errors, events, types
+
+
+class RoomVisibility(StrEnum):
+    VISIBLE = auto()
+    HIDDEN = auto()
+
+
+class RoomJoinPolicy(StrEnum):
+    OPEN = auto()
+    APPROVAL_REQUIRED = auto()
+
+
+class RoomStatus(StrEnum):
+    ACTIVE = auto()
+    ARCHIVED = auto()
+    SOFT_DELETED = auto()
+
+
+class MembershipRole(StrEnum):
+    OWNER = auto()
+    ADMIN = auto()
+    MEMBER = auto()
+
+
+class MembershipStatus(StrEnum):
+    ACTIVE = auto()
+    LEFT = auto()
+
+
+class JoinRequestStatus(StrEnum):
+    PENDING = auto()
+    ACCEPTED = auto()
+    REJECTED = auto()
+
+
+@dataclass
+class RoomMembership:
+    user_id: types.UserId
+    role: MembershipRole
+    joined_at: datetime
+    status: MembershipStatus = MembershipStatus.ACTIVE
+    left_at: datetime | None = None
+
+    @property
+    def is_active(self) -> bool:
+        return self.status is MembershipStatus.ACTIVE
+
+
+@dataclass
+class RoomJoinRequest:
+    request_id: types.JoinRequestId
+    user_id: types.UserId
+    requested_at: datetime
+    status: JoinRequestStatus = JoinRequestStatus.PENDING
+    decided_at: datetime | None = None
+    decided_by: types.UserId | None = None
+
+
+class StudyRoom(AggregateRoot):
+    def __init__(
+        self,
+        *,
+        room_id: types.RoomId,
+        owner_id: types.UserId,
+        name: str,
+        visibility: RoomVisibility,
+        join_policy: RoomJoinPolicy,
+        capacity: int,
+        invitation_code: str,
+        created_at: datetime,
+        description: str = "",
+        category_ids: frozenset[types.CategoryId] = frozenset(),
+        closes_at: datetime | None = None,
+    ) -> None:
+        super().__init__()
+        if (not name.strip()) or (not invitation_code):
+            raise errors.InvalidRoomConfiguration()
+
+        if capacity < 1:
+            raise errors.RoomCapacityReached()
+
+        if (closes_at is not None) and (closes_at <= created_at):
+            raise errors.InvalidRoomConfiguration("closing time must follow creation")
+
+        self.room_id = room_id
+        self.name = name.strip()
+        self.description = description
+        self.visibility = visibility
+        self.join_policy = join_policy
+        self.capacity = capacity
+        self.invitation_code = invitation_code
+        self.category_ids = category_ids
+        self.created_at = created_at
+        self.closes_at = closes_at
+        self.status = RoomStatus.ACTIVE
+        self.archived_at: datetime | None = None
+        self.deleted_at: datetime | None = None
+        self.deleted_by: types.UserId | None = None
+        self._memberships: list[RoomMembership] = [
+            RoomMembership(owner_id, MembershipRole.OWNER, created_at)
+        ]
+        self._requests: dict[types.JoinRequestId, RoomJoinRequest] = {}
+        self._record(
+            events.StudyRoomCreated(
+                room_id=room_id, owner_id=owner_id, occurred_at=created_at
+            )
+        )
+        self._record(
+            events.RoomInvitationCodeCreated(room_id=room_id, occurred_at=created_at)
+        )
+
+    @property
+    def memberships(self) -> list[RoomMembership]:
+        return self._memberships
+
+    @property
+    def join_requests(self) -> list[RoomJoinRequest]:
+        return list(self._requests.values())
+
+    @property
+    def active_member_count(self) -> int:
+        return sum(member.is_active for member in self._memberships)
+
+    @property
+    def owner_id(self) -> types.UserId:
+        return next(
+            m.user_id
+            for m in self._memberships
+            if m.is_active and m.role is MembershipRole.OWNER
+        )
+
+    def active_membership(self, user_id: types.UserId) -> RoomMembership | None:
+        return next(
+            (
+                member
+                for member in reversed(self._memberships)
+                if member.user_id == user_id and member.is_active
+            ),
+            None,
+        )
+
+    def request_join(
+        self,
+        *,
+        request_id: types.JoinRequestId,
+        user_id: types.UserId,
+        at: datetime,
+        invitation_code: str | None = None,
+    ) -> None:
+        self._assert_admission_open(at)
+        self._assert_not_member(user_id)
+        self._verify_hidden_access(invitation_code)
+
+        if self.join_policy is not RoomJoinPolicy.APPROVAL_REQUIRED:
+            raise errors.JoinApprovalNotAllowed("room uses open admission")
+
+        if any(
+            r.user_id == user_id and r.status is JoinRequestStatus.PENDING
+            for r in self._requests.values()
+        ):
+            raise errors.JoinRequestAlreadyExists()
+
+        request = RoomJoinRequest(request_id, user_id, at)
+        self._requests[request_id] = request
+        self._record(
+            events.StudyRoomJoinRequested(
+                room_id=self.room_id,
+                request_id=request_id,
+                user_id=user_id,
+                occurred_at=at,
+            )
+        )
+
+    def join_open(
+        self, *, user_id: types.UserId, at: datetime, invitation_code: str | None = None
+    ) -> None:
+        self._assert_admission_open(at)
+        self._assert_not_member(user_id)
+        self._verify_hidden_access(invitation_code)
+
+        if self.join_policy is not RoomJoinPolicy.OPEN:
+            raise errors.JoinApprovalNotAllowed("approval is required")
+
+        self._add_member(user_id, at)
+
+    def accept_join_request(
+        self, *, request_id: types.JoinRequestId, decided_by: types.UserId, at: datetime
+    ) -> None:
+        self._assert_admission_open(at)
+        self._assert_moderator(decided_by)
+        request = self._pending_request(request_id)
+        self._assert_not_member(request.user_id)
+        request.status = JoinRequestStatus.ACCEPTED
+        request.decided_at = at
+        request.decided_by = decided_by
+        self._add_member(request.user_id, at)
+
+    def reject_join_request(
+        self, *, request_id: types.JoinRequestId, decided_by: types.UserId, at: datetime
+    ) -> None:
+        self._assert_active(at)
+        self._assert_moderator(decided_by)
+        request = self._pending_request(request_id)
+
+        request.status = JoinRequestStatus.REJECTED
+        request.decided_at = at
+        request.decided_by = decided_by
+
+        self._record(
+            events.StudyRoomJoinRequestRejected(
+                room_id=self.room_id,
+                request_id=request_id,
+                user_id=request.user_id,
+                rejected_by=decided_by,
+                occurred_at=at,
+            )
+        )
+
+    def transfer_ownership(
+        self,
+        *,
+        current_owner_id: types.UserId,
+        new_owner_id: types.UserId,
+        at: datetime,
+    ) -> None:
+        if current_owner_id != self.owner_id:
+            raise errors.InvalidRoleChange("only owner can transfer ownership")
+
+        new_owner = self.active_membership(new_owner_id)
+
+        if (new_owner is None) or (new_owner_id == current_owner_id):
+            raise errors.MemberNotFound()
+
+        current_owner_membership = self.active_membership(current_owner_id)
+        if current_owner_membership is None:
+            raise errors.MemberNotFound()
+
+        current_owner_membership.role = MembershipRole.MEMBER
+
+        new_owner.role = MembershipRole.OWNER
+
+        self._record(
+            events.RoomOwnershipTransferred(
+                room_id=self.room_id,
+                previous_owner_id=current_owner_id,
+                new_owner_id=new_owner_id,
+                occurred_at=at,
+            )
+        )
+
+    def leave(self, *, user_id: types.UserId, at: datetime) -> None:
+        member = self.active_membership(user_id)
+
+        if member is None:
+            raise errors.MemberNotFound()
+
+        if member.role is MembershipRole.OWNER:
+            if self.active_member_count > 1:
+                raise errors.OwnershipTransferRequired()
+            self._mark_left(member, at)
+            self._record(
+                events.UserLeftStudyRoom(
+                    room_id=self.room_id, user_id=user_id, occurred_at=at
+                )
+            )
+            self.soft_delete(deleted_by=user_id, at=at)
+            return
+
+        self._mark_left(member, at)
+        self._record(
+            events.UserLeftStudyRoom(
+                room_id=self.room_id, user_id=user_id, occurred_at=at
+            )
+        )
+
+    def assign_admin(
+        self, *, user_id: types.UserId, assigned_by: types.UserId, at: datetime
+    ) -> None:
+        if assigned_by != self.owner_id:
+            raise errors.InvalidRoleChange("only owner can assign admins")
+
+        member = self.active_membership(user_id)
+
+        if member is None:
+            raise errors.MemberNotFound()
+
+        if member.role is not MembershipRole.MEMBER:
+            raise errors.InvalidRoleChange()
+
+        member.role = MembershipRole.ADMIN
+        self._record(
+            events.RoomAdminAssigned(
+                room_id=self.room_id,
+                user_id=user_id,
+                assigned_by=assigned_by,
+                occurred_at=at,
+            )
+        )
+
+    def remove_admin(
+        self, *, user_id: types.UserId, removed_by: types.UserId, at: datetime
+    ) -> None:
+        if removed_by != self.owner_id:
+            raise errors.InvalidRoleChange("only owner can remove admins")
+
+        member = self.active_membership(user_id)
+
+        if member is None:
+            raise errors.MemberNotFound()
+
+        if member.role is not MembershipRole.ADMIN:
+            raise errors.InvalidRoleChange()
+
+        member.role = MembershipRole.MEMBER
+        self._record(
+            events.RoomAdminRemoved(
+                room_id=self.room_id,
+                user_id=user_id,
+                removed_by=removed_by,
+                occurred_at=at,
+            )
+        )
+
+    def archive(self, *, archived_by: types.UserId, at: datetime) -> None:
+        self._assert_active(at)
+
+        if archived_by != self.owner_id:
+            raise errors.InvalidRoleChange("only owner can archive")
+
+        self.status = RoomStatus.ARCHIVED
+        self.archived_at = at
+        self._record(
+            events.StudyRoomArchived(
+                room_id=self.room_id, archived_by=archived_by, occurred_at=at
+            )
+        )
+
+    def soft_delete(self, *, deleted_by: types.UserId, at: datetime) -> None:
+        if self.status is RoomStatus.SOFT_DELETED:
+            return
+
+        self.status = RoomStatus.SOFT_DELETED
+        self.deleted_at = at
+        self.deleted_by = deleted_by
+        self._record(
+            events.StudyRoomSoftDeleted(
+                room_id=self.room_id, deleted_by=deleted_by, occurred_at=at
+            )
+        )
+
+    def assert_session_can_start(self, *, user_id: types.UserId, at: datetime) -> None:
+        try:
+            self._assert_active(at)
+
+        except errors.RoomNotActive as error:
+            raise errors.SessionNotAllowed(str(error)) from error
+
+        if self.active_membership(user_id) is None:
+            raise errors.SessionNotAllowed("active membership required")
+
+    def _assert_active(self, at: datetime) -> None:
+        if (self.status is not RoomStatus.ACTIVE) or (
+            (self.closes_at is not None) and (at >= self.closes_at)
+        ):
+            raise errors.RoomNotActive()
+
+    def _assert_admission_open(self, at: datetime) -> None:
+        self._assert_active(at)
+        if self.active_member_count >= self.capacity:
+            raise errors.RoomCapacityReached()
+
+    def _assert_not_member(self, user_id: types.UserId) -> None:
+        if self.active_membership(user_id):
+            raise errors.AlreadyRoomMember()
+
+    def _verify_hidden_access(self, code: str | None) -> None:
+        if self.visibility is RoomVisibility.VISIBLE:
+            return
+        if code is None:
+            raise errors.InvitationCodeRequired()
+        if code != self.invitation_code:
+            raise errors.InvalidInvitationCode()
+
+    def _assert_moderator(self, user_id: types.UserId) -> None:
+        member = self.active_membership(user_id)
+
+        if (member is None) or (
+            member.role
+            not in (
+                MembershipRole.OWNER,
+                MembershipRole.ADMIN,
+            )
+        ):
+            raise errors.JoinApprovalNotAllowed()
+
+    def _pending_request(self, request_id: types.JoinRequestId) -> RoomJoinRequest:
+        request = self._requests.get(request_id)
+        if (request is None) or (request.status is not JoinRequestStatus.PENDING):
+            raise errors.JoinRequestNotFound()
+        return request
+
+    def _add_member(self, user_id: types.UserId, at: datetime) -> None:
+        if self.active_member_count >= self.capacity:
+            raise errors.RoomCapacityReached()
+
+        self._memberships.append(RoomMembership(user_id, MembershipRole.MEMBER, at))
+        self._record(
+            events.UserJoinedStudyRoom(
+                room_id=self.room_id, user_id=user_id, occurred_at=at
+            )
+        )
+
+    @staticmethod
+    def _mark_left(member: RoomMembership, at: datetime) -> None:
+        member.status = MembershipStatus.LEFT
+        member.left_at = at

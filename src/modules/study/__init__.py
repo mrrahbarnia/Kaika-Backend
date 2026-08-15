@@ -1,0 +1,1 @@
+"""Study bounded context."""
