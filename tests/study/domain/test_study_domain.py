@@ -244,40 +244,48 @@ def test_contribution_target_prefers_latest_session_in_active_membership() -> No
     assert contribution_target and contribution_target.room_id == room_a
 
 
-def test_contribution_target_falls_back_to_latest_membership_or_none():
+def test_contribution_target_falls_back_to_latest_membership_or_none() -> None:
     user, room_a, room_b = uid(), rid(), rid()
-    memberships = (
-        ActiveMembershipSnapshot(room_a, user, NOW),
-        ActiveMembershipSnapshot(room_b, user, NOW + timedelta(days=1)),
+
+    memberships = [
+        domain.ActiveMembershipSnapshot(room_a, user, NOW),
+        domain.ActiveMembershipSnapshot(room_b, user, NOW + timedelta(days=1)),
+    ]
+
+    contribution_target = domain.ContributionTargetResolver.resolve(
+        user_id=user, memberships=memberships, sessions=[]
     )
+
+    assert contribution_target
+    assert contribution_target.room_id == room_b
+
     assert (
-        ContributionTargetResolver.resolve(
-            user_id=user, memberships=memberships, sessions=()
-        ).room_id
-        == room_b
-    )
-    assert (
-        ContributionTargetResolver.resolve(user_id=user, memberships=(), sessions=())
+        domain.ContributionTargetResolver.resolve(
+            user_id=user, memberships=[], sessions=[]
+        )
         is None
     )
 
 
-def test_progression_records_once_and_crosses_multiple_levels():
-    progression = RoomProgression(room_id=rid())
-    transaction = XPTransactionId(uuid4())
-    requirements = (
-        RoomLevelRequirement(1, 0),
-        RoomLevelRequirement(2, 100),
-        RoomLevelRequirement(3, 250),
-    )
+def test_progression_records_once_and_crosses_multiple_levels() -> None:
+    progression = domain.RoomProgression(room_id=rid())
+    transaction = domain.XPTransactionId(uuid4())
+
+    requirements = [
+        domain.RoomLevelRequirement(1, 0),
+        domain.RoomLevelRequirement(2, 100),
+        domain.RoomLevelRequirement(3, 250),
+    ]
+
     added = progression.add_contribution(
-        contribution_id=ContributionId(uuid4()),
+        contribution_id=domain.ContributionId(uuid4()),
         user_id=uid(),
         xp_transaction_id=transaction,
         amount=300,
         occurred_at=NOW,
         requirements=requirements,
     )
+
     assert added is True
     assert progression.total_contribution_xp == 300
     assert progression.current_level == 3
@@ -286,8 +294,9 @@ def test_progression_records_once_and_crosses_multiple_levels():
         "RoomLeveledUp",
         "RoomLeveledUp",
     ]
+
     duplicate = progression.add_contribution(
-        contribution_id=ContributionId(uuid4()),
+        contribution_id=domain.ContributionId(uuid4()),
         user_id=uid(),
         xp_transaction_id=transaction,
         amount=300,
