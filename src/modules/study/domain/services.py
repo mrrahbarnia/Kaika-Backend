@@ -30,14 +30,20 @@ class ContributionTargetResolver:
         user_id: types.UserId,
         memberships: list[ActiveMembershipSnapshot],
         sessions: list[SessionSnapshot],
+        occurred_at: datetime | None = None,
     ) -> ContributionTarget | None:
-
-        active = {m.room_id: m for m in memberships if m.user_id == user_id}
+        active = {
+            membership.room_id: membership
+            for membership in memberships
+            if membership.user_id == user_id
+            and (occurred_at is None or membership.joined_at <= occurred_at)
+        }
 
         eligible_sessions = [
             session
             for session in sessions
             if session.user_id == user_id and session.room_id in active
+            and (occurred_at is None or session.started_at <= occurred_at)
         ]
 
         if eligible_sessions:

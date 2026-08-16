@@ -1,4 +1,4 @@
-from . import DomainEvent
+from .domain_event import DomainEvent
 
 
 class AggregateRoot:

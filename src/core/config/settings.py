@@ -15,6 +15,7 @@ class _ENVS(BaseSettings):
     FASTAPI: schemas.FastAPI
     VALIDATION: schemas.Validation
     JWT: schemas.JWT
+    EVENTS: schemas.Events = schemas.Events()
 
 
 ENVS = _ENVS()  # type: ignore

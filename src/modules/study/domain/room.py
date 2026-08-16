@@ -48,6 +48,15 @@ class RoomMembership:
     status: MembershipStatus = MembershipStatus.ACTIVE
     left_at: datetime | None = None
 
+    def __post_init__(self) -> None:
+        _validate_utc(self.joined_at)
+        if self.left_at is not None:
+            _validate_utc(self.left_at)
+        if self.status is MembershipStatus.ACTIVE and self.left_at is not None:
+            raise ValueError("active membership cannot have a leave time")
+        if self.status is MembershipStatus.LEFT and self.left_at is None:
+            raise ValueError("left membership requires a leave time")
+
     @property
     def is_active(self) -> bool:
         return self.status is MembershipStatus.ACTIVE
@@ -61,6 +70,24 @@ class RoomJoinRequest:
     status: JoinRequestStatus = JoinRequestStatus.PENDING
     decided_at: datetime | None = None
     decided_by: types.UserId | None = None
+
+    def __post_init__(self) -> None:
+        _validate_utc(self.requested_at)
+        if self.decided_at is not None:
+            _validate_utc(self.decided_at)
+        if self.status is JoinRequestStatus.PENDING and (
+            self.decided_at is not None or self.decided_by is not None
+        ):
+            raise ValueError("pending request cannot have decision data")
+        if self.status is not JoinRequestStatus.PENDING and (
+            self.decided_at is None or self.decided_by is None
+        ):
+            raise ValueError("decided request requires decision data")
+
+
+def _validate_utc(value: datetime) -> None:
+    if value.utcoffset() is None or value.utcoffset().total_seconds() != 0:
+        raise ValueError("study timestamps must be timezone-aware UTC")
 
 
 class StudyRoom(AggregateRoot):
@@ -80,6 +107,9 @@ class StudyRoom(AggregateRoot):
         closes_at: datetime | None = None,
     ) -> None:
         super().__init__()
+        _validate_utc(created_at)
+        if closes_at is not None:
+            _validate_utc(closes_at)
         if (not name.strip()) or (not invitation_code):
             raise errors.InvalidRoomConfiguration()
 
@@ -90,6 +120,7 @@ class StudyRoom(AggregateRoot):
             raise errors.InvalidRoomConfiguration("closing time must follow creation")
 
         self.room_id = room_id
+        self._owner_id = owner_id
         self.name = name.strip()
         self.description = description
         self.visibility = visibility
@@ -116,13 +147,71 @@ class StudyRoom(AggregateRoot):
             events.RoomInvitationCodeCreated(room_id=room_id, occurred_at=created_at)
         )
 
-    @property
-    def memberships(self) -> list[RoomMembership]:
-        return self._memberships
+    @classmethod
+    def rehydrate(
+        cls,
+        *,
+        room_id: types.RoomId,
+        owner_id: types.UserId,
+        name: str,
+        visibility: RoomVisibility,
+        join_policy: RoomJoinPolicy,
+        capacity: int,
+        invitation_code: str,
+        created_at: datetime,
+        description: str,
+        category_ids: frozenset[types.CategoryId],
+        closes_at: datetime | None,
+        status: RoomStatus,
+        archived_at: datetime | None,
+        deleted_at: datetime | None,
+        deleted_by: types.UserId | None,
+        memberships: tuple[RoomMembership, ...],
+        join_requests: tuple[RoomJoinRequest, ...],
+    ) -> "StudyRoom":
+        _validate_utc(created_at)
+        for optional_timestamp in (closes_at, archived_at, deleted_at):
+            if optional_timestamp is not None:
+                _validate_utc(optional_timestamp)
+        if not name.strip() or not invitation_code or capacity < 1:
+            raise errors.InvalidRoomConfiguration()
+        if closes_at is not None and closes_at <= created_at:
+            raise errors.InvalidRoomConfiguration("closing time must follow creation")
+        if not any(
+            membership.user_id == owner_id
+            and membership.role is MembershipRole.OWNER
+            for membership in memberships
+        ):
+            raise errors.InvalidRoomConfiguration("owner membership history is required")
+
+        instance = cls.__new__(cls)
+        AggregateRoot.__init__(instance)
+        instance.room_id = room_id
+        instance._owner_id = owner_id
+        instance.name = name.strip()
+        instance.description = description
+        instance.visibility = visibility
+        instance.join_policy = join_policy
+        instance.capacity = capacity
+        instance.invitation_code = invitation_code
+        instance.category_ids = category_ids
+        instance.created_at = created_at
+        instance.closes_at = closes_at
+        instance.status = status
+        instance.archived_at = archived_at
+        instance.deleted_at = deleted_at
+        instance.deleted_by = deleted_by
+        instance._memberships = list(memberships)
+        instance._requests = {request.request_id: request for request in join_requests}
+        return instance
 
     @property
-    def join_requests(self) -> list[RoomJoinRequest]:
-        return list(self._requests.values())
+    def memberships(self) -> tuple[RoomMembership, ...]:
+        return tuple(self._memberships)
+
+    @property
+    def join_requests(self) -> tuple[RoomJoinRequest, ...]:
+        return tuple(self._requests.values())
 
     @property
     def active_member_count(self) -> int:
@@ -130,11 +219,7 @@ class StudyRoom(AggregateRoot):
 
     @property
     def owner_id(self) -> types.UserId:
-        return next(
-            m.user_id
-            for m in self._memberships
-            if m.is_active and m.role is MembershipRole.OWNER
-        )
+        return self._owner_id
 
     def active_membership(self, user_id: types.UserId) -> RoomMembership | None:
         return next(
@@ -154,6 +239,7 @@ class StudyRoom(AggregateRoot):
         at: datetime,
         invitation_code: str | None = None,
     ) -> None:
+        _validate_utc(at)
         self._assert_admission_open(at)
         self._assert_not_member(user_id)
         self._verify_hidden_access(invitation_code)
@@ -181,6 +267,7 @@ class StudyRoom(AggregateRoot):
     def join_open(
         self, *, user_id: types.UserId, at: datetime, invitation_code: str | None = None
     ) -> None:
+        _validate_utc(at)
         self._assert_admission_open(at)
         self._assert_not_member(user_id)
         self._verify_hidden_access(invitation_code)
@@ -193,10 +280,12 @@ class StudyRoom(AggregateRoot):
     def accept_join_request(
         self, *, request_id: types.JoinRequestId, decided_by: types.UserId, at: datetime
     ) -> None:
+        _validate_utc(at)
         self._assert_admission_open(at)
         self._assert_moderator(decided_by)
         request = self._pending_request(request_id)
         self._assert_not_member(request.user_id)
+        self._assert_capacity_available()
         request.status = JoinRequestStatus.ACCEPTED
         request.decided_at = at
         request.decided_by = decided_by
@@ -205,6 +294,7 @@ class StudyRoom(AggregateRoot):
     def reject_join_request(
         self, *, request_id: types.JoinRequestId, decided_by: types.UserId, at: datetime
     ) -> None:
+        _validate_utc(at)
         self._assert_active(at)
         self._assert_moderator(decided_by)
         request = self._pending_request(request_id)
@@ -230,6 +320,7 @@ class StudyRoom(AggregateRoot):
         new_owner_id: types.UserId,
         at: datetime,
     ) -> None:
+        _validate_utc(at)
         if current_owner_id != self.owner_id:
             raise errors.InvalidRoleChange("only owner can transfer ownership")
 
@@ -245,6 +336,7 @@ class StudyRoom(AggregateRoot):
         current_owner_membership.role = MembershipRole.MEMBER
 
         new_owner.role = MembershipRole.OWNER
+        self._owner_id = new_owner_id
 
         self._record(
             events.RoomOwnershipTransferred(
@@ -256,6 +348,7 @@ class StudyRoom(AggregateRoot):
         )
 
     def leave(self, *, user_id: types.UserId, at: datetime) -> None:
+        _validate_utc(at)
         member = self.active_membership(user_id)
 
         if member is None:
@@ -265,12 +358,12 @@ class StudyRoom(AggregateRoot):
             if self.active_member_count > 1:
                 raise errors.OwnershipTransferRequired()
             self._mark_left(member, at)
+            self.soft_delete(deleted_by=user_id, at=at)
             self._record(
                 events.UserLeftStudyRoom(
                     room_id=self.room_id, user_id=user_id, occurred_at=at
                 )
             )
-            self.soft_delete(deleted_by=user_id, at=at)
             return
 
         self._mark_left(member, at)
@@ -283,6 +376,7 @@ class StudyRoom(AggregateRoot):
     def assign_admin(
         self, *, user_id: types.UserId, assigned_by: types.UserId, at: datetime
     ) -> None:
+        _validate_utc(at)
         if assigned_by != self.owner_id:
             raise errors.InvalidRoleChange("only owner can assign admins")
 
@@ -307,6 +401,7 @@ class StudyRoom(AggregateRoot):
     def remove_admin(
         self, *, user_id: types.UserId, removed_by: types.UserId, at: datetime
     ) -> None:
+        _validate_utc(at)
         if removed_by != self.owner_id:
             raise errors.InvalidRoleChange("only owner can remove admins")
 
@@ -329,6 +424,7 @@ class StudyRoom(AggregateRoot):
         )
 
     def archive(self, *, archived_by: types.UserId, at: datetime) -> None:
+        _validate_utc(at)
         self._assert_active(at)
 
         if archived_by != self.owner_id:
@@ -343,6 +439,7 @@ class StudyRoom(AggregateRoot):
         )
 
     def soft_delete(self, *, deleted_by: types.UserId, at: datetime) -> None:
+        _validate_utc(at)
         if self.status is RoomStatus.SOFT_DELETED:
             return
 
@@ -356,6 +453,7 @@ class StudyRoom(AggregateRoot):
         )
 
     def assert_session_can_start(self, *, user_id: types.UserId, at: datetime) -> None:
+        _validate_utc(at)
         try:
             self._assert_active(at)
 
@@ -373,6 +471,9 @@ class StudyRoom(AggregateRoot):
 
     def _assert_admission_open(self, at: datetime) -> None:
         self._assert_active(at)
+        self._assert_capacity_available()
+
+    def _assert_capacity_available(self) -> None:
         if self.active_member_count >= self.capacity:
             raise errors.RoomCapacityReached()
 

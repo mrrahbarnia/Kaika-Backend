@@ -7,7 +7,13 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
 from src.core.config import ENVS
-from src.modules.identity.infra import db_models  # noqa # type: ignore
+from src.modules.events.infrastructure import (
+    db_models as events_db_models,  # noqa: F401 # type: ignore
+)
+from src.modules.identity.infra import db_models  # noqa: F401 # type: ignore
+from src.modules.study.infra import (
+    db_models as study_db_models,  # noqa: F401 # type: ignore
+)
 from src.shared.infra import BaseModel
 
 config = context.config

@@ -63,3 +63,15 @@ class InvalidContributionAmount(DomainError):
 
 class MissingLevelRequirement(DomainError):
     pass
+
+
+class StudyRoomNotFound(DomainError):
+    pass
+
+
+class StudySessionNotFound(DomainError):
+    pass
+
+
+class StudyAccessDenied(DomainError):
+    pass

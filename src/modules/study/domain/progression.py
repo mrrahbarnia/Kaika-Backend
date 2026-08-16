@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum, auto
 
 from src.shared.const import AggregateRoot
 
@@ -15,6 +16,29 @@ class RoomContribution:
     amount: int
     occurred_at: datetime
 
+    def __post_init__(self) -> None:
+        if self.amount <= 0:
+            raise errors.InvalidContributionAmount()
+        if (
+            self.occurred_at.utcoffset() is None
+            or self.occurred_at.utcoffset().total_seconds() != 0
+        ):
+            raise ValueError("contribution timestamps must be timezone-aware UTC")
+
+
+class LevelCriterionMetric(StrEnum):
+    CONTRIBUTION_XP = auto()
+
+
+@dataclass(frozen=True)
+class RoomLevelCriterion:
+    metric: LevelCriterionMetric
+    threshold: int
+
+    def __post_init__(self) -> None:
+        if self.threshold < 0:
+            raise ValueError("level criterion threshold cannot be negative")
+
 
 @dataclass(frozen=True)
 class RoomLevelRequirement:
@@ -24,6 +48,15 @@ class RoomLevelRequirement:
     def __post_init__(self) -> None:
         if (self.level < 1) or (self.cumulative_xp_required < 0):
             raise ValueError("invalid level requirement")
+
+    @property
+    def criteria(self) -> tuple[RoomLevelCriterion, ...]:
+        return (
+            RoomLevelCriterion(
+                metric=LevelCriterionMetric.CONTRIBUTION_XP,
+                threshold=self.cumulative_xp_required,
+            ),
+        )
 
 
 class RoomProgression(AggregateRoot):
@@ -48,8 +81,8 @@ class RoomProgression(AggregateRoot):
         }
 
     @property
-    def contributions(self) -> list[RoomContribution]:
-        return self._contributions
+    def contributions(self) -> tuple[RoomContribution, ...]:
+        return tuple(self._contributions)
 
     def add_contribution(
         self,
@@ -61,6 +94,8 @@ class RoomProgression(AggregateRoot):
         occurred_at: datetime,
         requirements: list[RoomLevelRequirement],
     ) -> bool:
+        if occurred_at.utcoffset() is None or occurred_at.utcoffset().total_seconds() != 0:
+            raise ValueError("contribution timestamps must be timezone-aware UTC")
         if amount <= 0:
             raise errors.InvalidContributionAmount(
                 "only positive XP grants are supported"

@@ -1,14 +1,14 @@
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum, auto
 
 from src.shared.const import AggregateRoot
 
 from . import errors, events, types
 
 
-class StudySessionStatus(str, Enum):
-    ACTIVE = "active"
-    COMPLETED = "completed"
+class StudySessionStatus(StrEnum):
+    ACTIVE = auto()
+    COMPLETED = auto()
 
 
 class StudySession(AggregateRoot):
@@ -20,8 +20,9 @@ class StudySession(AggregateRoot):
         user_id: types.UserId,
         started_at: datetime,
     ) -> None:
-
         super().__init__()
+
+        self._validate_timestamp(started_at)
 
         self.session_id = session_id
         self.room_id = room_id
@@ -40,8 +41,37 @@ class StudySession(AggregateRoot):
             )
         )
 
-    def complete(self, *, at: datetime) -> None:
+    @classmethod
+    def rehydrate(
+        cls,
+        *,
+        session_id: types.SessionId,
+        room_id: types.RoomId,
+        user_id: types.UserId,
+        started_at: datetime,
+        status: StudySessionStatus,
+        completed_at: datetime | None,
+    ) -> "StudySession":
+        cls._validate_timestamp(started_at)
+        if completed_at is not None:
+            cls._validate_timestamp(completed_at)
+        if status is StudySessionStatus.ACTIVE and completed_at is not None:
+            raise ValueError("active session cannot have a completion time")
+        if status is StudySessionStatus.COMPLETED and completed_at is None:
+            raise ValueError("completed session requires a completion time")
 
+        instance = cls.__new__(cls)
+        AggregateRoot.__init__(instance)
+        instance.session_id = session_id
+        instance.room_id = room_id
+        instance.user_id = user_id
+        instance.started_at = started_at
+        instance.completed_at = completed_at
+        instance.status = status
+        return instance
+
+    def complete(self, *, at: datetime) -> None:
+        self._validate_timestamp(at)
         if self.status is StudySessionStatus.COMPLETED:
             raise errors.SessionAlreadyCompleted()
 
@@ -59,6 +89,11 @@ class StudySession(AggregateRoot):
                 occurred_at=at,
             )
         )
+
+    @staticmethod
+    def _validate_timestamp(value: datetime) -> None:
+        if value.utcoffset() is None or value.utcoffset().total_seconds() != 0:
+            raise ValueError("study timestamps must be timezone-aware UTC")
 
 
 class ActiveSessionPolicy:

@@ -305,3 +305,99 @@ def test_progression_records_once_and_crosses_multiple_levels() -> None:
     )
     assert duplicate is False
     assert progression.total_contribution_xp == 300
+
+
+def test_rehydrated_room_does_not_record_creation_events() -> None:
+    owner = uid()
+    aggregate = room(owner=owner)
+
+    restored = domain.StudyRoom.rehydrate(
+        room_id=aggregate.room_id,
+        owner_id=owner,
+        name=aggregate.name,
+        description=aggregate.description,
+        visibility=aggregate.visibility,
+        join_policy=aggregate.join_policy,
+        capacity=aggregate.capacity,
+        invitation_code=aggregate.invitation_code,
+        category_ids=aggregate.category_ids,
+        created_at=aggregate.created_at,
+        closes_at=aggregate.closes_at,
+        status=aggregate.status,
+        archived_at=aggregate.archived_at,
+        deleted_at=aggregate.deleted_at,
+        deleted_by=aggregate.deleted_by,
+        memberships=aggregate.memberships,
+        join_requests=aggregate.join_requests,
+    )
+
+    assert restored.owner_id == owner
+    assert restored.events == []
+
+
+def test_failed_acceptance_leaves_request_pending() -> None:
+    owner, admitted, waiting = uid(), uid(), uid()
+    aggregate = room(
+        owner=owner, capacity=2, policy=domain.RoomJoinPolicy.APPROVAL_REQUIRED
+    )
+    admitted_request = domain.JoinRequestId(uuid4())
+    waiting_request = domain.JoinRequestId(uuid4())
+    aggregate.request_join(
+        request_id=waiting_request, user_id=waiting, at=NOW + timedelta(minutes=1)
+    )
+    aggregate.request_join(
+        request_id=admitted_request,
+        user_id=admitted,
+        at=NOW + timedelta(minutes=2),
+    )
+    aggregate.accept_join_request(
+        request_id=admitted_request,
+        decided_by=owner,
+        at=NOW + timedelta(minutes=3),
+    )
+
+    with pytest.raises(domain.RoomCapacityReached):
+        aggregate.accept_join_request(
+            request_id=waiting_request,
+            decided_by=owner,
+            at=NOW + timedelta(minutes=4),
+        )
+
+    request = next(
+        item for item in aggregate.join_requests if item.request_id == waiting_request
+    )
+    assert request.status is domain.JoinRequestStatus.PENDING
+    assert request.decided_at is None
+
+
+def test_contribution_target_uses_facts_at_xp_occurrence_time() -> None:
+    user, earlier_room, future_room = uid(), rid(), rid()
+    xp_time = NOW + timedelta(hours=1)
+    memberships = [
+        domain.ActiveMembershipSnapshot(earlier_room, user, NOW),
+        domain.ActiveMembershipSnapshot(future_room, user, NOW + timedelta(hours=2)),
+    ]
+    sessions = [
+        domain.SessionSnapshot(earlier_room, user, NOW + timedelta(minutes=10)),
+        domain.SessionSnapshot(future_room, user, NOW + timedelta(hours=3)),
+    ]
+
+    target = domain.ContributionTargetResolver.resolve(
+        user_id=user,
+        memberships=memberships,
+        sessions=sessions,
+        occurred_at=xp_time,
+    )
+
+    assert target is not None
+    assert target.room_id == earlier_room
+
+
+def test_study_timestamps_must_be_utc() -> None:
+    with pytest.raises(ValueError, match="timezone-aware UTC"):
+        domain.StudySession(
+            session_id=domain.SessionId(uuid4()),
+            room_id=rid(),
+            user_id=uid(),
+            started_at=datetime.now(),
+        )
