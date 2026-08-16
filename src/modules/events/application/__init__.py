@@ -1,5 +1,6 @@
 from .bus import EventBus
 from .consumer import EventConsumer
+from .context import EventHandlerContext
 from .registry import (
     DEFAULT_REGISTRY,
     EventRegistry,
@@ -14,6 +15,7 @@ __all__ = [
     "DEFAULT_REGISTRY",
     "EventBus",
     "EventConsumer",
+    "EventHandlerContext",
     "EventRegistry",
     "OutboxWriter",
     "RetryPolicy",

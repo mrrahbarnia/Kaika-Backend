@@ -1,6 +1,7 @@
 from .application import (
     EventBus,
     EventConsumer,
+    EventHandlerContext,
     EventRegistry,
     OutboxWriter,
     RetryPolicy,
@@ -12,6 +13,7 @@ from .application import (
 __all__ = [
     "EventBus",
     "EventConsumer",
+    "EventHandlerContext",
     "EventRegistry",
     "OutboxWriter",
     "RetryPolicy",

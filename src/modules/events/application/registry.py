@@ -5,12 +5,13 @@ from typing import Any, TypeVar, cast, get_type_hints
 
 from src.shared.const import DomainEvent
 
+from .context import EventHandlerContext
 from .errors import EventRegistryError, UnknownEventType, UnsupportedEventVersion
 from .messages import RegisteredHandler
 from .registry_types import EventHandler
 
 EventT = TypeVar("EventT", bound=DomainEvent)
-TypedEventHandler = Callable[[EventT], Awaitable[None]]
+TypedEventHandler = Callable[[EventT, EventHandlerContext], Awaitable[None]]
 
 
 def event_type_for(event_cls: type[DomainEvent]) -> str:
@@ -134,8 +135,10 @@ class EventRegistry:
             raise EventRegistryError("event handlers must be async functions")
 
         parameters = list(inspect.signature(callback).parameters.values())
-        if len(parameters) != 1:
-            raise EventRegistryError("event handlers must accept exactly one argument")
+        if len(parameters) != 2:
+            raise EventRegistryError(
+                "event handlers must accept exactly two arguments: event and context"
+            )
 
         try:
             hints = get_type_hints(callback)
@@ -144,11 +147,16 @@ class EventRegistry:
                 "handler annotations could not be resolved"
             ) from error
 
-        # We check the first argument of handler which must match its decorator event class.
-        annotation = hints.get(parameters[0].name)
-        if annotation is not event_cls:
+        event_annotation = hints.get(parameters[0].name)
+        if event_annotation is not event_cls:
             raise EventRegistryError(
                 "the handler argument annotation must match its registered event class"
+            )
+
+        context_annotation = hints.get(parameters[1].name)
+        if context_annotation is not EventHandlerContext:
+            raise EventRegistryError(
+                "the handler context annotation must be EventHandlerContext"
             )
 
         if hints.get("return") not in (None, type(None)):

@@ -8,8 +8,9 @@ Create Date: 2026-08-15
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from alembic import op
 from sqlalchemy.dialects import postgresql
+
+from alembic import op
 
 revision: str = "c27a16d34a01"
 down_revision: str | Sequence[str] | None = "90ff181d2019"
@@ -64,9 +65,7 @@ def upgrade() -> None:
         "study_room_categories",
         sa.Column("room_id", sa.Uuid(), nullable=False),
         sa.Column("category_id", sa.Uuid(), nullable=False),
-        sa.ForeignKeyConstraint(
-            ["room_id"], ["study_rooms.id"], ondelete="CASCADE"
-        ),
+        sa.ForeignKeyConstraint(["room_id"], ["study_rooms.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("room_id", "category_id"),
     )
     op.create_index(
@@ -94,9 +93,7 @@ def upgrade() -> None:
             "(status = 'left' AND left_at IS NOT NULL)",
             name="ck_study_membership_lifecycle",
         ),
-        sa.ForeignKeyConstraint(
-            ["room_id"], ["study_rooms.id"], ondelete="CASCADE"
-        ),
+        sa.ForeignKeyConstraint(["room_id"], ["study_rooms.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("room_id", "user_id", "joined_at"),
     )
     op.create_index(
@@ -131,9 +128,7 @@ def upgrade() -> None:
             "(status <> 'pending' AND decided_at IS NOT NULL AND decided_by IS NOT NULL)",
             name="ck_study_join_request_lifecycle",
         ),
-        sa.ForeignKeyConstraint(
-            ["room_id"], ["study_rooms.id"], ondelete="CASCADE"
-        ),
+        sa.ForeignKeyConstraint(["room_id"], ["study_rooms.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(
@@ -175,9 +170,7 @@ def upgrade() -> None:
             "(status = 'completed' AND completed_at IS NOT NULL)",
             name="ck_study_session_lifecycle",
         ),
-        sa.ForeignKeyConstraint(
-            ["room_id"], ["study_rooms.id"], ondelete="RESTRICT"
-        ),
+        sa.ForeignKeyConstraint(["room_id"], ["study_rooms.id"], ondelete="RESTRICT"),
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index("ix_study_sessions_v2_room_id", "study_sessions_v2", ["room_id"])
@@ -203,9 +196,7 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "total_contribution_xp >= 0", name="ck_study_progression_xp"
         ),
-        sa.ForeignKeyConstraint(
-            ["room_id"], ["study_rooms.id"], ondelete="CASCADE"
-        ),
+        sa.ForeignKeyConstraint(["room_id"], ["study_rooms.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("room_id"),
     )
 
@@ -220,9 +211,7 @@ def upgrade() -> None:
         sa.Column("level", sa.Integer(), nullable=False),
         sa.Column("metric", sa.String(64), nullable=False),
         sa.Column("threshold", sa.Integer(), nullable=False),
-        sa.CheckConstraint(
-            "threshold >= 0", name="ck_study_level_criterion_threshold"
-        ),
+        sa.CheckConstraint("threshold >= 0", name="ck_study_level_criterion_threshold"),
         sa.ForeignKeyConstraint(
             ["level"], ["study_room_level_requirements.level"], ondelete="CASCADE"
         ),
@@ -238,9 +227,7 @@ def upgrade() -> None:
         sa.Column("amount", sa.Integer(), nullable=False),
         sa.Column("occurred_at", sa.DateTime(timezone=True), nullable=False),
         sa.CheckConstraint("amount > 0", name="ck_study_contribution_amount"),
-        sa.ForeignKeyConstraint(
-            ["room_id"], ["study_rooms.id"], ondelete="RESTRICT"
-        ),
+        sa.ForeignKeyConstraint(["room_id"], ["study_rooms.id"], ondelete="RESTRICT"),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("xp_transaction_id"),
     )

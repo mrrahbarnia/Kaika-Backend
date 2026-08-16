@@ -1,11 +1,17 @@
+from .context import EventHandlerContext
 from .messages import OutboxRecord
 from .registry import EventRegistry
 from .serialization import deserialize_envelope, deserialize_event
 
 
 class EventBus:
-    def __init__(self, registry: EventRegistry) -> None:
+    def __init__(
+        self,
+        registry: EventRegistry,
+        handler_context: EventHandlerContext,
+    ) -> None:
         self._registry = registry
+        self._handler_context = handler_context
 
     # This function returns for example something like this
     # (
@@ -36,4 +42,4 @@ class EventBus:
             payload=payload,
         )
 
-        await registered.callback(typed_event)
+        await registered.callback(typed_event, self._handler_context)

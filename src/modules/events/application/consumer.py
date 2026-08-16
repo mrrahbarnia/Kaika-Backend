@@ -9,6 +9,7 @@ from src.shared.const import DBLock
 from ..infrastructure.repository import PostgresEventRepo
 from ..types import EventId
 from .bus import EventBus
+from .context import EventHandlerContext
 from .errors import EventRegistryError, EventSerializationError
 from .messages import ConsumerRunResult, DeliveryRecord
 from .registry import EventRegistry
@@ -35,7 +36,10 @@ class EventConsumer:
 
         self._repo = repo
         self._session_maker = session_maker
-        self._bus = EventBus(registry)
+        self._bus = EventBus(
+            registry,
+            EventHandlerContext(session_maker=session_maker),
+        )
         self._batch_size = batch_size
         self._lease_seconds = lease_seconds
         self._retry_policy = retry_policy
