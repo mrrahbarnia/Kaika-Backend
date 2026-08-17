@@ -33,10 +33,3 @@ class TokenPair:
 class TokenIdentity:
     user_id: domain.UserId
     role: domain.PlatformRole
-
-
-@dataclass(frozen=True)
-class OTPVerification:
-    user_id: domain.UserId
-    valid: bool
-    exhausted: bool = False

@@ -57,16 +57,22 @@ def test_midnight_session_is_split_across_utc_dates() -> None:
 
 @pytest.mark.domain
 def test_study_xp_floors_minutes_and_caps_four_hour_sessions() -> None:
-    assert domain.calculate_study_xp_half_units(
-        duration_seconds=21 * 60 + 59,
-        half_units_per_minute=1,
-        maximum_minutes=240,
-    ) == 21
-    assert domain.calculate_study_xp_half_units(
-        duration_seconds=10 * 60 * 60,
-        half_units_per_minute=1,
-        maximum_minutes=240,
-    ) == 240
+    assert (
+        domain.calculate_study_xp_half_units(
+            duration_seconds=21 * 60 + 59,
+            half_units_per_minute=1,
+            maximum_minutes=240,
+        )
+        == 21
+    )
+    assert (
+        domain.calculate_study_xp_half_units(
+            duration_seconds=10 * 60 * 60,
+            half_units_per_minute=1,
+            maximum_minutes=240,
+        )
+        == 240
+    )
 
 
 @pytest.mark.domain

@@ -115,7 +115,10 @@ class UserGamification(AggregateRoot):
             )
         )
         for definition in LEVELS:
-            if definition.level > self.level and self.public_xp >= definition.required_xp:
+            if (
+                definition.level > self.level
+                and self.public_xp >= definition.required_xp
+            ):
                 previous = self.level
                 self.level = definition.level
                 self._record(
@@ -127,7 +130,9 @@ class UserGamification(AggregateRoot):
                     )
                 )
 
-    def advance_streak(self, *, day: date, at: datetime) -> tuple[AchievementDefinition, ...]:
+    def advance_streak(
+        self, *, day: date, at: datetime
+    ) -> tuple[AchievementDefinition, ...]:
         _validate_utc(at)
         self.streak_days += 1
         self.updated_at = at
@@ -142,7 +147,10 @@ class UserGamification(AggregateRoot):
         newly_earned: list[AchievementDefinition] = []
         for definition in ACHIEVEMENTS:
             key = (definition.code, definition.level)
-            if key not in self.earned_achievements and self.streak_days >= definition.required_streak_days:
+            if (
+                key not in self.earned_achievements
+                and self.streak_days >= definition.required_streak_days
+            ):
                 self.earned_achievements[key] = at
                 newly_earned.append(definition)
                 self._record(
@@ -206,19 +214,34 @@ class UserGamification(AggregateRoot):
     ) -> PlannedRest:
         _validate_utc(now)
         duration = (end_date - start_date).days + 1
-        if self.streak_days <= 0 or self.open_recovery is not None or self.open_rest is not None:
-            raise errors.PlannedRestNotAllowed("active streak without open rest or recovery required")
+        if (
+            self.streak_days <= 0
+            or self.open_recovery is not None
+            or self.open_rest is not None
+        ):
+            raise errors.PlannedRestNotAllowed(
+                "active streak without open rest or recovery required"
+            )
         if duration < 1 or duration > max_days:
-            raise errors.PlannedRestNotAllowed("rest duration is outside the allowed range")
-        if datetime.combine(start_date, datetime.min.time(), tzinfo=now.tzinfo) < now + timedelta(hours=lead_hours):
+            raise errors.PlannedRestNotAllowed(
+                "rest duration is outside the allowed range"
+            )
+        if datetime.combine(
+            start_date, datetime.min.time(), tzinfo=now.tzinfo
+        ) < now + timedelta(hours=lead_hours):
             raise errors.PlannedRestNotAllowed("rest does not meet the lead time")
-        if previous_rest_start is not None and start_date < previous_rest_start + timedelta(days=cooldown_days):
+        if (
+            previous_rest_start is not None
+            and start_date < previous_rest_start + timedelta(days=cooldown_days)
+        ):
             raise errors.PlannedRestNotAllowed("rest cooldown is active")
         rest = PlannedRest(
             rest_id=rest_id,
             start_date=start_date,
             end_date=end_date,
-            status=self._rest_status(start_date=start_date, end_date=end_date, today=now.date()),
+            status=self._rest_status(
+                start_date=start_date, end_date=end_date, today=now.date()
+            ),
             created_at=now,
         )
         self.open_rest = rest
@@ -266,7 +289,9 @@ class UserGamification(AggregateRoot):
         )
         return challenge
 
-    def accept_recovery(self, *, challenge_id: RecoveryChallengeId, at: datetime) -> RecoveryChallenge:
+    def accept_recovery(
+        self, *, challenge_id: RecoveryChallengeId, at: datetime
+    ) -> RecoveryChallenge:
         _validate_utc(at)
         recovery = self.open_recovery
         if recovery is None or recovery.challenge_id != challenge_id:

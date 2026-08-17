@@ -10,4 +10,3 @@ class ContainerEndpoints:
     postgres_database: str
     redis_host: str
     redis_port: int
-

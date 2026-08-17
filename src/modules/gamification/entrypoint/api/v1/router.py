@@ -99,4 +99,3 @@ async def accept_recovery(
         message="Streak recovery challenge accepted.",
         data=None,
     )
-

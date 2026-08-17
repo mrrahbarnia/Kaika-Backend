@@ -16,4 +16,3 @@ class RecoveryChallengeNotFound(GamificationError):
 
 class RecoveryChallengeNotAllowed(GamificationError):
     pass
-

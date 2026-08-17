@@ -1,5 +1,13 @@
+from .errors import (
+    StudyAccessDenied,
+    StudyRoomNotFound,
+    StudySessionNotFound,
+    UnknownOrInactiveCategories,
+)
 from .models import (
     ActorContext,
+    AdmissionResult,
+    AdmissionStatus,
     ChangeRoomMemberCommand,
     CreateRoomCommand,
     CreateRoomResult,
@@ -8,7 +16,6 @@ from .models import (
     JoinRequestView,
     JoinRoomCommand,
     MembershipView,
-    PlatformRole,
     RoomDetail,
     RoomSummary,
     SessionView,
@@ -19,6 +26,8 @@ from .services import RoomService, SessionService
 
 __all__ = [
     "ActorContext",
+    "AdmissionResult",
+    "AdmissionStatus",
     "ChangeRoomMemberCommand",
     "CreateRoomCommand",
     "CreateRoomResult",
@@ -27,12 +36,15 @@ __all__ = [
     "JoinRequestView",
     "JoinRoomCommand",
     "MembershipView",
-    "PlatformRole",
     "RoomDetail",
     "RoomService",
     "RoomSummary",
     "SessionService",
     "SessionView",
     "StartSessionCommand",
+    "StudyAccessDenied",
     "StudyQueryService",
+    "StudyRoomNotFound",
+    "StudySessionNotFound",
+    "UnknownOrInactiveCategories",
 ]

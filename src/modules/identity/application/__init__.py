@@ -9,7 +9,6 @@ from .errors import (
 )
 from .models import (
     LoginCommand,
-    OTPVerification,
     RegisterCommand,
     RegisterResult,
     TokenIdentity,
@@ -26,7 +25,6 @@ __all__ = [
     "LoginCommand",
     "OTPRateLimited",
     "OTPUnavailable",
-    "OTPVerification",
     "RegisterCommand",
     "RegisterResult",
     "TokenIdentity",

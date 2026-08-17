@@ -47,4 +47,3 @@ class EarnedAchievement:
     code: AchievementCode
     level: int
     earned_at: datetime
-

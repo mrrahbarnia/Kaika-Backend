@@ -39,7 +39,7 @@ The aggregate root for room lifecycle and membership decisions. It owns:
 - room metadata;
 - zero or more taxonomy category identifiers;
 - visibility and join policy;
-- capacity;
+- capacity, which may be unlimited;
 - membership and pending join decisions;
 - archive/soft-delete state;
 - the MVP invitation code.
@@ -91,10 +91,12 @@ For MVP, each room's invitation code is constant and does not expire or rotate a
 ### Membership and capacity
 
 - Only accepted, active members count toward room capacity.
+- A `null` capacity means unlimited membership. A configured capacity must be a
+  positive integer.
 - Pending join requests do not consume capacity.
 - A join request may be created while capacity remains; once accepted membership reaches capacity, new requests cannot be created.
 - Capacity must be checked again atomically when a request is accepted, because concurrent acceptances may fill the room.
-- An `OPEN` join must enforce capacity atomically at admission.
+- An `OPEN` join must enforce a configured capacity atomically at admission.
 - For MVP, owner and room admins may accept pending members. No finer-grained admin permission model exists yet.
 
 ### Study sessions
@@ -183,6 +185,13 @@ Examples:
 - Gamification may consume Study session facts and owns every decision and record related to granting XP.
 - Ranking consumes Study events and owns leaderboard projections. Study does not update ranking tables.
 - Taxonomy owns categories; Study stores category identifiers for discovery and must not make subject-based business decisions from them.
+
+Study has one explicitly approved synchronous cross-module call: before creating a
+room, its application service calls Taxonomy's public read-only `CategoryLookup`
+contract with the requested UUIDs. Room creation fails when any identifier is unknown
+or archived. The contract exposes no Taxonomy domain model, repository, ORM mapping,
+or table. Validation is authoritative at lookup time; later category archival does
+not rewrite existing Study associations.
 
 ## Transaction and Consistency Rules
 

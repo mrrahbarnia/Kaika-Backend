@@ -84,4 +84,3 @@ class AchievementEarned(DomainEvent):
     user_id: UserId
     achievement_code: AchievementCode
     achievement_level: int
-

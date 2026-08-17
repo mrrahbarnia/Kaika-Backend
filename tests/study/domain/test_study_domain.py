@@ -19,7 +19,7 @@ def rid() -> domain.RoomId:
 def room(
     *,
     owner: domain.UserId | None = None,
-    capacity: int = 3,
+    capacity: int | None = 3,
     visibility: domain.RoomVisibility = domain.RoomVisibility.VISIBLE,
     policy: domain.RoomJoinPolicy = domain.RoomJoinPolicy.OPEN,
     closes_at: datetime | None = None,
@@ -63,6 +63,47 @@ def test_hidden_open_room_requires_code_and_admits_immediately() -> None:
     )
     assert aggregate.active_membership(member)
     assert isinstance(aggregate.events[-1], domain.UserJoinedStudyRoom)
+
+
+def test_hidden_approval_room_requires_code_and_creates_request() -> None:
+    aggregate = room(
+        visibility=domain.RoomVisibility.HIDDEN,
+        policy=domain.RoomJoinPolicy.APPROVAL_REQUIRED,
+    )
+    applicant = uid()
+    request_id = domain.JoinRequestId(uuid4())
+
+    with pytest.raises(domain.InvitationCodeRequired):
+        aggregate.request_join(
+            request_id=request_id,
+            user_id=applicant,
+            at=NOW + timedelta(minutes=1),
+        )
+
+    aggregate.request_join(
+        request_id=request_id,
+        user_id=applicant,
+        invitation_code="constant-code",
+        at=NOW + timedelta(minutes=1),
+    )
+    assert aggregate.active_membership(applicant) is None
+    assert aggregate.join_requests[-1].status is domain.JoinRequestStatus.PENDING
+
+
+def test_unlimited_room_accepts_members_without_a_capacity_ceiling() -> None:
+    aggregate = room(capacity=None)
+
+    for offset in range(1, 25):
+        aggregate.join_open(user_id=uid(), at=NOW + timedelta(minutes=offset))
+
+    assert aggregate.capacity is None
+    assert aggregate.active_member_count == 25
+
+
+@pytest.mark.parametrize("capacity", [0, -1])
+def test_configured_capacity_must_be_positive(capacity: int) -> None:
+    with pytest.raises(domain.InvalidRoomConfiguration):
+        room(capacity=capacity)
 
 
 def test_approval_room_request_does_not_consume_capacity_and_admin_can_accept() -> None:
@@ -296,5 +337,25 @@ def test_study_timestamps_must_be_utc() -> None:
             session_id=domain.SessionId(uuid4()),
             room_id=rid(),
             user_id=uid(),
-            started_at=datetime.now(),
+            started_at=NOW.replace(tzinfo=None),
         )
+
+
+def test_room_actions_cannot_precede_creation_or_request() -> None:
+    aggregate = room(policy=domain.RoomJoinPolicy.APPROVAL_REQUIRED)
+    applicant = uid()
+    request_id = domain.JoinRequestId(uuid4())
+    aggregate.request_join(
+        request_id=request_id,
+        user_id=applicant,
+        at=NOW + timedelta(minutes=2),
+    )
+
+    with pytest.raises(ValueError, match="decision cannot precede"):
+        aggregate.accept_join_request(
+            request_id=request_id,
+            decided_by=aggregate.owner_id,
+            at=NOW + timedelta(minutes=1),
+        )
+    with pytest.raises(ValueError, match="cannot precede creation"):
+        aggregate.archive(archived_by=aggregate.owner_id, at=NOW - timedelta(seconds=1))

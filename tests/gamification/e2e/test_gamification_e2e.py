@@ -148,13 +148,16 @@ def test_activation_session_delivery_maintenance_and_profile_api(
             assert payload["frozen_days"] == 2
             assert payload["achievements"][0]["next"]["level"] == 1
             async with session_maker() as session:
-                assert await session.scalar(
-                    text(
-                        "SELECT count(*) FROM gamification_xp_transactions "
-                        "WHERE user_id = :user_id"
-                    ),
-                    {"user_id": user_id},
-                ) == 4
+                assert (
+                    await session.scalar(
+                        text(
+                            "SELECT count(*) FROM gamification_xp_transactions "
+                            "WHERE user_id = :user_id"
+                        ),
+                        {"user_id": user_id},
+                    )
+                    == 4
+                )
         finally:
             app.dependency_overrides.clear()
             await redis_client.aclose()

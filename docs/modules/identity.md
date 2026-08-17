@@ -11,6 +11,130 @@ authentication tokens, and the temporary OTP challenge used to activate a newly
 registered account. It does not own profiles, Study membership, XP, ranking, or
 notifications beyond selecting an OTP delivery adapter.
 
+## Reference Module Structure
+
+Identity is the reference filesystem shape for bounded contexts that own business
+behavior. Study, Gamification, and future business modules should use the same four
+layers and standard filenames unless their approved module specification explains a
+real exception. Events is a coordination module and retains the different structure
+defined by `docs/modules/events.md`.
+
+```text
+src/modules/identity/
+├── domain/
+│   ├── errors.py
+│   ├── events.py
+│   ├── types.py
+│   ├── user.py
+│   └── value_objects.py
+├── application/
+│   ├── errors.py
+│   ├── event_handlers.py
+│   ├── models.py
+│   └── services.py
+├── infra/
+│   ├── db_models.py
+│   ├── repository.py
+│   ├── jwt.py
+│   ├── notifier.py
+│   ├── otp.py
+│   └── password_encryptor.py
+└── entrypoint/
+    └── api/v1/
+        ├── dependencies.py
+        ├── dtos.py
+        └── router.py
+```
+
+The standard is about responsibility and dependency direction, not creating empty
+files. A module without incoming events omits `event_handlers.py`; a module without
+read-specific orchestration may omit `queries.py`; external adapter files are named
+after the capability they implement.
+
+### Domain layer
+
+- `types.py` owns Identity-specific `NewType` identifiers.
+- `value_objects.py` owns validated scalar concepts such as `PhoneNumber`.
+- `user.py` owns the aggregate, its state transitions, and invariants.
+- `events.py` owns immutable past-tense facts recorded by the aggregate.
+- `errors.py` owns domain failures caused by invalid values, state, or actions.
+- `domain/__init__.py` is the deliberate domain API and exports public identifiers,
+  value objects, enums, aggregate types, errors, and event contracts.
+
+Domain has no dependency on application, infrastructure, FastAPI, SQLAlchemy,
+Redis, JWT, bcrypt, configuration, or the Outbox.
+
+### Application layer
+
+- `models.py` owns use-case commands, results, query views, OTP verification records,
+  token pairs, and the authenticated `TokenIdentity` record.
+- `services.py` coordinates transactions and use cases. It invokes domain behavior,
+  persists aggregate state, collects domain events, and writes Outbox rows in the
+  same PostgreSQL transaction.
+- `errors.py` owns stable use-case failures that entrypoints translate to transports.
+- `event_handlers.py` is the discoverable boundary for incoming events. Identity's
+  OTP handlers compose the repository, OTP adapter, codec, and notifier using the
+  shared dependencies in `EventHandlerContext`.
+- `application/__init__.py` exports the supported command/query surface but does not
+  export handler functions or infrastructure implementations.
+
+Application code contains orchestration, not HTTP concerns, SQL statements, Redis
+scripts, password/JWT algorithms, or domain invariants. Dependency graphs must remain
+acyclic: do not make application and infrastructure import each other's package APIs.
+Application services use concrete module-owned infrastructure adapters by default,
+and those adapters keep returned records out of application. Do not add an interface
+for an intra-context dependency unless the project owner explicitly requests it. An
+approved synchronous call between bounded contexts is different: the producing
+context exposes a narrow application-owned interface, and the consumer depends on
+that interface without importing the producer's concrete service or internals.
+
+### Infrastructure layer
+
+- `db_models.py` maps Identity-owned PostgreSQL tables and constraints.
+- `repository.py` executes explicit SQLAlchemy statements and maps between ORM rows
+  and domain objects without mutating ORM instances.
+- `password_encryptor.py`, `jwt.py`, `otp.py`, and `notifier.py` implement algorithms
+  and external I/O owned by Identity.
+- `infra/__init__.py` exposes adapters for module composition; it is not a public API
+  for other bounded contexts.
+
+ORM mappings must match the Alembic schema exactly. Identity enums are typed as
+`Mapped[PlatformRole]` and `Mapped[AccountStatus]` and use SQLAlchemy's direct native
+enum mapping. PostgreSQL stores uppercase enum member names, while Python and HTTP
+representations continue to expose lowercase `StrEnum.value` strings.
+
+Redis stores only Identity-owned keys under the `identity:otp:` namespace. The shared
+Redis client and pool are process-scoped; Identity adapters may use them but must not
+close them. FastAPI and the Events worker close their process's client at shutdown.
+
+### Entrypoint layer
+
+- `dependencies.py` is the HTTP composition root. It reads configuration and injects
+  the session maker, shared Redis client, repositories, codecs, and `AuthService`.
+- `dtos.py` contains only HTTP request and response schemas.
+- `router.py` validates transport input, manages cookies, invokes application use
+  cases, and maps typed failures to HTTP responses.
+- `entrypoint/__init__.py` exports the versioned router deliberately for application
+  setup. `api/v1/__init__.py` may export that router when callers import the versioned
+  API package; otherwise it remains intentionally empty.
+
+Routers do not issue SQL, call Redis, mutate aggregates, construct repositories, or
+contain business policy. Cookie flags and paths are transport configuration; token
+meaning, account eligibility, and OTP rules remain below the entrypoint.
+
+### Public APIs and cross-module use
+
+Other bounded contexts may import Identity's exported event dataclasses solely as
+integration contracts. They must not import Identity aggregates, application
+services, repositories, ORM models, or infrastructure adapters. Authentication
+principal propagation is an entrypoint/shared-security concern and must not grant
+another context access to Identity persistence or domain behavior.
+
+Avoid compatibility modules that re-export application or infrastructure types from
+the Identity package root. New callers should import the deliberate owning-layer API,
+and obsolete aliases should be removed through an explicit migration rather than
+expanded into a second public surface.
+
 ## Account Model
 
 `User` is the aggregate root. A user has a stable `UserId`, canonical Iranian

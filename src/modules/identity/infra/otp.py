@@ -1,12 +1,20 @@
 import hashlib
 import hmac
+from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
 from redis.asyncio import Redis
 
 from .. import domain
-from ..application.models import OTPVerification
+
+
+@dataclass(frozen=True)
+class OTPVerificationRecord:
+    user_id: domain.UserId
+    valid: bool
+    exhausted: bool = False
+
 
 _ISSUE_SCRIPT = """
 local event_key = KEYS[1]
@@ -164,7 +172,7 @@ class RedisOTPStore:
 
     async def verify(
         self, *, challenge_id: domain.OtpChallengeId, code_digest: str
-    ) -> OTPVerification | None:
+    ) -> OTPVerificationRecord | None:
 
         result = await self._redis.eval(
             _VERIFY_SCRIPT,
@@ -180,7 +188,7 @@ class RedisOTPStore:
 
         values = list(result)
         user_id = domain.UserId(UUID(self._text(values[0])))
-        return OTPVerification(
+        return OTPVerificationRecord(
             user_id=user_id,
             valid=bool(int(values[1])),
             exhausted=bool(int(values[2])),

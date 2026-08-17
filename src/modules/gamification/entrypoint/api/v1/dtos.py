@@ -60,4 +60,3 @@ class BookRestIn(BaseModel):
 
 class BookRestOut(BaseModel):
     rest_id: domain.RestId
-

@@ -1,0 +1,375 @@
+from dataclasses import dataclass
+from datetime import datetime
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .. import domain
+from .db_models import (
+    RankingEventReceiptModel,
+    RankingLeaderboardModel,
+    RankingRoomMemberModel,
+    RankingRoomModel,
+    RankingStudyContributionModel,
+)
+
+
+@dataclass(frozen=True)
+class RankingRoomRecord:
+    status: domain.RankingRoomStatus | None
+
+
+@dataclass(frozen=True)
+class RankedScoreRecord:
+    rank: int
+    user_id: UUID
+    study_time_seconds: int
+
+
+class PostgresRankingRepository:
+    async def record_receipt(
+        self,
+        session: AsyncSession,
+        *,
+        event_id: UUID,
+        consumer_name: str,
+        processed_at: datetime,
+    ) -> bool:
+        statement = (
+            pg_insert(RankingEventReceiptModel)
+            .values(
+                {
+                    RankingEventReceiptModel.event_id: event_id,
+                    RankingEventReceiptModel.consumer_name: consumer_name,
+                    RankingEventReceiptModel.processed_at: processed_at,
+                }
+            )
+            .on_conflict_do_nothing()
+            .returning(RankingEventReceiptModel.event_id)
+        )
+        return await session.scalar(statement) is not None
+
+    async def ensure_room(self, session: AsyncSession, room_id: domain.RoomId) -> None:
+        await session.execute(
+            pg_insert(RankingRoomModel)
+            .values(
+                {
+                    RankingRoomModel.room_id: room_id,
+                    RankingRoomModel.status: None,
+                    RankingRoomModel.created_at: None,
+                    RankingRoomModel.lifecycle_occurred_at: None,
+                    RankingRoomModel.lifecycle_event_id: None,
+                }
+            )
+            .on_conflict_do_nothing()
+        )
+
+    async def project_room_lifecycle(
+        self,
+        session: AsyncSession,
+        *,
+        room_id: domain.RoomId,
+        status: domain.RankingRoomStatus,
+        occurred_at: datetime,
+        event_id: UUID,
+        created_at: datetime | None = None,
+    ) -> None:
+        statement = pg_insert(RankingRoomModel).values(
+            {
+                RankingRoomModel.room_id: room_id,
+                RankingRoomModel.status: status,
+                RankingRoomModel.created_at: created_at,
+                RankingRoomModel.lifecycle_occurred_at: occurred_at,
+                RankingRoomModel.lifecycle_event_id: event_id,
+            }
+        )
+        newer = sa.or_(
+            RankingRoomModel.lifecycle_occurred_at.is_(None),
+            statement.excluded.lifecycle_occurred_at
+            > RankingRoomModel.lifecycle_occurred_at,
+            sa.and_(
+                statement.excluded.lifecycle_occurred_at
+                == RankingRoomModel.lifecycle_occurred_at,
+                statement.excluded.lifecycle_event_id
+                > RankingRoomModel.lifecycle_event_id,
+            ),
+        )
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[RankingRoomModel.room_id],
+                set_={
+                    RankingRoomModel.status: sa.case(
+                        (newer, statement.excluded.status),
+                        else_=RankingRoomModel.status,
+                    ),
+                    RankingRoomModel.created_at: sa.func.coalesce(
+                        RankingRoomModel.created_at, statement.excluded.created_at
+                    ),
+                    RankingRoomModel.lifecycle_occurred_at: sa.case(
+                        (newer, statement.excluded.lifecycle_occurred_at),
+                        else_=RankingRoomModel.lifecycle_occurred_at,
+                    ),
+                    RankingRoomModel.lifecycle_event_id: sa.case(
+                        (newer, statement.excluded.lifecycle_event_id),
+                        else_=RankingRoomModel.lifecycle_event_id,
+                    ),
+                },
+            )
+        )
+
+    async def ensure_overall_study_time_leaderboard(
+        self,
+        session: AsyncSession,
+        *,
+        leaderboard_id: domain.LeaderboardId,
+        room_id: domain.RoomId,
+        created_at: datetime,
+    ) -> None:
+        await session.execute(
+            pg_insert(RankingLeaderboardModel)
+            .values(
+                {
+                    RankingLeaderboardModel.id: leaderboard_id,
+                    RankingLeaderboardModel.room_id: room_id,
+                    RankingLeaderboardModel.kind: domain.LeaderboardKind.OVERALL_STUDY_TIME,
+                    RankingLeaderboardModel.enabled: True,
+                    RankingLeaderboardModel.created_at: created_at,
+                }
+            )
+            .on_conflict_do_nothing(
+                index_elements=[
+                    RankingLeaderboardModel.room_id,
+                    RankingLeaderboardModel.kind,
+                ]
+            )
+        )
+
+    async def project_membership(
+        self,
+        session: AsyncSession,
+        *,
+        room_id: domain.RoomId,
+        user_id: domain.UserId,
+        status: domain.RankingMembershipStatus,
+        occurred_at: datetime,
+        event_id: UUID,
+    ) -> None:
+        latest_joined_at = (
+            occurred_at if status is domain.RankingMembershipStatus.ACTIVE else None
+        )
+        statement = pg_insert(RankingRoomMemberModel).values(
+            {
+                RankingRoomMemberModel.room_id: room_id,
+                RankingRoomMemberModel.user_id: user_id,
+                RankingRoomMemberModel.status: status,
+                RankingRoomMemberModel.latest_joined_at: latest_joined_at,
+                RankingRoomMemberModel.membership_occurred_at: occurred_at,
+                RankingRoomMemberModel.membership_event_id: event_id,
+            }
+        )
+        newer = sa.or_(
+            statement.excluded.membership_occurred_at
+            > RankingRoomMemberModel.membership_occurred_at,
+            sa.and_(
+                statement.excluded.membership_occurred_at
+                == RankingRoomMemberModel.membership_occurred_at,
+                statement.excluded.membership_event_id
+                > RankingRoomMemberModel.membership_event_id,
+            ),
+        )
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[
+                    RankingRoomMemberModel.room_id,
+                    RankingRoomMemberModel.user_id,
+                ],
+                set_={
+                    RankingRoomMemberModel.status: statement.excluded.status,
+                    RankingRoomMemberModel.latest_joined_at: sa.func.coalesce(
+                        statement.excluded.latest_joined_at,
+                        RankingRoomMemberModel.latest_joined_at,
+                    ),
+                    RankingRoomMemberModel.membership_occurred_at: (
+                        statement.excluded.membership_occurred_at
+                    ),
+                    RankingRoomMemberModel.membership_event_id: (
+                        statement.excluded.membership_event_id
+                    ),
+                },
+                where=newer,
+            )
+        )
+
+    async def add_contribution(
+        self,
+        session: AsyncSession,
+        *,
+        event_id: UUID,
+        session_id: domain.SessionId,
+        room_id: domain.RoomId,
+        user_id: domain.UserId,
+        started_at: datetime,
+        completed_at: datetime,
+    ) -> None:
+        await session.execute(
+            pg_insert(RankingStudyContributionModel)
+            .values(
+                {
+                    RankingStudyContributionModel.session_id: session_id,
+                    RankingStudyContributionModel.source_event_id: event_id,
+                    RankingStudyContributionModel.room_id: room_id,
+                    RankingStudyContributionModel.user_id: user_id,
+                    RankingStudyContributionModel.started_at: started_at,
+                    RankingStudyContributionModel.completed_at: completed_at,
+                }
+            )
+            .on_conflict_do_nothing()
+        )
+
+    async def get_room(
+        self, session: AsyncSession, room_id: domain.RoomId
+    ) -> RankingRoomRecord | None:
+        row = (
+            await session.execute(
+                sa.select(RankingRoomModel.status).where(
+                    RankingRoomModel.room_id == room_id,
+                    RankingRoomModel.created_at.is_not(None),
+                )
+            )
+        ).one_or_none()
+        if row is None:
+            return None
+        status = row.status
+        return RankingRoomRecord(
+            status=domain.RankingRoomStatus(status) if status is not None else None
+        )
+
+    async def has_leaderboard(
+        self,
+        session: AsyncSession,
+        *,
+        room_id: domain.RoomId,
+        kind: domain.LeaderboardKind,
+    ) -> bool:
+        found = await session.scalar(
+            sa.select(RankingLeaderboardModel.id).where(
+                RankingLeaderboardModel.room_id == room_id,
+                RankingLeaderboardModel.kind == kind,
+                RankingLeaderboardModel.enabled.is_(True),
+            )
+        )
+        return found is not None
+
+    async def is_active_member(
+        self,
+        session: AsyncSession,
+        *,
+        room_id: domain.RoomId,
+        user_id: domain.UserId,
+    ) -> bool:
+        found = await session.scalar(
+            sa.select(RankingRoomMemberModel.user_id).where(
+                RankingRoomMemberModel.room_id == room_id,
+                RankingRoomMemberModel.user_id == user_id,
+                RankingRoomMemberModel.status
+                == domain.RankingMembershipStatus.ACTIVE,
+                RankingRoomMemberModel.latest_joined_at.is_not(None),
+            )
+        )
+        return found is not None
+
+    async def ranked_scores(
+        self,
+        session: AsyncSession,
+        *,
+        room_id: domain.RoomId,
+        starts_at: datetime,
+        ends_at: datetime,
+        calculated_at: datetime,
+        cursor: tuple[int, domain.UserId] | None,
+        limit: int,
+    ) -> list[RankedScoreRecord]:
+        effective_end = sa.func.least(
+            RankingStudyContributionModel.completed_at,
+            ends_at,
+            calculated_at,
+        )
+        effective_start = sa.func.greatest(
+            RankingStudyContributionModel.started_at,
+            RankingRoomMemberModel.latest_joined_at,
+            starts_at,
+        )
+        overlap_seconds = sa.case(
+            (
+                RankingStudyContributionModel.session_id.is_not(None),
+                sa.func.greatest(
+                    sa.extract("epoch", effective_end - effective_start), 0
+                ),
+            ),
+            else_=0,
+        )
+        score = sa.cast(
+            sa.func.floor(sa.func.coalesce(sa.func.sum(overlap_seconds), 0)),
+            sa.BigInteger,
+        ).label("study_time_seconds")
+        contributions = sa.and_(
+            RankingStudyContributionModel.room_id == RankingRoomMemberModel.room_id,
+            RankingStudyContributionModel.user_id == RankingRoomMemberModel.user_id,
+            RankingStudyContributionModel.completed_at > starts_at,
+            RankingStudyContributionModel.started_at < ends_at,
+            RankingStudyContributionModel.started_at < calculated_at,
+            RankingStudyContributionModel.completed_at
+            > RankingRoomMemberModel.latest_joined_at,
+        )
+        scores = (
+            sa.select(
+                RankingRoomMemberModel.user_id.label("user_id"),
+                score,
+            )
+            .select_from(RankingRoomMemberModel)
+            .outerjoin(RankingStudyContributionModel, contributions)
+            .where(
+                RankingRoomMemberModel.room_id == room_id,
+                RankingRoomMemberModel.status
+                == domain.RankingMembershipStatus.ACTIVE,
+                RankingRoomMemberModel.latest_joined_at.is_not(None),
+            )
+            .group_by(RankingRoomMemberModel.user_id)
+            .cte("ranking_scores")
+        )
+        ranked = sa.select(
+            scores.c.user_id,
+            scores.c.study_time_seconds,
+            sa.func.rank()
+            .over(order_by=scores.c.study_time_seconds.desc())
+            .label("rank"),
+        ).cte("ranked_scores")
+        statement = sa.select(ranked)
+        if cursor is not None:
+            cursor_score, cursor_user_id = cursor
+            statement = statement.where(
+                sa.or_(
+                    ranked.c.study_time_seconds < cursor_score,
+                    sa.and_(
+                        ranked.c.study_time_seconds == cursor_score,
+                        ranked.c.user_id > cursor_user_id,
+                    ),
+                )
+            )
+        rows = (
+            await session.execute(
+                statement.order_by(
+                    ranked.c.study_time_seconds.desc(), ranked.c.user_id
+                ).limit(limit + 1)
+            )
+        ).all()
+        return [
+            RankedScoreRecord(
+                rank=int(row.rank),
+                user_id=row.user_id,
+                study_time_seconds=int(row.study_time_seconds),
+            )
+            for row in rows
+        ]

@@ -770,6 +770,18 @@ wheels = [
 ]
 
 [[package]]
+name = "persiantools"
+version = "6.2.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "tzdata", marker = "platform_system == 'Windows'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/de/a2/c8f3930c3f0c50b20098e28160a29d0962eedb93cced89bb366b0262be0b/persiantools-6.2.0.tar.gz", hash = "sha256:21ae1ed27292d8a153946f6b16a660cb84a2d829e0a3a0afefee3e9f83ad41b8", size = 55959 }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/81/14/6e5862cc921df714840fda14f7d65fdd52b3630fd83c66d905a3240da775/persiantools-6.2.0-py3-none-any.whl", hash = "sha256:02d0f1c9f8784b20700f23ef96f01706e8cc1b9bf9fe105b3a6c44492f4d61c6", size = 28771 },
+]
+
+[[package]]
 name = "pluggy"
 version = "1.6.0"
 source = { registry = "https://pypi.org/simple" }
@@ -791,6 +803,7 @@ dependencies = [
     { name = "httpx" },
     { name = "mypy" },
     { name = "passlib", extra = ["bcrypt"] },
+    { name = "persiantools" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pyjwt" },
@@ -815,6 +828,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "mypy", specifier = ">=1.17.1" },
     { name = "passlib", extras = ["bcrypt"], specifier = "==1.7.4" },
+    { name = "persiantools", specifier = "==6.2.0" },
     { name = "pydantic", specifier = ">=2.13.4" },
     { name = "pydantic-settings", specifier = ">=2.15.0" },
     { name = "pyjwt", specifier = ">=2.13.0" },

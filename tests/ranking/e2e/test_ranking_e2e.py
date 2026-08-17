@@ -1,0 +1,335 @@
+import asyncio
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
+
+import pytest
+from alembic.config import Config
+from httpx import ASGITransport, AsyncClient
+from redis.asyncio import Redis
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from alembic import command
+from src.core.config import ENVS
+from src.core.setup import application as app
+from src.modules.events import EventConsumer, OutboxWriter, RetryPolicy
+from src.modules.events.application import DEFAULT_REGISTRY
+from src.modules.events.entrypoint.worker import load_handler_modules
+from src.modules.events.infrastructure import PostgresEventRepo
+from src.modules.identity import domain as identity_domain
+from src.modules.identity.application import TokenIdentity
+from src.modules.identity.infra import JWT
+from src.modules.ranking import application as ranking_application
+from src.modules.ranking import domain as ranking_domain
+from src.modules.ranking.entrypoint.api.v1.dependencies import (
+    get_ranking_query_service,
+)
+from src.modules.ranking.infra import PostgresRankingRepository
+from src.modules.study import domain as study_domain
+from src.shared.entrypoint.dependencies import get_session_maker
+
+from .support import ContainerEndpoints
+
+
+def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession]:
+    ENVS.POSTGRESQL.HOST = endpoints.postgres_host
+    ENVS.POSTGRESQL.PORT = str(endpoints.postgres_port)
+    ENVS.POSTGRESQL.USERNAME = endpoints.postgres_user
+    ENVS.POSTGRESQL.PASSWORD = endpoints.postgres_password
+    ENVS.POSTGRESQL.DATABASE = endpoints.postgres_database
+    ENVS.REDIS.HOST = endpoints.redis_host
+    ENVS.REDIS.PORT = endpoints.redis_port
+    ENVS.JWT.SECRET_KEY = "ranking-e2e-secret-at-least-32-bytes"
+
+    command.upgrade(Config("alembic.ini"), "head")
+    engine = create_async_engine(ENVS.POSTGRESQL.get_url)
+    return async_sessionmaker(engine, expire_on_commit=False)
+
+
+def _token(user_id: UUID, role: identity_domain.PlatformRole) -> str:
+    return JWT(
+        secret_key=ENVS.JWT.SECRET_KEY,
+        algorithm=ENVS.JWT.ALGORITHM,
+        access_expires_minutes=ENVS.JWT.ACCESS_TOKEN_EXPIRES_MINUTE,
+        refresh_expires_days=ENVS.JWT.REFRESH_TOKEN_EXPIRES_DAY,
+    ).create_access(TokenIdentity(user_id=identity_domain.UserId(user_id), role=role))
+
+
+@pytest.mark.e2e
+def test_out_of_order_projection_ranking_access_and_api(
+    ranking_containers: ContainerEndpoints,
+) -> None:
+    session_maker = _configure(ranking_containers)
+
+    async def scenario() -> None:
+        calculated_at = datetime(2026, 8, 17, 12, tzinfo=UTC)
+        app.dependency_overrides[get_session_maker] = lambda: session_maker
+        app.dependency_overrides[get_ranking_query_service] = lambda: (
+            ranking_application.RankingQueryService(
+                repo=PostgresRankingRepository(),
+                session_maker=session_maker,
+                clock=lambda: calculated_at,
+            )
+        )
+        load_handler_modules()
+        redis_client = Redis.from_url(ENVS.REDIS.get_url, decode_responses=False)
+        consumer = EventConsumer(
+            repo=PostgresEventRepo(),
+            session_maker=session_maker,
+            redis_client=redis_client,
+            registry=DEFAULT_REGISTRY,
+            batch_size=100,
+            lease_seconds=30,
+            retry_policy=RetryPolicy(
+                max_attempts=3,
+                base_delay_seconds=0.01,
+                backoff_multiplier=2,
+                max_delay_seconds=0.1,
+                jitter_ratio=0,
+            ),
+        )
+        room_id = study_domain.RoomId(uuid4())
+        owner_id = study_domain.UserId(uuid4())
+        tied_user_a = study_domain.UserId(uuid4())
+        tied_user_b = study_domain.UserId(uuid4())
+        zero_user = study_domain.UserId(uuid4())
+        outsider_id = uuid4()
+        admin_id = uuid4()
+        room_created_at = datetime(2026, 8, 14, 19, tzinfo=UTC)
+        initial_join = datetime(2026, 8, 15, 8, tzinfo=UTC)
+        left_at = datetime(2026, 8, 16, 7, tzinfo=UTC)
+        rejoined_at = datetime(2026, 8, 16, 8, tzinfo=UTC)
+
+        room_created = study_domain.StudyRoomCreated(
+            room_id=room_id, owner_id=owner_id, occurred_at=room_created_at
+        )
+        initial_join_event = study_domain.UserJoinedStudyRoom(
+            room_id=room_id, user_id=tied_user_a, occurred_at=initial_join
+        )
+        leave_event = study_domain.UserLeftStudyRoom(
+            room_id=room_id, user_id=tied_user_a, occurred_at=left_at
+        )
+        rejoin_event = study_domain.UserJoinedStudyRoom(
+            room_id=room_id, user_id=tied_user_a, occurred_at=rejoined_at
+        )
+        tied_b_join = study_domain.UserJoinedStudyRoom(
+            room_id=room_id,
+            user_id=tied_user_b,
+            occurred_at=room_created_at + timedelta(minutes=5),
+        )
+        zero_join = study_domain.UserJoinedStudyRoom(
+            room_id=room_id,
+            user_id=zero_user,
+            occurred_at=room_created_at + timedelta(minutes=10),
+        )
+        owner_boundary_session = study_domain.StudySessionCompleted(
+            session_id=study_domain.SessionId(uuid4()),
+            room_id=room_id,
+            user_id=owner_id,
+            started_at=datetime(2026, 8, 14, 20, tzinfo=UTC),
+            completed_at=datetime(2026, 8, 14, 21, 30, tzinfo=UTC),
+            occurred_at=datetime(2026, 8, 14, 21, 30, tzinfo=UTC),
+        )
+        old_cycle_session = study_domain.StudySessionCompleted(
+            session_id=study_domain.SessionId(uuid4()),
+            room_id=room_id,
+            user_id=tied_user_a,
+            started_at=datetime(2026, 8, 15, 9, tzinfo=UTC),
+            completed_at=datetime(2026, 8, 15, 10, tzinfo=UTC),
+            occurred_at=datetime(2026, 8, 15, 10, tzinfo=UTC),
+        )
+        tied_a_session = study_domain.StudySessionCompleted(
+            session_id=study_domain.SessionId(uuid4()),
+            room_id=room_id,
+            user_id=tied_user_a,
+            started_at=datetime(2026, 8, 16, 9, tzinfo=UTC),
+            completed_at=datetime(2026, 8, 16, 11, tzinfo=UTC),
+            occurred_at=datetime(2026, 8, 16, 11, tzinfo=UTC),
+        )
+        tied_b_session = study_domain.StudySessionCompleted(
+            session_id=study_domain.SessionId(uuid4()),
+            room_id=room_id,
+            user_id=tied_user_b,
+            started_at=datetime(2026, 8, 16, 9, tzinfo=UTC),
+            completed_at=datetime(2026, 8, 16, 11, tzinfo=UTC),
+            occurred_at=datetime(2026, 8, 16, 11, tzinfo=UTC),
+        )
+        activations = tuple(
+            identity_domain.UserActivated(
+                user_id=identity_domain.UserId(user_id),
+                occurred_at=room_created_at - timedelta(days=1),
+            )
+            for user_id in (owner_id, tied_user_a, tied_user_b)
+        )
+        # Delivery order intentionally disagrees with membership occurrence order.
+        events = (
+            *activations,
+            rejoin_event,
+            leave_event,
+            initial_join_event,
+            tied_b_join,
+            zero_join,
+            owner_boundary_session,
+            old_cycle_session,
+            tied_a_session,
+            tied_b_session,
+            room_created,
+        )
+        writer = OutboxWriter(PostgresEventRepo())
+        async with session_maker.begin() as session:
+            await writer.write(session=session, events=events, schema_version=1)
+        result = await consumer.run_once()
+        assert result.completed_deliveries >= len(events)
+
+        # Direct redelivery must be absorbed by the durable receipt.
+        await ranking_application.RankingProjectionService(
+            repo=PostgresRankingRepository(), session_maker=session_maker
+        ).project_study_session(
+            event_id=tied_a_session.event_id,
+            session_id=ranking_domain.SessionId(tied_a_session.session_id),
+            room_id=ranking_domain.RoomId(room_id),
+            user_id=ranking_domain.UserId(tied_user_a),
+            started_at=tied_a_session.started_at,
+            completed_at=tied_a_session.completed_at,
+        )
+
+        member_token = _token(UUID(str(tied_user_a)), identity_domain.PlatformRole.USER)
+        outsider_token = _token(outsider_id, identity_domain.PlatformRole.USER)
+        admin_token = _token(admin_id, identity_domain.PlatformRole.ADMIN)
+        path = f"/v1/ranking/rooms/{room_id}/leaderboards/overall-study-time"
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://testserver"
+            ) as client:
+                first = await client.get(
+                    path,
+                    params={"period": "weekly", "limit": 2},
+                    headers={"Authorization": f"Bearer {member_token}"},
+                )
+                forbidden = await client.get(
+                    path,
+                    headers={"Authorization": f"Bearer {outsider_token}"},
+                )
+                assert first.status_code == 200
+                assert forbidden.status_code == 403
+                first_data = first.json()["data"]
+                assert first_data["timezone"] == "Asia/Tehran"
+                assert [
+                    item["study_time_seconds"] for item in first_data["items"]
+                ] == [7200, 7200], first_data
+                assert [item["rank"] for item in first_data["items"]] == [1, 1]
+                assert first_data["next_cursor"] is not None
+
+                second = await client.get(
+                    path,
+                    params={
+                        "period": "weekly",
+                        "limit": 2,
+                        "cursor": first_data["next_cursor"],
+                    },
+                    headers={"Authorization": f"Bearer {member_token}"},
+                )
+                assert second.status_code == 200
+                second_items = second.json()["data"]["items"]
+                assert [item["rank"] for item in second_items] == [3, 4]
+                assert [item["study_time_seconds"] for item in second_items] == [
+                    3600,
+                    0,
+                ]
+
+                archived = study_domain.StudyRoomArchived(
+                    room_id=room_id,
+                    archived_by=owner_id,
+                    occurred_at=calculated_at + timedelta(minutes=1),
+                )
+                async with session_maker.begin() as session:
+                    await writer.write(
+                        session=session, events=(archived,), schema_version=1
+                    )
+                await consumer.run_once()
+                assert (
+                    await client.get(
+                        path,
+                        headers={"Authorization": f"Bearer {member_token}"},
+                    )
+                ).status_code == 200
+
+                deleted = study_domain.StudyRoomSoftDeleted(
+                    room_id=room_id,
+                    deleted_by=study_domain.UserId(admin_id),
+                    occurred_at=calculated_at + timedelta(minutes=2),
+                )
+                async with session_maker.begin() as session:
+                    await writer.write(
+                        session=session, events=(deleted,), schema_version=1
+                    )
+                await consumer.run_once()
+                assert (
+                    await client.get(
+                        path,
+                        headers={"Authorization": f"Bearer {member_token}"},
+                    )
+                ).status_code == 403
+                assert (
+                    await client.get(
+                        path,
+                        headers={"Authorization": f"Bearer {admin_token}"},
+                    )
+                ).status_code == 200
+
+            async with session_maker() as session:
+                assert await session.scalar(
+                    text("SELECT count(*) FROM ranking_study_contributions")
+                ) == 4
+                index_names = set(
+                    (
+                        await session.scalars(
+                            text(
+                                "SELECT indexname FROM pg_indexes "
+                                "WHERE tablename IN "
+                                "('ranking_room_members', "
+                                "'ranking_study_contributions')"
+                            )
+                        )
+                    ).all()
+                )
+                assert "ix_ranking_members_room_status" in index_names
+                assert "ix_ranking_contributions_room_completed" in index_names
+                await session.execute(text("SET LOCAL enable_seqscan = off"))
+                member_plan = "\n".join(
+                    (
+                        await session.scalars(
+                            text(
+                                "EXPLAIN (ANALYZE, BUFFERS) "
+                                "SELECT user_id FROM ranking_room_members "
+                                "WHERE room_id = :room_id AND status = 'ACTIVE'"
+                            ),
+                            {"room_id": room_id},
+                        )
+                    ).all()
+                )
+                contribution_plan = "\n".join(
+                    (
+                        await session.scalars(
+                            text(
+                                "EXPLAIN (ANALYZE, BUFFERS) "
+                                "SELECT session_id FROM ranking_study_contributions "
+                                "WHERE room_id = :room_id "
+                                "AND completed_at > :starts_at"
+                            ),
+                            {
+                                "room_id": room_id,
+                                "starts_at": datetime(
+                                    2026, 8, 14, 20, 30, tzinfo=UTC
+                                ),
+                            },
+                        )
+                    ).all()
+                )
+                assert "ix_ranking_members_room_status" in member_plan
+                assert "ix_ranking_contributions_room_completed" in contribution_plan
+        finally:
+            app.dependency_overrides.clear()
+            await redis_client.aclose()
+
+    asyncio.run(scenario())

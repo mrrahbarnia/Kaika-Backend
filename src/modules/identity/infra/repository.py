@@ -16,8 +16,8 @@ class PostgresUserRepository:
                 UserModel.last_name: user.last_name,
                 UserModel.phone_number: str(user.phone_number),
                 UserModel.hashed_password: user.password_hash,
-                UserModel.role: user.role.value,
-                UserModel.status: user.status.value,
+                UserModel.role: user.role,
+                UserModel.status: user.status,
                 UserModel.created_at: user.created_at,
                 UserModel.updated_at: user.updated_at,
             }
@@ -67,8 +67,8 @@ class PostgresUserRepository:
                     UserModel.last_name: user.last_name,
                     UserModel.phone_number: str(user.phone_number),
                     UserModel.hashed_password: user.password_hash,
-                    UserModel.role: user.role.value,
-                    UserModel.status: user.status.value,
+                    UserModel.role: user.role,
+                    UserModel.status: user.status,
                     UserModel.updated_at: user.updated_at,
                 }
             )
@@ -83,8 +83,8 @@ class PostgresUserRepository:
             last_name=model.last_name,
             phone_number=domain.PhoneNumber(model.phone_number),
             password_hash=model.hashed_password,
-            role=domain.PlatformRole(model.role),
-            status=domain.AccountStatus(model.status),
+            role=model.role,
+            status=model.status,
             created_at=model.created_at,
             updated_at=model.updated_at,
         )

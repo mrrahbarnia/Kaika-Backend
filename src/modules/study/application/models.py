@@ -6,19 +6,10 @@ from typing import Generic, TypeVar
 from .. import domain
 
 
-class PlatformRole(StrEnum):
-    ADMIN = auto()
-    USER = auto()
-
-
 @dataclass(frozen=True)
 class ActorContext:
     user_id: domain.UserId
-    platform_role: PlatformRole
-
-    @property
-    def is_platform_admin(self) -> bool:
-        return self.platform_role is PlatformRole.ADMIN
+    is_platform_admin: bool
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -26,7 +17,7 @@ class CreateRoomCommand:
     name: str
     visibility: domain.RoomVisibility
     join_policy: domain.RoomJoinPolicy
-    capacity: int
+    capacity: int | None
     description: str = ""
     category_ids: frozenset[domain.CategoryId] = frozenset()
     closes_at: datetime | None = None
@@ -61,6 +52,17 @@ class StartSessionCommand:
     room_id: domain.RoomId
 
 
+class AdmissionStatus(StrEnum):
+    JOINED = auto()
+    PENDING = auto()
+
+
+@dataclass(frozen=True)
+class AdmissionResult:
+    status: AdmissionStatus
+    request_id: domain.JoinRequestId | None = None
+
+
 @dataclass(frozen=True)
 class RoomSummary:
     room_id: domain.RoomId
@@ -68,7 +70,7 @@ class RoomSummary:
     description: str
     visibility: domain.RoomVisibility
     join_policy: domain.RoomJoinPolicy
-    capacity: int
+    capacity: int | None
     created_at: datetime
     closes_at: datetime | None
 

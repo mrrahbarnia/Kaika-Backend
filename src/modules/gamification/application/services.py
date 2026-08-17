@@ -210,7 +210,9 @@ class GamificationService:
             profile.accept_recovery(challenge_id=challenge_id, at=now)
             await self._save_with_events(session, profile)
 
-    async def run_maintenance(self, *, at: datetime | None = None, batch_size: int = 100) -> int:
+    async def run_maintenance(
+        self, *, at: datetime | None = None, batch_size: int = 100
+    ) -> int:
         now = at or utc_now()
         grace_boundary = datetime.combine(now.date(), time.min, tzinfo=UTC) + timedelta(
             minutes=self._finalization_grace_minutes
@@ -307,9 +309,7 @@ class GamificationService:
         for definition in definitions:
             if definition.reward_xp:
                 transaction_id = domain.XPTransactionId(uuid7())
-                source_key = (
-                    f"achievement:{profile.user_id}:{definition.code.value}:{definition.level}"
-                )
+                source_key = f"achievement:{profile.user_id}:{definition.code.value}:{definition.level}"
                 if await self._repo.add_xp_transaction(
                     session,
                     transaction_id=transaction_id,
@@ -354,10 +354,16 @@ class GamificationService:
             (item for item in domain.LEVELS if item.level > profile.level), None
         )
         earned_levels = {
-            level for (code, level) in profile.earned_achievements if code is domain.AchievementCode.CONSISTENCY
+            level
+            for (code, level) in profile.earned_achievements
+            if code is domain.AchievementCode.CONSISTENCY
         }
         current_definition = next(
-            (item for item in reversed(domain.ACHIEVEMENTS) if item.level in earned_levels),
+            (
+                item
+                for item in reversed(domain.ACHIEVEMENTS)
+                if item.level in earned_levels
+            ),
             None,
         )
         next_achievement = next(
@@ -365,7 +371,9 @@ class GamificationService:
             None,
         )
 
-        def achievement_level(item: domain.AchievementDefinition | None) -> AchievementLevelView | None:
+        def achievement_level(
+            item: domain.AchievementDefinition | None,
+        ) -> AchievementLevelView | None:
             if item is None:
                 return None
             return AchievementLevelView(
@@ -413,7 +421,8 @@ class GamificationService:
                     complete_by=recovery.complete_by,
                 )
                 if recovery is not None
-                and recovery.status in (domain.RecoveryStatus.OFFERED, domain.RecoveryStatus.ACTIVE)
+                and recovery.status
+                in (domain.RecoveryStatus.OFFERED, domain.RecoveryStatus.ACTIVE)
                 else None
             ),
             achievements=(

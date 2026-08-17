@@ -56,4 +56,3 @@ class ProfileView:
     rest: RestView | None
     recovery: RecoveryView | None
     achievements: tuple[AchievementFamilyView, ...]
-

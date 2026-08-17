@@ -55,15 +55,3 @@ class SessionNotAllowed(DomainError):
 
 class SessionAlreadyCompleted(DomainError):
     pass
-
-
-class StudyRoomNotFound(DomainError):
-    pass
-
-
-class StudySessionNotFound(DomainError):
-    pass
-
-
-class StudyAccessDenied(DomainError):
-    pass

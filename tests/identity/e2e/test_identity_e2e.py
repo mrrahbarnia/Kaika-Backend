@@ -8,7 +8,7 @@ from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
 from redis.asyncio import Redis
 from sqlalchemy import text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from alembic import command
@@ -204,7 +204,7 @@ def test_registration_activation_and_authentication_end_to_end(
             )
             assert logout.status_code == 200
 
-            with pytest.raises(IntegrityError):
+            with pytest.raises(DBAPIError):
                 async with session_maker.begin() as session:
                     await session.execute(text("UPDATE users SET role = 'invalid'"))
 

@@ -5,6 +5,7 @@ from .jwt import JWT
 from .otp import OTP
 from .postgresql import PostgreSQL
 from .redis import Redis
+from .taxonomy import Taxonomy
 from .validation import Validation
 
 __all__ = [
@@ -15,5 +16,6 @@ __all__ = [
     "Gamification",
     "PostgreSQL",
     "Redis",
+    "Taxonomy",
     "Validation",
 ]

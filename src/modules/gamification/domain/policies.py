@@ -37,4 +37,3 @@ def split_session_seconds(
         result[cursor.date()] = result.get(cursor.date(), 0) + seconds
         cursor = segment_end
     return result
-

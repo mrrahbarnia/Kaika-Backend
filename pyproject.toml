@@ -25,6 +25,7 @@ dependencies = [
     "ruff>=0.12.8",
     "testcontainers[postgres]>=4.13.2",
     "apscheduler==3.11.3",
+    "persiantools==6.2.0",
 ]
 
 [tool.pytest.ini_options]

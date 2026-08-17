@@ -18,7 +18,8 @@ class UserModel(BaseModel):
     first_name: so.Mapped[str] = so.mapped_column(sa.String(255))
     role: so.Mapped[PlatformRole] = so.mapped_column(sa.Enum(PlatformRole))
     status: so.Mapped[AccountStatus] = so.mapped_column(
-        sa.Enum(AccountStatus), index=True
+        sa.Enum(AccountStatus),
+        index=True,
     )
     created_at: so.Mapped[datetime]
     updated_at: so.Mapped[datetime]

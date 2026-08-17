@@ -14,8 +14,14 @@ from src.modules.gamification.infra import (
     db_models as gamification_db_models,  # noqa: F401 # type: ignore
 )
 from src.modules.identity.infra import db_models  # noqa: F401 # type: ignore
+from src.modules.ranking.infra import (
+    db_models as ranking_db_models,  # noqa: F401 # type: ignore
+)
 from src.modules.study.infra import (
     db_models as study_db_models,  # noqa: F401 # type: ignore
+)
+from src.modules.taxonomy.infra import (
+    db_models as taxonomy_db_models,  # noqa: F401 # type: ignore
 )
 from src.shared.infra import BaseModel
 

@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from .. import domain
 from ..infra import StudyReadRepo, StudyRoomRepo, StudySessionRepo
 from ..infra.db_models import StudySessionModel
+from . import errors
 from .models import (
     ActorContext,
     CursorPage,
@@ -178,7 +179,7 @@ class StudyQueryService:
             if not actor.is_platform_admin and not self._is_room_moderator(
                 room, actor.user_id
             ):
-                raise domain.StudyAccessDenied("room moderator required")
+                raise errors.StudyAccessDenied("room moderator required")
             rows = await self._read_repo.pending_requests(
                 session,
                 room_id=room_id,
@@ -214,7 +215,7 @@ class StudyQueryService:
         _validate_limit(limit)
         requested_user = user_id or actor.user_id
         if requested_user != actor.user_id and not actor.is_platform_admin:
-            raise domain.StudyAccessDenied("users may only view their own sessions")
+            raise errors.StudyAccessDenied("users may only view their own sessions")
         decoded_cursor = _decode_cursor(cursor)
         async with self._session_maker.begin() as session:
             rows = await self._read_repo.sessions(
@@ -239,7 +240,7 @@ class StudyQueryService:
     ) -> SessionView | None:
         requested_user = user_id or actor.user_id
         if requested_user != actor.user_id and not actor.is_platform_admin:
-            raise domain.StudyAccessDenied("users may only view their own sessions")
+            raise errors.StudyAccessDenied("users may only view their own sessions")
         async with self._session_maker.begin() as session:
             study_session = await self._session_repo.get_active_for_user(
                 session, requested_user
@@ -260,7 +261,7 @@ class StudyQueryService:
     ) -> domain.StudyRoom:
         room = await self._room_repo.get(session, room_id)
         if room is None:
-            raise domain.StudyRoomNotFound(str(room_id))
+            raise errors.StudyRoomNotFound(str(room_id))
         return room
 
     @staticmethod
@@ -279,7 +280,7 @@ class StudyQueryService:
         if is_public:
             return
         if actor is None or room.active_membership(actor.user_id) is None:
-            raise domain.StudyAccessDenied("room is not publicly visible")
+            raise errors.StudyAccessDenied("room is not publicly visible")
 
     @staticmethod
     def _assert_active_member_or_platform_admin(
@@ -288,12 +289,10 @@ class StudyQueryService:
         if actor.is_platform_admin:
             return
         if room.active_membership(actor.user_id) is None:
-            raise domain.StudyAccessDenied("active room membership required")
+            raise errors.StudyAccessDenied("active room membership required")
 
     @staticmethod
-    def _is_room_moderator(
-        room: domain.StudyRoom, user_id: domain.UserId
-    ) -> bool:
+    def _is_room_moderator(room: domain.StudyRoom, user_id: domain.UserId) -> bool:
         membership = room.active_membership(user_id)
         return membership is not None and membership.role in (
             domain.MembershipRole.OWNER,

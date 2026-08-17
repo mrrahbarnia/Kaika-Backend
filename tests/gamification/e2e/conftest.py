@@ -31,4 +31,3 @@ def gamification_containers() -> Iterator[ContainerEndpoints]:
             redis_host=redis.get_container_host_ip(),
             redis_port=int(redis.get_exposed_port(6379)),
         )
-

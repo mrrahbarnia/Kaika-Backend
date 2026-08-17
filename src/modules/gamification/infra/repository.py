@@ -30,14 +30,17 @@ class PostgresGamificationRepository:
         statement = (
             pg_insert(GamificationProfileModel)
             .values(
-                user_id=user_id,
-                total_xp_half_units=0,
-                level=1,
-                streak_days=0,
-                frozen_days=max_frozen_days,
-                last_finalized_date=at.date() - timedelta(days=1),
-                created_at=at,
-                updated_at=at,
+                {
+                    GamificationProfileModel.user_id: user_id,
+                    GamificationProfileModel.total_xp_half_units: 0,
+                    GamificationProfileModel.level: 1,
+                    GamificationProfileModel.streak_days: 0,
+                    GamificationProfileModel.frozen_days: max_frozen_days,
+                    GamificationProfileModel.last_finalized_date: at.date()
+                    - timedelta(days=1),
+                    GamificationProfileModel.created_at: at,
+                    GamificationProfileModel.updated_at: at,
+                }
             )
             .on_conflict_do_nothing(index_elements=[GamificationProfileModel.user_id])
         )
@@ -74,22 +77,26 @@ class PostgresGamificationRepository:
             sa.update(GamificationProfileModel)
             .where(GamificationProfileModel.user_id == profile.user_id)
             .values(
-                total_xp_half_units=profile.total_xp_half_units,
-                level=profile.level,
-                streak_days=profile.streak_days,
-                frozen_days=profile.frozen_days,
-                last_finalized_date=profile.last_finalized_date,
-                updated_at=profile.updated_at,
+                {
+                    GamificationProfileModel.total_xp_half_units: profile.total_xp_half_units,
+                    GamificationProfileModel.level: profile.level,
+                    GamificationProfileModel.streak_days: profile.streak_days,
+                    GamificationProfileModel.frozen_days: profile.frozen_days,
+                    GamificationProfileModel.last_finalized_date: profile.last_finalized_date,
+                    GamificationProfileModel.updated_at: profile.updated_at,
+                }
             )
         )
         for (code, level), earned_at in profile.earned_achievements.items():
             await session.execute(
                 pg_insert(GamificationAchievementModel)
                 .values(
-                    user_id=profile.user_id,
-                    achievement_code=code.value,
-                    achievement_level=level,
-                    earned_at=earned_at,
+                    {
+                        GamificationAchievementModel.user_id: profile.user_id,
+                        GamificationAchievementModel.achievement_code: code,
+                        GamificationAchievementModel.achievement_level: level,
+                        GamificationAchievementModel.earned_at: earned_at,
+                    }
                 )
                 .on_conflict_do_nothing()
             )
@@ -98,16 +105,18 @@ class PostgresGamificationRepository:
             await session.execute(
                 pg_insert(GamificationRestModel)
                 .values(
-                    id=rest.rest_id,
-                    user_id=profile.user_id,
-                    start_date=rest.start_date,
-                    end_date=rest.end_date,
-                    status=rest.status.value,
-                    created_at=rest.created_at,
+                    {
+                        GamificationRestModel.id: rest.rest_id,
+                        GamificationRestModel.user_id: profile.user_id,
+                        GamificationRestModel.start_date: rest.start_date,
+                        GamificationRestModel.end_date: rest.end_date,
+                        GamificationRestModel.status: rest.status,
+                        GamificationRestModel.created_at: rest.created_at,
+                    }
                 )
                 .on_conflict_do_update(
                     index_elements=[GamificationRestModel.id],
-                    set_={"status": rest.status.value},
+                    set_={GamificationRestModel.status: rest.status},
                 )
             )
         if profile.open_recovery is not None:
@@ -115,26 +124,28 @@ class PostgresGamificationRepository:
             await session.execute(
                 pg_insert(GamificationRecoveryModel)
                 .values(
-                    id=recovery.challenge_id,
-                    user_id=profile.user_id,
-                    challenge_code=recovery.code.value,
-                    status=recovery.status.value,
-                    recoverable_streak=recovery.recoverable_streak,
-                    progress=recovery.progress,
-                    offered_at=recovery.offered_at,
-                    accept_by=recovery.accept_by,
-                    accepted_at=recovery.accepted_at,
-                    complete_by=recovery.complete_by,
-                    completed_at=recovery.completed_at,
+                    {
+                        GamificationRecoveryModel.id: recovery.challenge_id,
+                        GamificationRecoveryModel.user_id: profile.user_id,
+                        GamificationRecoveryModel.challenge_code: recovery.code,
+                        GamificationRecoveryModel.status: recovery.status,
+                        GamificationRecoveryModel.recoverable_streak: recovery.recoverable_streak,
+                        GamificationRecoveryModel.progress: recovery.progress,
+                        GamificationRecoveryModel.offered_at: recovery.offered_at,
+                        GamificationRecoveryModel.accept_by: recovery.accept_by,
+                        GamificationRecoveryModel.accepted_at: recovery.accepted_at,
+                        GamificationRecoveryModel.complete_by: recovery.complete_by,
+                        GamificationRecoveryModel.completed_at: recovery.completed_at,
+                    }
                 )
                 .on_conflict_do_update(
                     index_elements=[GamificationRecoveryModel.id],
                     set_={
-                        "status": recovery.status.value,
-                        "progress": recovery.progress,
-                        "accepted_at": recovery.accepted_at,
-                        "complete_by": recovery.complete_by,
-                        "completed_at": recovery.completed_at,
+                        GamificationRecoveryModel.status: recovery.status,
+                        GamificationRecoveryModel.progress: recovery.progress,
+                        GamificationRecoveryModel.accepted_at: recovery.accepted_at,
+                        GamificationRecoveryModel.complete_by: recovery.complete_by,
+                        GamificationRecoveryModel.completed_at: recovery.completed_at,
                     },
                 )
             )
@@ -149,7 +160,13 @@ class PostgresGamificationRepository:
     ) -> bool:
         result = await session.execute(
             pg_insert(GamificationEventReceiptModel)
-            .values(event_id=event_id, handler_name=handler_name, processed_at=processed_at)
+            .values(
+                {
+                    GamificationEventReceiptModel.event_id: event_id,
+                    GamificationEventReceiptModel.handler_name: handler_name,
+                    GamificationEventReceiptModel.processed_at: processed_at,
+                }
+            )
             .on_conflict_do_nothing()
             .returning(GamificationEventReceiptModel.event_id)
         )
@@ -169,12 +186,14 @@ class PostgresGamificationRepository:
         result = await session.execute(
             pg_insert(GamificationXPTransactionModel)
             .values(
-                id=transaction_id,
-                user_id=user_id,
-                amount_half_units=amount_half_units,
-                reason=reason,
-                source_key=source_key,
-                occurred_at=occurred_at,
+                {
+                    GamificationXPTransactionModel.id: transaction_id,
+                    GamificationXPTransactionModel.user_id: user_id,
+                    GamificationXPTransactionModel.amount_half_units: amount_half_units,
+                    GamificationXPTransactionModel.reason: reason,
+                    GamificationXPTransactionModel.source_key: source_key,
+                    GamificationXPTransactionModel.occurred_at: occurred_at,
+                }
             )
             .on_conflict_do_nothing()
             .returning(GamificationXPTransactionModel.id)
@@ -193,10 +212,12 @@ class PostgresGamificationRepository:
         await session.execute(
             pg_insert(GamificationDailyActivityModel)
             .values(
-                user_id=user_id,
-                activity_date=activity_date,
-                studied_seconds=seconds,
-                updated_at=at,
+                {
+                    GamificationDailyActivityModel.user_id: user_id,
+                    GamificationDailyActivityModel.activity_date: activity_date,
+                    GamificationDailyActivityModel.studied_seconds: seconds,
+                    GamificationDailyActivityModel.updated_at: at,
+                }
             )
             .on_conflict_do_update(
                 index_elements=[
@@ -204,8 +225,9 @@ class PostgresGamificationRepository:
                     GamificationDailyActivityModel.activity_date,
                 ],
                 set_={
-                    "studied_seconds": GamificationDailyActivityModel.studied_seconds + seconds,
-                    "updated_at": at,
+                    GamificationDailyActivityModel.studied_seconds: GamificationDailyActivityModel.studied_seconds
+                    + seconds,
+                    GamificationDailyActivityModel.updated_at: at,
                 },
             )
         )
@@ -281,10 +303,12 @@ class PostgresGamificationRepository:
         result = await session.execute(
             pg_insert(GamificationRecoverySessionModel)
             .values(
-                challenge_id=challenge_id,
-                session_id=session_id,
-                completed_at=completed_at,
-                duration_seconds=duration_seconds,
+                {
+                    GamificationRecoverySessionModel.challenge_id: challenge_id,
+                    GamificationRecoverySessionModel.session_id: session_id,
+                    GamificationRecoverySessionModel.completed_at: completed_at,
+                    GamificationRecoverySessionModel.duration_seconds: duration_seconds,
+                }
             )
             .on_conflict_do_nothing()
             .returning(GamificationRecoverySessionModel.session_id)
@@ -297,7 +321,10 @@ class PostgresGamificationRepository:
         values = await session.scalars(
             sa.select(GamificationProfileModel.user_id)
             .where(GamificationProfileModel.last_finalized_date < before)
-            .order_by(GamificationProfileModel.last_finalized_date, GamificationProfileModel.user_id)
+            .order_by(
+                GamificationProfileModel.last_finalized_date,
+                GamificationProfileModel.user_id,
+            )
             .limit(limit)
         )
         return tuple(domain.UserId(item) for item in values)
@@ -318,7 +345,9 @@ class PostgresGamificationRepository:
             sa.select(GamificationRestModel)
             .where(
                 GamificationRestModel.user_id == model.user_id,
-                GamificationRestModel.status.in_(("scheduled", "active")),
+                GamificationRestModel.status.in_(
+                    (domain.RestStatus.SCHEDULED, domain.RestStatus.ACTIVE)
+                ),
             )
             .limit(1)
         )
@@ -326,13 +355,15 @@ class PostgresGamificationRepository:
             sa.select(GamificationRecoveryModel)
             .where(
                 GamificationRecoveryModel.user_id == model.user_id,
-                GamificationRecoveryModel.status.in_(("offered", "active")),
+                GamificationRecoveryModel.status.in_(
+                    (domain.RecoveryStatus.OFFERED, domain.RecoveryStatus.ACTIVE)
+                ),
             )
             .limit(1)
         )
         achievements = tuple(
             domain.EarnedAchievement(
-                code=domain.AchievementCode(row.achievement_code),
+                code=row.achievement_code,
                 level=row.achievement_level,
                 earned_at=row.earned_at,
             )
@@ -343,7 +374,7 @@ class PostgresGamificationRepository:
                 rest_id=domain.RestId(rest_model.id),
                 start_date=rest_model.start_date,
                 end_date=rest_model.end_date,
-                status=domain.RestStatus(rest_model.status),
+                status=rest_model.status,
                 created_at=rest_model.created_at,
             )
             if rest_model is not None
@@ -352,8 +383,8 @@ class PostgresGamificationRepository:
         recovery = (
             domain.RecoveryChallenge(
                 challenge_id=domain.RecoveryChallengeId(recovery_model.id),
-                code=domain.RecoveryChallengeCode(recovery_model.challenge_code),
-                status=domain.RecoveryStatus(recovery_model.status),
+                code=recovery_model.challenge_code,
+                status=recovery_model.status,
                 recoverable_streak=recovery_model.recoverable_streak,
                 offered_at=recovery_model.offered_at,
                 accept_by=recovery_model.accept_by,

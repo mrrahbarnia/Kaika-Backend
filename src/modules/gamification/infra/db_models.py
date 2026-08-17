@@ -6,14 +6,27 @@ import sqlalchemy.orm as so
 
 from src.shared.infra import BaseModel
 
+from ..domain import (
+    AchievementCode,
+    RecoveryChallengeCode,
+    RecoveryStatus,
+    RestStatus,
+)
+
 
 class GamificationProfileModel(BaseModel):
     __tablename__ = "gamification_profiles"
     __table_args__ = (
-        sa.CheckConstraint("total_xp_half_units >= 0", name="ck_gamification_xp_nonnegative"),
+        sa.CheckConstraint(
+            "total_xp_half_units >= 0", name="ck_gamification_xp_nonnegative"
+        ),
         sa.CheckConstraint("level >= 1", name="ck_gamification_level_positive"),
-        sa.CheckConstraint("streak_days >= 0", name="ck_gamification_streak_nonnegative"),
-        sa.CheckConstraint("frozen_days >= 0", name="ck_gamification_frozen_nonnegative"),
+        sa.CheckConstraint(
+            "streak_days >= 0", name="ck_gamification_streak_nonnegative"
+        ),
+        sa.CheckConstraint(
+            "frozen_days >= 0", name="ck_gamification_frozen_nonnegative"
+        ),
     )
 
     user_id: so.Mapped[UUID] = so.mapped_column(primary_key=True)
@@ -29,7 +42,9 @@ class GamificationProfileModel(BaseModel):
 class GamificationXPTransactionModel(BaseModel):
     __tablename__ = "gamification_xp_transactions"
     __table_args__ = (
-        sa.CheckConstraint("amount_half_units > 0", name="ck_gamification_xp_amount_positive"),
+        sa.CheckConstraint(
+            "amount_half_units > 0", name="ck_gamification_xp_amount_positive"
+        ),
     )
 
     id: so.Mapped[UUID] = so.mapped_column(primary_key=True)
@@ -43,7 +58,9 @@ class GamificationXPTransactionModel(BaseModel):
 class GamificationDailyActivityModel(BaseModel):
     __tablename__ = "gamification_daily_activity"
     __table_args__ = (
-        sa.CheckConstraint("studied_seconds >= 0", name="ck_gamification_daily_seconds"),
+        sa.CheckConstraint(
+            "studied_seconds >= 0", name="ck_gamification_daily_seconds"
+        ),
     )
 
     user_id: so.Mapped[UUID] = so.mapped_column(primary_key=True)
@@ -56,7 +73,9 @@ class GamificationAchievementModel(BaseModel):
     __tablename__ = "gamification_achievements"
 
     user_id: so.Mapped[UUID] = so.mapped_column(primary_key=True)
-    achievement_code: so.Mapped[str] = so.mapped_column(sa.String(64), primary_key=True)
+    achievement_code: so.Mapped[AchievementCode] = so.mapped_column(
+        sa.Enum(AchievementCode), primary_key=True
+    )
     achievement_level: so.Mapped[int] = so.mapped_column(primary_key=True)
     earned_at: so.Mapped[datetime]
 
@@ -65,12 +84,11 @@ class GamificationRestModel(BaseModel):
     __tablename__ = "gamification_rests"
     __table_args__ = (
         sa.CheckConstraint("end_date >= start_date", name="ck_gamification_rest_dates"),
-        sa.CheckConstraint("status IN ('scheduled', 'active', 'completed')", name="ck_gamification_rest_status"),
         sa.Index(
             "uq_gamification_open_rest",
             "user_id",
             unique=True,
-            postgresql_where=sa.text("status IN ('scheduled', 'active')"),
+            postgresql_where=sa.text("status IN ('SCHEDULED', 'ACTIVE')"),
         ),
     )
 
@@ -78,31 +96,35 @@ class GamificationRestModel(BaseModel):
     user_id: so.Mapped[UUID] = so.mapped_column(index=True)
     start_date: so.Mapped[date]
     end_date: so.Mapped[date]
-    status: so.Mapped[str] = so.mapped_column(sa.String(16), index=True)
+    status: so.Mapped[RestStatus] = so.mapped_column(sa.Enum(RestStatus), index=True)
     created_at: so.Mapped[datetime]
 
 
 class GamificationRecoveryModel(BaseModel):
     __tablename__ = "gamification_recoveries"
     __table_args__ = (
-        sa.CheckConstraint("recoverable_streak > 0", name="ck_gamification_recoverable_streak"),
-        sa.CheckConstraint("progress >= 0 AND progress <= 3", name="ck_gamification_recovery_progress"),
         sa.CheckConstraint(
-            "status IN ('offered', 'active', 'completed', 'expired')",
-            name="ck_gamification_recovery_status",
+            "recoverable_streak > 0", name="ck_gamification_recoverable_streak"
+        ),
+        sa.CheckConstraint(
+            "progress >= 0 AND progress <= 3", name="ck_gamification_recovery_progress"
         ),
         sa.Index(
             "uq_gamification_open_recovery",
             "user_id",
             unique=True,
-            postgresql_where=sa.text("status IN ('offered', 'active')"),
+            postgresql_where=sa.text("status IN ('OFFERED', 'ACTIVE')"),
         ),
     )
 
     id: so.Mapped[UUID] = so.mapped_column(primary_key=True)
     user_id: so.Mapped[UUID] = so.mapped_column(index=True)
-    challenge_code: so.Mapped[str] = so.mapped_column(sa.String(64))
-    status: so.Mapped[str] = so.mapped_column(sa.String(16), index=True)
+    challenge_code: so.Mapped[RecoveryChallengeCode] = so.mapped_column(
+        sa.Enum(RecoveryChallengeCode)
+    )
+    status: so.Mapped[RecoveryStatus] = so.mapped_column(
+        sa.Enum(RecoveryStatus), index=True
+    )
     recoverable_streak: so.Mapped[int]
     progress: so.Mapped[int]
     offered_at: so.Mapped[datetime]
@@ -130,4 +152,3 @@ class GamificationEventReceiptModel(BaseModel):
     event_id: so.Mapped[UUID] = so.mapped_column(primary_key=True)
     handler_name: so.Mapped[str] = so.mapped_column(sa.String(255), primary_key=True)
     processed_at: so.Mapped[datetime]
-
