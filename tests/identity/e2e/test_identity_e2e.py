@@ -46,6 +46,7 @@ def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession
     ENVS.REDIS.PORT = endpoints.redis_port
     ENVS.OTP.SECRET_KEY = "identity-e2e-secret"
     ENVS.OTP.CHALLENGE_COOKIE_SECURE = False
+    ENVS.JWT.SECRET_KEY = "identity-e2e-jwt-secret-key-32-bytes"
     ENVS.JWT.REFRESH_TOKEN_SECURE = False
 
     alembic_config = Config("alembic.ini")
@@ -57,10 +58,14 @@ def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession
 async def _client_and_consumer(
     session_maker: async_sessionmaker[AsyncSession],
 ) -> AsyncIterator[tuple[AsyncClient, EventConsumer]]:
-    redis_client = Redis.from_url(ENVS.REDIS.get_url, decode_responses=False)
+    redis_client = Redis.from_url(  # # type: ignore
+        ENVS.REDIS.get_url, decode_responses=False
+    )  # # type: ignore
     app.dependency_overrides[get_identity_session_maker] = lambda: session_maker
     app.dependency_overrides[get_redis_client] = partial(_provide_redis, redis_client)
+
     load_handler_modules()
+
     consumer = EventConsumer(
         repo=PostgresEventRepo(),
         session_maker=session_maker,
@@ -76,12 +81,14 @@ async def _client_and_consumer(
             jitter_ratio=0,
         ),
     )
+
     try:
         async with AsyncClient(
             transport=ASGITransport(app=app),
             base_url="http://testserver",
         ) as client:
             yield client, consumer
+
     finally:
         app.dependency_overrides.clear()
         await redis_client.aclose()
@@ -105,10 +112,14 @@ def test_registration_activation_and_authentication_end_to_end(
                     "password": "password",
                 },
             )
+
             assert registration.status_code == 201
+
             registered_user_id = registration.json()["data"]["user_id"]
+
             assert registered_user_id
             assert client.cookies.get("otp_challenge")
+
             async with session_maker() as session:
                 assert (
                     await session.scalar(
@@ -123,10 +134,13 @@ def test_registration_activation_and_authentication_end_to_end(
                     await session.scalar(
                         text(
                             "SELECT count(*) FROM outbox_events "
-                            "WHERE event_type LIKE '%:UserRegistered' "
+                            "WHERE event_type LIKE :event_type "
                             "AND payload->'data'->>'user_id' = :user_id"
                         ),
-                        {"user_id": registered_user_id},
+                        {
+                            "event_type": "%:UserRegistered",
+                            "user_id": registered_user_id,
+                        },
                     )
                     == 1
                 )
@@ -147,6 +161,7 @@ def test_registration_activation_and_authentication_end_to_end(
                 json={"phone_number": "09121234567", "password": "password"},
             )
             assert pending_login.status_code == 403
+
             wrong_password = await client.post(
                 _url("/auth/login"),
                 json={"phone_number": "09121234567", "password": "wrong"},
@@ -155,9 +170,11 @@ def test_registration_activation_and_authentication_end_to_end(
 
             consumed = await consumer.run_once()
             assert consumed.completed_deliveries == 1
+
             output = capsys.readouterr().out
             match = OTP_PATTERN.search(output)
             assert match is not None
+
             redelivery = await consumer.run_once()
             assert redelivery.completed_deliveries == 0
             assert capsys.readouterr().out == ""
@@ -173,6 +190,7 @@ def test_registration_activation_and_authentication_end_to_end(
                 json={"phone_number": "989121234567", "password": "password"},
             )
             assert login.status_code == 200
+
             access_token = login.json()["data"]["access_token"]
             assert client.cookies.get("refresh_token")
 
@@ -211,14 +229,16 @@ def test_redis_unavailability_returns_service_unavailable(
                 },
             )
             assert registration.status_code == 201
+
             real_port = ENVS.REDIS.PORT
             ENVS.REDIS.PORT = 1
-            unavailable_redis = Redis.from_url(
+            unavailable_redis = Redis.from_url(  # # type: ignore
                 ENVS.REDIS.get_url, decode_responses=False
             )
             app.dependency_overrides[get_redis_client] = partial(
                 _provide_redis, unavailable_redis
             )
+
             try:
                 response = await client.post(
                     _url("/auth/otp/verify"), json={"code": "000000"}
@@ -226,6 +246,7 @@ def test_redis_unavailability_returns_service_unavailable(
             finally:
                 ENVS.REDIS.PORT = real_port
                 await unavailable_redis.aclose()
+
             assert response.status_code == 503
 
     asyncio.run(scenario())
@@ -248,6 +269,7 @@ def test_otp_attempt_and_resend_limits_end_to_end(
                     "password": "password",
                 },
             )
+
             assert registration.status_code == 201
             await consumer.run_once()
 
@@ -256,6 +278,7 @@ def test_otp_attempt_and_resend_limits_end_to_end(
                     _url("/auth/otp/verify"), json={"code": "000000"}
                 )
                 assert invalid.status_code == 400
+
             exhausted = await client.post(
                 _url("/auth/otp/verify"), json={"code": "000000"}
             )
@@ -265,20 +288,24 @@ def test_otp_attempt_and_resend_limits_end_to_end(
                 _url("/auth/otp/resend"), json={"phone_number": "09351234567"}
             )
             assert resend.status_code == 202
+
             limited = await client.post(
                 _url("/auth/otp/resend"), json={"phone_number": "09351234567"}
             )
             assert limited.status_code == 429
 
-            redis = Redis.from_url(ENVS.REDIS.get_url)
+            redis = Redis.from_url(ENVS.REDIS.get_url)  # # type: ignore
             try:
                 challenge = client.cookies.get("otp_challenge")
                 assert challenge is not None
+
                 # The resend challenge is not present until its Outbox delivery runs.
                 assert await redis.exists(f"identity:otp:challenge:{challenge}") == 0
+
                 await consumer.run_once()
                 ttl = await redis.ttl(f"identity:otp:challenge:{challenge}")
                 assert 0 < ttl <= ENVS.OTP.TTL_SECONDS
+
             finally:
                 await redis.aclose()
 

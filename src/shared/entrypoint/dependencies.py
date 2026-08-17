@@ -1,7 +1,6 @@
-from collections.abc import AsyncGenerator
-from typing import Annotated, cast
+from typing import Annotated
 
-from fastapi import Depends, Request, Security
+from fastapi import Depends, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -37,15 +36,5 @@ def get_session_maker() -> async_sessionmaker[AsyncSession]:
     return SESSION_MAKER
 
 
-async def redis_conn() -> AsyncGenerator[Redis, None]:
-    try:
-        yield REDIS_CLIENT
-    finally:
-        await REDIS_CLIENT.aclose()
-
-
-def get_redis_client(request: Request) -> Redis:
-    redis_client = getattr(request.app.state, "redis_client", None)
-    if redis_client is None:
-        raise RuntimeError("Redis client is not initialized")
-    return cast(Redis, redis_client)
+def get_redis_client() -> Redis:
+    return REDIS_CLIENT

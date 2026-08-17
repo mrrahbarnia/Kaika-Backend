@@ -141,6 +141,7 @@ async def run_worker() -> None:
                 pass
 
     finally:
+        await REDIS_CLIENT.aclose()
         logger.info("Event worker stopped", extra={"worker_id": identity})
 
 

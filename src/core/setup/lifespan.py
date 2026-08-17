@@ -5,6 +5,8 @@ from logging.config import dictConfig
 
 from fastapi import FastAPI
 
+from src.shared.infra import REDIS_CLIENT
+
 from .logger import LogConfig
 
 logger = logging.getLogger(__name__)
@@ -22,4 +24,5 @@ async def lifespan(application: FastAPI) -> T.AsyncGenerator[None, None]:
         yield
     finally:
         # ============================== On shutdown
+        await REDIS_CLIENT.aclose()
         logger.info("Application is shutting down...")

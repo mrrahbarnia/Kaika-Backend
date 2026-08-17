@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -22,12 +22,16 @@ class PostgresEventRepo:
         if not messages:
             return
 
+        now = datetime.now(UTC)
         statement = sa.insert(OutboxEvent).values(
             [
                 {
                     OutboxEvent.event_type: message.event_type,
                     OutboxEvent.payload: message.payload,
                     OutboxEvent.occurred_at: message.occurred_at,
+                    OutboxEvent.preparation_status: types.EventPreparationStatus.PENDING,
+                    OutboxEvent.created_at: now,
+                    OutboxEvent.updated_at: now,
                 }
                 for message in messages
             ]

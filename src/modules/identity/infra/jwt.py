@@ -1,10 +1,15 @@
+from __future__ import annotations
+
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 import jwt
 
 from .. import domain
-from ..application.models import TokenIdentity
+
+if TYPE_CHECKING:
+    from ..application.models import TokenIdentity
 
 
 class InvalidRefreshToken(Exception): ...
@@ -72,6 +77,8 @@ class JWT:
             raise InvalidRefreshToken from error
 
     def decode_access(self, token: str) -> TokenIdentity:
+        from ..application.models import TokenIdentity
+
         try:
             decoded = self._decode(token)
             if decoded.get("type") != "access":
