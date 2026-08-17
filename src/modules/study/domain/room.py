@@ -86,8 +86,9 @@ class RoomJoinRequest:
 
 
 def _validate_utc(value: datetime) -> None:
-    if value.utcoffset() is None or value.utcoffset().total_seconds() != 0:
-        raise ValueError("study timestamps must be timezone-aware UTC")
+        offset = value.utcoffset()
+        if offset is None or offset.total_seconds() != 0:
+            raise ValueError("study timestamps must be timezone-aware UTC")
 
 
 class StudyRoom(AggregateRoot):

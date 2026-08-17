@@ -1,7 +1,19 @@
 from .events import Events
 from .fastapi import FastAPI
+from .gamification import Gamification
 from .jwt import JWT
+from .otp import OTP
 from .postgresql import PostgreSQL
+from .redis import Redis
 from .validation import Validation
 
-__all__ = ["JWT", "Events", "FastAPI", "PostgreSQL", "Validation"]
+__all__ = [
+    "JWT",
+    "OTP",
+    "Events",
+    "FastAPI",
+    "Gamification",
+    "PostgreSQL",
+    "Redis",
+    "Validation",
+]

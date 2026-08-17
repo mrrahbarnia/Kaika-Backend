@@ -1,0 +1,380 @@
+from datetime import UTC, date, datetime, time, timedelta
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .. import domain
+from .db_models import (
+    GamificationAchievementModel,
+    GamificationDailyActivityModel,
+    GamificationEventReceiptModel,
+    GamificationProfileModel,
+    GamificationRecoveryModel,
+    GamificationRecoverySessionModel,
+    GamificationRestModel,
+    GamificationXPTransactionModel,
+)
+
+
+class PostgresGamificationRepository:
+    async def ensure_profile(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: domain.UserId,
+        max_frozen_days: int,
+        at: datetime,
+    ) -> None:
+        statement = (
+            pg_insert(GamificationProfileModel)
+            .values(
+                user_id=user_id,
+                total_xp_half_units=0,
+                level=1,
+                streak_days=0,
+                frozen_days=max_frozen_days,
+                last_finalized_date=at.date() - timedelta(days=1),
+                created_at=at,
+                updated_at=at,
+            )
+            .on_conflict_do_nothing(index_elements=[GamificationProfileModel.user_id])
+        )
+        await session.execute(statement)
+
+    async def get_profile_for_update(
+        self, session: AsyncSession, user_id: domain.UserId
+    ) -> domain.UserGamification | None:
+        model = await session.scalar(
+            sa.select(GamificationProfileModel)
+            .where(GamificationProfileModel.user_id == user_id)
+            .with_for_update()
+        )
+        if model is None:
+            return None
+        return await self._to_domain(session, model)
+
+    async def get_profile(
+        self, session: AsyncSession, user_id: domain.UserId
+    ) -> domain.UserGamification | None:
+        model = await session.scalar(
+            sa.select(GamificationProfileModel).where(
+                GamificationProfileModel.user_id == user_id
+            )
+        )
+        if model is None:
+            return None
+        return await self._to_domain(session, model)
+
+    async def save_profile(
+        self, session: AsyncSession, profile: domain.UserGamification
+    ) -> None:
+        await session.execute(
+            sa.update(GamificationProfileModel)
+            .where(GamificationProfileModel.user_id == profile.user_id)
+            .values(
+                total_xp_half_units=profile.total_xp_half_units,
+                level=profile.level,
+                streak_days=profile.streak_days,
+                frozen_days=profile.frozen_days,
+                last_finalized_date=profile.last_finalized_date,
+                updated_at=profile.updated_at,
+            )
+        )
+        for (code, level), earned_at in profile.earned_achievements.items():
+            await session.execute(
+                pg_insert(GamificationAchievementModel)
+                .values(
+                    user_id=profile.user_id,
+                    achievement_code=code.value,
+                    achievement_level=level,
+                    earned_at=earned_at,
+                )
+                .on_conflict_do_nothing()
+            )
+        if profile.open_rest is not None:
+            rest = profile.open_rest
+            await session.execute(
+                pg_insert(GamificationRestModel)
+                .values(
+                    id=rest.rest_id,
+                    user_id=profile.user_id,
+                    start_date=rest.start_date,
+                    end_date=rest.end_date,
+                    status=rest.status.value,
+                    created_at=rest.created_at,
+                )
+                .on_conflict_do_update(
+                    index_elements=[GamificationRestModel.id],
+                    set_={"status": rest.status.value},
+                )
+            )
+        if profile.open_recovery is not None:
+            recovery = profile.open_recovery
+            await session.execute(
+                pg_insert(GamificationRecoveryModel)
+                .values(
+                    id=recovery.challenge_id,
+                    user_id=profile.user_id,
+                    challenge_code=recovery.code.value,
+                    status=recovery.status.value,
+                    recoverable_streak=recovery.recoverable_streak,
+                    progress=recovery.progress,
+                    offered_at=recovery.offered_at,
+                    accept_by=recovery.accept_by,
+                    accepted_at=recovery.accepted_at,
+                    complete_by=recovery.complete_by,
+                    completed_at=recovery.completed_at,
+                )
+                .on_conflict_do_update(
+                    index_elements=[GamificationRecoveryModel.id],
+                    set_={
+                        "status": recovery.status.value,
+                        "progress": recovery.progress,
+                        "accepted_at": recovery.accepted_at,
+                        "complete_by": recovery.complete_by,
+                        "completed_at": recovery.completed_at,
+                    },
+                )
+            )
+
+    async def add_receipt(
+        self,
+        session: AsyncSession,
+        *,
+        event_id: UUID,
+        handler_name: str,
+        processed_at: datetime,
+    ) -> bool:
+        result = await session.execute(
+            pg_insert(GamificationEventReceiptModel)
+            .values(event_id=event_id, handler_name=handler_name, processed_at=processed_at)
+            .on_conflict_do_nothing()
+            .returning(GamificationEventReceiptModel.event_id)
+        )
+        return result.scalar_one_or_none() is not None
+
+    async def add_xp_transaction(
+        self,
+        session: AsyncSession,
+        *,
+        transaction_id: domain.XPTransactionId,
+        user_id: domain.UserId,
+        amount_half_units: int,
+        reason: str,
+        source_key: str,
+        occurred_at: datetime,
+    ) -> bool:
+        result = await session.execute(
+            pg_insert(GamificationXPTransactionModel)
+            .values(
+                id=transaction_id,
+                user_id=user_id,
+                amount_half_units=amount_half_units,
+                reason=reason,
+                source_key=source_key,
+                occurred_at=occurred_at,
+            )
+            .on_conflict_do_nothing()
+            .returning(GamificationXPTransactionModel.id)
+        )
+        return result.scalar_one_or_none() is not None
+
+    async def add_daily_seconds(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: domain.UserId,
+        activity_date: date,
+        seconds: int,
+        at: datetime,
+    ) -> None:
+        await session.execute(
+            pg_insert(GamificationDailyActivityModel)
+            .values(
+                user_id=user_id,
+                activity_date=activity_date,
+                studied_seconds=seconds,
+                updated_at=at,
+            )
+            .on_conflict_do_update(
+                index_elements=[
+                    GamificationDailyActivityModel.user_id,
+                    GamificationDailyActivityModel.activity_date,
+                ],
+                set_={
+                    "studied_seconds": GamificationDailyActivityModel.studied_seconds + seconds,
+                    "updated_at": at,
+                },
+            )
+        )
+
+    async def daily_seconds(
+        self, session: AsyncSession, *, user_id: domain.UserId, activity_date: date
+    ) -> int:
+        value = await session.scalar(
+            sa.select(GamificationDailyActivityModel.studied_seconds).where(
+                GamificationDailyActivityModel.user_id == user_id,
+                GamificationDailyActivityModel.activity_date == activity_date,
+            )
+        )
+        return int(value or 0)
+
+    async def previous_rest_start(
+        self, session: AsyncSession, user_id: domain.UserId
+    ) -> date | None:
+        value = await session.scalar(
+            sa.select(GamificationRestModel.start_date)
+            .where(GamificationRestModel.user_id == user_id)
+            .order_by(GamificationRestModel.start_date.desc())
+            .limit(1)
+        )
+        return value
+
+    async def rest_covers(
+        self, session: AsyncSession, *, user_id: domain.UserId, day: date
+    ) -> bool:
+        return bool(
+            await session.scalar(
+                sa.select(sa.literal(True)).where(
+                    sa.exists().where(
+                        GamificationRestModel.user_id == user_id,
+                        GamificationRestModel.start_date <= day,
+                        GamificationRestModel.end_date >= day,
+                    )
+                )
+            )
+        )
+
+    async def recovery_covers(
+        self, session: AsyncSession, *, user_id: domain.UserId, day: date
+    ) -> bool:
+        day_start = datetime.combine(day, time.min, tzinfo=UTC)
+        day_end = day_start + timedelta(days=1)
+        return bool(
+            await session.scalar(
+                sa.select(sa.literal(True)).where(
+                    sa.exists().where(
+                        GamificationRecoveryModel.user_id == user_id,
+                        GamificationRecoveryModel.offered_at < day_end,
+                        sa.func.coalesce(
+                            GamificationRecoveryModel.completed_at,
+                            GamificationRecoveryModel.complete_by,
+                            GamificationRecoveryModel.accept_by,
+                        )
+                        >= day_start,
+                    )
+                )
+            )
+        )
+
+    async def add_recovery_session(
+        self,
+        session: AsyncSession,
+        *,
+        challenge_id: domain.RecoveryChallengeId,
+        session_id: domain.SessionId,
+        completed_at: datetime,
+        duration_seconds: int,
+    ) -> bool:
+        result = await session.execute(
+            pg_insert(GamificationRecoverySessionModel)
+            .values(
+                challenge_id=challenge_id,
+                session_id=session_id,
+                completed_at=completed_at,
+                duration_seconds=duration_seconds,
+            )
+            .on_conflict_do_nothing()
+            .returning(GamificationRecoverySessionModel.session_id)
+        )
+        return result.scalar_one_or_none() is not None
+
+    async def due_user_ids(
+        self, session: AsyncSession, *, before: date, limit: int
+    ) -> tuple[domain.UserId, ...]:
+        values = await session.scalars(
+            sa.select(GamificationProfileModel.user_id)
+            .where(GamificationProfileModel.last_finalized_date < before)
+            .order_by(GamificationProfileModel.last_finalized_date, GamificationProfileModel.user_id)
+            .limit(limit)
+        )
+        return tuple(domain.UserId(item) for item in values)
+
+    async def _to_domain(
+        self, session: AsyncSession, model: GamificationProfileModel
+    ) -> domain.UserGamification:
+        achievement_rows = (
+            await session.execute(
+                sa.select(
+                    GamificationAchievementModel.achievement_code,
+                    GamificationAchievementModel.achievement_level,
+                    GamificationAchievementModel.earned_at,
+                ).where(GamificationAchievementModel.user_id == model.user_id)
+            )
+        ).all()
+        rest_model = await session.scalar(
+            sa.select(GamificationRestModel)
+            .where(
+                GamificationRestModel.user_id == model.user_id,
+                GamificationRestModel.status.in_(("scheduled", "active")),
+            )
+            .limit(1)
+        )
+        recovery_model = await session.scalar(
+            sa.select(GamificationRecoveryModel)
+            .where(
+                GamificationRecoveryModel.user_id == model.user_id,
+                GamificationRecoveryModel.status.in_(("offered", "active")),
+            )
+            .limit(1)
+        )
+        achievements = tuple(
+            domain.EarnedAchievement(
+                code=domain.AchievementCode(row.achievement_code),
+                level=row.achievement_level,
+                earned_at=row.earned_at,
+            )
+            for row in achievement_rows
+        )
+        rest = (
+            domain.PlannedRest(
+                rest_id=domain.RestId(rest_model.id),
+                start_date=rest_model.start_date,
+                end_date=rest_model.end_date,
+                status=domain.RestStatus(rest_model.status),
+                created_at=rest_model.created_at,
+            )
+            if rest_model is not None
+            else None
+        )
+        recovery = (
+            domain.RecoveryChallenge(
+                challenge_id=domain.RecoveryChallengeId(recovery_model.id),
+                code=domain.RecoveryChallengeCode(recovery_model.challenge_code),
+                status=domain.RecoveryStatus(recovery_model.status),
+                recoverable_streak=recovery_model.recoverable_streak,
+                offered_at=recovery_model.offered_at,
+                accept_by=recovery_model.accept_by,
+                accepted_at=recovery_model.accepted_at,
+                complete_by=recovery_model.complete_by,
+                completed_at=recovery_model.completed_at,
+                progress=recovery_model.progress,
+            )
+            if recovery_model is not None
+            else None
+        )
+        return domain.UserGamification.rehydrate(
+            user_id=domain.UserId(model.user_id),
+            total_xp_half_units=model.total_xp_half_units,
+            level=model.level,
+            streak_days=model.streak_days,
+            frozen_days=model.frozen_days,
+            last_finalized_date=model.last_finalized_date,
+            created_at=model.created_at,
+            updated_at=model.updated_at,
+            achievements=achievements,
+            open_rest=rest,
+            open_recovery=recovery,
+        )

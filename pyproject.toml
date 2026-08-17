@@ -19,6 +19,19 @@ dependencies = [
     "pyjwt>=2.13.0",
     "bcrypt==4.0.1",
     "pytest>=9.1.1",
+    "redis>=7.1.0",
+    "httpx>=0.28.1",
+    "mypy>=1.17.1",
+    "ruff>=0.12.8",
+    "testcontainers[postgres]>=4.13.2",
+    "apscheduler==3.11.3",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+markers = [
+    "domain: pure domain tests without external services",
+    "e2e: end-to-end tests requiring Docker and Testcontainers",
 ]
 
 [tool.mypy]
@@ -29,7 +42,7 @@ disallow_incomplete_defs = true
 warn_return_any = true
 warn_unused_ignores = true
 warn_redundant_casts = true
-warn_untyped_defs = true
+explicit_package_bases = true
 
 [tool.ruff.lint]
 ignore = ["UP046", "UP047", "RUF012", "BLE001"]

@@ -13,6 +13,6 @@ class AggregateRoot:
         self._events.append(event)
 
     def collect_events(self) -> list[DomainEvent]:
-        events = self._events
+        events = self._events.copy()
         self._events.clear()
         return events

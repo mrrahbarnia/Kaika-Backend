@@ -227,86 +227,6 @@ def test_session_is_terminal_and_global_policy_rejects_second_active_session() -
         session.complete(at=NOW + timedelta(hours=2))
 
 
-def test_contribution_target_prefers_latest_session_in_active_membership() -> None:
-    user, room_a, room_b = uid(), rid(), rid()
-    memberships = [
-        domain.ActiveMembershipSnapshot(room_a, user, NOW),
-        domain.ActiveMembershipSnapshot(room_b, user, NOW + timedelta(days=1)),
-    ]
-
-    sessions = [domain.SessionSnapshot(room_a, user, NOW + timedelta(days=2))]
-
-    contribution_target = domain.ContributionTargetResolver.resolve(
-        user_id=user, memberships=memberships, sessions=sessions
-    )
-
-    assert contribution_target
-    assert contribution_target and contribution_target.room_id == room_a
-
-
-def test_contribution_target_falls_back_to_latest_membership_or_none() -> None:
-    user, room_a, room_b = uid(), rid(), rid()
-
-    memberships = [
-        domain.ActiveMembershipSnapshot(room_a, user, NOW),
-        domain.ActiveMembershipSnapshot(room_b, user, NOW + timedelta(days=1)),
-    ]
-
-    contribution_target = domain.ContributionTargetResolver.resolve(
-        user_id=user, memberships=memberships, sessions=[]
-    )
-
-    assert contribution_target
-    assert contribution_target.room_id == room_b
-
-    assert (
-        domain.ContributionTargetResolver.resolve(
-            user_id=user, memberships=[], sessions=[]
-        )
-        is None
-    )
-
-
-def test_progression_records_once_and_crosses_multiple_levels() -> None:
-    progression = domain.RoomProgression(room_id=rid())
-    transaction = domain.XPTransactionId(uuid4())
-
-    requirements = [
-        domain.RoomLevelRequirement(1, 0),
-        domain.RoomLevelRequirement(2, 100),
-        domain.RoomLevelRequirement(3, 250),
-    ]
-
-    added = progression.add_contribution(
-        contribution_id=domain.ContributionId(uuid4()),
-        user_id=uid(),
-        xp_transaction_id=transaction,
-        amount=300,
-        occurred_at=NOW,
-        requirements=requirements,
-    )
-
-    assert added is True
-    assert progression.total_contribution_xp == 300
-    assert progression.current_level == 3
-    assert [type(e).__name__ for e in progression.events] == [
-        "RoomContributionAdded",
-        "RoomLeveledUp",
-        "RoomLeveledUp",
-    ]
-
-    duplicate = progression.add_contribution(
-        contribution_id=domain.ContributionId(uuid4()),
-        user_id=uid(),
-        xp_transaction_id=transaction,
-        amount=300,
-        occurred_at=NOW,
-        requirements=requirements,
-    )
-    assert duplicate is False
-    assert progression.total_contribution_xp == 300
-
-
 def test_rehydrated_room_does_not_record_creation_events() -> None:
     owner = uid()
     aggregate = room(owner=owner)
@@ -368,29 +288,6 @@ def test_failed_acceptance_leaves_request_pending() -> None:
     )
     assert request.status is domain.JoinRequestStatus.PENDING
     assert request.decided_at is None
-
-
-def test_contribution_target_uses_facts_at_xp_occurrence_time() -> None:
-    user, earlier_room, future_room = uid(), rid(), rid()
-    xp_time = NOW + timedelta(hours=1)
-    memberships = [
-        domain.ActiveMembershipSnapshot(earlier_room, user, NOW),
-        domain.ActiveMembershipSnapshot(future_room, user, NOW + timedelta(hours=2)),
-    ]
-    sessions = [
-        domain.SessionSnapshot(earlier_room, user, NOW + timedelta(minutes=10)),
-        domain.SessionSnapshot(future_room, user, NOW + timedelta(hours=3)),
-    ]
-
-    target = domain.ContributionTargetResolver.resolve(
-        user_id=user,
-        memberships=memberships,
-        sessions=sessions,
-        occurred_at=xp_time,
-    )
-
-    assert target is not None
-    assert target.room_id == earlier_room
 
 
 def test_study_timestamps_must_be_utc() -> None:

@@ -1,0 +1,59 @@
+from dataclasses import dataclass
+from datetime import date, datetime
+
+from .. import domain
+
+
+@dataclass(frozen=True, kw_only=True)
+class LevelView:
+    level: int
+    required_xp: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class AchievementLevelView:
+    level: int
+    required_streak_days: int
+    reward_xp: int
+    reward_frozen_days: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class AchievementFamilyView:
+    code: domain.AchievementCode
+    current: AchievementLevelView | None
+    next: AchievementLevelView | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class RestView:
+    rest_id: domain.RestId
+    start_date: date
+    end_date: date
+    status: domain.RestStatus
+
+
+@dataclass(frozen=True, kw_only=True)
+class RecoveryView:
+    challenge_id: domain.RecoveryChallengeId
+    code: domain.RecoveryChallengeCode
+    status: domain.RecoveryStatus
+    recoverable_streak: int
+    progress: int
+    required_sessions: int
+    accept_by: datetime
+    complete_by: datetime | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class ProfileView:
+    user_id: domain.UserId
+    xp: int
+    level: int
+    next_level: LevelView | None
+    streak_days: int
+    frozen_days: int
+    rest: RestView | None
+    recovery: RecoveryView | None
+    achievements: tuple[AchievementFamilyView, ...]
+

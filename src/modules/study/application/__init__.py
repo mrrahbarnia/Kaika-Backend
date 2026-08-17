@@ -1,7 +1,6 @@
 from .models import (
     ActorContext,
     ChangeRoomMemberCommand,
-    ContributionView,
     CreateRoomCommand,
     CreateRoomResult,
     CursorPage,
@@ -10,21 +9,17 @@ from .models import (
     JoinRoomCommand,
     MembershipView,
     PlatformRole,
-    ProgressionView,
     RoomDetail,
     RoomSummary,
     SessionView,
     StartSessionCommand,
-    XPGrantedV1,
 )
 from .queries import StudyQueryService
-from .services import ContributionService, RoomService, SessionService
+from .services import RoomService, SessionService
 
 __all__ = [
     "ActorContext",
     "ChangeRoomMemberCommand",
-    "ContributionService",
-    "ContributionView",
     "CreateRoomCommand",
     "CreateRoomResult",
     "CursorPage",
@@ -33,7 +28,6 @@ __all__ = [
     "JoinRoomCommand",
     "MembershipView",
     "PlatformRole",
-    "ProgressionView",
     "RoomDetail",
     "RoomService",
     "RoomSummary",
@@ -41,5 +35,4 @@ __all__ = [
     "SessionView",
     "StartSessionCommand",
     "StudyQueryService",
-    "XPGrantedV1",
 ]

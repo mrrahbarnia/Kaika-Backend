@@ -11,14 +11,15 @@ logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(_application: FastAPI) -> T.AsyncGenerator[None, None]:
+async def lifespan(application: FastAPI) -> T.AsyncGenerator[None, None]:
     # ============================== On startup
     dictConfig(LogConfig().model_dump())
     logger.info("Logger is running...")
 
     logger.info("Application is running...")
 
-    yield
-    # ============================== On shutdown
-
-    logger.info("Application is shutting down...")
+    try:
+        yield
+    finally:
+        # ============================== On shutdown
+        logger.info("Application is shutting down...")

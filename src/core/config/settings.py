@@ -15,7 +15,10 @@ class _ENVS(BaseSettings):
     FASTAPI: schemas.FastAPI
     VALIDATION: schemas.Validation
     JWT: schemas.JWT
+    REDIS: schemas.Redis = schemas.Redis()
+    OTP: schemas.OTP = schemas.OTP()
     EVENTS: schemas.Events = schemas.Events()
+    GAMIFICATION: schemas.Gamification = schemas.Gamification()
 
 
 ENVS = _ENVS()  # type: ignore

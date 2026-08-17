@@ -2,7 +2,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum, auto
 from typing import Generic, TypeVar
-from uuid import UUID
 
 from .. import domain
 
@@ -63,26 +62,6 @@ class StartSessionCommand:
 
 
 @dataclass(frozen=True)
-class XPGrantedV1:
-    event_id: UUID
-    xp_transaction_id: domain.XPTransactionId
-    user_id: domain.UserId
-    amount: int
-    occurred_at: datetime
-
-    def __post_init__(self) -> None:
-        if self.amount <= 0:
-            raise domain.InvalidContributionAmount(
-                "only positive XP grants are supported"
-            )
-        if (
-            self.occurred_at.utcoffset() is None
-            or self.occurred_at.utcoffset().total_seconds() != 0
-        ):
-            raise ValueError("XP event timestamps must be timezone-aware UTC")
-
-
-@dataclass(frozen=True)
 class RoomSummary:
     room_id: domain.RoomId
     name: str
@@ -124,23 +103,6 @@ class SessionView:
     status: domain.StudySessionStatus
     started_at: datetime
     completed_at: datetime | None
-
-
-@dataclass(frozen=True)
-class ProgressionView:
-    room_id: domain.RoomId
-    current_level: int
-    total_contribution_xp: int
-
-
-@dataclass(frozen=True)
-class ContributionView:
-    contribution_id: domain.ContributionId
-    room_id: domain.RoomId
-    user_id: domain.UserId
-    xp_transaction_id: domain.XPTransactionId
-    amount: int
-    occurred_at: datetime
 
 
 T = TypeVar("T")

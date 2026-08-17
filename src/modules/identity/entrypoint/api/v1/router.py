@@ -1,201 +1,233 @@
-import logging
-import traceback
-from typing import Annotated
+from typing import Annotated, NoReturn
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response, status
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from fastapi import APIRouter, Cookie, Depends, Response, status
+from redis.exceptions import RedisError
+from uuid6 import uuid7
 
 from src.core.config import ENVS
-from src.shared.entrypoint import (
-    AppBaseException,
-    HTTPResponse,
-    ServerError,
-    handle_service_errors,
-)
-from src.shared.entrypoint.dependencies import (
-    get_session_maker,
-    get_token_payload,
-)
+from src.shared.entrypoint import AppBaseException, HTTPResponse
+from src.shared.entrypoint.dependencies import get_token_payload
 
-from ....application import services
-from ....infra import JWT, PasswordEncryptor, UserRepo
-from ....types import AccessTokenPayload, RefreshTokenPayload
-from . import dependencies as dc
-from . import dtos
-
-logger = logging.getLogger(__name__)
+from .... import application, domain
+from . import dependencies, dtos
 
 auth_router = APIRouter(prefix="/auth", tags=["auth"])
 user_router = APIRouter(prefix="/users", tags=["users"])
+
+_CHALLENGE_COOKIE = "otp_challenge"
+_REFRESH_COOKIE = "refresh_token"
+
+
+def _cookie_path(suffix: str) -> str:
+    prefix = ENVS.FASTAPI.ENDPOINT_PREFIX.rstrip("/")
+    return f"{prefix}{suffix}" or "/"
+
+
+def _set_challenge_cookie(
+    response: Response, challenge_id: domain.OtpChallengeId
+) -> None:
+    response.set_cookie(
+        key=_CHALLENGE_COOKIE,
+        value=str(challenge_id),
+        httponly=True,
+        secure=ENVS.OTP.CHALLENGE_COOKIE_SECURE,
+        samesite=ENVS.OTP.CHALLENGE_COOKIE_SAME_SITE,
+        max_age=ENVS.OTP.TTL_SECONDS,
+        path=_cookie_path("/auth/otp"),
+    )
+
+
+def _set_refresh_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        key=_REFRESH_COOKIE,
+        value=token,
+        httponly=True,
+        secure=ENVS.JWT.REFRESH_TOKEN_SECURE,
+        samesite=ENVS.JWT.REFRESH_TOKEN_SAME_SITE,
+        max_age=ENVS.JWT.REFRESH_TOKEN_EXPIRES_DAY * 24 * 60 * 60,
+        path=_cookie_path("/auth"),
+    )
+
+
+def _raise_http(error: Exception) -> NoReturn:
+    if isinstance(
+        error,
+        (domain.InvalidPassword, domain.InvalidPhoneNumber, domain.InvalidUserData),
+    ):
+        code = status.HTTP_400_BAD_REQUEST
+    elif isinstance(error, application.UserAlreadyExists):
+        code = status.HTTP_409_CONFLICT
+    elif isinstance(error, application.AuthenticationFailed):
+        code = status.HTTP_401_UNAUTHORIZED
+    elif isinstance(error, application.ActivationRequired):
+        code = status.HTTP_403_FORBIDDEN
+    elif isinstance(error, application.InvalidOTP):
+        code = status.HTTP_400_BAD_REQUEST
+    elif isinstance(error, application.OTPRateLimited):
+        code = status.HTTP_429_TOO_MANY_REQUESTS
+    elif isinstance(error, (application.OTPUnavailable, RedisError)):
+        code = status.HTTP_503_SERVICE_UNAVAILABLE
+    else:
+        raise error
+    raise AppBaseException(
+        message=str(error),
+        success=False,
+        status_code=code,
+    ) from error
 
 
 @auth_router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register(
     payload: dtos.RegisterIn,
-    session_maker: Annotated[
-        async_sessionmaker[AsyncSession], Depends(get_session_maker)
-    ],
-    jwt_service: Annotated[JWT, Depends(dc.get_jwt_service)],
-    password_encryptor: Annotated[
-        PasswordEncryptor, Depends(dc.get_password_encryptor)
-    ],
-    repo: Annotated[UserRepo, Depends(dc.get_repo)],
+    response: Response,
+    service: Annotated[application.AuthService, Depends(dependencies.get_auth_service)],
 ) -> HTTPResponse[dtos.RegisterOut]:
     try:
-        service_result = await services.AuthService(
-            repo=repo,
-            session_maker=session_maker,
-            jwt=jwt_service,
-            password_encryptor=password_encryptor,
-        ).register(
-            req=services.RegisterRequest(
+        result = await service.register(
+            application.RegisterCommand(
                 first_name=payload.first_name,
                 last_name=payload.last_name,
                 phone_number=payload.phone_number,
                 password=payload.password,
             )
         )
+    except Exception as error:
+        _raise_http(error)
 
-        res = handle_service_errors(service_result)
+    _set_challenge_cookie(response, result.challenge_id)
 
-        return HTTPResponse[dtos.RegisterOut](
-            success=True,
-            message="Registered successfully.",
-            data=dtos.RegisterOut(user_id=res.user_id),
+    return HTTPResponse(
+        success=True,
+        message="Registered successfully. OTP delivery is pending.",
+        data=dtos.RegisterOut(user_id=result.user_id),
+    )
+
+
+@auth_router.post("/otp/verify", status_code=status.HTTP_200_OK)
+async def verify_otp(
+    payload: dtos.VerifyOTPIn,
+    response: Response,
+    service: Annotated[application.AuthService, Depends(dependencies.get_auth_service)],
+    challenge_cookie: Annotated[str | None, Cookie(alias=_CHALLENGE_COOKIE)] = None,
+) -> HTTPResponse[dtos.VerifyOTPOut]:
+    if challenge_cookie is None:
+        _raise_http(application.InvalidOTP("invalid or expired OTP"))
+
+    try:
+        challenge_id = domain.OtpChallengeId(UUID(challenge_cookie))
+        user_id = await service.verify_otp(
+            challenge_id=challenge_id,
+            code=payload.code,
         )
+    except Exception as error:
+        if isinstance(error, ValueError):
+            _raise_http(application.InvalidOTP("invalid or expired OTP"))
+        _raise_http(error)
 
-    except AppBaseException:
-        raise
+    response.delete_cookie(
+        key=_CHALLENGE_COOKIE,
+        path=_cookie_path("/auth/otp"),
+        httponly=True,
+        secure=ENVS.OTP.CHALLENGE_COOKIE_SECURE,
+        samesite=ENVS.OTP.CHALLENGE_COOKIE_SAME_SITE,
+    )
 
-    except Exception as ex:
-        logger.error(traceback.format_exc())
-        raise ServerError(data=str(ex))
+    return HTTPResponse(
+        success=True,
+        message="Account activated successfully.",
+        data=dtos.VerifyOTPOut(user_id=user_id),
+    )
+
+
+@auth_router.post("/otp/resend", status_code=status.HTTP_202_ACCEPTED)
+async def resend_otp(
+    payload: dtos.ResendOTPIn,
+    response: Response,
+    service: Annotated[application.AuthService, Depends(dependencies.get_auth_service)],
+) -> HTTPResponse[None]:
+    try:
+        challenge_id = await service.resend_otp(payload.phone_number)
+    except Exception as error:
+        _raise_http(error)
+
+    # A decoy challenge preserves the same response/cookie shape for unknown or
+    # already-active accounts and expires naturally without Redis state.
+    _set_challenge_cookie(
+        response,
+        challenge_id or domain.OtpChallengeId(uuid7()),
+    )
+
+    return HTTPResponse(
+        success=True,
+        message="If an eligible account exists, a new OTP will be delivered.",
+        data=None,
+    )
 
 
 @auth_router.post("/login", status_code=status.HTTP_200_OK)
 async def login(
     payload: dtos.LoginIn,
     response: Response,
-    session_maker: Annotated[
-        async_sessionmaker[AsyncSession], Depends(get_session_maker)
-    ],
-    jwt_service: Annotated[JWT, Depends(dc.get_jwt_service)],
-    password_encryptor: Annotated[
-        PasswordEncryptor, Depends(dc.get_password_encryptor)
-    ],
-    repo: Annotated[UserRepo, Depends(dc.get_repo)],
+    service: Annotated[application.AuthService, Depends(dependencies.get_auth_service)],
 ) -> HTTPResponse[dtos.LoginOut]:
     try:
-        service_result = await services.AuthService(
-            repo=repo,
-            session_maker=session_maker,
-            jwt=jwt_service,
-            password_encryptor=password_encryptor,
-        ).login(
-            services.LoginRequest(
+        result = await service.login(
+            application.LoginCommand(
                 phone_number=payload.phone_number,
                 password=payload.password,
             )
         )
+    except Exception as error:
+        _raise_http(error)
 
-        res = handle_service_errors(service_result)
+    _set_refresh_cookie(response, result.refresh_token)
 
-        response.set_cookie(
-            key="refresh_token",
-            value=res.refresh_token,
-            httponly=True,
-            secure=ENVS.JWT.REFRESH_TOKEN_SECURE,
-            samesite=ENVS.JWT.REFRESH_TOKEN_SAME_SITE,
-            max_age=ENVS.JWT.REFRESH_TOKEN_EXPIRES_DAY * 24 * 60 * 60,
-            path="/",
-        )
-
-        return HTTPResponse[dtos.LoginOut](
-            success=True,
-            message="Logged in successfully.",
-            data=dtos.LoginOut(
-                access_token=res.access_token,
-            ),
-        )
-
-    except AppBaseException:
-        raise
-
-    except Exception as ex:
-        logger.error(traceback.format_exc())
-        raise ServerError(data=str(ex))
+    return HTTPResponse(
+        success=True,
+        message="Logged in successfully.",
+        data=dtos.LoginOut(access_token=result.access_token),
+    )
 
 
 @auth_router.post("/refresh", status_code=status.HTTP_200_OK)
 async def refresh_tokens(
     response: Response,
-    refresh_token_payload: Annotated[
-        RefreshTokenPayload, Depends(dc.get_refresh_token_payload)
-    ],
-    jwt_service: Annotated[JWT, Depends(dc.get_jwt_service)],
+    service: Annotated[application.AuthService, Depends(dependencies.get_auth_service)],
+    refresh_token: Annotated[str | None, Cookie(alias=_REFRESH_COOKIE)] = None,
 ) -> HTTPResponse[dtos.RefreshOut]:
+    if refresh_token is None:
+        _raise_http(application.AuthenticationFailed("invalid credentials"))
+
     try:
-        # TODO - Later check the service for user role and put role into access_token
+        result = await service.refresh(refresh_token)
+    except Exception as error:
+        _raise_http(error)
 
-        access_token = jwt_service.create_access_token(
-            token_payload={
-                "user_id": refresh_token_payload["user_id"],
-                "role": refresh_token_payload["role"],
-            },
-            access_token_expires_minute=ENVS.JWT.ACCESS_TOKEN_EXPIRES_MINUTE,
-        )
-        refresh_token = jwt_service.create_refresh_token(
-            token_payload={
-                "user_id": refresh_token_payload["user_id"],
-                "role": refresh_token_payload["role"],
-            },
-            refresh_token_expires_day=ENVS.JWT.REFRESH_TOKEN_EXPIRES_DAY,
-        )
+    _set_refresh_cookie(response, result.refresh_token)
 
-        response.set_cookie(
-            key="refresh_token",
-            value=refresh_token,
-            httponly=True,
-            secure=ENVS.JWT.REFRESH_TOKEN_SECURE,
-            samesite=ENVS.JWT.REFRESH_TOKEN_SAME_SITE,
-            max_age=ENVS.JWT.REFRESH_TOKEN_EXPIRES_DAY * 24 * 60 * 60,
-            path="/",
-        )
-
-        return HTTPResponse[dtos.RefreshOut](
-            success=True,
-            message="Tokens refreshed successfully.",
-            data=dtos.RefreshOut(
-                access_token=access_token,
-            ),
-        )
-
-    except AppBaseException:
-        raise
-
-    except Exception as ex:
-        logger.error(traceback.format_exc())
-        raise ServerError(data=str(ex))
+    return HTTPResponse(
+        success=True,
+        message="Tokens refreshed successfully.",
+        data=dtos.RefreshOut(access_token=result.access_token),
+    )
 
 
 @auth_router.post("/logout", status_code=status.HTTP_200_OK)
 async def logout(
-    response: Response, _: Annotated[AccessTokenPayload, Depends(get_token_payload)]
+    response: Response,
+    _: Annotated[application.TokenIdentity, Depends(get_token_payload)],
 ) -> HTTPResponse[None]:
-    try:
-        response.delete_cookie(
-            key="refresh_token",
-            path="/",
-            httponly=True,
-            secure=ENVS.JWT.REFRESH_TOKEN_SECURE,
-            samesite=ENVS.JWT.REFRESH_TOKEN_SAME_SITE,
-        )
-        return HTTPResponse[None](
-            success=True,
-            message="Logged out successfully.",
-            data=None,
-        )
+    response.delete_cookie(
+        key=_REFRESH_COOKIE,
+        path=_cookie_path("/auth"),
+        httponly=True,
+        secure=ENVS.JWT.REFRESH_TOKEN_SECURE,
+        samesite=ENVS.JWT.REFRESH_TOKEN_SAME_SITE,
+    )
 
-    except Exception as ex:
-        logger.error(traceback.format_exc())
-        raise ServerError(data=str(ex))
+    return HTTPResponse(
+        success=True,
+        message="Logged out successfully.",
+        data=None,
+    )

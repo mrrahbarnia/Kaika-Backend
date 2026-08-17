@@ -1,5 +1,14 @@
 from .jwt import JWT
+from .notifier import ConsoleOTPNotifier
+from .otp import HMACOTPCodeCodec, RedisOTPStore
 from .password_encryptor import PasswordEncryptor
-from .repository import UserRepo
+from .repository import PostgresUserRepository
 
-__all__ = ["JWT", "PasswordEncryptor", "UserRepo"]
+__all__ = [
+    "JWT",
+    "ConsoleOTPNotifier",
+    "HMACOTPCodeCodec",
+    "PasswordEncryptor",
+    "PostgresUserRepository",
+    "RedisOTPStore",
+]

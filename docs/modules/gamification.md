@@ -1,0 +1,89 @@
+# Gamification Bounded Context
+
+## Status
+
+Approved MVP domain specification for Gamification.
+
+## Responsibility and Boundary
+
+Gamification owns user XP, user levels, daily consistency streaks, frozen days,
+planned rests, streak recovery challenges, achievements, and their histories. It
+stores foreign user and Study session identifiers but never reads or mutates
+Identity or Study tables. It consumes public events through the Events Outbox and
+publishes its own past-tense facts in the same transaction as state changes.
+
+## MVP Progression
+
+- UTC defines all days, months, rest dates, and deadlines.
+- Every ended Study session grants one half-XP unit per completed minute, capped at
+  240 eligible minutes per session. Half units accumulate exactly; the public XP
+  value and level calculation round a remaining half upward.
+- Levels use cumulative public XP thresholds: level 1 at 0, level 2 at 100, level
+  3 at 300, level 4 at 600, and level 5 at 1000. Levels never decrease and have no
+  rewards in MVP.
+- A UTC day qualifies after 20 cumulative minutes. Session time spanning midnight
+  is split across the UTC dates actually studied. A date advances a streak at most
+  once.
+- Consistency achievements are earned once: I at 7 days grants 100 XP, II at 30
+  days grants 200 XP, and III at 100 days grants 300 XP plus one frozen day.
+  Achievement XP can cause level advancement. Frozen rewards obey the configured
+  capacity.
+
+## Frozen Days and Daily Finalization
+
+New profiles begin with the configured maximum frozen balance. On each UTC month
+boundary every profile is refilled directly to that maximum. A missed ordinary
+day automatically consumes one frozen day and leaves the streak unchanged. With
+no frozen day, a positive streak becomes zero and its former value is preserved in
+a recovery offer. A zero streak simply remains zero.
+
+Days are finalized after a 15-minute grace period. Events delivered after a date
+has been finalized still grant XP, but never rewrite streak, frozen-day,
+achievement, rest, or recovery history. Catch-up processing is chronological; it
+finalizes the preceding month's last date before applying the new month's refill.
+
+## Planned Rest
+
+A user with a positive streak and no open recovery or other open rest may book one
+immutable rest of 1 through 7 inclusive UTC dates. Its start must be at least 24
+hours in the future and at least 90 days after the previous rest start. Rest cannot
+be cancelled. During its dates, study grants XP but the streak and consistency
+achievement do not advance and frozen days are not consumed.
+
+## Streak Recovery
+
+An unprotected break offers the static `three_two_hour_sessions` challenge. The
+user must accept within 72 hours. Once accepted, three distinct Study sessions of
+at least 120 minutes each must complete within seven days. Only sessions completed
+after acceptance and no later than the deadline count.
+
+While an offer or accepted challenge is open, study grants XP and may advance
+challenge progress but cannot advance the streak or consume frozen days. Success
+restores exactly the pre-break streak. Expiry permanently loses it; the next
+qualifying day begins at one. Challenge-period days are never added retroactively.
+
+## Incoming and Outgoing Events
+
+Gamification consumes `UserActivated` and `StudySessionCompleted`. Handlers own
+their PostgreSQL transactions and use a durable event receipt in the same
+transaction as all resulting changes.
+
+Public facts include `XPGranted`, `UserLeveledUp`, `StreakAdvanced`,
+`FrozenDayConsumed`, `FrozenDaysRefilled`, `PlannedRestScheduled`,
+`StreakRecoveryOffered`, `StreakRecoveryAccepted`, `StreakRecovered`,
+`StreakRecoveryExpired`, and `AchievementEarned`.
+
+## API
+
+Authenticated users may read their profile, book a planned rest, and accept their
+offered recovery challenge. The profile returns rounded XP, current and next level,
+streak and frozen balance, open rest and recovery state, and for every achievement
+family the highest earned level plus exactly the next locked level.
+
+## Concurrency and Persistence
+
+PostgreSQL is authoritative. Profile mutations lock the owning profile row.
+Unique constraints protect incoming event receipts, XP sources, achievement
+levels, recovery session progress, and open rest/recovery records. Repositories use
+explicit statements rather than ORM identity-map mutation. Time-based maintenance
+is idempotent and safe to run more than once.

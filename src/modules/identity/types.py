@@ -1,13 +1,5 @@
-from typing import TypedDict
+from .application import TokenIdentity
 
-from .domain import RoleEnum, UserID
+AccessTokenPayload = TokenIdentity
 
-
-class AccessTokenPayload(TypedDict):
-    user_id: UserID
-    role: RoleEnum
-
-
-class RefreshTokenPayload(TypedDict):
-    user_id: UserID
-    role: RoleEnum
+__all__ = ["AccessTokenPayload", "TokenIdentity"]

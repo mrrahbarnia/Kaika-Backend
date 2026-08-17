@@ -1,0 +1,76 @@
+import asyncio
+import logging
+import signal
+from contextlib import suppress
+
+from apscheduler.schedulers.asyncio import (  # type: ignore[import-untyped]
+    AsyncIOScheduler,
+)
+from apscheduler.triggers.cron import CronTrigger  # type: ignore[import-untyped]
+
+from src.core.config import ENVS
+from src.modules.events import OutboxWriter
+from src.modules.events.infrastructure import PostgresEventRepo
+from src.shared.infra import SESSION_MAKER
+
+from ..application import GamificationService
+from ..infra import PostgresGamificationRepository
+
+logger = logging.getLogger(__name__)
+
+
+def build_service() -> GamificationService:
+    settings = ENVS.GAMIFICATION
+    return GamificationService(
+        repo=PostgresGamificationRepository(),
+        session_maker=SESSION_MAKER,
+        outbox_writer=OutboxWriter(PostgresEventRepo()),
+        max_frozen_days=settings.MAX_FROZEN_DAYS,
+        daily_study_minutes=settings.DAILY_STUDY_MINUTES,
+        xp_half_units_per_minute=settings.xp_half_units_per_minute,
+        max_xp_session_minutes=settings.MAX_XP_SESSION_MINUTES,
+        rest_max_days=settings.REST_MAX_DAYS,
+        rest_lead_hours=settings.REST_LEAD_HOURS,
+        rest_cooldown_days=settings.REST_COOLDOWN_DAYS,
+        finalization_grace_minutes=settings.FINALIZATION_GRACE_MINUTES,
+    )
+
+
+async def run_scheduler() -> None:
+    service = build_service()
+
+    async def run_maintenance() -> None:
+        processed = await service.run_maintenance(
+            batch_size=ENVS.GAMIFICATION.MAINTENANCE_BATCH_SIZE
+        )
+        logger.info("Gamification maintenance completed", extra={"profiles": processed})
+
+    await run_maintenance()
+    scheduler = AsyncIOScheduler(timezone="UTC")
+    scheduler.add_job(
+        run_maintenance,
+        CronTrigger(minute=ENVS.GAMIFICATION.SCHEDULER_MINUTE, timezone="UTC"),
+        id="gamification-maintenance",
+        replace_existing=True,
+        coalesce=True,
+        max_instances=1,
+        misfire_grace_time=3600,
+    )
+    scheduler.start()
+    stopping = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        with suppress(NotImplementedError):
+            loop.add_signal_handler(signum, stopping.set)
+    logger.info("Gamification scheduler started")
+    await stopping.wait()
+    scheduler.shutdown(wait=True)
+
+
+def main() -> None:
+    logging.basicConfig(level=ENVS.FASTAPI.LOG_LEVEL)
+    asyncio.run(run_scheduler())
+
+
+if __name__ == "__main__":
+    main()

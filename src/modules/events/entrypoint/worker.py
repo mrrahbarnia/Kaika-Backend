@@ -11,7 +11,7 @@ from pathlib import Path
 from uuid6 import uuid7
 
 from src.core.config import ENVS
-from src.shared.infra import SESSION_MAKER
+from src.shared.infra import REDIS_CLIENT, SESSION_MAKER
 
 from ..application import DEFAULT_REGISTRY, EventConsumer, RetryPolicy
 from ..infrastructure import PostgresEventRepo
@@ -86,6 +86,7 @@ async def run_worker() -> None:
     consumer = EventConsumer(
         repo=PostgresEventRepo(),
         session_maker=SESSION_MAKER,
+        redis_client=REDIS_CLIENT,
         registry=DEFAULT_REGISTRY,
         batch_size=ENVS.EVENTS.BATCH_SIZE,
         lease_seconds=ENVS.EVENTS.LEASE_SECONDS,
@@ -103,42 +104,44 @@ async def run_worker() -> None:
         with suppress(NotImplementedError):
             loop.add_signal_handler(signum, stopping.set)
 
-    logger.info(
-        "Event worker started",
-        extra={
-            "worker_id": identity,
-            "handler_modules": loaded_modules,
-        },
-    )
-    while not stopping.is_set():
-        try:
-            result = await consumer.run_once()
-            handled = (
-                result.prepared_events
-                + result.dead_lettered_events
-                + result.completed_deliveries
-                + result.retried_deliveries
-                + result.dead_lettered_deliveries
-            )
-            if handled:
-                logger.info(
-                    "Event worker batch completed",
-                    extra={"worker_id": identity, "result": result},
+    try:
+        logger.info(
+            "Event worker started",
+            extra={
+                "worker_id": identity,
+                "handler_modules": loaded_modules,
+            },
+        )
+        while not stopping.is_set():
+            try:
+                result = await consumer.run_once()
+                handled = (
+                    result.prepared_events
+                    + result.dead_lettered_events
+                    + result.completed_deliveries
+                    + result.retried_deliveries
+                    + result.dead_lettered_deliveries
                 )
-                continue
-        except Exception:
-            logger.exception(
-                "Event worker polling failed", extra={"worker_id": identity}
-            )
+                if handled:
+                    logger.info(
+                        "Event worker batch completed",
+                        extra={"worker_id": identity, "result": result},
+                    )
+                    continue
+            except Exception:
+                logger.exception(
+                    "Event worker polling failed", extra={"worker_id": identity}
+                )
 
-        try:
-            await asyncio.wait_for(
-                stopping.wait(), timeout=ENVS.EVENTS.POLL_INTERVAL_SECONDS
-            )
-        except TimeoutError:
-            pass
+            try:
+                await asyncio.wait_for(
+                    stopping.wait(), timeout=ENVS.EVENTS.POLL_INTERVAL_SECONDS
+                )
+            except TimeoutError:
+                pass
 
-    logger.info("Event worker stopped", extra={"worker_id": identity})
+    finally:
+        logger.info("Event worker stopped", extra={"worker_id": identity})
 
 
 def main() -> None:

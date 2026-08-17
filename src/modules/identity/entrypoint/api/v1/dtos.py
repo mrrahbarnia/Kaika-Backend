@@ -4,25 +4,23 @@ from pydantic import BaseModel, Field
 
 from src.shared.utils import StrippedStr
 
-from ....domain import UserID
+from ....domain import UserId
 
 
 class RegisterIn(BaseModel):
     first_name: Annotated[StrippedStr, Field(max_length=255)]
     last_name: Annotated[StrippedStr, Field(max_length=255)]
-    # TODO - Added password regex later
-    password: Annotated[StrippedStr, Field(max_length=255)]
-    # TODO - Added phone_number regex later
-    phone_number: Annotated[StrippedStr, Field(max_length=255)]
+    password: Annotated[StrippedStr, Field(min_length=8, max_length=72)]
+    phone_number: Annotated[StrippedStr, Field(max_length=13)]
 
 
 class RegisterOut(BaseModel):
-    user_id: UserID
+    user_id: UserId
 
 
 class LoginIn(BaseModel):
-    phone_number: Annotated[StrippedStr, Field(max_length=255)]
-    password: Annotated[StrippedStr, Field(max_length=255)]
+    phone_number: Annotated[StrippedStr, Field(max_length=13)]
+    password: Annotated[str, Field(max_length=72)]
 
 
 class LoginOut(BaseModel):
@@ -31,3 +29,15 @@ class LoginOut(BaseModel):
 
 class RefreshOut(BaseModel):
     access_token: str
+
+
+class VerifyOTPIn(BaseModel):
+    code: Annotated[str, Field(pattern=r"^\d{4,10}$")]
+
+
+class VerifyOTPOut(BaseModel):
+    user_id: UserId
+
+
+class ResendOTPIn(BaseModel):
+    phone_number: Annotated[StrippedStr, Field(max_length=13)]

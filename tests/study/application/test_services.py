@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from types import TracebackType
 from typing import cast
@@ -6,12 +7,10 @@ from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.modules.events import OutboxWriter
 from src.modules.study import application, domain
-from src.modules.study.infra import (
-    RoomProgressionRepo,
-    StudyRoomRepo,
-    StudySessionRepo,
-)
+from src.modules.study.infra import StudyRoomRepo, StudySessionRepo
+from src.shared.const import DBLock, DomainEvent
 
 NOW = datetime.now(UTC)
 
@@ -40,8 +39,21 @@ class FakeSessionMaker:
         return FakeTransaction(self.session)
 
 
-def session_maker() -> async_sessionmaker[AsyncSession]:
-    return cast(async_sessionmaker[AsyncSession], FakeSessionMaker())
+class FakeOutboxWriter:
+    def __init__(self) -> None:
+        self.session_seen: AsyncSession | None = None
+        self.events: list[DomainEvent] = []
+
+    async def write(
+        self,
+        *,
+        session: AsyncSession,
+        events: Iterable[DomainEvent],
+        schema_version: int,
+    ) -> None:
+        assert schema_version == 1
+        self.session_seen = session
+        self.events.extend(events)
 
 
 def actor() -> application.ActorContext:
@@ -65,33 +77,123 @@ def study_room(owner_id: domain.UserId) -> domain.StudyRoom:
 
 
 class FakeRoomRepo:
-    def __init__(self, room: domain.StudyRoom) -> None:
+    def __init__(self, room: domain.StudyRoom | None = None) -> None:
         self.room = room
         self.session_seen: AsyncSession | None = None
         self.events_present_when_saved = False
 
-    async def get_for_update(
-        self, session: AsyncSession, room_id: domain.RoomId
-    ) -> domain.StudyRoom | None:
+    async def add(self, session: AsyncSession, room: domain.StudyRoom) -> None:
         self.session_seen = session
-        return self.room if room_id == self.room.room_id else None
+        self.room = room
+
+    async def get_for_update(
+        self,
+        session: AsyncSession,
+        room_id: domain.RoomId,
+        *,
+        db_lock: DBLock,
+    ) -> domain.StudyRoom | None:
+        assert db_lock.is_active
+        self.session_seen = session
+        if self.room is None or room_id != self.room.room_id:
+            return None
+        return self.room
 
     async def save(self, session: AsyncSession, room: domain.StudyRoom) -> None:
         self.session_seen = session
         self.events_present_when_saved = bool(room.events)
 
 
-def test_room_service_uses_one_session_and_collects_events() -> None:
+class FakeSessionRepo:
+    def __init__(self, study_session: domain.StudySession | None = None) -> None:
+        self.study_session = study_session
+        self.session_seen: AsyncSession | None = None
+        self.events_present_when_saved = False
+
+    async def get_active_for_user(
+        self,
+        session: AsyncSession,
+        user_id: domain.UserId,
+    ) -> domain.StudySession | None:
+        self.session_seen = session
+        if (
+            self.study_session is not None
+            and self.study_session.user_id == user_id
+            and self.study_session.status is domain.StudySessionStatus.ACTIVE
+        ):
+            return self.study_session
+        return None
+
+    async def add(
+        self, session: AsyncSession, study_session: domain.StudySession
+    ) -> None:
+        self.session_seen = session
+        self.study_session = study_session
+
+    async def get_for_update(
+        self,
+        session: AsyncSession,
+        session_id: domain.SessionId,
+        *,
+        db_lock: DBLock,
+    ) -> domain.StudySession | None:
+        assert db_lock.is_active
+        self.session_seen = session
+        if self.study_session is None or self.study_session.session_id != session_id:
+            return None
+        return self.study_session
+
+    async def save(
+        self, session: AsyncSession, study_session: domain.StudySession
+    ) -> None:
+        self.session_seen = session
+        self.events_present_when_saved = bool(study_session.events)
+
+
+def test_room_creation_persists_no_progression_and_writes_events() -> None:
+    room_repo = FakeRoomRepo()
+    outbox = FakeOutboxWriter()
+    maker = FakeSessionMaker()
+    service = application.RoomService(
+        room_repo=cast(StudyRoomRepo, room_repo),
+        session_maker=cast(async_sessionmaker[AsyncSession], maker),
+        outbox_writer=cast(OutboxWriter, outbox),
+    )
+
+    asyncio.run(
+        service.create(
+            actor(),
+            application.CreateRoomCommand(
+                name="Room",
+                visibility=domain.RoomVisibility.VISIBLE,
+                join_policy=domain.RoomJoinPolicy.OPEN,
+                capacity=3,
+            ),
+        )
+    )
+
+    assert room_repo.room is not None
+    assert room_repo.room.events == []
+    assert room_repo.session_seen is maker.session
+    assert outbox.session_seen is maker.session
+    assert [type(event).__name__ for event in outbox.events] == [
+        "StudyRoomCreated",
+        "RoomInvitationCodeCreated",
+    ]
+
+
+def test_room_service_uses_one_session_and_writes_events_after_save() -> None:
     room_owner = actor()
     joining_actor = actor()
     room = study_room(room_owner.user_id)
     room.collect_events()
-    fake_repo = FakeRoomRepo(room)
-    maker = session_maker()
+    room_repo = FakeRoomRepo(room)
+    outbox = FakeOutboxWriter()
+    maker = FakeSessionMaker()
     service = application.RoomService(
-        room_repo=cast(StudyRoomRepo, fake_repo),
-        progression_repo=cast(RoomProgressionRepo, object()),
-        session_maker=maker,
+        room_repo=cast(StudyRoomRepo, room_repo),
+        session_maker=cast(async_sessionmaker[AsyncSession], maker),
+        outbox_writer=cast(OutboxWriter, outbox),
     )
 
     asyncio.run(
@@ -100,141 +202,45 @@ def test_room_service_uses_one_session_and_collects_events() -> None:
         )
     )
 
-    assert fake_repo.session_seen is not None
-    assert fake_repo.events_present_when_saved is True
+    assert room_repo.events_present_when_saved is True
     assert room.events == []
     assert room.active_membership(joining_actor.user_id) is not None
+    assert room_repo.session_seen is maker.session
+    assert outbox.session_seen is maker.session
+    assert isinstance(outbox.events[0], domain.UserJoinedStudyRoom)
 
 
-class FakeSessionRepo:
-    def __init__(self) -> None:
-        self.created: domain.StudySession | None = None
-        self.session_seen: AsyncSession | None = None
-
-    async def get_active_for_user(
-        self,
-        session: AsyncSession,
-        user_id: domain.UserId,
-        *,
-        for_update: bool = False,
-    ) -> domain.StudySession | None:
-        self.session_seen = session
-        return None
-
-    async def add(
-        self, session: AsyncSession, study_session: domain.StudySession
-    ) -> None:
-        self.session_seen = session
-        self.created = study_session
-
-
-def test_session_service_collects_started_event() -> None:
+def test_session_start_and_completion_write_events_in_their_transactions() -> None:
     room_owner = actor()
     room = study_room(room_owner.user_id)
     room.collect_events()
-    fake_room_repo = FakeRoomRepo(room)
-    fake_session_repo = FakeSessionRepo()
+    room_repo = FakeRoomRepo(room)
+    session_repo = FakeSessionRepo()
+    outbox = FakeOutboxWriter()
+    maker = FakeSessionMaker()
     service = application.SessionService(
-        room_repo=cast(StudyRoomRepo, fake_room_repo),
-        session_repo=cast(StudySessionRepo, fake_session_repo),
-        session_maker=session_maker(),
+        room_repo=cast(StudyRoomRepo, room_repo),
+        session_repo=cast(StudySessionRepo, session_repo),
+        session_maker=cast(async_sessionmaker[AsyncSession], maker),
+        outbox_writer=cast(OutboxWriter, outbox),
     )
 
-    asyncio.run(
+    session_id = asyncio.run(
         service.start(
             room_owner, application.StartSessionCommand(room_id=room.room_id)
         )
     )
 
-    assert fake_session_repo.created is not None
-    assert fake_session_repo.created.events == []
-    assert fake_room_repo.session_seen is fake_session_repo.session_seen
+    assert session_repo.study_session is not None
+    assert session_repo.study_session.events == []
+    assert isinstance(outbox.events[0], domain.StudySessionStarted)
+    assert session_repo.session_seen is maker.session
+    assert outbox.session_seen is maker.session
 
+    asyncio.run(service.complete(room_owner, session_id))
 
-class FakeContributionRoomRepo:
-    def __init__(
-        self, room_id: domain.RoomId, user_id: domain.UserId
-    ) -> None:
-        self.room_id = room_id
-        self.user_id = user_id
-
-    async def active_membership_snapshots(
-        self,
-        session: AsyncSession,
-        *,
-        user_id: domain.UserId,
-        occurred_at: datetime,
-    ) -> list[domain.ActiveMembershipSnapshot]:
-        return [domain.ActiveMembershipSnapshot(self.room_id, self.user_id, NOW)]
-
-
-class FakeContributionSessionRepo:
-    async def snapshots_for_user(
-        self,
-        session: AsyncSession,
-        *,
-        user_id: domain.UserId,
-        occurred_at: datetime,
-    ) -> list[domain.SessionSnapshot]:
-        return []
-
-
-class FakeProgressionRepo:
-    def __init__(self, room_id: domain.RoomId) -> None:
-        self.progression = domain.RoomProgression(room_id=room_id)
-        self.completed_receipt = False
-
-    async def try_add_receipt(self, session: AsyncSession, **values: object) -> bool:
-        return True
-
-    async def requirements(
-        self, session: AsyncSession
-    ) -> list[domain.RoomLevelRequirement]:
-        return [
-            domain.RoomLevelRequirement(1, 0),
-            domain.RoomLevelRequirement(2, 100),
-        ]
-
-    async def get_for_update(
-        self, session: AsyncSession, room_id: domain.RoomId
-    ) -> domain.RoomProgression | None:
-        return self.progression
-
-    async def save(
-        self, session: AsyncSession, progression: domain.RoomProgression
-    ) -> None:
-        return None
-
-    async def complete_receipt(
-        self, session: AsyncSession, **values: object
-    ) -> None:
-        self.completed_receipt = True
-
-
-def test_contribution_service_updates_progression_and_collects_events() -> None:
-    user = actor().user_id
-    room_id = domain.RoomId(uuid4())
-    progression_repo = FakeProgressionRepo(room_id)
-    service = application.ContributionService(
-        room_repo=cast(
-            StudyRoomRepo, FakeContributionRoomRepo(room_id=room_id, user_id=user)
-        ),
-        session_repo=cast(StudySessionRepo, FakeContributionSessionRepo()),
-        progression_repo=cast(RoomProgressionRepo, progression_repo),
-        session_maker=session_maker(),
-    )
-    event = application.XPGrantedV1(
-        event_id=uuid4(),
-        xp_transaction_id=domain.XPTransactionId(uuid4()),
-        user_id=user,
-        amount=120,
-        occurred_at=NOW,
-    )
-
-    added = asyncio.run(service.handle_xp_granted(event))
-
-    assert added is True
-    assert progression_repo.progression.current_level == 2
-    assert progression_repo.progression.total_contribution_xp == 120
-    assert progression_repo.progression.events == []
-    assert progression_repo.completed_receipt is True
+    assert session_repo.events_present_when_saved is True
+    assert session_repo.study_session.events == []
+    assert isinstance(outbox.events[1], domain.StudySessionCompleted)
+    assert session_repo.session_seen is maker.session
+    assert outbox.session_seen is maker.session

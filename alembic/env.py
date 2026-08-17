@@ -10,6 +10,9 @@ from src.core.config import ENVS
 from src.modules.events.infrastructure import (
     db_models as events_db_models,  # noqa: F401 # type: ignore
 )
+from src.modules.gamification.infra import (
+    db_models as gamification_db_models,  # noqa: F401 # type: ignore
+)
 from src.modules.identity.infra import db_models  # noqa: F401 # type: ignore
 from src.modules.study.infra import (
     db_models as study_db_models,  # noqa: F401 # type: ignore

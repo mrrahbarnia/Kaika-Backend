@@ -2,6 +2,7 @@ import traceback
 from datetime import UTC, datetime, timedelta
 from random import Random
 
+from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.shared.const import DBLock
@@ -22,6 +23,7 @@ class EventConsumer:
         *,
         repo: PostgresEventRepo,
         session_maker: async_sessionmaker[AsyncSession],
+        redis_client: Redis,
         registry: EventRegistry,
         batch_size: int,
         lease_seconds: float,
@@ -38,7 +40,10 @@ class EventConsumer:
         self._session_maker = session_maker
         self._bus = EventBus(
             registry,
-            EventHandlerContext(session_maker=session_maker),
+            EventHandlerContext(
+                session_maker=session_maker,
+                redis_client=redis_client,
+            ),
         )
         self._batch_size = batch_size
         self._lease_seconds = lease_seconds

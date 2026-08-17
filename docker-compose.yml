@@ -17,6 +17,7 @@ services:
       - ./.env
     depends_on:
       - db
+      - redis
     restart: always
 
   events_worker:
@@ -26,6 +27,22 @@ services:
       target: testing
       network: host
     command: python -u -m src.modules.events.entrypoint.worker
+    volumes:
+      - ./src:/app/src/
+    env_file:
+      - ./.env
+    depends_on:
+      - db
+      - redis
+    restart: always
+
+  gamification_scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: testing
+      network: host
+    command: python -u -m src.modules.gamification.entrypoint.scheduler
     volumes:
       - ./src:/app/src/
     env_file:
@@ -61,6 +78,18 @@ services:
       - "${POSTGRESQL__PORT}:${POSTGRESQL__PORT}"
     volumes:
       - db_volume:/var/lib/postgresql/data
+
+  redis:
+    image: redis:8.8.1-alpine
+    container_name: redis
+    restart: always
+    ports:
+      - "${REDIS__PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
   
   pgadmin:
     image: dpage/pgadmin4

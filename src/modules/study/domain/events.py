@@ -91,19 +91,4 @@ class StudySessionCompleted(DomainEvent):
     room_id: types.RoomId
     user_id: types.UserId
     completed_at: datetime
-
-
-@dataclass(frozen=True, kw_only=True)
-class RoomContributionAdded(DomainEvent):
-    contribution_id: types.ContributionId
-    room_id: types.RoomId
-    user_id: types.UserId
-    xp_transaction_id: types.XPTransactionId
-    amount: int
-
-
-@dataclass(frozen=True, kw_only=True)
-class RoomLeveledUp(DomainEvent):
-    room_id: types.RoomId
-    previous_level: int
-    new_level: int
+    started_at: datetime | None = None

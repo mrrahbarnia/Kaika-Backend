@@ -86,13 +86,15 @@ class StudySession(AggregateRoot):
                 room_id=self.room_id,
                 user_id=self.user_id,
                 completed_at=at,
+                started_at=self.started_at,
                 occurred_at=at,
             )
         )
 
     @staticmethod
     def _validate_timestamp(value: datetime) -> None:
-        if value.utcoffset() is None or value.utcoffset().total_seconds() != 0:
+        offset = value.utcoffset()
+        if offset is None or offset.total_seconds() != 0:
             raise ValueError("study timestamps must be timezone-aware UTC")
 
 

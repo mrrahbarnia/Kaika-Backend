@@ -57,14 +57,6 @@ class SessionAlreadyCompleted(DomainError):
     pass
 
 
-class InvalidContributionAmount(DomainError):
-    pass
-
-
-class MissingLevelRequirement(DomainError):
-    pass
-
-
 class StudyRoomNotFound(DomainError):
     pass
 

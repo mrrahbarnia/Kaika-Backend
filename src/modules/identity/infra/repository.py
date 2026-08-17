@@ -1,51 +1,90 @@
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..domain import UserID
-from .db_models import User
+from src.shared.const import DBLock
+
+from .. import domain
+from .db_models import UserModel
 
 
-class UserRepo:
-    async def is_phone_number_exist(
-        self, session: AsyncSession, phone_number: str
-    ) -> bool:
-        stmt = (
-            sa.select(User.phone_number)
-            .where(User.phone_number == phone_number)
+class PostgresUserRepository:
+    async def add(self, session: AsyncSession, user: domain.User) -> None:
+        statement = sa.insert(UserModel).values(
+            {
+                UserModel.id: user.user_id,
+                UserModel.first_name: user.first_name,
+                UserModel.last_name: user.last_name,
+                UserModel.phone_number: str(user.phone_number),
+                UserModel.hashed_password: user.password_hash,
+                UserModel.role: user.role.value,
+                UserModel.status: user.status.value,
+                UserModel.created_at: user.created_at,
+                UserModel.updated_at: user.updated_at,
+            }
+        )
+        await session.execute(statement)
+
+    async def get_by_phone(
+        self, session: AsyncSession, phone_number: domain.PhoneNumber
+    ) -> domain.User | None:
+        statement = (
+            sa.select(UserModel)
+            .where(UserModel.phone_number == str(phone_number))
             .limit(1)
         )
+        model = await session.scalar(statement)
+        return self._to_domain(model) if model is not None else None
 
-        exist = await session.scalar(stmt)
-        return bool(exist)
-
-    async def add(
+    async def get_by_id(
         self,
         session: AsyncSession,
-        first_name: str,
-        last_name: str,
-        phone_number: str,
-        hashed_password: str,
-    ) -> UserID | None:
-        stmt = (
-            sa.insert(User)
+        user_id: domain.UserId,
+        db_lock: DBLock,
+    ) -> domain.User | None:
+        statement = sa.select(UserModel).where(UserModel.id == user_id).limit(1)
+        if db_lock.is_active:
+            await session.execute(
+                sa.select(
+                    sa.func.set_config(
+                        "lock_timeout",
+                        f"{db_lock.timeout_second}s",
+                        True,
+                    )
+                )
+            )
+            statement = statement.with_for_update(skip_locked=db_lock.skip_locked)
+
+        model = await session.scalar(statement)
+        return self._to_domain(model) if model is not None else None
+
+    async def update(self, session: AsyncSession, user: domain.User) -> None:
+        statement = (
+            sa.update(UserModel)
+            .where(UserModel.id == user.user_id)
             .values(
                 {
-                    User.first_name: first_name,
-                    User.last_name: last_name,
-                    User.phone_number: phone_number,
-                    User.hashed_password: hashed_password,
+                    UserModel.first_name: user.first_name,
+                    UserModel.last_name: user.last_name,
+                    UserModel.phone_number: str(user.phone_number),
+                    UserModel.hashed_password: user.password_hash,
+                    UserModel.role: user.role.value,
+                    UserModel.status: user.status.value,
+                    UserModel.updated_at: user.updated_at,
                 }
             )
-            .returning(User.id)
         )
+        await session.execute(statement)
 
-        user_id = await session.scalar(stmt)
-        return user_id
-
-    async def get_by_phone_number(
-        self, session: AsyncSession, phone_number: str
-    ) -> User | None:
-        stmt = sa.select(User).where(User.phone_number == phone_number).limit(1)
-
-        user = await session.scalar(stmt)
-        return user
+    @staticmethod
+    def _to_domain(model: UserModel) -> domain.User:
+        return domain.User.rehydrate(
+            user_id=domain.UserId(model.id),
+            first_name=model.first_name,
+            last_name=model.last_name,
+            phone_number=domain.PhoneNumber(model.phone_number),
+            password_hash=model.hashed_password,
+            role=domain.PlatformRole(model.role),
+            status=domain.AccountStatus(model.status),
+            created_at=model.created_at,
+            updated_at=model.updated_at,
+        )

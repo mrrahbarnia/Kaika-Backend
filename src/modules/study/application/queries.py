@@ -10,11 +10,9 @@ from ..infra import StudyReadRepo, StudyRoomRepo, StudySessionRepo
 from ..infra.db_models import StudySessionModel
 from .models import (
     ActorContext,
-    ContributionView,
     CursorPage,
     JoinRequestView,
     MembershipView,
-    ProgressionView,
     RoomDetail,
     RoomSummary,
     SessionView,
@@ -36,7 +34,8 @@ def _decode_cursor(value: str | None) -> tuple[datetime, UUID] | None:
         identifier = UUID(identifier_text)
     except (binascii.Error, ValueError, UnicodeDecodeError) as error:
         raise ValueError("invalid Study cursor") from error
-    if timestamp.utcoffset() is None or timestamp.utcoffset().total_seconds() != 0:
+    offset = timestamp.utcoffset()
+    if offset is None or offset.total_seconds() != 0:
         raise ValueError("invalid Study cursor timestamp")
     return timestamp, identifier
 
@@ -254,63 +253,6 @@ class StudyQueryService:
             status=study_session.status,
             started_at=study_session.started_at,
             completed_at=study_session.completed_at,
-        )
-
-    async def get_progression(
-        self, actor: ActorContext, room_id: domain.RoomId
-    ) -> ProgressionView:
-        async with self._session_maker.begin() as session:
-            room = await self._required_room(session, room_id)
-            self._assert_active_member_or_platform_admin(room, actor)
-            progression = await self._read_repo.progression(session, room_id)
-            if progression is None:
-                raise domain.StudyRoomNotFound(str(room_id))
-            return ProgressionView(
-                room_id=room_id,
-                current_level=progression.current_level,
-                total_contribution_xp=progression.total_contribution_xp,
-            )
-
-    async def list_contributions(
-        self,
-        actor: ActorContext,
-        room_id: domain.RoomId,
-        *,
-        cursor: str | None = None,
-        limit: int = 20,
-    ) -> CursorPage[ContributionView]:
-        _validate_limit(limit)
-        decoded_cursor = _decode_cursor(cursor)
-        async with self._session_maker.begin() as session:
-            room = await self._required_room(session, room_id)
-            self._assert_active_member_or_platform_admin(room, actor)
-            rows = await self._read_repo.contributions(
-                session,
-                room_id=room_id,
-                cursor=decoded_cursor,
-                limit=limit,
-            )
-        page_rows = rows[:limit]
-        next_cursor = (
-            _encode_cursor(page_rows[-1].occurred_at, page_rows[-1].id)
-            if len(rows) > limit
-            else None
-        )
-        return CursorPage(
-            items=tuple(
-                ContributionView(
-                    contribution_id=domain.ContributionId(row.id),
-                    room_id=domain.RoomId(row.room_id),
-                    user_id=domain.UserId(row.user_id),
-                    xp_transaction_id=domain.XPTransactionId(
-                        row.xp_transaction_id
-                    ),
-                    amount=row.amount,
-                    occurred_at=row.occurred_at,
-                )
-                for row in page_rows
-            ),
-            next_cursor=next_cursor,
         )
 
     async def _required_room(

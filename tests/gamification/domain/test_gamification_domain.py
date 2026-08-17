@@ -1,0 +1,165 @@
+from datetime import UTC, date, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+
+from src.modules.gamification import domain
+
+NOW = datetime(2026, 8, 16, 12, tzinfo=UTC)
+
+
+def profile(*, frozen_days: int = 2) -> domain.UserGamification:
+    return domain.UserGamification(
+        user_id=domain.UserId(uuid4()),
+        max_frozen_days=frozen_days,
+        created_at=NOW,
+    )
+
+
+@pytest.mark.domain
+def test_half_xp_accumulates_before_public_rounding_and_levels_can_be_crossed() -> None:
+    aggregate = profile()
+
+    aggregate.grant_xp(
+        transaction_id=domain.XPTransactionId(uuid4()),
+        amount_half_units=1,
+        reason="study_session_completed",
+        at=NOW,
+    )
+    assert aggregate.total_xp_half_units == 1
+    assert aggregate.public_xp == 1
+
+    aggregate.grant_xp(
+        transaction_id=domain.XPTransactionId(uuid4()),
+        amount_half_units=1999,
+        reason="test",
+        at=NOW,
+    )
+
+    assert aggregate.public_xp == 1000
+    assert aggregate.level == 5
+    level_events = [
+        event for event in aggregate.events if isinstance(event, domain.UserLeveledUp)
+    ]
+    assert [event.new_level for event in level_events] == [2, 3, 4, 5]
+
+
+@pytest.mark.domain
+def test_midnight_session_is_split_across_utc_dates() -> None:
+    started = datetime(2026, 8, 16, 23, 50, tzinfo=UTC)
+    completed = datetime(2026, 8, 17, 0, 10, tzinfo=UTC)
+
+    assert domain.split_session_seconds(started_at=started, completed_at=completed) == {
+        date(2026, 8, 16): 600,
+        date(2026, 8, 17): 600,
+    }
+
+
+@pytest.mark.domain
+def test_study_xp_floors_minutes_and_caps_four_hour_sessions() -> None:
+    assert domain.calculate_study_xp_half_units(
+        duration_seconds=21 * 60 + 59,
+        half_units_per_minute=1,
+        maximum_minutes=240,
+    ) == 21
+    assert domain.calculate_study_xp_half_units(
+        duration_seconds=10 * 60 * 60,
+        half_units_per_minute=1,
+        maximum_minutes=240,
+    ) == 240
+
+
+@pytest.mark.domain
+def test_frozen_day_preserves_streak_and_refill_goes_directly_to_cap() -> None:
+    aggregate = profile(frozen_days=1)
+    aggregate.advance_streak(day=date(2026, 8, 16), at=NOW)
+
+    assert aggregate.consume_frozen_day(day=date(2026, 8, 17), at=NOW) is True
+    assert aggregate.streak_days == 1
+    assert aggregate.frozen_days == 0
+
+    aggregate.refill_frozen_days(maximum=2, at=NOW + timedelta(days=15))
+    assert aggregate.frozen_days == 2
+
+
+@pytest.mark.domain
+def test_consistency_achievements_are_earned_once() -> None:
+    aggregate = profile()
+
+    earned: list[domain.AchievementDefinition] = []
+    for offset in range(30):
+        earned.extend(
+            aggregate.advance_streak(
+                day=date(2026, 1, 1) + timedelta(days=offset),
+                at=NOW + timedelta(days=offset),
+            )
+        )
+
+    assert [(item.code, item.level) for item in earned] == [
+        (domain.AchievementCode.CONSISTENCY, 1),
+        (domain.AchievementCode.CONSISTENCY, 2),
+    ]
+    assert len(aggregate.earned_achievements) == 2
+
+
+@pytest.mark.domain
+def test_rest_requires_active_streak_and_obeys_limits() -> None:
+    aggregate = profile()
+    with pytest.raises(domain.PlannedRestNotAllowed):
+        aggregate.schedule_rest(
+            rest_id=domain.RestId(uuid4()),
+            start_date=date(2026, 8, 20),
+            end_date=date(2026, 8, 21),
+            now=NOW,
+            max_days=7,
+            lead_hours=24,
+            cooldown_days=90,
+            previous_rest_start=None,
+        )
+
+    aggregate.advance_streak(day=date(2026, 8, 16), at=NOW)
+    rest = aggregate.schedule_rest(
+        rest_id=domain.RestId(uuid4()),
+        start_date=date(2026, 8, 20),
+        end_date=date(2026, 8, 26),
+        now=NOW,
+        max_days=7,
+        lead_hours=24,
+        cooldown_days=90,
+        previous_rest_start=None,
+    )
+    assert rest.status is domain.RestStatus.SCHEDULED
+
+
+@pytest.mark.domain
+def test_recovery_success_restores_exact_previous_streak() -> None:
+    aggregate = profile(frozen_days=0)
+    for offset in range(5):
+        aggregate.advance_streak(
+            day=date(2026, 8, 1) + timedelta(days=offset),
+            at=NOW + timedelta(days=offset),
+        )
+    challenge_id = domain.RecoveryChallengeId(uuid4())
+    recovery = aggregate.offer_recovery(challenge_id=challenge_id, at=NOW)
+    assert recovery is not None
+    assert aggregate.streak_days == 0
+
+    aggregate.accept_recovery(challenge_id=challenge_id, at=NOW + timedelta(hours=1))
+    aggregate.set_recovery_progress(progress=3, at=NOW + timedelta(days=2))
+
+    assert aggregate.streak_days == 5
+    assert aggregate.open_recovery is not None
+    assert aggregate.open_recovery.status is domain.RecoveryStatus.COMPLETED
+
+
+@pytest.mark.domain
+def test_expired_recovery_does_not_restore_streak() -> None:
+    aggregate = profile(frozen_days=0)
+    aggregate.advance_streak(day=date(2026, 8, 16), at=NOW)
+    challenge_id = domain.RecoveryChallengeId(uuid4())
+    aggregate.offer_recovery(challenge_id=challenge_id, at=NOW)
+
+    assert aggregate.expire_recovery(at=NOW + timedelta(hours=73)) is True
+    assert aggregate.streak_days == 0
+    assert aggregate.open_recovery is not None
+    assert aggregate.open_recovery.status is domain.RecoveryStatus.EXPIRED
