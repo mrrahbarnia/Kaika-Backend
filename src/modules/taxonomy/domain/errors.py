@@ -2,8 +2,8 @@ from src.shared.const import DomainError
 
 
 class InvalidCategoryName(DomainError):
-    pass
+    default_message = "invalid category name"
 
 
 class CategoryArchivedError(DomainError):
-    pass
+    default_message = "category is archived"

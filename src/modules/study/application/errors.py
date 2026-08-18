@@ -1,21 +1,27 @@
 from uuid import UUID
 
-from src.shared.const import DomainError
+from src.shared.const import MessageError
 
 
-class StudyRoomNotFound(DomainError):
-    pass
+class StudyApplicationError(MessageError):
+    default_message = "study operation failed"
 
 
-class StudySessionNotFound(DomainError):
-    pass
+class StudyRoomNotFound(StudyApplicationError):
+    default_message = "study room not found"
 
 
-class StudyAccessDenied(DomainError):
-    pass
+class StudySessionNotFound(StudyApplicationError):
+    default_message = "study session not found"
 
 
-class UnknownOrInactiveCategories(DomainError):
+class StudyAccessDenied(StudyApplicationError):
+    default_message = "study access denied"
+
+
+class UnknownOrInactiveCategories(StudyApplicationError):
+    default_message = "one or more categories are unknown or inactive"
+
     def __init__(self, category_ids: frozenset[UUID]) -> None:
         self.category_ids = category_ids
         values = ", ".join(sorted(str(category_id) for category_id in category_ids))

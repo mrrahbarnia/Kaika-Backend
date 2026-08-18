@@ -2,16 +2,16 @@ from src.shared.const import DomainError
 
 
 class InvalidUserData(DomainError):
-    pass
+    default_message = "invalid user data"
 
 
 class InvalidPhoneNumber(DomainError):
-    pass
+    default_message = "invalid phone number"
 
 
 class InvalidPassword(DomainError):
-    pass
+    default_message = "invalid password"
 
 
 class OTPNotAllowed(DomainError):
-    pass
+    default_message = "OTP action is not allowed"

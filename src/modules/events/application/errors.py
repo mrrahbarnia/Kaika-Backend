@@ -1,14 +1,17 @@
-class EventRegistryError(Exception):
-    pass
+from src.shared.const import MessageError
 
 
-class EventSerializationError(Exception):
-    pass
+class EventRegistryError(MessageError):
+    default_message = "event registry operation failed"
+
+
+class EventSerializationError(MessageError):
+    default_message = "event serialization failed"
 
 
 class UnknownEventType(EventRegistryError):
-    pass
+    default_message = "unknown event type"
 
 
 class UnsupportedEventVersion(EventRegistryError):
-    pass
+    default_message = "unsupported event version"

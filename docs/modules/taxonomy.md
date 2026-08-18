@@ -49,6 +49,14 @@ Study has explicit approval to call this contract synchronously before creating 
 room. Validation is authoritative at lookup time. Later archival does not invalidate
 an existing Study room or remove its stored category identifiers.
 
+## Error Contract
+
+Taxonomy follows Identity's reference error convention. Domain failures inherit
+`DomainError`; use-case failures inherit `TaxonomyApplicationError`, whose only
+shared behavior comes from `MessageError`, never `DomainError`. Every concrete error
+defines a stable, human-readable default message, while entrypoints own transport
+mapping.
+
 ## Redis Read Cache
 
 Taxonomy caches active detail reads, root/direct-child pages, and batched active-ID

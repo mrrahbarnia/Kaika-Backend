@@ -73,6 +73,14 @@ Public facts include `XPGranted`, `UserLeveledUp`, `StreakAdvanced`,
 `StreakRecoveryOffered`, `StreakRecoveryAccepted`, `StreakRecovered`,
 `StreakRecoveryExpired`, and `AchievementEarned`.
 
+## Error Contract
+
+Gamification follows Identity's reference error convention. Its domain error family
+inherits `DomainError` and every concrete error defines a stable, human-readable
+default message. If Gamification introduces use-case failures, they must inherit a
+module-owned `GamificationApplicationError` based on `MessageError`, never
+`DomainError`; entrypoints own transport mapping.
+
 ## API
 
 Authenticated users may read their profile, book a planned rest, and accept their

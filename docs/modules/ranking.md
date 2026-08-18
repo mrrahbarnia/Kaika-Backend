@@ -74,6 +74,14 @@ Ranking consumes `StudyRoomCreated`, `StudyRoomArchived`,
 Ranking starts from events prepared after its deployment; V1 has no historical
 backfill and assumes there are no pre-existing rooms at launch.
 
+## Error Contract
+
+Ranking follows Identity's reference error convention. Domain failures inherit
+`DomainError`; use-case failures inherit `RankingApplicationError`, whose only
+shared behavior comes from `MessageError`, never `DomainError`. Every concrete error
+defines a stable, human-readable default message, while entrypoints own transport
+mapping.
+
 ## API
 
 `GET /v1/ranking/rooms/{room_id}/leaderboards/overall-study-time` accepts the

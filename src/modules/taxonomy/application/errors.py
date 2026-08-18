@@ -1,13 +1,17 @@
-from src.shared.const import DomainError
+from src.shared.const import MessageError
 
 
-class TaxonomyAccessDenied(DomainError):
-    pass
+class TaxonomyApplicationError(MessageError):
+    default_message = "taxonomy operation failed"
 
 
-class CategoryNotFound(DomainError):
-    pass
+class TaxonomyAccessDenied(TaxonomyApplicationError):
+    default_message = "taxonomy access denied"
 
 
-class DuplicateCategoryName(DomainError):
-    pass
+class CategoryNotFound(TaxonomyApplicationError):
+    default_message = "category not found"
+
+
+class DuplicateCategoryName(TaxonomyApplicationError):
+    default_message = "category name already exists"

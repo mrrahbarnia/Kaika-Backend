@@ -172,6 +172,13 @@ Study domain action
 
 Study domain code must not publish messages or know about the outbox, broker, HTTP, ORM, or other modules. The application layer collects aggregate events and persists them to the Outbox in the same transaction as domain state.
 
+## Error Contract
+
+Study follows Identity's reference error convention. Domain failures inherit
+`DomainError`; use-case failures inherit `StudyApplicationError`, whose only shared
+behavior comes from `MessageError`, never `DomainError`. Every concrete error defines
+a stable, human-readable default message, while entrypoints own transport mapping.
+
 Forbidden unless the project owner explicitly approves a specific exception:
 
 - direct service calls from Study to Gamification, Ranking, Taxonomy, Identity, or another module;

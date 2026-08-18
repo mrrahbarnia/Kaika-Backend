@@ -1,26 +1,29 @@
-class IdentityApplicationError(Exception):
-    pass
+from src.shared.const import MessageError
+
+
+class IdentityApplicationError(MessageError):
+    default_message = "identity operation failed"
 
 
 class UserAlreadyExists(IdentityApplicationError):
-    pass
+    default_message = "user already exists"
 
 
 class AuthenticationFailed(IdentityApplicationError):
-    pass
+    default_message = "invalid credentials"
 
 
 class ActivationRequired(IdentityApplicationError):
-    pass
+    default_message = "account activation is required"
 
 
 class InvalidOTP(IdentityApplicationError):
-    pass
+    default_message = "invalid or expired OTP"
 
 
 class OTPRateLimited(IdentityApplicationError):
-    pass
+    default_message = "OTP rate limit reached"
 
 
 class OTPUnavailable(IdentityApplicationError):
-    pass
+    default_message = "OTP service is temporarily unavailable"

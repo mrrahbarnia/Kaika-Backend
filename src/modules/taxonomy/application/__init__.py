@@ -1,4 +1,9 @@
-from .errors import CategoryNotFound, DuplicateCategoryName, TaxonomyAccessDenied
+from .errors import (
+    CategoryNotFound,
+    DuplicateCategoryName,
+    TaxonomyAccessDenied,
+    TaxonomyApplicationError,
+)
 from .models import (
     ActorContext,
     CategoryLookup,
@@ -22,4 +27,5 @@ __all__ = [
     "DuplicateCategoryName",
     "RenameCategoryCommand",
     "TaxonomyAccessDenied",
+    "TaxonomyApplicationError",
 ]

@@ -1,18 +1,21 @@
-class GamificationError(Exception):
-    pass
+from src.shared.const import DomainError
+
+
+class GamificationError(DomainError):
+    default_message = "gamification rule violated"
 
 
 class InvalidGamificationState(GamificationError):
-    pass
+    default_message = "invalid gamification state"
 
 
 class PlannedRestNotAllowed(GamificationError):
-    pass
+    default_message = "planned rest is not allowed"
 
 
 class RecoveryChallengeNotFound(GamificationError):
-    pass
+    default_message = "recovery challenge not found"
 
 
 class RecoveryChallengeNotAllowed(GamificationError):
-    pass
+    default_message = "recovery challenge action is not allowed"

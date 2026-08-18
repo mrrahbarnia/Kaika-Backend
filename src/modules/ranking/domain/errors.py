@@ -2,8 +2,8 @@ from src.shared.const import DomainError
 
 
 class RankingError(DomainError):
-    pass
+    default_message = "ranking rule violated"
 
 
 class InvalidRankingTimestamp(RankingError):
-    pass
+    default_message = "invalid ranking timestamp"

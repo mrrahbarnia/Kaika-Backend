@@ -57,7 +57,9 @@ after the capability they implement.
 - `value_objects.py` owns validated scalar concepts such as `PhoneNumber`.
 - `user.py` owns the aggregate, its state transitions, and invariants.
 - `events.py` owns immutable past-tense facts recorded by the aggregate.
-- `errors.py` owns domain failures caused by invalid values, state, or actions.
+- `errors.py` owns domain failures caused by invalid values, state, or actions. Its
+  concrete failures inherit the shared `DomainError` and define stable,
+  human-readable default messages.
 - `domain/__init__.py` is the deliberate domain API and exports public identifiers,
   value objects, enums, aggregate types, errors, and event contracts.
 
@@ -72,6 +74,7 @@ Redis, JWT, bcrypt, configuration, or the Outbox.
   persists aggregate state, collects domain events, and writes Outbox rows in the
   same PostgreSQL transaction.
 - `errors.py` owns stable use-case failures that entrypoints translate to transports.
+  They inherit `IdentityApplicationError`, never `DomainError`.
 - `event_handlers.py` is the discoverable boundary for incoming events. Identity's
   OTP handlers compose the repository, OTP adapter, codec, and notifier using the
   shared dependencies in `EventHandlerContext`.
@@ -87,6 +90,22 @@ for an intra-context dependency unless the project owner explicitly requests it.
 approved synchronous call between bounded contexts is different: the producing
 context exposes a narrow application-owned interface, and the consumer depends on
 that interface without importing the producer's concrete service or internals.
+
+### Error hierarchy and messages
+
+The shared `MessageError` supplies message storage, a `default_message` fallback,
+and meaningful string conversion without assigning layer ownership. `DomainError`
+inherits that behavior for domain failures. Each business context independently
+defines an application-error root inheriting `MessageError`; Identity's root is
+`IdentityApplicationError`. Application errors must not inherit `DomainError`, even
+when both families are translated by the same entrypoint.
+
+Every concrete domain and application error defines a stable, human-readable,
+client-safe default message. A caller may provide a more specific safe message.
+Entrypoints remain responsible for mapping typed errors to HTTP status codes and may
+expose `str(error)` only when that message is suitable for clients. This hierarchy
+and message convention is the reference for Study, Taxonomy, Gamification, Ranking,
+and future bounded contexts.
 
 ### Infrastructure layer
 

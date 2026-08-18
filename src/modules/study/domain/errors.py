@@ -2,56 +2,56 @@ from src.shared.const import DomainError
 
 
 class InvalidRoomConfiguration(DomainError):
-    pass
+    default_message = "invalid room configuration"
 
 
 class RoomNotActive(DomainError):
-    pass
+    default_message = "study room is not active"
 
 
 class RoomCapacityReached(DomainError):
-    pass
+    default_message = "study room capacity has been reached"
 
 
 class InvitationCodeRequired(DomainError):
-    pass
+    default_message = "invitation code is required"
 
 
 class InvalidInvitationCode(DomainError):
-    pass
+    default_message = "invalid invitation code"
 
 
 class AlreadyRoomMember(DomainError):
-    pass
+    default_message = "user is already a room member"
 
 
 class JoinRequestAlreadyExists(DomainError):
-    pass
+    default_message = "a join request already exists"
 
 
 class JoinRequestNotFound(DomainError):
-    pass
+    default_message = "join request not found"
 
 
 class JoinApprovalNotAllowed(DomainError):
-    pass
+    default_message = "join approval is not allowed"
 
 
 class OwnershipTransferRequired(DomainError):
-    pass
+    default_message = "room ownership must be transferred first"
 
 
 class MemberNotFound(DomainError):
-    pass
+    default_message = "room member not found"
 
 
 class InvalidRoleChange(DomainError):
-    pass
+    default_message = "invalid room role change"
 
 
 class SessionNotAllowed(DomainError):
-    pass
+    default_message = "study session is not allowed"
 
 
 class SessionAlreadyCompleted(DomainError):
-    pass
+    default_message = "study session is already completed"

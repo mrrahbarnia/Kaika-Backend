@@ -1,14 +1,17 @@
-class RankingApplicationError(Exception):
-    pass
+from src.shared.const import MessageError
+
+
+class RankingApplicationError(MessageError):
+    default_message = "ranking operation failed"
 
 
 class RankingRoomNotFound(RankingApplicationError):
-    pass
+    default_message = "ranking room not found"
 
 
 class LeaderboardNotFound(RankingApplicationError):
-    pass
+    default_message = "leaderboard not found"
 
 
 class RankingAccessDenied(RankingApplicationError):
-    pass
+    default_message = "ranking access denied"

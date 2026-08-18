@@ -26,6 +26,11 @@ dispatch, retry calculation, and consumer orchestration. Its infrastructure laye
 owns PostgreSQL mappings and queries. Its entrypoint layer owns the dedicated
 worker process and handler-module discovery.
 
+Events application failures inherit the shared behavior-only `MessageError`, not
+`DomainError`, and define stable human-readable default messages. This preserves the
+same layer distinction used by business contexts even though Events has no domain
+error family.
+
 Events is not a message broker. It does not use Redis or an in-memory queue for
 durability, and workers must not be started from FastAPI lifespan.
 
