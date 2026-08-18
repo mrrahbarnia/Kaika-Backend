@@ -21,6 +21,12 @@ class RedisCategoryCache:
         self._ttl_seconds = ttl_seconds
 
     async def generation(self) -> str | None:
+        """
+        Generates the current category cache token.
+        Seperates valid cache entries from entries created before.
+        Cache keys look like this => taxonomy:categories:v1:{generation}:detail:{category_id}
+        Whenever a category state changes invalidate() method replace this token.
+        """
         try:
             current = await self._redis.get(self._GENERATION_KEY)
             if current is None:
@@ -29,19 +35,23 @@ class RedisCategoryCache:
                 if created:
                     return proposed
 
-                current = await self._redis.get(self._GENERATION_KEY)
             return self._text(current)
+
         except RedisError:
             return None
 
     async def get(self, generation: str, key: str) -> bytes | None:
         try:
             value = await self._redis.get(self._payload_key(generation, key))
+
             if isinstance(value, bytes):
                 return value
+
             if isinstance(value, str):
                 return value.encode()
+
             return None
+
         except RedisError:
             return None
 
@@ -62,6 +72,7 @@ class RedisCategoryCache:
     async def discard(self, generation: str, key: str) -> None:
         try:
             await self._redis.delete(self._payload_key(generation, key))
+
         except RedisError:
             return
 
@@ -69,6 +80,7 @@ class RedisCategoryCache:
         try:
             await self._redis.set(self._GENERATION_KEY, str(uuid4()))
             return True
+
         except RedisError:
             return False
 
@@ -83,6 +95,8 @@ class RedisCategoryCache:
                 return value.decode()
             except UnicodeDecodeError:
                 return None
+
         if isinstance(value, str):
             return value
+
         return None

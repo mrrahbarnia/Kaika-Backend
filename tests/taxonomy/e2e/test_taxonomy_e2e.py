@@ -1,5 +1,5 @@
 import asyncio
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 from alembic.config import Config
@@ -7,6 +7,7 @@ from httpx import ASGITransport, AsyncClient
 from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from uuid6 import uuid7
 
 from alembic import command
 from src.core.config import ENVS
@@ -19,6 +20,7 @@ from src.modules.identity import domain as identity_domain
 from src.modules.identity.application import TokenIdentity
 from src.modules.identity.infra import JWT
 from src.modules.taxonomy import application as taxonomy_application
+from src.modules.taxonomy.domain import CategoryId
 from src.modules.taxonomy.infra import PostgresCategoryRepository, RedisCategoryCache
 from src.shared.entrypoint.dependencies import get_redis_client, get_session_maker
 
@@ -50,7 +52,7 @@ def _token(role: identity_domain.PlatformRole) -> str:
         algorithm=ENVS.JWT.ALGORITHM,
         access_expires_minutes=ENVS.JWT.ACCESS_TOKEN_EXPIRES_MINUTE,
         refresh_expires_days=ENVS.JWT.REFRESH_TOKEN_EXPIRES_DAY,
-    ).create_access(TokenIdentity(user_id=identity_domain.UserId(uuid4()), role=role))
+    ).create_access(TokenIdentity(user_id=identity_domain.UserId(uuid7()), role=role))
 
 
 @pytest.mark.e2e
@@ -61,18 +63,23 @@ def test_taxonomy_hierarchy_api_lookup_outbox_and_archival(
 
     async def scenario() -> None:
         app.dependency_overrides[get_session_maker] = lambda: session_maker
+
         admin_headers = {
             "Authorization": f"Bearer {_token(identity_domain.PlatformRole.ADMIN)}"
         }
         user_headers = {
             "Authorization": f"Bearer {_token(identity_domain.PlatformRole.USER)}"
         }
-        redis_client = Redis.from_url(ENVS.REDIS.get_url, decode_responses=False)
+
+        redis_client = Redis.from_url(  # # type: ignore
+            ENVS.REDIS.get_url, decode_responses=False
+        )
         cache = RedisCategoryCache(
             redis=redis_client,
             ttl_seconds=ENVS.TAXONOMY.CACHE_TTL_SECONDS,
         )
         app.dependency_overrides[get_redis_client] = lambda: redis_client
+
         try:
             async with AsyncClient(
                 transport=ASGITransport(app=app), base_url="http://testserver"
@@ -83,13 +90,16 @@ def test_taxonomy_hierarchy_api_lookup_outbox_and_archival(
                     headers=admin_headers,
                 )
                 assert root.status_code == 201
-                root_id = UUID(root.json()["data"]["category_id"])
+
+                root_id = CategoryId(UUID(root.json()["data"]["category_id"]))
                 uncategorized_root = await client.get(
                     f"/v1/taxonomy/categories/{root_id}"
                 )
                 assert uncategorized_root.status_code == 200
                 assert uncategorized_root.json()["data"]["has_children"] is False
-                assert await redis_client.keys("taxonomy:categories:v1:*")
+                assert await redis_client.keys(  # # type: ignore
+                    "taxonomy:categories:v1:*"
+                )
 
                 duplicate = await client.post(
                     "/v1/taxonomy/categories",
@@ -100,7 +110,7 @@ def test_taxonomy_hierarchy_api_lookup_outbox_and_archival(
 
                 missing_parent = await client.post(
                     "/v1/taxonomy/categories",
-                    json={"name": "Orphan", "parent_id": str(uuid4())},
+                    json={"name": "Orphan", "parent_id": str(uuid7())},
                     headers=admin_headers,
                 )
                 assert missing_parent.status_code == 404
@@ -111,25 +121,32 @@ def test_taxonomy_hierarchy_api_lookup_outbox_and_archival(
                     headers=admin_headers,
                 )
                 assert child.status_code == 201
-                child_id = UUID(child.json()["data"]["category_id"])
+
+                child_id = CategoryId(UUID(child.json()["data"]["category_id"]))
                 categorized_root = await client.get(
                     f"/v1/taxonomy/categories/{root_id}"
                 )
                 assert categorized_root.json()["data"]["has_children"] is True
+
                 grandchild = await client.post(
                     "/v1/taxonomy/categories",
                     json={"name": "AsyncIO", "parent_id": str(child_id)},
                     headers=admin_headers,
                 )
                 assert grandchild.status_code == 201
-                grandchild_id = UUID(grandchild.json()["data"]["category_id"])
+                grandchild_id = CategoryId(
+                    UUID(grandchild.json()["data"]["category_id"])
+                )
 
                 other_root = await client.post(
                     "/v1/taxonomy/categories",
                     json={"name": "Languages"},
                     headers=admin_headers,
                 )
-                other_root_id = UUID(other_root.json()["data"]["category_id"])
+                other_root_id = CategoryId(
+                    UUID(other_root.json()["data"]["category_id"])
+                )
+
                 same_name_other_branch = await client.post(
                     "/v1/taxonomy/categories",
                     json={"name": "Python", "parent_id": str(other_root_id)},
@@ -204,13 +221,15 @@ def test_taxonomy_hierarchy_api_lookup_outbox_and_archival(
                     json={"name": "Race root"},
                     headers=admin_headers,
                 )
-                race_root_id = UUID(race_root.json()["data"]["category_id"])
+                race_root_id = CategoryId(UUID(race_root.json()["data"]["category_id"]))
                 race_child = await client.post(
                     "/v1/taxonomy/categories",
                     json={"name": "Race child", "parent_id": str(race_root_id)},
                     headers=admin_headers,
                 )
-                race_child_id = UUID(race_child.json()["data"]["category_id"])
+                race_child_id = CategoryId(
+                    UUID(race_child.json()["data"]["category_id"])
+                )
                 create_result, archive_result = await asyncio.gather(
                     client.post(
                         "/v1/taxonomy/categories",
@@ -228,7 +247,7 @@ def test_taxonomy_hierarchy_api_lookup_outbox_and_archival(
                 assert create_result.status_code in {201, 409}
                 assert archive_result.status_code == 200
 
-                unavailable_redis = Redis.from_url(
+                unavailable_redis = Redis.from_url(  # # type: ignore
                     "redis://127.0.0.1:1",
                     decode_responses=False,
                     socket_connect_timeout=0.05,
@@ -280,10 +299,15 @@ def test_taxonomy_hierarchy_api_lookup_outbox_and_archival(
             result = await consumer.run_once()
             assert result.dead_lettered_events == 0
             assert result.completed_deliveries >= 1
+
             refreshed_roots = await query.list_children(parent_id=None)
             assert "Redisless" in {item.name for item in refreshed_roots.items}
-            payload_keys = await redis_client.keys("taxonomy:categories:v1:*")
+
+            payload_keys = await redis_client.keys(  # # type: ignore
+                "taxonomy:categories:v1:*"
+            )
             assert payload_keys
+
             payload_ttl = await redis_client.ttl(payload_keys[-1])
             assert 0 < payload_ttl <= ENVS.TAXONOMY.CACHE_TTL_SECONDS
             async with session_maker() as session:

@@ -129,7 +129,9 @@ class CategoryService:
             await self._outbox_writer.write(
                 session=session, events=collected_events, schema_version=1
             )
+
         await self._cache.invalidate()
+
         return archived_count
 
     @staticmethod

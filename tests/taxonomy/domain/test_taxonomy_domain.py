@@ -1,7 +1,7 @@
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
 
 import pytest
+from uuid6 import uuid7
 
 from src.modules.taxonomy import domain
 
@@ -9,11 +9,11 @@ NOW = datetime(2026, 8, 17, 8, 0, tzinfo=UTC)
 
 
 def category_id() -> domain.CategoryId:
-    return domain.CategoryId(uuid4())
+    return domain.CategoryId(uuid7())
 
 
 def user_id() -> domain.UserId:
-    return domain.UserId(uuid4())
+    return domain.UserId(uuid7())
 
 
 def category(
@@ -80,6 +80,7 @@ def test_archive_is_terminal_and_blocks_children_and_rename() -> None:
     assert isinstance(aggregate.events[0], domain.CategoryArchived)
     with pytest.raises(domain.CategoryArchivedError):
         aggregate.assert_can_accept_child()
+
     with pytest.raises(domain.CategoryArchivedError):
         aggregate.rename(
             name="New name", renamed_by=actor, at=archived_at + timedelta(minutes=1)
@@ -99,6 +100,7 @@ def test_rehydration_is_event_free_and_validates_lifecycle() -> None:
     )
 
     assert aggregate.events == []
+
     with pytest.raises(ValueError, match="archive time"):
         domain.Category.rehydrate(
             category_id=category_id(),
@@ -114,8 +116,10 @@ def test_rehydration_is_event_free_and_validates_lifecycle() -> None:
 
 def test_taxonomy_timestamps_must_be_utc_and_chronological() -> None:
     aggregate = category()
+
     with pytest.raises(ValueError, match="timezone-aware UTC"):
         aggregate.archive(archived_by=user_id(), at=NOW.replace(tzinfo=None))
+
     with pytest.raises(ValueError, match="cannot precede"):
         aggregate.rename(
             name="Earlier", renamed_by=user_id(), at=NOW - timedelta(seconds=1)

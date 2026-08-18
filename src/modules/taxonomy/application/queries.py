@@ -30,7 +30,7 @@ class _PageCachePayload:
 @dataclass(frozen=True)
 class _ActiveIdsCachePayload:
     schema_version: int
-    category_ids: tuple[UUID, ...]
+    category_ids: tuple[domain.CategoryId, ...]
 
 
 _DETAIL_CACHE = TypeAdapter(_DetailCachePayload)
@@ -89,6 +89,7 @@ class CategoryQueryService:
                     payload = _PAGE_CACHE.validate_json(cached)
                     self._validate_schema(payload.schema_version)
                     return payload.page
+
                 except (ValidationError, ValueError):
                     await self._cache.discard(generation, cache_key)
 
@@ -142,6 +143,7 @@ class CategoryQueryService:
                     payload = _DETAIL_CACHE.validate_json(cached)
                     self._validate_schema(payload.schema_version)
                     return payload.category
+
                 except (ValidationError, ValueError):
                     await self._cache.discard(generation, cache_key)
 
@@ -165,11 +167,12 @@ class CategoryQueryService:
                     )
                 ),
             )
+
         return view
 
     async def active_category_ids(
-        self, category_ids: frozenset[UUID]
-    ) -> frozenset[UUID]:
+        self, category_ids: frozenset[domain.CategoryId]
+    ) -> frozenset[domain.CategoryId]:
         if not category_ids:
             return frozenset()
 
@@ -188,7 +191,7 @@ class CategoryQueryService:
         typed_ids = frozenset(domain.CategoryId(item) for item in category_ids)
         async with self._session_maker.begin() as session:
             active_ids = await self._repo.active_ids(session, typed_ids)
-        result = frozenset(UUID(str(item)) for item in active_ids)
+        result = frozenset(domain.CategoryId(UUID(str(item))) for item in active_ids)
         if generation is not None:
             await self._cache.put_if_current(
                 generation,
