@@ -130,24 +130,25 @@ class PostgresEventRepo:
         if selected_event_id is None:
             return False
 
-        insert_statement = pg_insert(EventHandlerDelivery).values(
-            [
-                {
-                    EventHandlerDelivery.event_id: event_id,
-                    EventHandlerDelivery.handler_name: handler_name,
-                    EventHandlerDelivery.status: types.EventHandlerDeliveryStatus.PENDING,
-                    EventHandlerDelivery.attempt_count: 0,
-                    EventHandlerDelivery.next_attempt_at: now,
-                    EventHandlerDelivery.updated_at: now,
-                }
-                for handler_name in handler_names
-            ]
-        )
-        await session.execute(
-            insert_statement.on_conflict_do_nothing(
-                constraint="uq_delivery_event_handler"
+        if handler_names:
+            insert_statement = pg_insert(EventHandlerDelivery).values(
+                [
+                    {
+                        EventHandlerDelivery.event_id: event_id,
+                        EventHandlerDelivery.handler_name: handler_name,
+                        EventHandlerDelivery.status: types.EventHandlerDeliveryStatus.PENDING,
+                        EventHandlerDelivery.attempt_count: 0,
+                        EventHandlerDelivery.next_attempt_at: now,
+                        EventHandlerDelivery.updated_at: now,
+                    }
+                    for handler_name in handler_names
+                ]
             )
-        )
+            await session.execute(
+                insert_statement.on_conflict_do_nothing(
+                    constraint="uq_delivery_event_handler"
+                )
+            )
         update_statement = (
             sa.update(OutboxEvent)
             .where(

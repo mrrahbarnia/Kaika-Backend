@@ -5,6 +5,7 @@ from .registry import (
     DEFAULT_REGISTRY,
     EventRegistry,
     event_type_for,
+    register_event,
     register_event_alias,
     register_handler,
 )
@@ -20,6 +21,7 @@ __all__ = [
     "OutboxWriter",
     "RetryPolicy",
     "event_type_for",
+    "register_event",
     "register_event_alias",
     "register_handler",
 ]

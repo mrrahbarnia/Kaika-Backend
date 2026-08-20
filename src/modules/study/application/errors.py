@@ -15,6 +15,10 @@ class StudySessionNotFound(StudyApplicationError):
     default_message = "study session not found"
 
 
+class StudySessionReflectionNotFound(StudyApplicationError):
+    default_message = "study session reflection not found"
+
+
 class StudyAccessDenied(StudyApplicationError):
     default_message = "study access denied"
 

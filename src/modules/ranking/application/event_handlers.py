@@ -6,6 +6,7 @@ from src.modules.study.domain import (
     StudySessionCompleted,
     UserJoinedStudyRoom,
     UserLeftStudyRoom,
+    UserRemovedFromStudyRoom,
 )
 
 from .. import domain
@@ -71,6 +72,19 @@ async def project_member_joined(
 @register_handler(UserLeftStudyRoom)
 async def project_member_left(
     event: UserLeftStudyRoom, context: EventHandlerContext
+) -> None:
+    await _service(context).project_membership(
+        event_id=event.event_id,
+        room_id=domain.RoomId(event.room_id),
+        user_id=domain.UserId(event.user_id),
+        status=domain.RankingMembershipStatus.LEFT,
+        occurred_at=event.occurred_at,
+    )
+
+
+@register_handler(UserRemovedFromStudyRoom)
+async def project_member_removed(
+    event: UserRemovedFromStudyRoom, context: EventHandlerContext
 ) -> None:
     await _service(context).project_membership(
         event_id=event.event_id,

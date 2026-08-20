@@ -31,6 +31,17 @@ class EventRegistry:
         # Mapping
         self._handlers: dict[tuple[str, int], list[RegisteredHandler]] = {}
 
+    def event(
+        self, event_cls: type[DomainEvent], *, schema_version: int = 1
+    ) -> None:
+        self._validate_event_class(event_cls)
+        self._validate_version(schema_version)
+        key = (event_type_for(event_cls), schema_version)
+        existing = self._event_classes.get(key)
+        if existing is not None and existing is not event_cls:
+            raise EventRegistryError(f"event contract {key[0]!r} is already registered")
+        self._event_classes[key] = event_cls
+
     def handler(
         self,
         event_cls: type[EventT],
@@ -57,7 +68,7 @@ class EventRegistry:
                     f"handler {handler_name!r} is already registered for {event_type!r}"
                 )
 
-            self._event_classes[key] = event_cls
+            self.event(event_cls, schema_version=schema_version)
             registered = RegisteredHandler(
                 event_cls=event_cls,
                 event_type=event_type,
@@ -171,6 +182,12 @@ def register_handler(
     event_cls: type[EventT],
 ) -> Callable[[TypedEventHandler[EventT]], TypedEventHandler[EventT]]:
     return DEFAULT_REGISTRY.handler(event_cls)
+
+
+def register_event(
+    event_cls: type[DomainEvent], *, schema_version: int = 1
+) -> None:
+    DEFAULT_REGISTRY.event(event_cls, schema_version=schema_version)
 
 
 def register_event_alias(

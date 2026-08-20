@@ -12,6 +12,7 @@ from src.modules.identity.infra import JWT
 from ..infra import REDIS_CLIENT, SESSION_MAKER
 
 security = HTTPBearer(auto_error=True)
+optional_security = HTTPBearer(auto_error=False)
 
 
 def get_jwt_service() -> JWT:
@@ -30,6 +31,17 @@ def get_token_payload(
     token = credentials.credentials
 
     return jwt_service.decode_access(token)
+
+
+def get_optional_token_payload(
+    jwt_service: Annotated[JWT, Depends(get_jwt_service)],
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None, Security(optional_security)
+    ],
+) -> TokenIdentity | None:
+    if credentials is None:
+        return None
+    return jwt_service.decode_access(credentials.credentials)
 
 
 def get_session_maker() -> async_sessionmaker[AsyncSession]:

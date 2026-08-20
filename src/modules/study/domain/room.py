@@ -40,6 +40,12 @@ class JoinRequestStatus(StrEnum):
     REJECTED = auto()
 
 
+def _validate_utc(value: datetime) -> None:
+    offset = value.utcoffset()
+    if offset is None or offset.total_seconds() != 0:
+        raise ValueError("study timestamps must be timezone-aware UTC")
+
+
 @dataclass
 class RoomMembership:
     user_id: types.UserId
@@ -50,13 +56,17 @@ class RoomMembership:
 
     def __post_init__(self) -> None:
         _validate_utc(self.joined_at)
+
         if self.left_at is not None:
             _validate_utc(self.left_at)
-        if self.status is MembershipStatus.ACTIVE and self.left_at is not None:
+
+        if (self.status is MembershipStatus.ACTIVE) and (self.left_at is not None):
             raise ValueError("active membership cannot have a leave time")
-        if self.status is MembershipStatus.LEFT and self.left_at is None:
+
+        if (self.status is MembershipStatus.LEFT) and (self.left_at is None):
             raise ValueError("left membership requires a leave time")
-        if self.left_at is not None and self.left_at < self.joined_at:
+
+        if (self.left_at is not None) and (self.left_at < self.joined_at):
             raise ValueError("membership leave cannot precede join")
 
     @property
@@ -75,24 +85,22 @@ class RoomJoinRequest:
 
     def __post_init__(self) -> None:
         _validate_utc(self.requested_at)
+
         if self.decided_at is not None:
             _validate_utc(self.decided_at)
-        if self.status is JoinRequestStatus.PENDING and (
-            self.decided_at is not None or self.decided_by is not None
+
+        if (self.status is JoinRequestStatus.PENDING) and (
+            (self.decided_at is not None) or (self.decided_by is not None)
         ):
             raise ValueError("pending request cannot have decision data")
-        if self.status is not JoinRequestStatus.PENDING and (
-            self.decided_at is None or self.decided_by is None
+
+        if (self.status is not JoinRequestStatus.PENDING) and (
+            (self.decided_at is None) or (self.decided_by is None)
         ):
             raise ValueError("decided request requires decision data")
-        if self.decided_at is not None and self.decided_at < self.requested_at:
+
+        if (self.decided_at is not None) and (self.decided_at < self.requested_at):
             raise ValueError("join decision cannot precede request")
-
-
-def _validate_utc(value: datetime) -> None:
-    offset = value.utcoffset()
-    if offset is None or offset.total_seconds() != 0:
-        raise ValueError("study timestamps must be timezone-aware UTC")
 
 
 class StudyRoom(AggregateRoot):
@@ -107,18 +115,21 @@ class StudyRoom(AggregateRoot):
         capacity: int | None,
         invitation_code: str,
         created_at: datetime,
-        description: str = "",
+        description: str | None,
         category_ids: frozenset[types.CategoryId] = frozenset(),
         closes_at: datetime | None = None,
     ) -> None:
         super().__init__()
+
         _validate_utc(created_at)
+
         if closes_at is not None:
             _validate_utc(closes_at)
+
         if (not name.strip()) or (not invitation_code):
             raise errors.InvalidRoomConfiguration()
 
-        if capacity is not None and capacity < 1:
+        if (capacity is not None) and (capacity < 1):
             raise errors.InvalidRoomConfiguration("capacity must be positive")
 
         if (closes_at is not None) and (closes_at <= created_at):
@@ -139,6 +150,7 @@ class StudyRoom(AggregateRoot):
         self.archived_at: datetime | None = None
         self.deleted_at: datetime | None = None
         self.deleted_by: types.UserId | None = None
+        self.configuration_version = 1
         self._memberships: list[RoomMembership] = [
             RoomMembership(owner_id, MembershipRole.OWNER, created_at)
         ]
@@ -147,9 +159,6 @@ class StudyRoom(AggregateRoot):
             events.StudyRoomCreated(
                 room_id=room_id, owner_id=owner_id, occurred_at=created_at
             )
-        )
-        self._record(
-            events.RoomInvitationCodeCreated(room_id=room_id, occurred_at=created_at)
         )
 
     @classmethod
@@ -164,60 +173,69 @@ class StudyRoom(AggregateRoot):
         capacity: int | None,
         invitation_code: str,
         created_at: datetime,
-        description: str,
+        description: str | None,
         category_ids: frozenset[types.CategoryId],
         closes_at: datetime | None,
         status: RoomStatus,
         archived_at: datetime | None,
         deleted_at: datetime | None,
         deleted_by: types.UserId | None,
+        configuration_version: int,
         memberships: tuple[RoomMembership, ...],
         join_requests: tuple[RoomJoinRequest, ...],
     ) -> "StudyRoom":
         _validate_utc(created_at)
+
         for optional_timestamp in (closes_at, archived_at, deleted_at):
             if optional_timestamp is not None:
                 _validate_utc(optional_timestamp)
+
         if (
-            not name.strip()
-            or not invitation_code
-            or (capacity is not None and capacity < 1)
+            (not name.strip())
+            or (not invitation_code)
+            or ((capacity is not None) and (capacity < 1))
         ):
             raise errors.InvalidRoomConfiguration()
-        if closes_at is not None and closes_at <= created_at:
+
+        if (closes_at is not None) and (closes_at <= created_at):
             raise errors.InvalidRoomConfiguration("closing time must follow creation")
-        if status is RoomStatus.ACTIVE and (
-            archived_at is not None or deleted_at is not None or deleted_by is not None
+
+        if (status is RoomStatus.ACTIVE) and (
+            (archived_at is not None)
+            or (deleted_at is not None)
+            or (deleted_by is not None)
         ):
             raise errors.InvalidRoomConfiguration(
                 "active room cannot have archive or deletion data"
             )
-        if status is RoomStatus.ARCHIVED and archived_at is None:
+
+        if (status is RoomStatus.ARCHIVED) and (archived_at is None):
             raise errors.InvalidRoomConfiguration("archived room requires archive time")
-        if status is RoomStatus.SOFT_DELETED and (
-            deleted_at is None or deleted_by is None
+
+        if (status is RoomStatus.SOFT_DELETED) and (
+            (deleted_at is None) or (deleted_by is None)
         ):
             raise errors.InvalidRoomConfiguration(
                 "soft-deleted room requires deletion data"
             )
+
+        if configuration_version < 1:
+            raise errors.InvalidRoomConfiguration(
+                "configuration version must be positive"
+            )
+
         active_owners = [
             membership
             for membership in memberships
-            if membership.is_active and membership.role is MembershipRole.OWNER
+            if (membership.is_active) and (membership.role is MembershipRole.OWNER)
         ]
-        owner_is_valid = (
-            len(active_owners) == 1 and active_owners[0].user_id == owner_id
+        owner_is_valid = (len(active_owners) == 1) and (
+            active_owners[0].user_id == owner_id
         )
-        deleted_owner_is_valid = (
-            status is RoomStatus.SOFT_DELETED
-            and not active_owners
-            and any(
-                membership.user_id == owner_id
-                and membership.role is MembershipRole.OWNER
-                for membership in memberships
-            )
+        deleted_owner_is_valid = (status is RoomStatus.SOFT_DELETED) and (
+            not active_owners
         )
-        if not owner_is_valid and not deleted_owner_is_valid:
+        if (not owner_is_valid) and (not deleted_owner_is_valid):
             raise errors.InvalidRoomConfiguration(
                 "exactly one active owner membership is required"
             )
@@ -239,6 +257,7 @@ class StudyRoom(AggregateRoot):
         instance.archived_at = archived_at
         instance.deleted_at = deleted_at
         instance.deleted_by = deleted_by
+        instance.configuration_version = configuration_version
         instance._memberships = list(memberships)
         instance._requests = {request.request_id: request for request in join_requests}
         return instance
@@ -278,6 +297,7 @@ class StudyRoom(AggregateRoot):
         invitation_code: str | None = None,
     ) -> None:
         _validate_utc(at)
+
         self._assert_not_before_creation(at)
         self._assert_admission_open(at)
         self._assert_not_member(user_id)
@@ -287,13 +307,14 @@ class StudyRoom(AggregateRoot):
             raise errors.JoinApprovalNotAllowed("room uses open admission")
 
         if any(
-            r.user_id == user_id and r.status is JoinRequestStatus.PENDING
+            (r.user_id == user_id) and (r.status is JoinRequestStatus.PENDING)
             for r in self._requests.values()
         ):
             raise errors.JoinRequestAlreadyExists()
 
         request = RoomJoinRequest(request_id, user_id, at)
         self._requests[request_id] = request
+
         self._record(
             events.StudyRoomJoinRequested(
                 room_id=self.room_id,
@@ -307,6 +328,7 @@ class StudyRoom(AggregateRoot):
         self, *, user_id: types.UserId, at: datetime, invitation_code: str | None = None
     ) -> None:
         _validate_utc(at)
+
         self._assert_not_before_creation(at)
         self._assert_admission_open(at)
         self._assert_not_member(user_id)
@@ -321,14 +343,18 @@ class StudyRoom(AggregateRoot):
         self, *, request_id: types.JoinRequestId, decided_by: types.UserId, at: datetime
     ) -> None:
         _validate_utc(at)
+
         self._assert_not_before_creation(at)
         self._assert_admission_open(at)
         self._assert_moderator(decided_by)
+
         request = self._pending_request(request_id)
         if at < request.requested_at:
             raise ValueError("join decision cannot precede request")
+
         self._assert_not_member(request.user_id)
         self._assert_capacity_available()
+
         request.status = JoinRequestStatus.ACCEPTED
         request.decided_at = at
         request.decided_by = decided_by
@@ -338,9 +364,11 @@ class StudyRoom(AggregateRoot):
         self, *, request_id: types.JoinRequestId, decided_by: types.UserId, at: datetime
     ) -> None:
         _validate_utc(at)
+
         self._assert_not_before_creation(at)
         self._assert_active(at)
         self._assert_moderator(decided_by)
+
         request = self._pending_request(request_id)
         if at < request.requested_at:
             raise ValueError("join decision cannot precede request")
@@ -367,9 +395,11 @@ class StudyRoom(AggregateRoot):
         at: datetime,
     ) -> None:
         _validate_utc(at)
+
         self._assert_not_before_creation(at)
+
         if current_owner_id != self.owner_id:
-            raise errors.InvalidRoleChange("only owner can transfer ownership")
+            raise errors.RoomOwnerRequired()
 
         new_owner = self.active_membership(new_owner_id)
 
@@ -399,6 +429,7 @@ class StudyRoom(AggregateRoot):
 
     def leave(self, *, user_id: types.UserId, at: datetime) -> None:
         _validate_utc(at)
+
         self._assert_not_before_creation(at)
         member = self.active_membership(user_id)
 
@@ -411,8 +442,10 @@ class StudyRoom(AggregateRoot):
         if member.role is MembershipRole.OWNER:
             if self.active_member_count > 1:
                 raise errors.OwnershipTransferRequired()
+
             self._mark_left(member, at)
             self.soft_delete(deleted_by=user_id, at=at)
+
             self._record(
                 events.UserLeftStudyRoom(
                     room_id=self.room_id, user_id=user_id, occurred_at=at
@@ -431,9 +464,11 @@ class StudyRoom(AggregateRoot):
         self, *, user_id: types.UserId, assigned_by: types.UserId, at: datetime
     ) -> None:
         _validate_utc(at)
+
         self._assert_not_before_creation(at)
+
         if assigned_by != self.owner_id:
-            raise errors.InvalidRoleChange("only owner can assign admins")
+            raise errors.RoomOwnerRequired()
 
         member = self.active_membership(user_id)
 
@@ -447,6 +482,7 @@ class StudyRoom(AggregateRoot):
             raise errors.InvalidRoleChange()
 
         member.role = MembershipRole.ADMIN
+
         self._record(
             events.RoomAdminAssigned(
                 room_id=self.room_id,
@@ -460,9 +496,11 @@ class StudyRoom(AggregateRoot):
         self, *, user_id: types.UserId, removed_by: types.UserId, at: datetime
     ) -> None:
         _validate_utc(at)
+
         self._assert_not_before_creation(at)
+
         if removed_by != self.owner_id:
-            raise errors.InvalidRoleChange("only owner can remove admins")
+            raise errors.RoomOwnerRequired()
 
         member = self.active_membership(user_id)
 
@@ -487,11 +525,12 @@ class StudyRoom(AggregateRoot):
 
     def archive(self, *, archived_by: types.UserId, at: datetime) -> None:
         _validate_utc(at)
+
         self._assert_not_before_creation(at)
         self._assert_active(at)
 
         if archived_by != self.owner_id:
-            raise errors.InvalidRoleChange("only owner can archive")
+            raise errors.RoomOwnerRequired()
 
         self.status = RoomStatus.ARCHIVED
         self.archived_at = at
@@ -501,9 +540,104 @@ class StudyRoom(AggregateRoot):
             )
         )
 
-    def soft_delete(self, *, deleted_by: types.UserId, at: datetime) -> None:
+    def update_configuration(
+        self,
+        *,
+        updated_by: types.UserId,
+        name: str,
+        description: str | None,
+        visibility: RoomVisibility,
+        join_policy: RoomJoinPolicy,
+        capacity: int | None,
+        closes_at: datetime | None,
+        at: datetime,
+    ) -> bool:
+        _validate_utc(at)
+        if closes_at is not None:
+            _validate_utc(closes_at)
+        self._assert_not_before_creation(at)
+
+        if updated_by != self.owner_id:
+            raise errors.RoomOwnerRequired()
+        if self.status is not RoomStatus.ACTIVE:
+            raise errors.RoomNotActive()
+
+        normalized_name = name.strip()
+        if not normalized_name:
+            raise errors.InvalidRoomConfiguration("room name is required")
+        if capacity is not None and capacity < 1:
+            raise errors.InvalidRoomConfiguration("capacity must be positive")
+        if capacity is not None and capacity < self.active_member_count:
+            raise errors.RoomCapacityBelowMembership()
+
+        closes_at_changed = closes_at != self.closes_at
+        if closes_at_changed and closes_at is not None and closes_at <= at:
+            raise errors.InvalidRoomConfiguration(
+                "closing time must follow the configuration change"
+            )
+
+        values_changed = (
+            normalized_name != self.name
+            or description != self.description
+            or visibility is not self.visibility
+            or join_policy is not self.join_policy
+            or capacity != self.capacity
+            or closes_at_changed
+        )
+        if not values_changed:
+            return False
+
+        self.name = normalized_name
+        self.description = description
+        self.visibility = visibility
+        self.join_policy = join_policy
+        self.capacity = capacity
+        self.closes_at = closes_at
+        self.configuration_version += 1
+        self._record(
+            events.StudyRoomConfigurationUpdated(
+                room_id=self.room_id,
+                owner_id=updated_by,
+                configuration_version=self.configuration_version,
+                occurred_at=at,
+            )
+        )
+        return True
+
+    def remove_member(
+        self, *, user_id: types.UserId, removed_by: types.UserId, at: datetime
+    ) -> None:
         _validate_utc(at)
         self._assert_not_before_creation(at)
+
+        if removed_by != self.owner_id:
+            raise errors.RoomOwnerRequired()
+        if self.status is not RoomStatus.ACTIVE:
+            raise errors.RoomNotActive()
+        if user_id == self.owner_id:
+            raise errors.MemberRemovalNotAllowed("owner cannot remove themselves")
+
+        member = self.active_membership(user_id)
+        if member is None:
+            raise errors.MemberNotFound()
+        if at < member.joined_at:
+            raise ValueError("member removal cannot precede membership")
+
+        self._mark_left(member, at)
+        self._record(
+            events.UserRemovedFromStudyRoom(
+                room_id=self.room_id,
+                user_id=user_id,
+                removed_by=removed_by,
+                occurred_at=at,
+            )
+        )
+
+    def soft_delete(self, *, deleted_by: types.UserId, at: datetime) -> None:
+        _validate_utc(at)
+
+        self._assert_not_before_creation(at)
+
         if self.status is RoomStatus.SOFT_DELETED:
             return
 
@@ -553,8 +687,10 @@ class StudyRoom(AggregateRoot):
     def _verify_hidden_access(self, code: str | None) -> None:
         if self.visibility is RoomVisibility.VISIBLE:
             return
+
         if code is None:
             raise errors.InvitationCodeRequired()
+
         if code != self.invitation_code:
             raise errors.InvalidInvitationCode()
 
@@ -568,12 +704,13 @@ class StudyRoom(AggregateRoot):
                 MembershipRole.ADMIN,
             )
         ):
-            raise errors.JoinApprovalNotAllowed()
+            raise errors.RoomModeratorRequired()
 
     def _pending_request(self, request_id: types.JoinRequestId) -> RoomJoinRequest:
         request = self._requests.get(request_id)
         if (request is None) or (request.status is not JoinRequestStatus.PENDING):
             raise errors.JoinRequestNotFound()
+
         return request
 
     def _add_member(self, user_id: types.UserId, at: datetime) -> None:

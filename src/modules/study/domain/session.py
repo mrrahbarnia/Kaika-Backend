@@ -53,11 +53,14 @@ class StudySession(AggregateRoot):
         completed_at: datetime | None,
     ) -> "StudySession":
         cls._validate_timestamp(started_at)
+
         if completed_at is not None:
             cls._validate_timestamp(completed_at)
-        if status is StudySessionStatus.ACTIVE and completed_at is not None:
+
+        if (status is StudySessionStatus.ACTIVE) and (completed_at is not None):
             raise ValueError("active session cannot have a completion time")
-        if status is StudySessionStatus.COMPLETED and completed_at is None:
+
+        if (status is StudySessionStatus.COMPLETED) and (completed_at is None):
             raise ValueError("completed session requires a completion time")
 
         instance = cls.__new__(cls)
@@ -72,6 +75,7 @@ class StudySession(AggregateRoot):
 
     def complete(self, *, at: datetime) -> None:
         self._validate_timestamp(at)
+
         if self.status is StudySessionStatus.COMPLETED:
             raise errors.SessionAlreadyCompleted()
 

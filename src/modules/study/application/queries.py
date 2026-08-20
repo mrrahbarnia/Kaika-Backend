@@ -70,6 +70,11 @@ class StudyQueryService:
     ) -> CursorPage[RoomSummary]:
         _validate_limit(limit)
         decoded_cursor = _decode_cursor(cursor)
+        typed_cursor = (
+            (decoded_cursor[0], domain.RoomId(decoded_cursor[1]))
+            if decoded_cursor is not None
+            else None
+        )
         async with self._session_maker.begin() as session:
             rows = await self._read_repo.discover_rooms(
                 session,
@@ -77,7 +82,7 @@ class StudyQueryService:
                 text=text,
                 category_ids=category_ids,
                 join_policy=join_policy,
-                cursor=decoded_cursor,
+                cursor=typed_cursor,
                 limit=limit,
             )
         page_rows = rows[:limit]
@@ -137,13 +142,18 @@ class StudyQueryService:
     ) -> CursorPage[MembershipView]:
         _validate_limit(limit)
         decoded_cursor = _decode_cursor(cursor)
+        typed_cursor = (
+            (decoded_cursor[0], domain.UserId(decoded_cursor[1]))
+            if decoded_cursor is not None
+            else None
+        )
         async with self._session_maker.begin() as session:
             room = await self._required_room(session, room_id)
             self._assert_active_member_or_platform_admin(room, actor)
             rows = await self._read_repo.memberships(
                 session,
                 room_id=room_id,
-                cursor=decoded_cursor,
+                cursor=typed_cursor,
                 limit=limit,
             )
         page_rows = rows[:limit]
@@ -174,6 +184,11 @@ class StudyQueryService:
     ) -> CursorPage[JoinRequestView]:
         _validate_limit(limit)
         decoded_cursor = _decode_cursor(cursor)
+        typed_cursor = (
+            (decoded_cursor[0], domain.JoinRequestId(decoded_cursor[1]))
+            if decoded_cursor is not None
+            else None
+        )
         async with self._session_maker.begin() as session:
             room = await self._required_room(session, room_id)
             if not actor.is_platform_admin and not self._is_room_moderator(
@@ -183,7 +198,7 @@ class StudyQueryService:
             rows = await self._read_repo.pending_requests(
                 session,
                 room_id=room_id,
-                cursor=decoded_cursor,
+                cursor=typed_cursor,
                 limit=limit,
             )
         page_rows = rows[:limit]
@@ -217,11 +232,16 @@ class StudyQueryService:
         if requested_user != actor.user_id and not actor.is_platform_admin:
             raise errors.StudyAccessDenied("users may only view their own sessions")
         decoded_cursor = _decode_cursor(cursor)
+        typed_cursor = (
+            (decoded_cursor[0], domain.SessionId(decoded_cursor[1]))
+            if decoded_cursor is not None
+            else None
+        )
         async with self._session_maker.begin() as session:
             rows = await self._read_repo.sessions(
                 session,
                 user_id=requested_user,
-                cursor=decoded_cursor,
+                cursor=typed_cursor,
                 limit=limit,
             )
         page_rows = rows[:limit]
@@ -259,7 +279,7 @@ class StudyQueryService:
     async def _required_room(
         self, session: AsyncSession, room_id: domain.RoomId
     ) -> domain.StudyRoom:
-        room = await self._room_repo.get(session, room_id)
+        room = await self._room_repo.get_by_id(session, room_id)
         if room is None:
             raise errors.StudyRoomNotFound(str(room_id))
         return room

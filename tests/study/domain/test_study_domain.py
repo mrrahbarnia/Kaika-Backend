@@ -33,6 +33,7 @@ def room(
         capacity=capacity,
         invitation_code="constant-code",
         created_at=NOW,
+        description=None,
         closes_at=closes_at,
     )
 
@@ -44,10 +45,7 @@ def test_room_creation_makes_owner_and_records_events() -> None:
     assert aggregate.owner_id == owner
     assert aggregate.active_member_count == 1
     assert aggregate.memberships[0].role is domain.MembershipRole.OWNER
-    assert [type(event).__name__ for event in aggregate.events] == [
-        "StudyRoomCreated",
-        "RoomInvitationCodeCreated",
-    ]
+    assert [type(event).__name__ for event in aggregate.events] == ["StudyRoomCreated"]
 
 
 def test_hidden_open_room_requires_code_and_admits_immediately() -> None:
@@ -181,7 +179,7 @@ def test_non_moderator_cannot_accept_join_request() -> None:
         request_id=request_id, user_id=applicant, at=NOW + timedelta(minutes=3)
     )
 
-    with pytest.raises(domain.JoinApprovalNotAllowed):
+    with pytest.raises(domain.RoomModeratorRequired):
         aggregate.accept_join_request(
             request_id=request_id, decided_by=member, at=NOW + timedelta(minutes=4)
         )
@@ -288,6 +286,7 @@ def test_rehydrated_room_does_not_record_creation_events() -> None:
         archived_at=aggregate.archived_at,
         deleted_at=aggregate.deleted_at,
         deleted_by=aggregate.deleted_by,
+        configuration_version=aggregate.configuration_version,
         memberships=aggregate.memberships,
         join_requests=aggregate.join_requests,
     )
@@ -359,3 +358,217 @@ def test_room_actions_cannot_precede_creation_or_request() -> None:
         )
     with pytest.raises(ValueError, match="cannot precede creation"):
         aggregate.archive(archived_by=aggregate.owner_id, at=NOW - timedelta(seconds=1))
+
+
+def test_owner_updates_configuration_and_records_versioned_fact() -> None:
+    owner = uid()
+    aggregate = room(owner=owner, capacity=None)
+    aggregate.collect_events()
+
+    changed = aggregate.update_configuration(
+        updated_by=owner,
+        name="  Better room  ",
+        description="A safe description",
+        visibility=domain.RoomVisibility.HIDDEN,
+        join_policy=domain.RoomJoinPolicy.APPROVAL_REQUIRED,
+        capacity=2,
+        closes_at=NOW + timedelta(hours=2),
+        at=NOW + timedelta(minutes=1),
+    )
+
+    assert changed is True
+    assert aggregate.name == "Better room"
+    assert aggregate.description == "A safe description"
+    assert aggregate.configuration_version == 2
+    event = aggregate.events[-1]
+    assert isinstance(event, domain.StudyRoomConfigurationUpdated)
+    assert event.configuration_version == 2
+
+
+def test_configuration_noop_does_not_increment_revision_or_record_event() -> None:
+    aggregate = room(capacity=None)
+    aggregate.collect_events()
+
+    changed = aggregate.update_configuration(
+        updated_by=aggregate.owner_id,
+        name=aggregate.name,
+        description=aggregate.description,
+        visibility=aggregate.visibility,
+        join_policy=aggregate.join_policy,
+        capacity=aggregate.capacity,
+        closes_at=aggregate.closes_at,
+        at=NOW + timedelta(minutes=1),
+    )
+
+    assert changed is False
+    assert aggregate.configuration_version == 1
+    assert aggregate.events == []
+
+
+def test_capacity_cannot_be_lowered_below_active_membership() -> None:
+    aggregate = room(capacity=None)
+    aggregate.join_open(user_id=uid(), at=NOW + timedelta(minutes=1))
+
+    with pytest.raises(domain.RoomCapacityBelowMembership):
+        aggregate.update_configuration(
+            updated_by=aggregate.owner_id,
+            name=aggregate.name,
+            description=aggregate.description,
+            visibility=aggregate.visibility,
+            join_policy=aggregate.join_policy,
+            capacity=1,
+            closes_at=aggregate.closes_at,
+            at=NOW + timedelta(minutes=2),
+        )
+
+
+def test_closed_active_room_can_be_reopened_by_owner() -> None:
+    aggregate = room(closes_at=NOW + timedelta(minutes=1))
+
+    aggregate.update_configuration(
+        updated_by=aggregate.owner_id,
+        name=aggregate.name,
+        description=aggregate.description,
+        visibility=aggregate.visibility,
+        join_policy=aggregate.join_policy,
+        capacity=aggregate.capacity,
+        closes_at=None,
+        at=NOW + timedelta(minutes=2),
+    )
+
+    assert aggregate.closes_at is None
+
+
+def test_non_owner_cannot_edit_or_remove_members() -> None:
+    aggregate = room()
+    member = uid()
+    aggregate.join_open(user_id=member, at=NOW + timedelta(minutes=1))
+
+    with pytest.raises(domain.RoomOwnerRequired):
+        aggregate.update_configuration(
+            updated_by=member,
+            name="Changed",
+            description=None,
+            visibility=aggregate.visibility,
+            join_policy=aggregate.join_policy,
+            capacity=aggregate.capacity,
+            closes_at=None,
+            at=NOW + timedelta(minutes=2),
+        )
+    with pytest.raises(domain.RoomOwnerRequired):
+        aggregate.remove_member(
+            user_id=member, removed_by=member, at=NOW + timedelta(minutes=2)
+        )
+
+
+def test_owner_removes_member_and_preserves_ended_membership() -> None:
+    owner = uid()
+    aggregate = room(owner=owner)
+    member = uid()
+    aggregate.join_open(user_id=member, at=NOW + timedelta(minutes=1))
+    aggregate.collect_events()
+
+    aggregate.remove_member(
+        user_id=member, removed_by=owner, at=NOW + timedelta(minutes=2)
+    )
+
+    membership = next(item for item in aggregate.memberships if item.user_id == member)
+    assert membership.status is domain.MembershipStatus.LEFT
+    assert membership.left_at == NOW + timedelta(minutes=2)
+    assert isinstance(aggregate.events[-1], domain.UserRemovedFromStudyRoom)
+
+
+def test_archived_room_configuration_is_immutable() -> None:
+    aggregate = room()
+    aggregate.archive(archived_by=aggregate.owner_id, at=NOW + timedelta(minutes=1))
+
+    with pytest.raises(domain.RoomNotActive):
+        aggregate.update_configuration(
+            updated_by=aggregate.owner_id,
+            name="Changed",
+            description=None,
+            visibility=aggregate.visibility,
+            join_policy=aggregate.join_policy,
+            capacity=aggregate.capacity,
+            closes_at=None,
+            at=NOW + timedelta(minutes=2),
+        )
+
+
+def test_session_reflection_validates_lesson_subject_relationships() -> None:
+    reflection = domain.SessionReflection(
+        reflection_id=domain.ReflectionId(uuid4()),
+        session_id=domain.SessionId(uuid4()),
+        user_id=uid(),
+        lesson_key=domain.LessonKey.MATHEMATICS,
+        subject_keys=frozenset(
+            {domain.SubjectKey.CALCULUS, domain.SubjectKey.INTEGRAL}
+        ),
+        custom_lesson=None,
+        question_key=domain.ReflectionQuestionKey.MOOD_AFTER_STUDY,
+        created_at=NOW,
+    )
+
+    assert reflection.lesson_context == "mathematics"
+    with pytest.raises(domain.InvalidSessionReflection):
+        domain.SessionReflection(
+            reflection_id=domain.ReflectionId(uuid4()),
+            session_id=domain.SessionId(uuid4()),
+            user_id=uid(),
+            lesson_key=domain.LessonKey.MATHEMATICS,
+            subject_keys=frozenset({domain.SubjectKey.GENETICS}),
+            custom_lesson=None,
+            question_key=domain.ReflectionQuestionKey.MOOD_AFTER_STUDY,
+            created_at=NOW,
+        )
+
+
+def test_other_lesson_requires_text_and_rejects_fixed_subjects() -> None:
+    reflection = domain.SessionReflection(
+        reflection_id=domain.ReflectionId(uuid4()),
+        session_id=domain.SessionId(uuid4()),
+        user_id=uid(),
+        lesson_key=domain.LessonKey.OTHER,
+        subject_keys=frozenset(),
+        custom_lesson="  Civil engineering  ",
+        question_key=domain.ReflectionQuestionKey.ENERGY_AFTER_STUDY,
+        created_at=NOW,
+    )
+
+    assert reflection.custom_lesson == "Civil engineering"
+    assert reflection.lesson_context == "other:civil engineering"
+    with pytest.raises(domain.InvalidSessionReflection):
+        domain.SessionReflection(
+            reflection_id=domain.ReflectionId(uuid4()),
+            session_id=domain.SessionId(uuid4()),
+            user_id=uid(),
+            lesson_key=domain.LessonKey.OTHER,
+            subject_keys=frozenset({domain.SubjectKey.DESIGN}),
+            custom_lesson="Civil engineering",
+            question_key=domain.ReflectionQuestionKey.ENERGY_AFTER_STUDY,
+            created_at=NOW,
+        )
+
+
+def test_reflection_answer_is_question_specific_and_immutable() -> None:
+    reflection = domain.SessionReflection(
+        reflection_id=domain.ReflectionId(uuid4()),
+        session_id=domain.SessionId(uuid4()),
+        user_id=uid(),
+        lesson_key=domain.LessonKey.PHYSICS,
+        subject_keys=frozenset({domain.SubjectKey.MECHANICS}),
+        custom_lesson=None,
+        question_key=domain.ReflectionQuestionKey.ENERGY_AFTER_STUDY,
+        created_at=NOW,
+    )
+
+    with pytest.raises(domain.InvalidSessionReflection):
+        reflection.answer(answer_key="very_high", at=NOW + timedelta(minutes=1))
+
+    reflection.answer(answer_key="energized", at=NOW + timedelta(minutes=1))
+    reflection.answer(answer_key="energized", at=NOW + timedelta(minutes=2))
+    assert reflection.answer_key == "energized"
+    assert reflection.answered_at == NOW + timedelta(minutes=1)
+
+    with pytest.raises(domain.SessionReflectionAlreadyAnswered):
+        reflection.answer(answer_key="tired", at=NOW + timedelta(minutes=2))

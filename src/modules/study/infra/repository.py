@@ -1,5 +1,4 @@
 from datetime import datetime
-from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -12,8 +11,11 @@ from .db_models import (
     RoomJoinRequestModel,
     RoomMembershipModel,
     StudyRoomCategoryModel,
+    StudyRoomConfigurationHistoryModel,
     StudyRoomModel,
     StudySessionModel,
+    StudySessionReflectionModel,
+    StudySessionReflectionSubjectModel,
 )
 
 
@@ -36,6 +38,23 @@ class StudyRoomRepo:
                     StudyRoomModel.archived_at: room.archived_at,
                     StudyRoomModel.deleted_at: room.deleted_at,
                     StudyRoomModel.deleted_by: room.deleted_by,
+                    StudyRoomModel.configuration_version: room.configuration_version,
+                }
+            )
+        )
+        await session.execute(
+            sa.insert(StudyRoomConfigurationHistoryModel).values(
+                {
+                    StudyRoomConfigurationHistoryModel.room_id: room.room_id,
+                    StudyRoomConfigurationHistoryModel.revision: room.configuration_version,
+                    StudyRoomConfigurationHistoryModel.name: room.name,
+                    StudyRoomConfigurationHistoryModel.description: room.description,
+                    StudyRoomConfigurationHistoryModel.visibility: room.visibility,
+                    StudyRoomConfigurationHistoryModel.join_policy: room.join_policy,
+                    StudyRoomConfigurationHistoryModel.capacity: room.capacity,
+                    StudyRoomConfigurationHistoryModel.closes_at: room.closes_at,
+                    StudyRoomConfigurationHistoryModel.changed_by: room.owner_id,
+                    StudyRoomConfigurationHistoryModel.changed_at: room.created_at,
                 }
             )
         )
@@ -84,27 +103,17 @@ class StudyRoomRepo:
                     ]
                 )
             )
-        await session.flush()
 
-    async def get(
-        self, session: AsyncSession, room_id: domain.RoomId
-    ) -> domain.StudyRoom | None:
-        model = await session.scalar(
-            sa.select(StudyRoomModel).where(StudyRoomModel.id == room_id)
-        )
-        if model is None:
-            return None
-        return await self._hydrate(session, model)
-
-    async def get_for_update(
+    async def get_by_id(
         self,
         session: AsyncSession,
         room_id: domain.RoomId,
         *,
-        db_lock: DBLock,
+        db_lock: DBLock | None = None,
     ) -> domain.StudyRoom | None:
         statement = sa.select(StudyRoomModel).where(StudyRoomModel.id == room_id)
-        if db_lock.is_active:
+
+        if db_lock is not None and db_lock.is_active:
             await session.execute(
                 sa.select(
                     sa.func.set_config(
@@ -113,40 +122,81 @@ class StudyRoomRepo:
                 )
             )
             statement = statement.with_for_update(skip_locked=db_lock.skip_locked)
+
         model = await session.scalar(statement)
+
         if model is None:
             return None
+
         return await self._hydrate(session, model)
 
-    async def save(self, session: AsyncSession, room: domain.StudyRoom) -> None:
+    async def update(self, session: AsyncSession, room: domain.StudyRoom) -> None:
         statement = (
             sa.update(StudyRoomModel)
             .where(StudyRoomModel.id == room.room_id)
             .values(
                 {
                     StudyRoomModel.owner_id: room.owner_id,
+                    StudyRoomModel.name: room.name,
+                    StudyRoomModel.description: room.description,
+                    StudyRoomModel.visibility: room.visibility,
+                    StudyRoomModel.join_policy: room.join_policy,
+                    StudyRoomModel.capacity: room.capacity,
+                    StudyRoomModel.closes_at: room.closes_at,
                     StudyRoomModel.status: room.status,
                     StudyRoomModel.archived_at: room.archived_at,
                     StudyRoomModel.deleted_at: room.deleted_at,
                     StudyRoomModel.deleted_by: room.deleted_by,
+                    StudyRoomModel.configuration_version: room.configuration_version,
                 }
             )
         )
         await session.execute(statement)
 
-        for membership in room.memberships:
-            membership_statement = pg_insert(RoomMembershipModel).values(
+        configuration_event = self._configuration_event(room)
+        if configuration_event is not None:
+            history_statement = pg_insert(StudyRoomConfigurationHistoryModel).values(
                 {
-                    RoomMembershipModel.room_id: room.room_id,
-                    RoomMembershipModel.user_id: membership.user_id,
-                    RoomMembershipModel.joined_at: membership.joined_at,
-                    RoomMembershipModel.role: membership.role,
-                    RoomMembershipModel.status: membership.status,
-                    RoomMembershipModel.left_at: membership.left_at,
+                    StudyRoomConfigurationHistoryModel.room_id: room.room_id,
+                    StudyRoomConfigurationHistoryModel.revision: room.configuration_version,
+                    StudyRoomConfigurationHistoryModel.name: room.name,
+                    StudyRoomConfigurationHistoryModel.description: room.description,
+                    StudyRoomConfigurationHistoryModel.visibility: room.visibility,
+                    StudyRoomConfigurationHistoryModel.join_policy: room.join_policy,
+                    StudyRoomConfigurationHistoryModel.capacity: room.capacity,
+                    StudyRoomConfigurationHistoryModel.closes_at: room.closes_at,
+                    StudyRoomConfigurationHistoryModel.changed_by: room.owner_id,
+                    StudyRoomConfigurationHistoryModel.changed_at: configuration_event.occurred_at,
                 }
             )
+            history_statement = history_statement.on_conflict_do_nothing(
+                index_elements=[
+                    StudyRoomConfigurationHistoryModel.room_id,
+                    StudyRoomConfigurationHistoryModel.revision,
+                ]
+            )
+            await session.execute(history_statement)
+
+        if room.memberships:
+            membership_statement = pg_insert(RoomMembershipModel).values(
+                [
+                    {
+                        RoomMembershipModel.room_id: room.room_id,
+                        RoomMembershipModel.user_id: membership.user_id,
+                        RoomMembershipModel.joined_at: membership.joined_at,
+                        RoomMembershipModel.role: membership.role,
+                        RoomMembershipModel.status: membership.status,
+                        RoomMembershipModel.left_at: membership.left_at,
+                    }
+                    for membership in room.memberships
+                ]
+            )
             membership_statement = membership_statement.on_conflict_do_update(
-                index_elements=["room_id", "user_id", "joined_at"],
+                index_elements=[
+                    RoomMembershipModel.room_id,
+                    RoomMembershipModel.user_id,
+                    RoomMembershipModel.joined_at,
+                ],
                 set_={
                     RoomMembershipModel.role: membership_statement.excluded.role,
                     RoomMembershipModel.status: membership_statement.excluded.status,
@@ -155,20 +205,23 @@ class StudyRoomRepo:
             )
             await session.execute(membership_statement)
 
-        for request in room.join_requests:
+        if room.join_requests:
             request_statement = pg_insert(RoomJoinRequestModel).values(
-                {
-                    RoomJoinRequestModel.id: request.request_id,
-                    RoomJoinRequestModel.room_id: room.room_id,
-                    RoomJoinRequestModel.user_id: request.user_id,
-                    RoomJoinRequestModel.requested_at: request.requested_at,
-                    RoomJoinRequestModel.status: request.status,
-                    RoomJoinRequestModel.decided_at: request.decided_at,
-                    RoomJoinRequestModel.decided_by: request.decided_by,
-                }
+                [
+                    {
+                        RoomJoinRequestModel.id: request.request_id,
+                        RoomJoinRequestModel.room_id: room.room_id,
+                        RoomJoinRequestModel.user_id: request.user_id,
+                        RoomJoinRequestModel.requested_at: request.requested_at,
+                        RoomJoinRequestModel.status: request.status,
+                        RoomJoinRequestModel.decided_at: request.decided_at,
+                        RoomJoinRequestModel.decided_by: request.decided_by,
+                    }
+                    for request in room.join_requests
+                ]
             )
             request_statement = request_statement.on_conflict_do_update(
-                index_elements=["id"],
+                index_elements=[RoomJoinRequestModel.id],
                 set_={
                     RoomJoinRequestModel.status: request_statement.excluded.status,
                     RoomJoinRequestModel.decided_at: request_statement.excluded.decided_at,
@@ -176,8 +229,6 @@ class StudyRoomRepo:
                 },
             )
             await session.execute(request_statement)
-
-        await session.flush()
 
     async def _hydrate(
         self, session: AsyncSession, model: StudyRoomModel
@@ -187,12 +238,18 @@ class StudyRoomRepo:
         )
         membership_statement = (
             sa.select(RoomMembershipModel)
-            .where(RoomMembershipModel.room_id == model.id)
+            .where(
+                RoomMembershipModel.room_id == model.id,
+                RoomMembershipModel.status == domain.MembershipStatus.ACTIVE,
+            )
             .order_by(RoomMembershipModel.joined_at)
         )
         requests_statement = (
             sa.select(RoomJoinRequestModel)
-            .where(RoomJoinRequestModel.room_id == model.id)
+            .where(
+                RoomJoinRequestModel.room_id == model.id,
+                RoomJoinRequestModel.status == domain.JoinRequestStatus.PENDING,
+            )
             .order_by(RoomJoinRequestModel.requested_at)
         )
         category_ids = (await session.scalars(categories_statement)).all()
@@ -215,6 +272,7 @@ class StudyRoomRepo:
             archived_at=model.archived_at,
             deleted_at=model.deleted_at,
             deleted_by=domain.UserId(model.deleted_by) if model.deleted_by else None,
+            configuration_version=model.configuration_version,
             memberships=tuple(
                 domain.RoomMembership(
                     user_id=domain.UserId(item.user_id),
@@ -240,6 +298,19 @@ class StudyRoomRepo:
             ),
         )
 
+    @staticmethod
+    def _configuration_event(
+        room: domain.StudyRoom,
+    ) -> domain.StudyRoomConfigurationUpdated | None:
+        return next(
+            (
+                item
+                for item in reversed(room.events)
+                if isinstance(item, domain.StudyRoomConfigurationUpdated)
+            ),
+            None,
+        )
+
 
 class StudySessionRepo:
     async def add(
@@ -257,19 +328,18 @@ class StudySessionRepo:
                 }
             )
         )
-        await session.flush()
 
-    async def get_for_update(
+    async def get_by_id(
         self,
         session: AsyncSession,
         session_id: domain.SessionId,
         *,
-        db_lock: DBLock,
+        db_lock: DBLock | None = None,
     ) -> domain.StudySession | None:
         statement = sa.select(StudySessionModel).where(
             StudySessionModel.id == session_id
         )
-        if db_lock.is_active:
+        if db_lock is not None and db_lock.is_active:
             await session.execute(
                 sa.select(
                     sa.func.set_config(
@@ -278,6 +348,7 @@ class StudySessionRepo:
                 )
             )
             statement = statement.with_for_update(skip_locked=db_lock.skip_locked)
+
         model = await session.scalar(statement)
         return self._domain(model) if model else None
 
@@ -293,7 +364,7 @@ class StudySessionRepo:
         model = await session.scalar(statement)
         return self._domain(model) if model else None
 
-    async def save(
+    async def update(
         self, session: AsyncSession, study_session: domain.StudySession
     ) -> None:
         statement = (
@@ -307,7 +378,6 @@ class StudySessionRepo:
             )
         )
         await session.execute(statement)
-        await session.flush()
 
     @staticmethod
     def _domain(model: StudySessionModel) -> domain.StudySession:
@@ -321,6 +391,136 @@ class StudySessionRepo:
         )
 
 
+class StudyReflectionRepo:
+    async def add(
+        self, session: AsyncSession, reflection: domain.SessionReflection
+    ) -> None:
+        await session.execute(
+            sa.insert(StudySessionReflectionModel).values(
+                {
+                    StudySessionReflectionModel.id: reflection.reflection_id,
+                    StudySessionReflectionModel.session_id: reflection.session_id,
+                    StudySessionReflectionModel.user_id: reflection.user_id,
+                    StudySessionReflectionModel.lesson_key: reflection.lesson_key.value,
+                    StudySessionReflectionModel.lesson_context: reflection.lesson_context,
+                    StudySessionReflectionModel.custom_lesson: reflection.custom_lesson,
+                    StudySessionReflectionModel.question_key: reflection.question_key.value,
+                    StudySessionReflectionModel.answer_key: reflection.answer_key,
+                    StudySessionReflectionModel.created_at: reflection.created_at,
+                    StudySessionReflectionModel.answered_at: reflection.answered_at,
+                }
+            )
+        )
+        if reflection.subject_keys:
+            await session.execute(
+                sa.insert(StudySessionReflectionSubjectModel).values(
+                    [
+                        {
+                            StudySessionReflectionSubjectModel.reflection_id: reflection.reflection_id,
+                            StudySessionReflectionSubjectModel.subject_key: subject.value,
+                        }
+                        for subject in reflection.subject_keys
+                    ]
+                )
+            )
+
+    async def get_by_id(
+        self,
+        session: AsyncSession,
+        reflection_id: domain.ReflectionId,
+        *,
+        db_lock: DBLock | None = None,
+    ) -> domain.SessionReflection | None:
+        statement = sa.select(StudySessionReflectionModel).where(
+            StudySessionReflectionModel.id == reflection_id
+        )
+        if db_lock is not None and db_lock.is_active:
+            await session.execute(
+                sa.select(
+                    sa.func.set_config(
+                        "lock_timeout", f"{db_lock.timeout_second}s", True
+                    )
+                )
+            )
+            statement = statement.with_for_update(skip_locked=db_lock.skip_locked)
+        model = await session.scalar(statement)
+        return await self._domain(session, model) if model is not None else None
+
+    async def get_by_session_id(
+        self,
+        session: AsyncSession,
+        session_id: domain.SessionId,
+    ) -> domain.SessionReflection | None:
+        model = await session.scalar(
+            sa.select(StudySessionReflectionModel).where(
+                StudySessionReflectionModel.session_id == session_id
+            )
+        )
+        return await self._domain(session, model) if model is not None else None
+
+    async def question_counts(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: domain.UserId,
+        lesson_context: str,
+    ) -> dict[domain.ReflectionQuestionKey, int]:
+        statement = (
+            sa.select(
+                StudySessionReflectionModel.question_key,
+                sa.func.count(StudySessionReflectionModel.id),
+            )
+            .where(
+                StudySessionReflectionModel.user_id == user_id,
+                StudySessionReflectionModel.lesson_context == lesson_context,
+            )
+            .group_by(StudySessionReflectionModel.question_key)
+        )
+        rows = (await session.execute(statement)).all()
+        return {
+            domain.ReflectionQuestionKey(question_key): count
+            for question_key, count in rows
+        }
+
+    async def update(
+        self, session: AsyncSession, reflection: domain.SessionReflection
+    ) -> None:
+        await session.execute(
+            sa.update(StudySessionReflectionModel)
+            .where(StudySessionReflectionModel.id == reflection.reflection_id)
+            .values(
+                {
+                    StudySessionReflectionModel.answer_key: reflection.answer_key,
+                    StudySessionReflectionModel.answered_at: reflection.answered_at,
+                }
+            )
+        )
+
+    @staticmethod
+    async def _domain(
+        session: AsyncSession, model: StudySessionReflectionModel
+    ) -> domain.SessionReflection:
+        subject_keys = (
+            await session.scalars(
+                sa.select(StudySessionReflectionSubjectModel.subject_key).where(
+                    StudySessionReflectionSubjectModel.reflection_id == model.id
+                )
+            )
+        ).all()
+        return domain.SessionReflection.rehydrate(
+            reflection_id=domain.ReflectionId(model.id),
+            session_id=domain.SessionId(model.session_id),
+            user_id=domain.UserId(model.user_id),
+            lesson_key=domain.LessonKey(model.lesson_key),
+            subject_keys=frozenset(domain.SubjectKey(item) for item in subject_keys),
+            custom_lesson=model.custom_lesson,
+            question_key=domain.ReflectionQuestionKey(model.question_key),
+            answer_key=model.answer_key,
+            created_at=model.created_at,
+            answered_at=model.answered_at,
+        )
+
+
 class StudyReadRepo:
     async def discover_rooms(
         self,
@@ -330,7 +530,7 @@ class StudyReadRepo:
         text: str | None,
         category_ids: frozenset[domain.CategoryId],
         join_policy: domain.RoomJoinPolicy | None,
-        cursor: tuple[datetime, UUID] | None,
+        cursor: tuple[datetime, domain.RoomId] | None,
         limit: int,
     ) -> list[StudyRoomModel]:
         statement = sa.select(StudyRoomModel).where(
@@ -338,14 +538,13 @@ class StudyReadRepo:
             StudyRoomModel.visibility == domain.RoomVisibility.VISIBLE,
             sa.or_(StudyRoomModel.closes_at.is_(None), StudyRoomModel.closes_at > now),
         )
-        if text:
-            pattern = f"%{text.strip()}%"
+
+        normalized_text = text.strip() if text is not None else ""
+        if normalized_text:
             statement = statement.where(
-                sa.or_(
-                    StudyRoomModel.name.ilike(pattern),
-                    StudyRoomModel.description.ilike(pattern),
-                )
+                StudyRoomModel.name.ilike(f"%{normalized_text}%")
             )
+
         if category_ids:
             statement = statement.where(
                 sa.exists(
@@ -355,8 +554,10 @@ class StudyReadRepo:
                     )
                 )
             )
+
         if join_policy is not None:
             statement = statement.where(StudyRoomModel.join_policy == join_policy)
+
         if cursor is not None:
             cursor_created_at, cursor_id = cursor
             statement = statement.where(
@@ -368,9 +569,11 @@ class StudyReadRepo:
                     ),
                 )
             )
+
         statement = statement.order_by(
             StudyRoomModel.created_at.desc(), StudyRoomModel.id.desc()
         ).limit(limit + 1)
+
         return list((await session.scalars(statement)).all())
 
     async def memberships(
@@ -378,13 +581,14 @@ class StudyReadRepo:
         session: AsyncSession,
         *,
         room_id: domain.RoomId,
-        cursor: tuple[datetime, UUID] | None,
+        cursor: tuple[datetime, domain.UserId] | None,
         limit: int,
     ) -> list[RoomMembershipModel]:
         statement = sa.select(RoomMembershipModel).where(
             RoomMembershipModel.room_id == room_id,
             RoomMembershipModel.status == domain.MembershipStatus.ACTIVE,
         )
+
         if cursor is not None:
             cursor_joined_at, cursor_user_id = cursor
             statement = statement.where(
@@ -396,9 +600,11 @@ class StudyReadRepo:
                     ),
                 )
             )
+
         statement = statement.order_by(
             RoomMembershipModel.joined_at, RoomMembershipModel.user_id
         ).limit(limit + 1)
+
         return list((await session.scalars(statement)).all())
 
     async def pending_requests(
@@ -406,13 +612,14 @@ class StudyReadRepo:
         session: AsyncSession,
         *,
         room_id: domain.RoomId,
-        cursor: tuple[datetime, UUID] | None,
+        cursor: tuple[datetime, domain.JoinRequestId] | None,
         limit: int,
     ) -> list[RoomJoinRequestModel]:
         statement = sa.select(RoomJoinRequestModel).where(
             RoomJoinRequestModel.room_id == room_id,
             RoomJoinRequestModel.status == domain.JoinRequestStatus.PENDING,
         )
+
         if cursor is not None:
             cursor_requested_at, cursor_id = cursor
             statement = statement.where(
@@ -424,9 +631,11 @@ class StudyReadRepo:
                     ),
                 )
             )
+
         statement = statement.order_by(
             RoomJoinRequestModel.requested_at, RoomJoinRequestModel.id
         ).limit(limit + 1)
+
         return list((await session.scalars(statement)).all())
 
     async def sessions(
@@ -434,12 +643,13 @@ class StudyReadRepo:
         session: AsyncSession,
         *,
         user_id: domain.UserId,
-        cursor: tuple[datetime, UUID] | None,
+        cursor: tuple[datetime, domain.SessionId] | None,
         limit: int,
     ) -> list[StudySessionModel]:
         statement = sa.select(StudySessionModel).where(
             StudySessionModel.user_id == user_id
         )
+
         if cursor is not None:
             cursor_started_at, cursor_id = cursor
             statement = statement.where(
@@ -451,7 +661,9 @@ class StudyReadRepo:
                     ),
                 )
             )
+
         statement = statement.order_by(
             StudySessionModel.started_at.desc(), StudySessionModel.id.desc()
         ).limit(limit + 1)
+
         return list((await session.scalars(statement)).all())

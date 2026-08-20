@@ -19,6 +19,7 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    op.execute(sa.text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
     platform_role = sa.Enum("ADMIN", "USER", name="platformrole")
     account_status = sa.Enum("PENDING_ACTIVATION", "ACTIVE", name="accountstatus")
     event_preparation_status = sa.Enum(
@@ -154,7 +155,7 @@ def upgrade() -> None:
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("owner_id", sa.Uuid(), nullable=False),
         sa.Column("name", sa.String(255), nullable=False),
-        sa.Column("description", sa.Text(), nullable=False),
+        sa.Column("description", sa.Text(), nullable=True),
         sa.Column("visibility", room_visibility, nullable=False),
         sa.Column("join_policy", room_join_policy, nullable=False),
         sa.Column("capacity", sa.Integer(), nullable=True),
@@ -165,6 +166,7 @@ def upgrade() -> None:
         sa.Column("archived_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("deleted_by", sa.Uuid(), nullable=True),
+        sa.Column("configuration_version", sa.Integer(), nullable=False),
         sa.CheckConstraint(
             "capacity IS NULL OR capacity > 0",
             name="ck_study_rooms_capacity_positive",
@@ -178,6 +180,10 @@ def upgrade() -> None:
             "AND deleted_by IS NOT NULL)",
             name="ck_study_rooms_lifecycle",
         ),
+        sa.CheckConstraint(
+            "configuration_version > 0",
+            name="ck_study_rooms_configuration_version_positive",
+        ),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("invitation_code"),
     )
@@ -185,6 +191,42 @@ def upgrade() -> None:
     op.create_index("ix_study_rooms_visibility", "study_rooms", ["visibility"])
     op.create_index("ix_study_rooms_join_policy", "study_rooms", ["join_policy"])
     op.create_index("ix_study_rooms_status", "study_rooms", ["status"])
+    op.create_index(
+        "ix_study_rooms_discovery",
+        "study_rooms",
+        [sa.text("created_at DESC"), sa.text("id DESC")],
+        postgresql_where=sa.text("status = 'ACTIVE' AND visibility = 'VISIBLE'"),
+    )
+    op.create_index(
+        "ix_study_rooms_name_trgm",
+        "study_rooms",
+        ["name"],
+        postgresql_using="gin",
+        postgresql_ops={"name": "gin_trgm_ops"},
+    )
+    op.create_table(
+        "study_room_configuration_history",
+        sa.Column("room_id", sa.Uuid(), nullable=False),
+        sa.Column("revision", sa.Integer(), nullable=False),
+        sa.Column("name", sa.String(255), nullable=False),
+        sa.Column("description", sa.Text(), nullable=True),
+        sa.Column("visibility", room_visibility, nullable=False),
+        sa.Column("join_policy", room_join_policy, nullable=False),
+        sa.Column("capacity", sa.Integer(), nullable=True),
+        sa.Column("closes_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("changed_by", sa.Uuid(), nullable=False),
+        sa.Column("changed_at", sa.DateTime(timezone=True), nullable=False),
+        sa.CheckConstraint(
+            "revision > 0",
+            name="ck_study_room_configuration_history_revision_positive",
+        ),
+        sa.CheckConstraint(
+            "capacity IS NULL OR capacity > 0",
+            name="ck_study_room_configuration_history_capacity_positive",
+        ),
+        sa.ForeignKeyConstraint(["room_id"], ["study_rooms.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("room_id", "revision"),
+    )
     op.create_table(
         "study_room_categories",
         sa.Column("room_id", sa.Uuid(), nullable=False),
@@ -193,9 +235,9 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("room_id", "category_id"),
     )
     op.create_index(
-        "ix_study_room_categories_category_id",
+        "ix_study_room_categories_category_room",
         "study_room_categories",
-        ["category_id"],
+        ["category_id", "room_id"],
     )
     op.create_table(
         "study_room_memberships",
@@ -228,6 +270,12 @@ def upgrade() -> None:
         "study_room_memberships",
         ["room_id", "user_id"],
         unique=True,
+        postgresql_where=sa.text("status = 'ACTIVE'"),
+    )
+    op.create_index(
+        "ix_study_active_membership_page",
+        "study_room_memberships",
+        ["room_id", "joined_at", "user_id"],
         postgresql_where=sa.text("status = 'ACTIVE'"),
     )
     op.create_table(
@@ -269,6 +317,12 @@ def upgrade() -> None:
         unique=True,
         postgresql_where=sa.text("status = 'PENDING'"),
     )
+    op.create_index(
+        "ix_study_pending_request_page",
+        "study_room_join_requests",
+        ["room_id", "requested_at", "id"],
+        postgresql_where=sa.text("status = 'PENDING'"),
+    )
     op.create_table(
         "study_sessions_v2",
         sa.Column("id", sa.Uuid(), nullable=False),
@@ -297,6 +351,60 @@ def upgrade() -> None:
         ["user_id"],
         unique=True,
         postgresql_where=sa.text("status = 'ACTIVE'"),
+    )
+    op.create_index(
+        "ix_study_user_session_page",
+        "study_sessions_v2",
+        ["user_id", sa.text("started_at DESC"), sa.text("id DESC")],
+    )
+    op.create_table(
+        "study_session_reflections",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("session_id", sa.Uuid(), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("lesson_key", sa.String(64), nullable=False),
+        sa.Column("lesson_context", sa.String(320), nullable=False),
+        sa.Column("custom_lesson", sa.String(255), nullable=True),
+        sa.Column("question_key", sa.String(64), nullable=False),
+        sa.Column("answer_key", sa.String(100), nullable=True),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("answered_at", sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint(
+            "(answer_key IS NULL AND answered_at IS NULL) OR "
+            "(answer_key IS NOT NULL AND answered_at IS NOT NULL)",
+            name="ck_study_session_reflection_answer_lifecycle",
+        ),
+        sa.CheckConstraint(
+            "(lesson_key = 'other' AND custom_lesson IS NOT NULL) OR "
+            "(lesson_key <> 'other' AND custom_lesson IS NULL)",
+            name="ck_study_session_reflection_custom_lesson",
+        ),
+        sa.ForeignKeyConstraint(
+            ["session_id"], ["study_sessions_v2.id"], ondelete="CASCADE"
+        ),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("session_id"),
+    )
+    op.create_index(
+        "ix_study_session_reflections_user_id",
+        "study_session_reflections",
+        ["user_id"],
+    )
+    op.create_index(
+        "ix_study_reflection_question_balance",
+        "study_session_reflections",
+        ["user_id", "lesson_context", "question_key"],
+    )
+    op.create_table(
+        "study_session_reflection_subjects",
+        sa.Column("reflection_id", sa.Uuid(), nullable=False),
+        sa.Column("subject_key", sa.String(64), nullable=False),
+        sa.ForeignKeyConstraint(
+            ["reflection_id"],
+            ["study_session_reflections.id"],
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("reflection_id", "subject_key"),
     )
 
     _create_gamification_tables()
@@ -460,10 +568,13 @@ def downgrade() -> None:
         "gamification_daily_activity",
         "gamification_xp_transactions",
         "gamification_profiles",
+        "study_session_reflection_subjects",
+        "study_session_reflections",
         "study_sessions_v2",
         "study_room_join_requests",
         "study_room_memberships",
         "study_room_categories",
+        "study_room_configuration_history",
         "study_rooms",
         "taxonomy_categories",
         "event_handler_deliveries",
@@ -492,3 +603,5 @@ def downgrade() -> None:
         "platformrole",
     ):
         postgresql.ENUM(name=enum_name).drop(connection, checkfirst=True)
+
+    op.execute(sa.text("DROP EXTENSION IF EXISTS pg_trgm"))

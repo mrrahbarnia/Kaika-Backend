@@ -1,20 +1,11 @@
 from datetime import datetime
-from uuid import UUID
 
 import sqlalchemy as sa
 import sqlalchemy.orm as so
 
 from src.shared.infra import BaseModel
 
-from ..domain import (
-    JoinRequestStatus,
-    MembershipRole,
-    MembershipStatus,
-    RoomJoinPolicy,
-    RoomStatus,
-    RoomVisibility,
-    StudySessionStatus,
-)
+from .. import domain
 
 
 class StudyRoomModel(BaseModel):
@@ -33,43 +24,104 @@ class StudyRoomModel(BaseModel):
             "AND deleted_by IS NOT NULL)",
             name="ck_study_rooms_lifecycle",
         ),
+        sa.CheckConstraint(
+            "configuration_version > 0",
+            name="ck_study_rooms_configuration_version_positive",
+        ),
+        sa.Index(
+            "ix_study_rooms_discovery",
+            sa.text("created_at DESC"),
+            sa.text("id DESC"),
+            postgresql_where=sa.text("status = 'ACTIVE' AND visibility = 'VISIBLE'"),
+        ),
+        sa.Index(
+            "ix_study_rooms_name_trgm",
+            "name",
+            postgresql_using="gin",
+            postgresql_ops={"name": "gin_trgm_ops"},
+        ),
     )
 
-    id: so.Mapped[UUID] = so.mapped_column(sa.Uuid(as_uuid=True), primary_key=True)
-    owner_id: so.Mapped[UUID] = so.mapped_column(sa.Uuid(as_uuid=True), index=True)
+    id: so.Mapped[domain.RoomId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), primary_key=True
+    )
+    owner_id: so.Mapped[domain.UserId] = so.mapped_column(
+        sa.Uuid(as_uuid=True),
+        index=True,
+    )
     name: so.Mapped[str] = so.mapped_column(sa.String(255))
-    description: so.Mapped[str] = so.mapped_column(sa.Text())
-    visibility: so.Mapped[RoomVisibility] = so.mapped_column(
-        sa.Enum(RoomVisibility),
+    description: so.Mapped[str | None] = so.mapped_column(sa.Text())
+    visibility: so.Mapped[domain.RoomVisibility] = so.mapped_column(
+        sa.Enum(domain.RoomVisibility),
         index=True,
     )
-    join_policy: so.Mapped[RoomJoinPolicy] = so.mapped_column(
-        sa.Enum(RoomJoinPolicy),
+    join_policy: so.Mapped[domain.RoomJoinPolicy] = so.mapped_column(
+        sa.Enum(domain.RoomJoinPolicy),
         index=True,
     )
-    capacity: so.Mapped[int | None]  # Capacity is optional
+    capacity: so.Mapped[int | None]
     invitation_code: so.Mapped[str] = so.mapped_column(sa.String(255), unique=True)
-    status: so.Mapped[RoomStatus] = so.mapped_column(
-        sa.Enum(RoomStatus),
+    status: so.Mapped[domain.RoomStatus] = so.mapped_column(
+        sa.Enum(domain.RoomStatus),
         index=True,
     )
     created_at: so.Mapped[datetime]
     closes_at: so.Mapped[datetime | None]
     archived_at: so.Mapped[datetime | None]
     deleted_at: so.Mapped[datetime | None]
-    deleted_by: so.Mapped[UUID | None]
+    deleted_by: so.Mapped[domain.UserId | None] = so.mapped_column(
+        sa.Uuid(as_uuid=True)
+    )
+    configuration_version: so.Mapped[int]
 
 
-class StudyRoomCategoryModel(BaseModel):
-    __tablename__ = "study_room_categories"
+class StudyRoomConfigurationHistoryModel(BaseModel):
+    __tablename__ = "study_room_configuration_history"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "revision > 0",
+            name="ck_study_room_configuration_history_revision_positive",
+        ),
+        sa.CheckConstraint(
+            "capacity IS NULL OR capacity > 0",
+            name="ck_study_room_configuration_history_capacity_positive",
+        ),
+    )
 
-    room_id: so.Mapped[UUID] = so.mapped_column(
+    room_id: so.Mapped[domain.RoomId] = so.mapped_column(
         sa.Uuid(as_uuid=True),
         sa.ForeignKey(f"{StudyRoomModel.__tablename__}.id", ondelete="CASCADE"),
         primary_key=True,
     )
-    category_id: so.Mapped[UUID] = so.mapped_column(
-        sa.Uuid(as_uuid=True), primary_key=True, index=True
+    revision: so.Mapped[int] = so.mapped_column(primary_key=True)
+    name: so.Mapped[str] = so.mapped_column(sa.String(255))
+    description: so.Mapped[str | None] = so.mapped_column(sa.Text())
+    visibility: so.Mapped[domain.RoomVisibility] = so.mapped_column(
+        sa.Enum(domain.RoomVisibility)
+    )
+    join_policy: so.Mapped[domain.RoomJoinPolicy] = so.mapped_column(
+        sa.Enum(domain.RoomJoinPolicy)
+    )
+    capacity: so.Mapped[int | None]
+    closes_at: so.Mapped[datetime | None]
+    changed_by: so.Mapped[domain.UserId] = so.mapped_column(sa.Uuid(as_uuid=True))
+    changed_at: so.Mapped[datetime]
+
+
+class StudyRoomCategoryModel(BaseModel):
+    __tablename__ = "study_room_categories"
+    __table_args__ = (
+        sa.Index("ix_study_room_categories_category_room", "category_id", "room_id"),
+    )
+
+    room_id: so.Mapped[domain.RoomId] = so.mapped_column(
+        sa.Uuid(as_uuid=True),
+        sa.ForeignKey(f"{StudyRoomModel.__tablename__}.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    category_id: so.Mapped[domain.CategoryId] = so.mapped_column(
+        sa.Uuid(as_uuid=True),
+        primary_key=True,
     )
 
 
@@ -88,20 +140,31 @@ class RoomMembershipModel(BaseModel):
             unique=True,
             postgresql_where=sa.text("status = 'ACTIVE'"),
         ),
+        sa.Index(
+            "ix_study_active_membership_page",
+            "room_id",
+            "joined_at",
+            "user_id",
+            postgresql_where=sa.text("status = 'ACTIVE'"),
+        ),
     )
 
-    room_id: so.Mapped[UUID] = so.mapped_column(
+    room_id: so.Mapped[domain.RoomId] = so.mapped_column(
         sa.Uuid(as_uuid=True),
         sa.ForeignKey(f"{StudyRoomModel.__tablename__}.id", ondelete="CASCADE"),
         primary_key=True,
     )
-    user_id: so.Mapped[UUID] = so.mapped_column(
-        sa.Uuid(as_uuid=True), primary_key=True, index=True
+    user_id: so.Mapped[domain.UserId] = so.mapped_column(
+        sa.Uuid(as_uuid=True),
+        primary_key=True,
+        index=True,
     )
     joined_at: so.Mapped[datetime] = so.mapped_column(primary_key=True)
-    role: so.Mapped[MembershipRole] = so.mapped_column(sa.Enum(MembershipRole))
-    status: so.Mapped[MembershipStatus] = so.mapped_column(
-        sa.Enum(MembershipStatus),
+    role: so.Mapped[domain.MembershipRole] = so.mapped_column(
+        sa.Enum(domain.MembershipRole)
+    )
+    status: so.Mapped[domain.MembershipStatus] = so.mapped_column(
+        sa.Enum(domain.MembershipStatus),
         index=True,
     )
     left_at: so.Mapped[datetime | None]
@@ -122,22 +185,36 @@ class RoomJoinRequestModel(BaseModel):
             unique=True,
             postgresql_where=sa.text("status = 'PENDING'"),
         ),
+        sa.Index(
+            "ix_study_pending_request_page",
+            "room_id",
+            "requested_at",
+            "id",
+            postgresql_where=sa.text("status = 'PENDING'"),
+        ),
     )
 
-    id: so.Mapped[UUID] = so.mapped_column(sa.Uuid(as_uuid=True), primary_key=True)
-    room_id: so.Mapped[UUID] = so.mapped_column(
+    id: so.Mapped[domain.JoinRequestId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), primary_key=True
+    )
+    room_id: so.Mapped[domain.RoomId] = so.mapped_column(
         sa.Uuid(as_uuid=True),
         sa.ForeignKey(f"{StudyRoomModel.__tablename__}.id", ondelete="CASCADE"),
         index=True,
     )
-    user_id: so.Mapped[UUID] = so.mapped_column(sa.Uuid(as_uuid=True), index=True)
+    user_id: so.Mapped[domain.UserId] = so.mapped_column(
+        sa.Uuid(as_uuid=True),
+        index=True,
+    )
     requested_at: so.Mapped[datetime]
-    status: so.Mapped[JoinRequestStatus] = so.mapped_column(
-        sa.Enum(JoinRequestStatus),
+    status: so.Mapped[domain.JoinRequestStatus] = so.mapped_column(
+        sa.Enum(domain.JoinRequestStatus),
         index=True,
     )
     decided_at: so.Mapped[datetime | None]
-    decided_by: so.Mapped[UUID | None] = so.mapped_column(sa.Uuid(as_uuid=True))
+    decided_by: so.Mapped[domain.UserId | None] = so.mapped_column(
+        sa.Uuid(as_uuid=True)
+    )
 
 
 class StudySessionModel(BaseModel):
@@ -154,18 +231,83 @@ class StudySessionModel(BaseModel):
             unique=True,
             postgresql_where=sa.text("status = 'ACTIVE'"),
         ),
+        sa.Index(
+            "ix_study_user_session_page",
+            "user_id",
+            sa.text("started_at DESC"),
+            sa.text("id DESC"),
+        ),
     )
 
-    id: so.Mapped[UUID] = so.mapped_column(sa.Uuid(as_uuid=True), primary_key=True)
-    room_id: so.Mapped[UUID] = so.mapped_column(
+    id: so.Mapped[domain.SessionId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), primary_key=True
+    )
+    room_id: so.Mapped[domain.RoomId] = so.mapped_column(
         sa.Uuid(as_uuid=True),
         sa.ForeignKey("study_rooms.id", ondelete="RESTRICT"),
         index=True,
     )
-    user_id: so.Mapped[UUID] = so.mapped_column(sa.Uuid(as_uuid=True), index=True)
+    user_id: so.Mapped[domain.UserId] = so.mapped_column(
+        sa.Uuid(as_uuid=True),
+        index=True,
+    )
     started_at: so.Mapped[datetime] = so.mapped_column(index=True)
-    status: so.Mapped[StudySessionStatus] = so.mapped_column(
-        sa.Enum(StudySessionStatus),
+    status: so.Mapped[domain.StudySessionStatus] = so.mapped_column(
+        sa.Enum(domain.StudySessionStatus),
         index=True,
     )
     completed_at: so.Mapped[datetime | None]
+
+
+class StudySessionReflectionModel(BaseModel):
+    __tablename__ = "study_session_reflections"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "(answer_key IS NULL AND answered_at IS NULL) OR "
+            "(answer_key IS NOT NULL AND answered_at IS NOT NULL)",
+            name="ck_study_session_reflection_answer_lifecycle",
+        ),
+        sa.CheckConstraint(
+            "(lesson_key = 'other' AND custom_lesson IS NOT NULL) OR "
+            "(lesson_key <> 'other' AND custom_lesson IS NULL)",
+            name="ck_study_session_reflection_custom_lesson",
+        ),
+        sa.Index(
+            "ix_study_reflection_question_balance",
+            "user_id",
+            "lesson_context",
+            "question_key",
+        ),
+    )
+
+    id: so.Mapped[domain.ReflectionId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), primary_key=True
+    )
+    session_id: so.Mapped[domain.SessionId] = so.mapped_column(
+        sa.Uuid(as_uuid=True),
+        sa.ForeignKey(f"{StudySessionModel.__tablename__}.id", ondelete="CASCADE"),
+        unique=True,
+    )
+    user_id: so.Mapped[domain.UserId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), index=True
+    )
+    lesson_key: so.Mapped[str] = so.mapped_column(sa.String(64))
+    lesson_context: so.Mapped[str] = so.mapped_column(sa.String(320))
+    custom_lesson: so.Mapped[str | None] = so.mapped_column(sa.String(255))
+    question_key: so.Mapped[str] = so.mapped_column(sa.String(64))
+    answer_key: so.Mapped[str | None] = so.mapped_column(sa.String(100))
+    created_at: so.Mapped[datetime]
+    answered_at: so.Mapped[datetime | None]
+
+
+class StudySessionReflectionSubjectModel(BaseModel):
+    __tablename__ = "study_session_reflection_subjects"
+
+    reflection_id: so.Mapped[domain.ReflectionId] = so.mapped_column(
+        sa.Uuid(as_uuid=True),
+        sa.ForeignKey(
+            f"{StudySessionReflectionModel.__tablename__}.id", ondelete="CASCADE"
+        ),
+        primary_key=True,
+    )
+    subject_key: so.Mapped[str] = so.mapped_column(sa.String(64), primary_key=True)

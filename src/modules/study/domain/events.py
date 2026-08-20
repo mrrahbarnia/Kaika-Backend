@@ -25,15 +25,17 @@ class StudyRoomSoftDeleted(DomainEvent):
 
 
 @dataclass(frozen=True, kw_only=True)
+class StudyRoomConfigurationUpdated(DomainEvent):
+    room_id: types.RoomId
+    owner_id: types.UserId
+    configuration_version: int
+
+
+@dataclass(frozen=True, kw_only=True)
 class RoomOwnershipTransferred(DomainEvent):
     room_id: types.RoomId
     previous_owner_id: types.UserId
     new_owner_id: types.UserId
-
-
-@dataclass(frozen=True, kw_only=True)
-class RoomInvitationCodeCreated(DomainEvent):
-    room_id: types.RoomId
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -61,6 +63,13 @@ class StudyRoomJoinRequestRejected(DomainEvent):
 class UserLeftStudyRoom(DomainEvent):
     room_id: types.RoomId
     user_id: types.UserId
+
+
+@dataclass(frozen=True, kw_only=True)
+class UserRemovedFromStudyRoom(DomainEvent):
+    room_id: types.RoomId
+    user_id: types.UserId
+    removed_by: types.UserId
 
 
 @dataclass(frozen=True, kw_only=True)

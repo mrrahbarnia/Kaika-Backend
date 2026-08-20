@@ -18,7 +18,7 @@ class CreateRoomCommand:
     visibility: domain.RoomVisibility
     join_policy: domain.RoomJoinPolicy
     capacity: int | None
-    description: str = ""
+    description: str | None = None
     category_ids: frozenset[domain.CategoryId] = frozenset()
     closes_at: datetime | None = None
 
@@ -47,9 +47,75 @@ class ChangeRoomMemberCommand:
     user_id: domain.UserId
 
 
+class MemberRoleChange(StrEnum):
+    OWNER = auto()
+    ADMIN = auto()
+    MEMBER = auto()
+
+
+@dataclass(frozen=True, kw_only=True)
+class ChangeMemberRoleCommand:
+    room_id: domain.RoomId
+    user_id: domain.UserId
+    role: MemberRoleChange
+
+
+class JoinRequestDecision(StrEnum):
+    ACCEPTED = auto()
+    REJECTED = auto()
+
+
+@dataclass(frozen=True, kw_only=True)
+class ResolveJoinRequestCommand:
+    room_id: domain.RoomId
+    request_id: domain.JoinRequestId
+    decision: JoinRequestDecision
+
+
+class EditableRoomField(StrEnum):
+    NAME = auto()
+    DESCRIPTION = auto()
+    VISIBILITY = auto()
+    JOIN_POLICY = auto()
+    CAPACITY = auto()
+    CLOSES_AT = auto()
+
+
+@dataclass(frozen=True, kw_only=True)
+class EditRoomCommand:
+    room_id: domain.RoomId
+    fields: frozenset[EditableRoomField]
+    name: str | None = None
+    description: str | None = None
+    visibility: domain.RoomVisibility | None = None
+    join_policy: domain.RoomJoinPolicy | None = None
+    capacity: int | None = None
+    closes_at: datetime | None = None
+
+
 @dataclass(frozen=True, kw_only=True)
 class StartSessionCommand:
     room_id: domain.RoomId
+
+
+@dataclass(frozen=True, kw_only=True)
+class SubmitSessionReflectionCommand:
+    session_id: domain.SessionId
+    lesson_key: domain.LessonKey
+    subject_keys: frozenset[domain.SubjectKey]
+    custom_lesson: str | None = None
+
+
+@dataclass(frozen=True)
+class SubmitSessionReflectionResult:
+    reflection_id: domain.ReflectionId
+    question_key: domain.ReflectionQuestionKey
+
+
+@dataclass(frozen=True, kw_only=True)
+class AnswerSessionReflectionCommand:
+    reflection_id: domain.ReflectionId
+    answer_key: str
 
 
 class AdmissionStatus(StrEnum):
@@ -67,7 +133,7 @@ class AdmissionResult:
 class RoomSummary:
     room_id: domain.RoomId
     name: str
-    description: str
+    description: str | None
     visibility: domain.RoomVisibility
     join_policy: domain.RoomJoinPolicy
     capacity: int | None

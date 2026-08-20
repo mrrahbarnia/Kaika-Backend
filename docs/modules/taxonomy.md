@@ -49,6 +49,11 @@ Study has explicit approval to call this contract synchronously before creating 
 room. Validation is authoritative at lookup time. Later archival does not invalidate
 an existing Study room or remove its stored category identifiers.
 
+Consumers must not add foreign keys to `taxonomy_categories`, even when they share
+the PostgreSQL database. When a consumer requires authoritative category existence
+or lifecycle validation, it calls this producer-owned application contract and keeps
+its own opaque identifier reference.
+
 ## Error Contract
 
 Taxonomy follows Identity's reference error convention. Domain failures inherit

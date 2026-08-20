@@ -72,9 +72,6 @@ class EventConsumer:
         for event in events:
             try:
                 handler_names = self._bus.handler_names_for(event)
-                if not handler_names:
-                    raise LookupError("event has no registered handlers")
-
                 async with self._session_maker.begin() as session:
                     created = await self._repo.create_deliveries(
                         session=session,

@@ -17,6 +17,9 @@ Study owns:
 - `StudyRoom`, including lifecycle, capacity, visibility, join policy, invitation code, and ownership.
 - Room membership, join requests/waiting lists, member administration, and ownership transfer.
 - `StudySession` and the rule that a user may have only one active session globally.
+- Post-session reflections linking one lesson, its selected subjects, and one
+  frontend-rendered follow-up answer to a completed session.
+- Immutable room-configuration history used for internal audit.
 
 Study does not own:
 
@@ -46,6 +49,12 @@ The aggregate root for room lifecycle and membership decisions. It owns:
 
 Room categories are discovery metadata only. Study references Taxonomy-owned category IDs; it does not own or duplicate the category tree.
 
+The current room row stores the latest user-facing configuration. Revision 1 is
+recorded at creation, and every real owner edit appends an immutable full snapshot
+containing name, description, visibility, join policy, capacity, closing time,
+revision, actor, and UTC change time. Audit history is not exposed through HTTP in
+MVP. Empty or value-equivalent edits do not create a revision or event.
+
 ### `RoomMembership`
 
 Represents an accepted association between a user and a room. At minimum it records the room, user, role, and join/leave timestamps. Membership history is retained after the member leaves.
@@ -55,6 +64,38 @@ Join requests are pending admission records, not memberships. They may be repres
 ### `StudySession`
 
 Represents one continuous study period associated with exactly one room and one user. MVP states are `ACTIVE` and `COMPLETED`. There is no pause/resume: ending and later studying creates two sessions.
+
+### `SessionReflection`
+
+A completed session may have one immutable reflection. The frontend first asks what
+the user studied and submits one fixed lesson plus one or more subjects belonging to
+that lesson. The `OTHER` lesson instead requires custom lesson text and accepts no
+fixed subjects. Study then returns a reflection ID and a follow-up question key. The
+frontend owns all displayed question and option text and submits one answer key using
+that reflection ID.
+
+The backend owns stable follow-up question keys and a per-question set of permitted
+answer keys. There is deliberately no global answer enum because future questions
+may use unrelated answer sets. Lesson, subject, question, and answer values are
+stored as ordinary strings, not PostgreSQL enums. The initial lesson/subject catalog
+is example content and must be replaced with approved product curriculum before
+production use.
+
+The example lesson keys are `mathematics`, `physics`, `chemistry`, `biology`,
+`literature`, `history`, `geography`, `computer_science`, `language`, and `art`.
+Their subject keys are defined by `LESSON_SUBJECTS`; `mathematics` includes the
+explicit `integral` subject. The reserved `other` key uses custom text.
+
+The initial frontend question contract is:
+
+| Question key | Permitted answer keys |
+| --- | --- |
+| `mood_after_study` | `very_high`, `high`, `medium`, `low` |
+| `energy_after_study` | `energized`, `steady`, `tired`, `exhausted` |
+
+Question and answer keys are persisted API contracts. New questions may define
+completely different answer sets. Existing keys must not be renamed or repurposed,
+because the frontend and historical reflection rows both depend on their meaning.
 
 ## Room Discovery and Admission
 
@@ -87,6 +128,10 @@ For MVP, each room's invitation code is constant and does not expire or rotate a
 - A room owner may not leave while other members remain unless ownership is transferred first.
 - If the owner is the room's only member, leaving soft-deletes the room.
 - User departure never erases membership history.
+- An owner may edit an `ACTIVE` room's name, description, visibility, join policy,
+  capacity, and closing time. Categories and invitation codes are immutable.
+- A passed closing time does not change stored lifecycle status; the owner may extend
+  or clear it to reopen the room. Archived and soft-deleted rooms are immutable.
 
 ### Membership and capacity
 
@@ -98,6 +143,10 @@ For MVP, each room's invitation code is constant and does not expire or rotate a
 - Capacity must be checked again atomically when a request is accepted, because concurrent acceptances may fill the room.
 - An `OPEN` join must enforce a configured capacity atomically at admission.
 - For MVP, owner and room admins may accept pending members. No finer-grained admin permission model exists yet.
+- Only the owner may remove another active member, including an admin. The owner
+  cannot remove themselves. Removal retains membership history and does not cancel
+  an already active session.
+- Capacity may not be lowered below the active-member count. Equality is allowed.
 
 ### Study sessions
 
@@ -106,6 +155,16 @@ For MVP, each room's invitation code is constant and does not expire or rotate a
 - Archived or soft-deleted rooms cannot start sessions.
 - A user may have at most one `ACTIVE` study session across all rooms, not one per room.
 - Completion is terminal; completed sessions cannot be resumed.
+- Completion and `StudySessionCompleted` emission happen immediately, independently
+  of reflection submission, so XP and Ranking never depend on the client remaining
+  online after a session ends.
+- Reflections do not block starting another session. An unanswered reflection is
+  retained without a skip state; the frontend is responsible for prompting the user.
+- A lesson/subject submission and follow-up answer are each immutable. Identical
+  retries are idempotent, while conflicting retries fail.
+- The follow-up question is the least frequently presented question for that user
+  and lesson; ties are selected randomly. A presentation counts even when its answer
+  remains pending. Custom lessons are balanced by normalized custom text.
 - The global single-active-session rule should also be protected by a database constraint where supported.
 
 ### Semantic neutrality
@@ -133,8 +192,8 @@ Events are past-tense facts emitted by Study aggregate roots. Suggested minimum 
 - `StudyRoomCreated`
 - `StudyRoomArchived`
 - `StudyRoomSoftDeleted`
+- `StudyRoomConfigurationUpdated`
 - `RoomOwnershipTransferred`
-- `RoomInvitationCodeCreated`
 
 ### Membership
 
@@ -142,6 +201,7 @@ Events are past-tense facts emitted by Study aggregate roots. Suggested minimum 
 - `UserJoinedStudyRoom`
 - `StudyRoomJoinRequestRejected`
 - `UserLeftStudyRoom`
+- `UserRemovedFromStudyRoom`
 - `RoomAdminAssigned`
 - `RoomAdminRemoved`
 
@@ -200,12 +260,39 @@ or archived. The contract exposes no Taxonomy domain model, repository, ORM mapp
 or table. Validation is authoritative at lookup time; later category archival does
 not rewrite existing Study associations.
 
+No Study table has a foreign key to an Identity- or Taxonomy-owned table. A shared
+PostgreSQL database does not transfer table ownership. Cross-context existence or
+state validation must use the producing context's narrow public application
+contract; Study never queries the producer's tables.
+
+## HTTP Access
+
+Public callers may discover active, visible, not-yet-closed rooms and fetch their
+current detail. A valid optional Identity token additionally permits an active member
+to view hidden or archived rooms and a platform administrator to view all room
+states. All mutations, membership/request lists, and session reads require
+authentication.
+
+The `/v1/study` API exposes room discovery/creation/detail/editing, unified
+admission, membership listing/leaving/owner removal/role changes, pending-request
+decisions, archive/soft-delete transitions, and session start/list/active/complete
+operations. Completing a session returns its session ID. Submitting the lesson and
+subjects at `POST /sessions/{session_id}/reflection` returns a reflection ID and
+frontend-owned question key. `POST /reflections/{reflection_id}/answer` records one
+validated answer key. There is no skip endpoint. User responses contain only the
+latest room configuration, never audit snapshots.
+
 ## Transaction and Consistency Rules
 
 - Aggregate state changes and their outbox records commit in one transaction.
+- The current room update, immutable configuration snapshot, and Outbox fact commit
+  in one transaction under the room-row lock.
 - Consumers use event IDs or source transaction IDs for idempotency.
 - Cross-module projections are eventually consistent.
 - Capacity acceptance and global active-session enforcement require concurrency-safe database constraints/transactions in addition to domain checks.
+- Reflection creation is serialized by the session-row lock and protected by a
+  unique session constraint. Answering is serialized by the reflection-row lock.
+- Reflection data remains internal to Study and is not copied into Outbox payloads.
 - Domain logic remains testable without infrastructure.
 
 ## Definition of Done for Study Changes

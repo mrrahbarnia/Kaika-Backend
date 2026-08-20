@@ -140,6 +140,12 @@ event type from a known event type with an unsupported schema version.
 
 ## Registering Handlers
 
+An event contract that intentionally has no consumer is registered explicitly with
+`register_event(EventClass)`. This lets the worker validate and mark its Outbox row
+prepared without inventing a no-op delivery. Adding a real handler later requires no
+producer change. Handler registration also registers the event contract
+automatically.
+
 Register an async handler by passing only its event class:
 
 ```python

@@ -1,0 +1,143 @@
+from datetime import datetime
+from typing import Annotated, Self
+
+from pydantic import BaseModel, Field, model_validator
+
+from src.shared.utils import StrippedStr
+
+from .... import application, domain
+
+
+class CreateRoomIn(BaseModel):
+    name: Annotated[StrippedStr, Field(max_length=255)]
+    description: str | None = None
+    visibility: domain.RoomVisibility
+    join_policy: domain.RoomJoinPolicy
+    capacity: Annotated[int | None, Field(gt=0)] = None
+    category_ids: frozenset[domain.CategoryId] = frozenset()
+    closes_at: datetime | None = None
+
+
+class EditRoomIn(BaseModel):
+    name: Annotated[StrippedStr, Field(max_length=255)] | None = None
+    description: str | None = None
+    visibility: domain.RoomVisibility | None = None
+    join_policy: domain.RoomJoinPolicy | None = None
+    capacity: Annotated[int | None, Field(gt=0)] = None
+    closes_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_patch(self) -> Self:
+        if not self.model_fields_set:
+            raise ValueError("at least one room field is required")
+        required_values = ("name", "visibility", "join_policy")
+        if any(
+            field in self.model_fields_set and getattr(self, field) is None
+            for field in required_values
+        ):
+            raise ValueError("name, visibility, and join_policy cannot be null")
+        return self
+
+
+class AdmissionIn(BaseModel):
+    invitation_code: str | None = None
+
+
+class MemberRoleIn(BaseModel):
+    role: application.MemberRoleChange
+
+
+class JoinRequestDecisionIn(BaseModel):
+    decision: application.JoinRequestDecision
+
+
+class CreateRoomOut(BaseModel):
+    room_id: domain.RoomId
+    invitation_code: str
+
+
+class AdmissionOut(BaseModel):
+    status: application.AdmissionStatus
+    request_id: domain.JoinRequestId | None = None
+
+
+class SessionCreatedOut(BaseModel):
+    session_id: domain.SessionId
+
+
+class SessionCompletedOut(BaseModel):
+    session_id: domain.SessionId
+
+
+class SubmitSessionReflectionIn(BaseModel):
+    lesson_key: domain.LessonKey
+    subject_keys: frozenset[domain.SubjectKey]
+    custom_lesson: Annotated[StrippedStr, Field(max_length=255)] | None = None
+
+
+class SessionReflectionCreatedOut(BaseModel):
+    reflection_id: domain.ReflectionId
+    question_key: domain.ReflectionQuestionKey
+
+
+class AnswerSessionReflectionIn(BaseModel):
+    answer_key: Annotated[StrippedStr, Field(max_length=100)]
+
+
+class RoomSummaryOut(BaseModel):
+    room_id: domain.RoomId
+    name: str
+    description: str | None
+    visibility: domain.RoomVisibility
+    join_policy: domain.RoomJoinPolicy
+    capacity: int | None
+    created_at: datetime
+    closes_at: datetime | None
+
+
+class RoomDetailOut(RoomSummaryOut):
+    owner_id: domain.UserId
+    status: domain.RoomStatus
+    category_ids: frozenset[domain.CategoryId]
+    invitation_code: str | None
+
+
+class MembershipOut(BaseModel):
+    user_id: domain.UserId
+    role: domain.MembershipRole
+    joined_at: datetime
+
+
+class JoinRequestOut(BaseModel):
+    request_id: domain.JoinRequestId
+    user_id: domain.UserId
+    requested_at: datetime
+
+
+class SessionOut(BaseModel):
+    session_id: domain.SessionId
+    room_id: domain.RoomId
+    user_id: domain.UserId
+    status: domain.StudySessionStatus
+    started_at: datetime
+    completed_at: datetime | None
+
+
+class RoomPageOut(BaseModel):
+    items: tuple[RoomSummaryOut, ...]
+    next_cursor: str | None
+
+
+class MembershipPageOut(BaseModel):
+    items: tuple[MembershipOut, ...]
+    next_cursor: str | None
+
+
+class JoinRequestPageOut(BaseModel):
+    items: tuple[JoinRequestOut, ...]
+    next_cursor: str | None
+
+
+class SessionPageOut(BaseModel):
+    items: tuple[SessionOut, ...]
+    next_cursor: str | None

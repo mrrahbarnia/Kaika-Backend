@@ -1,5 +1,6 @@
 import secrets
 from datetime import UTC, datetime
+from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -10,18 +11,27 @@ from src.modules.taxonomy.application import CategoryLookup
 from src.shared.const import DBLock
 
 from .. import domain
-from ..infra import StudyRoomRepo, StudySessionRepo
+from ..infra import StudyReflectionRepo, StudyRoomRepo, StudySessionRepo
 from . import errors
 from .models import (
     ActorContext,
     AdmissionResult,
     AdmissionStatus,
+    AnswerSessionReflectionCommand,
+    ChangeMemberRoleCommand,
     ChangeRoomMemberCommand,
     CreateRoomCommand,
     CreateRoomResult,
     DecideJoinRequestCommand,
+    EditableRoomField,
+    EditRoomCommand,
+    JoinRequestDecision,
     JoinRoomCommand,
+    MemberRoleChange,
+    ResolveJoinRequestCommand,
     StartSessionCommand,
+    SubmitSessionReflectionCommand,
+    SubmitSessionReflectionResult,
 )
 
 
@@ -46,12 +56,20 @@ class RoomService:
         self, actor: ActorContext, command: CreateRoomCommand
     ) -> CreateRoomResult:
         requested_category_ids = frozenset(command.category_ids)
-        active_category_ids = await self._category_lookup.active_category_ids(
-            requested_category_ids
+        requested_category_uuids = frozenset(
+            UUID(str(category_id)) for category_id in requested_category_ids
         )
-        missing_category_ids = requested_category_ids - active_category_ids
+        active_category_uuids = await self._category_lookup.active_category_ids(
+            requested_category_uuids
+        )
+        missing_category_ids = frozenset(
+            domain.CategoryId(category_id)
+            for category_id in requested_category_uuids - active_category_uuids
+        )
+
         if missing_category_ids:
             raise errors.UnknownOrInactiveCategories(frozenset(missing_category_ids))
+
         created_at = _now()
         room_id = domain.RoomId(uuid7())
         invitation_code = secrets.token_urlsafe(18)
@@ -100,7 +118,7 @@ class RoomService:
                 result = AdmissionResult(
                     status=AdmissionStatus.PENDING, request_id=request_id
                 )
-            await self._room_repo.save(session, room)
+            await self._room_repo.update(session, room)
             await self._outbox_writer.write(
                 session=session, events=room.collect_events(), schema_version=1
             )
@@ -115,7 +133,7 @@ class RoomService:
             room.accept_join_request(
                 request_id=command.request_id, decided_by=actor.user_id, at=_now()
             )
-            await self._room_repo.save(session, room)
+            await self._room_repo.update(session, room)
             await self._outbox_writer.write(
                 session=session, events=room.collect_events(), schema_version=1
             )
@@ -128,7 +146,7 @@ class RoomService:
             room.reject_join_request(
                 request_id=command.request_id, decided_by=actor.user_id, at=_now()
             )
-            await self._room_repo.save(session, room)
+            await self._room_repo.update(session, room)
             await self._outbox_writer.write(
                 session=session, events=room.collect_events(), schema_version=1
             )
@@ -137,7 +155,7 @@ class RoomService:
         async with self._session_maker.begin() as session:
             room = await self._required_room_for_update(session, room_id)
             room.leave(user_id=actor.user_id, at=_now())
-            await self._room_repo.save(session, room)
+            await self._room_repo.update(session, room)
             await self._outbox_writer.write(
                 session=session, events=room.collect_events(), schema_version=1
             )
@@ -152,7 +170,7 @@ class RoomService:
                 new_owner_id=command.user_id,
                 at=_now(),
             )
-            await self._room_repo.save(session, room)
+            await self._room_repo.update(session, room)
             await self._outbox_writer.write(
                 session=session, events=room.collect_events(), schema_version=1
             )
@@ -165,7 +183,7 @@ class RoomService:
             room.assign_admin(
                 user_id=command.user_id, assigned_by=actor.user_id, at=_now()
             )
-            await self._room_repo.save(session, room)
+            await self._room_repo.update(session, room)
             await self._outbox_writer.write(
                 session=session, events=room.collect_events(), schema_version=1
             )
@@ -178,7 +196,7 @@ class RoomService:
             room.remove_admin(
                 user_id=command.user_id, removed_by=actor.user_id, at=_now()
             )
-            await self._room_repo.save(session, room)
+            await self._room_repo.update(session, room)
             await self._outbox_writer.write(
                 session=session, events=room.collect_events(), schema_version=1
             )
@@ -187,7 +205,7 @@ class RoomService:
         async with self._session_maker.begin() as session:
             room = await self._required_room_for_update(session, room_id)
             room.archive(archived_by=actor.user_id, at=_now())
-            await self._room_repo.save(session, room)
+            await self._room_repo.update(session, room)
             await self._outbox_writer.write(
                 session=session, events=room.collect_events(), schema_version=1
             )
@@ -198,7 +216,7 @@ class RoomService:
         async with self._session_maker.begin() as session:
             room = await self._required_room_for_update(session, room_id)
             room.soft_delete(deleted_by=actor.user_id, at=_now())
-            await self._room_repo.save(session, room)
+            await self._room_repo.update(session, room)
             await self._outbox_writer.write(
                 session=session, events=room.collect_events(), schema_version=1
             )
@@ -206,12 +224,94 @@ class RoomService:
     async def _required_room_for_update(
         self, session: AsyncSession, room_id: domain.RoomId
     ) -> domain.StudyRoom:
-        room = await self._room_repo.get_for_update(
+        room = await self._room_repo.get_by_id(
             session, room_id, db_lock=DBLock(is_active=True)
         )
         if room is None:
             raise errors.StudyRoomNotFound(str(room_id))
         return room
+
+    async def edit(self, actor: ActorContext, command: EditRoomCommand) -> bool:
+        async with self._session_maker.begin() as session:
+            room = await self._required_room_for_update(session, command.room_id)
+            changed = room.update_configuration(
+                updated_by=actor.user_id,
+                name=(
+                    command.name
+                    if EditableRoomField.NAME in command.fields
+                    else room.name
+                )
+                or "",
+                description=(
+                    command.description
+                    if EditableRoomField.DESCRIPTION in command.fields
+                    else room.description
+                ),
+                visibility=(
+                    command.visibility
+                    if EditableRoomField.VISIBILITY in command.fields
+                    and command.visibility is not None
+                    else room.visibility
+                ),
+                join_policy=(
+                    command.join_policy
+                    if EditableRoomField.JOIN_POLICY in command.fields
+                    and command.join_policy is not None
+                    else room.join_policy
+                ),
+                capacity=(
+                    command.capacity
+                    if EditableRoomField.CAPACITY in command.fields
+                    else room.capacity
+                ),
+                closes_at=(
+                    command.closes_at
+                    if EditableRoomField.CLOSES_AT in command.fields
+                    else room.closes_at
+                ),
+                at=_now(),
+            )
+            if changed:
+                await self._room_repo.update(session, room)
+                await self._outbox_writer.write(
+                    session=session, events=room.collect_events(), schema_version=1
+                )
+        return changed
+
+    async def decide_join_request(
+        self, actor: ActorContext, command: ResolveJoinRequestCommand
+    ) -> None:
+        decision_command = DecideJoinRequestCommand(
+            room_id=command.room_id, request_id=command.request_id
+        )
+        if command.decision is JoinRequestDecision.ACCEPTED:
+            await self.accept_join_request(actor, decision_command)
+        else:
+            await self.reject_join_request(actor, decision_command)
+
+    async def change_member_role(
+        self, actor: ActorContext, command: ChangeMemberRoleCommand
+    ) -> None:
+        member_command = ChangeRoomMemberCommand(
+            room_id=command.room_id, user_id=command.user_id
+        )
+        if command.role is MemberRoleChange.OWNER:
+            await self.transfer_ownership(actor, member_command)
+        elif command.role is MemberRoleChange.ADMIN:
+            await self.assign_admin(actor, member_command)
+        else:
+            await self.remove_admin(actor, member_command)
+
+    async def remove_member(
+        self, actor: ActorContext, room_id: domain.RoomId, user_id: domain.UserId
+    ) -> None:
+        async with self._session_maker.begin() as session:
+            room = await self._required_room_for_update(session, room_id)
+            room.remove_member(user_id=user_id, removed_by=actor.user_id, at=_now())
+            await self._room_repo.update(session, room)
+            await self._outbox_writer.write(
+                session=session, events=room.collect_events(), schema_version=1
+            )
 
 
 class SessionService:
@@ -219,11 +319,13 @@ class SessionService:
         self,
         room_repo: StudyRoomRepo,
         session_repo: StudySessionRepo,
+        reflection_repo: StudyReflectionRepo,
         session_maker: async_sessionmaker[AsyncSession],
         outbox_writer: OutboxWriter,
     ) -> None:
         self._room_repo = room_repo
         self._session_repo = session_repo
+        self._reflection_repo = reflection_repo
         self._session_maker = session_maker
         self._outbox_writer = outbox_writer
 
@@ -234,7 +336,7 @@ class SessionService:
         started_at = _now()
         try:
             async with self._session_maker.begin() as session:
-                room = await self._room_repo.get_for_update(
+                room = await self._room_repo.get_by_id(
                     session,
                     command.room_id,
                     db_lock=DBLock(is_active=True),
@@ -264,9 +366,11 @@ class SessionService:
             ) from error
         return session_id
 
-    async def complete(self, actor: ActorContext, session_id: domain.SessionId) -> None:
+    async def complete(
+        self, actor: ActorContext, session_id: domain.SessionId
+    ) -> domain.SessionId:
         async with self._session_maker.begin() as session:
-            study_session = await self._session_repo.get_for_update(
+            study_session = await self._session_repo.get_by_id(
                 session, session_id, db_lock=DBLock(is_active=True)
             )
             if study_session is None:
@@ -274,9 +378,93 @@ class SessionService:
             if study_session.user_id != actor.user_id:
                 raise errors.StudyAccessDenied("session belongs to another user")
             study_session.complete(at=_now())
-            await self._session_repo.save(session, study_session)
+            await self._session_repo.update(session, study_session)
             await self._outbox_writer.write(
                 session=session,
                 events=study_session.collect_events(),
                 schema_version=1,
             )
+        return session_id
+
+    async def submit_reflection(
+        self, actor: ActorContext, command: SubmitSessionReflectionCommand
+    ) -> SubmitSessionReflectionResult:
+        async with self._session_maker.begin() as session:
+            study_session = await self._session_repo.get_by_id(
+                session, command.session_id, db_lock=DBLock(is_active=True)
+            )
+            if study_session is None:
+                raise errors.StudySessionNotFound(str(command.session_id))
+            if study_session.user_id != actor.user_id:
+                raise errors.StudyAccessDenied("session belongs to another user")
+            if study_session.status is not domain.StudySessionStatus.COMPLETED:
+                raise domain.SessionNotAllowed(
+                    "reflection requires a completed study session"
+                )
+
+            existing = await self._reflection_repo.get_by_session_id(
+                session, command.session_id
+            )
+            if existing is not None:
+                if not existing.matches_lesson_submission(
+                    lesson_key=command.lesson_key,
+                    subject_keys=command.subject_keys,
+                    custom_lesson=command.custom_lesson,
+                ):
+                    raise domain.SessionReflectionAlreadySubmitted()
+                return SubmitSessionReflectionResult(
+                    reflection_id=existing.reflection_id,
+                    question_key=existing.question_key,
+                )
+
+            created_at = _now()
+            lesson_context = domain.SessionReflection.lesson_context_for(
+                lesson_key=command.lesson_key,
+                subject_keys=command.subject_keys,
+                custom_lesson=command.custom_lesson,
+            )
+            counts = await self._reflection_repo.question_counts(
+                session,
+                user_id=actor.user_id,
+                lesson_context=lesson_context,
+            )
+            minimum = min(
+                counts.get(question, 0) for question in domain.ReflectionQuestionKey
+            )
+            least_presented = [
+                question
+                for question in domain.ReflectionQuestionKey
+                if counts.get(question, 0) == minimum
+            ]
+            question_key = secrets.choice(least_presented)
+            reflection = domain.SessionReflection(
+                reflection_id=domain.ReflectionId(uuid7()),
+                session_id=command.session_id,
+                user_id=actor.user_id,
+                lesson_key=command.lesson_key,
+                subject_keys=command.subject_keys,
+                custom_lesson=command.custom_lesson,
+                question_key=question_key,
+                created_at=created_at,
+            )
+            await self._reflection_repo.add(session, reflection)
+            return SubmitSessionReflectionResult(
+                reflection_id=reflection.reflection_id,
+                question_key=reflection.question_key,
+            )
+
+    async def answer_reflection(
+        self, actor: ActorContext, command: AnswerSessionReflectionCommand
+    ) -> None:
+        async with self._session_maker.begin() as session:
+            reflection = await self._reflection_repo.get_by_id(
+                session, command.reflection_id, db_lock=DBLock(is_active=True)
+            )
+            if reflection is None:
+                raise errors.StudySessionReflectionNotFound(str(command.reflection_id))
+            if reflection.user_id != actor.user_id:
+                raise errors.StudyAccessDenied("reflection belongs to another user")
+            previous_answer = reflection.answer_key
+            reflection.answer(answer_key=command.answer_key, at=_now())
+            if previous_answer is None:
+                await self._reflection_repo.update(session, reflection)
