@@ -20,6 +20,7 @@ class _ENVS(BaseSettings):
     EVENTS: schemas.Events = schemas.Events()
     GAMIFICATION: schemas.Gamification = schemas.Gamification()
     TAXONOMY: schemas.Taxonomy = schemas.Taxonomy()
+    COURSE: schemas.Course = schemas.Course()
 
 
 ENVS = _ENVS()  # type: ignore

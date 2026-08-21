@@ -1,3 +1,4 @@
+from .course import Course
 from .events import Events
 from .fastapi import FastAPI
 from .gamification import Gamification
@@ -11,6 +12,7 @@ from .validation import Validation
 __all__ = [
     "JWT",
     "OTP",
+    "Course",
     "Events",
     "FastAPI",
     "Gamification",
