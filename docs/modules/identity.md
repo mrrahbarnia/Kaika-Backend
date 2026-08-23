@@ -6,10 +6,11 @@ Approved domain specification for the Identity bounded context.
 
 ## Responsibility
 
-Identity owns user accounts, platform roles, credentials, account activation,
-authentication tokens, and the temporary OTP challenge used to activate a newly
-registered account. It does not own profiles, Study membership, XP, ranking, or
-notifications beyond selecting an OTP delivery adapter.
+Identity owns user accounts, identity profiles, platform roles, credentials,
+account activation, invitation relationships, authentication tokens, and the
+temporary OTP challenge used to activate a newly registered account. It does not
+own Study membership, XP, ranking, or notifications beyond selecting an OTP
+delivery adapter.
 
 ## Reference Module Structure
 
@@ -156,18 +157,39 @@ expanded into a second public surface.
 
 ## Account Model
 
-`User` is the aggregate root. A user has a stable `UserId`, canonical Iranian
-mobile number, first and last name, password hash, fixed platform role, account
-status, and timezone-aware UTC timestamps.
+`User` is the aggregate root even though its state is persisted across two
+Identity-owned tables. `identity_accounts` stores credentials and lifecycle state;
+`identity_profiles` stores names, the user's invitation code, and the immutable
+inviter relationship. A user has a stable `UserId`, canonical Iranian mobile
+number, first and last name, password hash, fixed platform role, account status,
+and timezone-aware UTC timestamps.
 
-Platform roles are `USER` and `ADMIN`. They are fixed code values rather than
-database-managed records. Account statuses are `PENDING_ACTIVATION` and `ACTIVE`.
-New registrations are pending and cannot authenticate until OTP verification.
+Platform roles are `USER`, `COUNSELOR`, and `ADMIN`. Public registration accepts
+only `USER` and `COUNSELOR`; `ADMIN` remains trusted-only. Counselors currently
+follow the same lifecycle and non-admin authorization policy as users. Roles are
+fixed code values rather than database-managed records. Account statuses are
+`PENDING_ACTIVATION` and `ACTIVE`. New registrations are pending and cannot
+authenticate until OTP verification.
 
 Iranian mobile numbers may be supplied as `09xxxxxxxxx`, `989xxxxxxxxx`, or
 `+989xxxxxxxxx` and are stored as `+989xxxxxxxxx`. Names must be non-empty after
 trimming. Passwords must contain at least eight characters and no more than 72
 UTF-8 bytes so bcrypt never silently truncates credentials.
+
+## Invitations
+
+Every account owns a unique, reusable, non-rotating 12-character uppercase
+invitation code. An optional referral code supplied during registration is
+normalized case-insensitively and, when present, must be owned by an active account;
+pending accounts cannot invite. The resulting inviter relationship is immutable.
+Accounts registered without a referral have no inviter. Historical accounts receive
+codes during migration without fabricated inviter relationships.
+
+An invitation counts only when the invited account completes OTP activation.
+Activation records `InvitedUserActivated` in addition to `UserActivated`. The new
+fact contains inviter and invitee identifiers so consumers never query Identity
+tables. Authenticated users may retrieve their code and activated-invite count from
+the `/users/me/invitation` read endpoint.
 
 ## Registration and OTP Activation
 
@@ -210,6 +232,8 @@ defined by this specification.
 - `UserOTPResendRequested`: a pending user requested a replacement challenge.
 - `UserActivated`: the account completed its first transition to active. This is
   the public fact Gamification consumes to initialize its profile.
+- `InvitedUserActivated`: an invited account completed its first activation and
+  credits its inviter. It contains both inviter and invitee identifiers.
 
 These are immutable public event contracts and use schema version 1. Their handlers
 are idempotent and tolerate at-least-once and out-of-order delivery.

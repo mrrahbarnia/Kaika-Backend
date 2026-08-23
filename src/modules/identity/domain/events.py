@@ -17,6 +17,12 @@ class UserActivated(DomainEvent):
 
 
 @dataclass(frozen=True, kw_only=True)
+class InvitedUserActivated(DomainEvent):
+    inviter_user_id: UserId
+    invitee_user_id: UserId
+
+
+@dataclass(frozen=True, kw_only=True)
 class UserOTPResendRequested(DomainEvent):
     user_id: UserId
     challenge_id: OtpChallengeId

@@ -5,7 +5,6 @@ from src.shared.const import AggregateRoot
 
 from . import errors, events
 from .catalog import (
-    ACHIEVEMENTS,
     LEVELS,
     AchievementCode,
     AchievementDefinition,
@@ -43,6 +42,7 @@ class UserGamification(AggregateRoot):
         self.total_xp_half_units = 0
         self.level = 1
         self.streak_days = 0
+        self.activated_invite_count = 0
         self.frozen_days = max_frozen_days
         self.last_finalized_date = created_at.date() - timedelta(days=1)
         self.created_at = created_at
@@ -59,6 +59,7 @@ class UserGamification(AggregateRoot):
         total_xp_half_units: int,
         level: int,
         streak_days: int,
+        activated_invite_count: int,
         frozen_days: int,
         last_finalized_date: date,
         created_at: datetime,
@@ -69,7 +70,16 @@ class UserGamification(AggregateRoot):
     ) -> "UserGamification":
         _validate_utc(created_at)
         _validate_utc(updated_at)
-        if min(total_xp_half_units, streak_days, frozen_days) < 0 or level < 1:
+        if (
+            min(
+                total_xp_half_units,
+                streak_days,
+                activated_invite_count,
+                frozen_days,
+            )
+            < 0
+            or level < 1
+        ):
             raise errors.InvalidGamificationState("invalid profile counters")
         instance = cls.__new__(cls)
         AggregateRoot.__init__(instance)
@@ -77,6 +87,7 @@ class UserGamification(AggregateRoot):
         instance.total_xp_half_units = total_xp_half_units
         instance.level = level
         instance.streak_days = streak_days
+        instance.activated_invite_count = activated_invite_count
         instance.frozen_days = frozen_days
         instance.last_finalized_date = last_finalized_date
         instance.created_at = created_at
@@ -130,9 +141,7 @@ class UserGamification(AggregateRoot):
                     )
                 )
 
-    def advance_streak(
-        self, *, day: date, at: datetime
-    ) -> tuple[AchievementDefinition, ...]:
+    def advance_streak(self, *, day: date, at: datetime) -> None:
         _validate_utc(at)
         self.streak_days += 1
         self.updated_at = at
@@ -144,12 +153,31 @@ class UserGamification(AggregateRoot):
                 occurred_at=at,
             )
         )
+
+    def record_activated_invite(self, *, at: datetime) -> None:
+        _validate_utc(at)
+        self.activated_invite_count += 1
+        self.updated_at = at
+
+    def evaluate_achievements(
+        self,
+        *,
+        code: AchievementCode,
+        progress: int,
+        definitions: tuple[AchievementDefinition, ...],
+        at: datetime,
+    ) -> tuple[AchievementDefinition, ...]:
+        _validate_utc(at)
+        if progress < 0:
+            raise errors.InvalidGamificationState("negative achievement progress")
         newly_earned: list[AchievementDefinition] = []
-        for definition in ACHIEVEMENTS:
+        for definition in definitions:
+            if definition.code is not code or not definition.enabled:
+                continue
             key = (definition.code, definition.level)
             if (
                 key not in self.earned_achievements
-                and self.streak_days >= definition.required_streak_days
+                and progress >= definition.required_progress
             ):
                 self.earned_achievements[key] = at
                 newly_earned.append(definition)

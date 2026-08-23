@@ -1,14 +1,21 @@
 from .errors import InvalidPassword, InvalidPhoneNumber, InvalidUserData, OTPNotAllowed
-from .events import UserActivated, UserOTPResendRequested, UserRegistered
+from .events import (
+    InvitedUserActivated,
+    UserActivated,
+    UserOTPResendRequested,
+    UserRegistered,
+)
 from .types import OtpChallengeId, UserId
 from .user import AccountStatus, PlatformRole, User
-from .value_objects import PhoneNumber, validate_password
+from .value_objects import InvitationCode, PhoneNumber, validate_password
 
 __all__ = [
     "AccountStatus",
     "InvalidPassword",
     "InvalidPhoneNumber",
     "InvalidUserData",
+    "InvitationCode",
+    "InvitedUserActivated",
     "OTPNotAllowed",
     "OtpChallengeId",
     "PhoneNumber",

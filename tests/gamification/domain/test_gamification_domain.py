@@ -6,6 +6,40 @@ import pytest
 from src.modules.gamification import domain
 
 NOW = datetime(2026, 8, 16, 12, tzinfo=UTC)
+CONSISTENCY_DEFINITIONS = (
+    domain.AchievementDefinition(
+        code=domain.AchievementCode.CONSISTENCY,
+        level=1,
+        required_progress=7,
+        reward_xp=100,
+    ),
+    domain.AchievementDefinition(
+        code=domain.AchievementCode.CONSISTENCY,
+        level=2,
+        required_progress=30,
+        reward_xp=200,
+    ),
+)
+REFERRAL_DEFINITIONS = (
+    domain.AchievementDefinition(
+        code=domain.AchievementCode.REFERRALS,
+        level=1,
+        required_progress=1,
+        reward_xp=50,
+    ),
+    domain.AchievementDefinition(
+        code=domain.AchievementCode.REFERRALS,
+        level=2,
+        required_progress=5,
+        reward_xp=150,
+    ),
+    domain.AchievementDefinition(
+        code=domain.AchievementCode.REFERRALS,
+        level=3,
+        required_progress=10,
+        reward_xp=300,
+    ),
+)
 
 
 def profile(*, frozen_days: int = 2) -> domain.UserGamification:
@@ -94,10 +128,16 @@ def test_consistency_achievements_are_earned_once() -> None:
 
     earned: list[domain.AchievementDefinition] = []
     for offset in range(30):
+        at = NOW + timedelta(days=offset)
+        aggregate.advance_streak(
+            day=date(2026, 1, 1) + timedelta(days=offset), at=at
+        )
         earned.extend(
-            aggregate.advance_streak(
-                day=date(2026, 1, 1) + timedelta(days=offset),
-                at=NOW + timedelta(days=offset),
+            aggregate.evaluate_achievements(
+                code=domain.AchievementCode.CONSISTENCY,
+                progress=aggregate.streak_days,
+                definitions=CONSISTENCY_DEFINITIONS,
+                at=at,
             )
         )
 
@@ -106,6 +146,30 @@ def test_consistency_achievements_are_earned_once() -> None:
         (domain.AchievementCode.CONSISTENCY, 2),
     ]
     assert len(aggregate.earned_achievements) == 2
+
+
+@pytest.mark.domain
+def test_referral_achievements_use_supplied_database_definitions() -> None:
+    aggregate = profile()
+    earned: list[domain.AchievementDefinition] = []
+
+    for offset in range(10):
+        at = NOW + timedelta(minutes=offset)
+        aggregate.record_activated_invite(at=at)
+        earned.extend(
+            aggregate.evaluate_achievements(
+                code=domain.AchievementCode.REFERRALS,
+                progress=aggregate.activated_invite_count,
+                definitions=REFERRAL_DEFINITIONS,
+                at=at,
+            )
+        )
+
+    assert [(item.level, item.reward_xp) for item in earned] == [
+        (1, 50),
+        (2, 150),
+        (3, 300),
+    ]
 
 
 @pytest.mark.domain

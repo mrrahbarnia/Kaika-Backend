@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID
 
@@ -79,6 +80,49 @@ class GamificationService:
                 max_frozen_days=self._max_frozen_days,
                 at=occurred_at,
             )
+
+    async def process_invited_user_activated(
+        self,
+        *,
+        event_id: UUID,
+        inviter_user_id: domain.UserId,
+        invitee_user_id: domain.UserId,
+        occurred_at: datetime,
+    ) -> None:
+        async with self._session_maker.begin() as session:
+            if not await self._repo.add_receipt(
+                session,
+                event_id=event_id,
+                handler_name="process_invited_user_activated",
+                processed_at=utc_now(),
+            ):
+                return
+            if not await self._repo.add_activated_referral(
+                session,
+                event_id=event_id,
+                inviter_user_id=inviter_user_id,
+                invitee_user_id=invitee_user_id,
+                activated_at=occurred_at,
+            ):
+                return
+            profile = await self._required_profile(session, inviter_user_id)
+            profile.record_activated_invite(at=occurred_at)
+            definitions = await self._repo.achievement_definitions(
+                session, code=domain.AchievementCode.REFERRALS
+            )
+            newly_earned = profile.evaluate_achievements(
+                code=domain.AchievementCode.REFERRALS,
+                progress=profile.activated_invite_count,
+                definitions=definitions,
+                at=occurred_at,
+            )
+            await self._apply_achievement_rewards(
+                session,
+                profile=profile,
+                definitions=newly_earned,
+                at=occurred_at,
+            )
+            await self._save_with_events(session, profile)
 
     async def process_study_session(
         self,
@@ -178,7 +222,8 @@ class GamificationService:
             profile.expire_recovery(at=now)
             profile.refresh_rest_status(day=now.date(), at=now)
             await self._save_with_events(session, profile)
-            return self._view(profile)
+            definitions = await self._repo.achievement_definitions(session)
+            return self._view(profile, definitions)
 
     async def schedule_rest(
         self, *, user_id: domain.UserId, start_date: date, end_date: date
@@ -245,6 +290,9 @@ class GamificationService:
         profile: domain.UserGamification,
         through: date,
     ) -> None:
+        consistency_definitions = await self._repo.achievement_definitions(
+            session, code=domain.AchievementCode.CONSISTENCY
+        )
         day = profile.last_finalized_date + timedelta(days=1)
         while day <= through:
             decision_at = datetime.combine(
@@ -267,7 +315,13 @@ class GamificationService:
                 session, user_id=profile.user_id, activity_date=day
             )
             if not is_paused and studied_seconds >= self._daily_study_seconds:
-                newly_earned = profile.advance_streak(day=day, at=decision_at)
+                profile.advance_streak(day=day, at=decision_at)
+                newly_earned = profile.evaluate_achievements(
+                    code=domain.AchievementCode.CONSISTENCY,
+                    progress=profile.streak_days,
+                    definitions=consistency_definitions,
+                    at=decision_at,
+                )
                 await self._apply_achievement_rewards(
                     session, profile=profile, definitions=newly_earned, at=decision_at
                 )
@@ -349,28 +403,13 @@ class GamificationService:
         )
 
     @staticmethod
-    def _view(profile: domain.UserGamification) -> ProfileView:
+    def _view(
+        profile: domain.UserGamification,
+        definitions: tuple[domain.AchievementDefinition, ...],
+    ) -> ProfileView:
         next_level_definition = next(
             (item for item in domain.LEVELS if item.level > profile.level), None
         )
-        earned_levels = {
-            level
-            for (code, level) in profile.earned_achievements
-            if code is domain.AchievementCode.CONSISTENCY
-        }
-        current_definition = next(
-            (
-                item
-                for item in reversed(domain.ACHIEVEMENTS)
-                if item.level in earned_levels
-            ),
-            None,
-        )
-        next_achievement = next(
-            (item for item in domain.ACHIEVEMENTS if item.level not in earned_levels),
-            None,
-        )
-
         def achievement_level(
             item: domain.AchievementDefinition | None,
         ) -> AchievementLevelView | None:
@@ -378,7 +417,7 @@ class GamificationService:
                 return None
             return AchievementLevelView(
                 level=item.level,
-                required_streak_days=item.required_streak_days,
+                required_progress=item.required_progress,
                 reward_xp=item.reward_xp,
                 reward_frozen_days=item.reward_frozen_days,
             )
@@ -425,11 +464,57 @@ class GamificationService:
                 in (domain.RecoveryStatus.OFFERED, domain.RecoveryStatus.ACTIVE)
                 else None
             ),
-            achievements=(
-                AchievementFamilyView(
-                    code=domain.AchievementCode.CONSISTENCY,
-                    current=achievement_level(current_definition),
-                    next=achievement_level(next_achievement),
-                ),
+            achievements=tuple(
+                GamificationService._achievement_family_view(
+                    profile=profile,
+                    code=code,
+                    definitions=definitions,
+                    achievement_level=achievement_level,
+                )
+                for code in domain.AchievementCode
             ),
+        )
+
+    @staticmethod
+    def _achievement_family_view(
+        *,
+        profile: domain.UserGamification,
+        code: domain.AchievementCode,
+        definitions: tuple[domain.AchievementDefinition, ...],
+        achievement_level: Callable[
+            [domain.AchievementDefinition | None], AchievementLevelView | None
+        ],
+    ) -> AchievementFamilyView:
+        family_definitions = tuple(item for item in definitions if item.code is code)
+        earned_levels = {
+            level
+            for (earned_code, level) in profile.earned_achievements
+            if earned_code is code
+        }
+        current_definition = next(
+            (
+                item
+                for item in reversed(family_definitions)
+                if item.level in earned_levels
+            ),
+            None,
+        )
+        next_definition = next(
+            (
+                item
+                for item in family_definitions
+                if item.enabled and item.level not in earned_levels
+            ),
+            None,
+        )
+        progress = (
+            profile.streak_days
+            if code is domain.AchievementCode.CONSISTENCY
+            else profile.activated_invite_count
+        )
+        return AchievementFamilyView(
+            code=code,
+            progress=progress,
+            current=achievement_level(current_definition),
+            next=achievement_level(next_definition),
         )

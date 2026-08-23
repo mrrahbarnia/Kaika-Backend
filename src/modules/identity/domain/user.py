@@ -5,11 +5,12 @@ from src.shared.const import AggregateRoot
 
 from . import errors, events
 from .types import OtpChallengeId, UserId
-from .value_objects import PhoneNumber, normalize_name
+from .value_objects import InvitationCode, PhoneNumber, normalize_name
 
 
 class PlatformRole(StrEnum):
     ADMIN = auto()
+    COUNSELOR = auto()
     USER = auto()
 
 
@@ -35,6 +36,9 @@ class User(AggregateRoot):
         last_name: str,
         phone_number: PhoneNumber,
         password_hash: str,
+        role: PlatformRole,
+        invitation_code: InvitationCode,
+        invited_by_user_id: UserId | None,
         registered_at: datetime,
     ) -> None:
         super().__init__()
@@ -43,13 +47,17 @@ class User(AggregateRoot):
 
         if not password_hash:
             raise errors.InvalidUserData("password hash is required")
+        if role not in (PlatformRole.USER, PlatformRole.COUNSELOR):
+            raise errors.InvalidUserData("role is not available for registration")
 
         self.user_id = user_id
         self.first_name = normalize_name(first_name, field="first_name")
         self.last_name = normalize_name(last_name, field="last_name")
         self.phone_number = phone_number
         self.password_hash = password_hash
-        self.role = PlatformRole.USER
+        self.role: PlatformRole = role
+        self.invitation_code = invitation_code
+        self.invited_by_user_id: UserId | None = invited_by_user_id
         self.status = AccountStatus.PENDING_ACTIVATION
         self.created_at = registered_at
         self.updated_at = registered_at
@@ -71,6 +79,8 @@ class User(AggregateRoot):
         phone_number: PhoneNumber,
         password_hash: str,
         role: PlatformRole,
+        invitation_code: InvitationCode,
+        invited_by_user_id: UserId | None,
         status: AccountStatus,
         created_at: datetime,
         updated_at: datetime,
@@ -92,6 +102,8 @@ class User(AggregateRoot):
         instance.phone_number = phone_number
         instance.password_hash = password_hash
         instance.role = role
+        instance.invitation_code = invitation_code
+        instance.invited_by_user_id = invited_by_user_id
         instance.status = status
         instance.created_at = created_at
         instance.updated_at = updated_at
@@ -113,6 +125,14 @@ class User(AggregateRoot):
         self.status = AccountStatus.ACTIVE
         self.updated_at = at
         self._record(events.UserActivated(user_id=self.user_id, occurred_at=at))
+        if self.invited_by_user_id is not None:
+            self._record(
+                events.InvitedUserActivated(
+                    inviter_user_id=self.invited_by_user_id,
+                    invitee_user_id=self.user_id,
+                    occurred_at=at,
+                )
+            )
 
     def request_otp_resend(self, *, challenge_id: OtpChallengeId, at: datetime) -> None:
         _validate_utc(at)

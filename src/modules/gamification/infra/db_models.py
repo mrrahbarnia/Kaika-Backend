@@ -11,6 +11,7 @@ from ..domain import (
     RecoveryChallengeCode,
     RecoveryStatus,
     RestStatus,
+    UserId,
 )
 
 
@@ -25,6 +26,10 @@ class GamificationProfileModel(BaseModel):
             "streak_days >= 0", name="ck_gamification_streak_nonnegative"
         ),
         sa.CheckConstraint(
+            "activated_invite_count >= 0",
+            name="ck_gamification_invite_count_nonnegative",
+        ),
+        sa.CheckConstraint(
             "frozen_days >= 0", name="ck_gamification_frozen_nonnegative"
         ),
     )
@@ -33,6 +38,7 @@ class GamificationProfileModel(BaseModel):
     total_xp_half_units: so.Mapped[int] = so.mapped_column(sa.BigInteger())
     level: so.Mapped[int]
     streak_days: so.Mapped[int]
+    activated_invite_count: so.Mapped[int]
     frozen_days: so.Mapped[int]
     last_finalized_date: so.Mapped[date]
     created_at: so.Mapped[datetime]
@@ -71,6 +77,16 @@ class GamificationDailyActivityModel(BaseModel):
 
 class GamificationAchievementModel(BaseModel):
     __tablename__ = "gamification_achievements"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["achievement_code", "achievement_level"],
+            [
+                "gamification_achievement_definitions.achievement_code",
+                "gamification_achievement_definitions.level",
+            ],
+            name="fk_gamification_achievement_definition",
+        ),
+    )
 
     user_id: so.Mapped[UUID] = so.mapped_column(primary_key=True)
     achievement_code: so.Mapped[AchievementCode] = so.mapped_column(
@@ -78,6 +94,42 @@ class GamificationAchievementModel(BaseModel):
     )
     achievement_level: so.Mapped[int] = so.mapped_column(primary_key=True)
     earned_at: so.Mapped[datetime]
+
+
+class GamificationAchievementDefinitionModel(BaseModel):
+    __tablename__ = "gamification_achievement_definitions"
+    __table_args__ = (
+        sa.CheckConstraint("level > 0", name="ck_achievement_definition_level"),
+        sa.CheckConstraint(
+            "required_progress > 0", name="ck_achievement_definition_progress"
+        ),
+        sa.CheckConstraint(
+            "reward_xp >= 0 AND reward_frozen_days >= 0",
+            name="ck_achievement_definition_rewards",
+        ),
+    )
+
+    achievement_code: so.Mapped[AchievementCode] = so.mapped_column(
+        sa.Enum(AchievementCode), primary_key=True
+    )
+    level: so.Mapped[int] = so.mapped_column(primary_key=True)
+    required_progress: so.Mapped[int]
+    reward_xp: so.Mapped[int]
+    reward_frozen_days: so.Mapped[int]
+    enabled: so.Mapped[bool]
+
+
+class GamificationActivatedReferralModel(BaseModel):
+    __tablename__ = "gamification_activated_referrals"
+
+    invitee_user_id: so.Mapped[UserId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), primary_key=True
+    )
+    inviter_user_id: so.Mapped[UserId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), index=True
+    )
+    source_event_id: so.Mapped[UUID] = so.mapped_column(unique=True)
+    activated_at: so.Mapped[datetime]
 
 
 class GamificationRestModel(BaseModel):

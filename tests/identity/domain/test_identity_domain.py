@@ -16,6 +16,9 @@ def user() -> domain.User:
         last_name=" Ahmadi  ",
         phone_number=domain.PhoneNumber("09121234567"),
         password_hash="bcrypt-hash",
+        role=domain.PlatformRole.USER,
+        invitation_code=domain.InvitationCode("ABCDEFGH2345"),
+        invited_by_user_id=domain.UserId(uuid4()),
         registered_at=NOW,
     )
 
@@ -61,9 +64,34 @@ def test_activation_is_idempotent() -> None:
 
     assert aggregate.status is domain.AccountStatus.ACTIVE
     assert aggregate.updated_at == activated_at
+    events = aggregate.collect_events()
+    assert [type(event) for event in events] == [
+        domain.UserActivated,
+        domain.InvitedUserActivated,
+    ]
+    assert events[0].occurred_at == activated_at
+
+
+@pytest.mark.domain
+def test_activation_without_referral_records_only_general_fact() -> None:
+    aggregate = domain.User(
+        user_id=domain.UserId(uuid4()),
+        challenge_id=domain.OtpChallengeId(uuid4()),
+        first_name="Ali",
+        last_name="Ahmadi",
+        phone_number=domain.PhoneNumber("09121234567"),
+        password_hash="hash",
+        role=domain.PlatformRole.USER,
+        invitation_code=domain.InvitationCode("ABCDEFGH2345"),
+        invited_by_user_id=None,
+        registered_at=NOW,
+    )
+    aggregate.collect_events()
+
+    aggregate.activate(at=NOW + timedelta(minutes=1))
+
     [event] = aggregate.collect_events()
     assert isinstance(event, domain.UserActivated)
-    assert event.occurred_at == activated_at
 
 
 @pytest.mark.domain
@@ -104,7 +132,27 @@ def test_identity_timestamps_must_be_utc() -> None:
             last_name="Ahmadi",
             phone_number=domain.PhoneNumber("09121234567"),
             password_hash="hash",
+            role=domain.PlatformRole.COUNSELOR,
+            invitation_code=domain.InvitationCode("ABCDEFGH2345"),
+            invited_by_user_id=domain.UserId(uuid4()),
             registered_at=NOW.replace(tzinfo=None),
+        )
+
+
+@pytest.mark.domain
+def test_admin_role_is_not_available_for_public_registration() -> None:
+    with pytest.raises(domain.InvalidUserData, match="not available"):
+        domain.User(
+            user_id=domain.UserId(uuid4()),
+            challenge_id=domain.OtpChallengeId(uuid4()),
+            first_name="Ali",
+            last_name="Ahmadi",
+            phone_number=domain.PhoneNumber("09121234567"),
+            password_hash="hash",
+            role=domain.PlatformRole.ADMIN,
+            invitation_code=domain.InvitationCode("ABCDEFGH2345"),
+            invited_by_user_id=domain.UserId(uuid4()),
+            registered_at=NOW,
         )
 
 

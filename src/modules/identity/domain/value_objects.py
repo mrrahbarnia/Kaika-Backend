@@ -5,6 +5,7 @@ from .errors import InvalidPassword, InvalidPhoneNumber, InvalidUserData
 
 _LOCAL_PHONE = re.compile(r"^09\d{9}$")
 _COUNTRY_PHONE = re.compile(r"^(?:\+?98)9\d{9}$")
+_INVITATION_CODE = re.compile(r"^[A-Z0-9]{12}$")
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,22 @@ class PhoneNumber:
             raise InvalidPhoneNumber("invalid Iranian mobile number")
 
         object.__setattr__(self, "value", canonical)
+
+    def __str__(self) -> str:
+        return self.value
+
+
+@dataclass(frozen=True)
+class InvitationCode:
+    value: str
+
+    def __post_init__(self) -> None:
+        normalized = self.value.strip().upper()
+
+        if not _INVITATION_CODE.fullmatch(normalized):
+            raise InvalidUserData("invalid invitation code")
+
+        object.__setattr__(self, "value", normalized)
 
     def __str__(self) -> str:
         return self.value

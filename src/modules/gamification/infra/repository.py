@@ -7,7 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import domain
 from .db_models import (
+    GamificationAchievementDefinitionModel,
     GamificationAchievementModel,
+    GamificationActivatedReferralModel,
     GamificationDailyActivityModel,
     GamificationEventReceiptModel,
     GamificationProfileModel,
@@ -35,6 +37,7 @@ class PostgresGamificationRepository:
                     GamificationProfileModel.total_xp_half_units: 0,
                     GamificationProfileModel.level: 1,
                     GamificationProfileModel.streak_days: 0,
+                    GamificationProfileModel.activated_invite_count: 0,
                     GamificationProfileModel.frozen_days: max_frozen_days,
                     GamificationProfileModel.last_finalized_date: at.date()
                     - timedelta(days=1),
@@ -81,6 +84,7 @@ class PostgresGamificationRepository:
                     GamificationProfileModel.total_xp_half_units: profile.total_xp_half_units,
                     GamificationProfileModel.level: profile.level,
                     GamificationProfileModel.streak_days: profile.streak_days,
+                    GamificationProfileModel.activated_invite_count: profile.activated_invite_count,
                     GamificationProfileModel.frozen_days: profile.frozen_days,
                     GamificationProfileModel.last_finalized_date: profile.last_finalized_date,
                     GamificationProfileModel.updated_at: profile.updated_at,
@@ -171,6 +175,57 @@ class PostgresGamificationRepository:
             .returning(GamificationEventReceiptModel.event_id)
         )
         return result.scalar_one_or_none() is not None
+
+    async def add_activated_referral(
+        self,
+        session: AsyncSession,
+        *,
+        event_id: UUID,
+        inviter_user_id: domain.UserId,
+        invitee_user_id: domain.UserId,
+        activated_at: datetime,
+    ) -> bool:
+        result = await session.execute(
+            pg_insert(GamificationActivatedReferralModel)
+            .values(
+                {
+                    GamificationActivatedReferralModel.invitee_user_id: invitee_user_id,
+                    GamificationActivatedReferralModel.inviter_user_id: inviter_user_id,
+                    GamificationActivatedReferralModel.source_event_id: event_id,
+                    GamificationActivatedReferralModel.activated_at: activated_at,
+                }
+            )
+            .on_conflict_do_nothing()
+            .returning(GamificationActivatedReferralModel.invitee_user_id)
+        )
+        return result.scalar_one_or_none() is not None
+
+    async def achievement_definitions(
+        self,
+        session: AsyncSession,
+        *,
+        code: domain.AchievementCode | None = None,
+    ) -> tuple[domain.AchievementDefinition, ...]:
+        statement = sa.select(GamificationAchievementDefinitionModel).order_by(
+            GamificationAchievementDefinitionModel.achievement_code,
+            GamificationAchievementDefinitionModel.level,
+        )
+        if code is not None:
+            statement = statement.where(
+                GamificationAchievementDefinitionModel.achievement_code == code
+            )
+        models = await session.scalars(statement)
+        return tuple(
+            domain.AchievementDefinition(
+                code=model.achievement_code,
+                level=model.level,
+                required_progress=model.required_progress,
+                reward_xp=model.reward_xp,
+                reward_frozen_days=model.reward_frozen_days,
+                enabled=model.enabled,
+            )
+            for model in models
+        )
 
     async def add_xp_transaction(
         self,
@@ -401,6 +456,7 @@ class PostgresGamificationRepository:
             total_xp_half_units=model.total_xp_half_units,
             level=model.level,
             streak_days=model.streak_days,
+            activated_invite_count=model.activated_invite_count,
             frozen_days=model.frozen_days,
             last_finalized_date=model.last_finalized_date,
             created_at=model.created_at,

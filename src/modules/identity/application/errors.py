@@ -9,6 +9,10 @@ class UserAlreadyExists(IdentityApplicationError):
     default_message = "user already exists"
 
 
+class InvalidInvitationCode(IdentityApplicationError):
+    default_message = "invalid invitation code"
+
+
 class AuthenticationFailed(IdentityApplicationError):
     default_message = "invalid credentials"
 

@@ -19,38 +19,23 @@ LEVELS: tuple[LevelDefinition, ...] = (
 
 class AchievementCode(StrEnum):
     CONSISTENCY = auto()
+    REFERRALS = auto()
 
 
 @dataclass(frozen=True, kw_only=True)
 class AchievementDefinition:
     code: AchievementCode
     level: int
-    required_streak_days: int
+    required_progress: int
     reward_xp: int
     reward_frozen_days: int = 0
+    enabled: bool = True
 
-
-ACHIEVEMENTS: tuple[AchievementDefinition, ...] = (
-    AchievementDefinition(
-        code=AchievementCode.CONSISTENCY,
-        level=1,
-        required_streak_days=7,
-        reward_xp=100,
-    ),
-    AchievementDefinition(
-        code=AchievementCode.CONSISTENCY,
-        level=2,
-        required_streak_days=30,
-        reward_xp=200,
-    ),
-    AchievementDefinition(
-        code=AchievementCode.CONSISTENCY,
-        level=3,
-        required_streak_days=100,
-        reward_xp=300,
-        reward_frozen_days=1,
-    ),
-)
+    def __post_init__(self) -> None:
+        if self.level < 1 or self.required_progress < 1:
+            raise ValueError("achievement level and progress must be positive")
+        if self.reward_xp < 0 or self.reward_frozen_days < 0:
+            raise ValueError("achievement rewards cannot be negative")
 
 
 class RecoveryChallengeCode(StrEnum):

@@ -58,6 +58,8 @@ def _raise_http(error: Exception) -> NoReturn:
         code = status.HTTP_400_BAD_REQUEST
     elif isinstance(error, application.UserAlreadyExists):
         code = status.HTTP_409_CONFLICT
+    elif isinstance(error, application.InvalidInvitationCode):
+        code = status.HTTP_400_BAD_REQUEST
     elif isinstance(error, application.AuthenticationFailed):
         code = status.HTTP_401_UNAUTHORIZED
     elif isinstance(error, application.ActivationRequired):
@@ -90,6 +92,8 @@ async def register(
                 last_name=payload.last_name,
                 phone_number=payload.phone_number,
                 password=payload.password,
+                role=domain.PlatformRole(payload.role),
+                referral_code=payload.referral_code,
             )
         )
     except Exception as error:
@@ -230,4 +234,26 @@ async def logout(
         success=True,
         message="Logged out successfully.",
         data=None,
+    )
+
+
+@user_router.get("/me/invitation", status_code=status.HTTP_200_OK)
+async def get_my_invitation(
+    identity: Annotated[application.TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.IdentityQueryService,
+        Depends(dependencies.get_identity_query_service),
+    ],
+) -> HTTPResponse[dtos.InvitationSummaryOut]:
+    try:
+        summary = await service.get_invitation_summary(user_id=identity.user_id)
+    except Exception as error:
+        _raise_http(error)
+    return HTTPResponse(
+        success=True,
+        message="Invitation details retrieved.",
+        data=dtos.InvitationSummaryOut(
+            invitation_code=str(summary.invitation_code),
+            activated_invite_count=summary.activated_invite_count,
+        ),
     )

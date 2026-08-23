@@ -13,7 +13,7 @@ class LevelView:
 @dataclass(frozen=True, kw_only=True)
 class AchievementLevelView:
     level: int
-    required_streak_days: int
+    required_progress: int
     reward_xp: int
     reward_frozen_days: int
 
@@ -21,6 +21,7 @@ class AchievementLevelView:
 @dataclass(frozen=True, kw_only=True)
 class AchievementFamilyView:
     code: domain.AchievementCode
+    progress: int
     current: AchievementLevelView | None
     next: AchievementLevelView | None
 

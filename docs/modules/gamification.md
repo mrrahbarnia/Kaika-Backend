@@ -7,7 +7,8 @@ Approved MVP domain specification for Gamification.
 ## Responsibility and Boundary
 
 Gamification owns user XP, user levels, daily consistency streaks, frozen days,
-planned rests, streak recovery challenges, achievements, and their histories. It
+planned rests, streak recovery challenges, activated-referral projections,
+achievements, and their histories. It
 stores foreign user and Study session identifiers but never reads or mutates
 Identity or Study tables. It consumes public events through the Events Outbox and
 publishes its own past-tense facts in the same transaction as state changes.
@@ -62,11 +63,29 @@ challenge progress but cannot advance the streak or consume frozen days. Success
 restores exactly the pre-break streak. Expiry permanently loses it; the next
 qualifying day begins at one. Challenge-period days are never added retroactively.
 
+## Achievement Definitions and Referrals
+
+Achievement families and their progress semantics are code-defined. PostgreSQL
+stores the enabled levels for each family, including required progress and XP or
+frozen-day rewards. Definitions are seeded and changed through controlled database
+migrations; Redis is not used for achievement configuration.
+
+`CONSISTENCY` measures streak days. `REFERRALS` measures the number of distinct
+invited accounts that completed activation. Initial referral levels are one, five,
+and ten activated invites, granting 50, 150, and 300 XP respectively. Disabled
+levels are not newly earned, while already-earned achievements remain part of the
+user's history.
+
+Gamification consumes the inviter and invitee identifiers from Identity's
+`InvitedUserActivated` fact. It stores an immutable projection unique by invitee,
+increments the inviter's profile under lock, and evaluates referral definitions in
+the same transaction. Delivery and semantic duplicates are no-ops.
+
 ## Incoming and Outgoing Events
 
-Gamification consumes `UserActivated` and `StudySessionCompleted`. Handlers own
-their PostgreSQL transactions and use a durable event receipt in the same
-transaction as all resulting changes.
+Gamification consumes `UserActivated`, `InvitedUserActivated`, and
+`StudySessionCompleted`. Handlers own their PostgreSQL transactions and use a
+durable event receipt in the same transaction as all resulting changes.
 
 Public facts include `XPGranted`, `UserLeveledUp`, `StreakAdvanced`,
 `FrozenDayConsumed`, `FrozenDaysRefilled`, `PlannedRestScheduled`,
@@ -86,7 +105,8 @@ module-owned `GamificationApplicationError` based on `MessageError`, never
 Authenticated users may read their profile, book a planned rest, and accept their
 offered recovery challenge. The profile returns rounded XP, current and next level,
 streak and frozen balance, open rest and recovery state, and for every achievement
-family the highest earned level plus exactly the next locked level.
+family its current progress, highest earned level, and exactly the next enabled
+locked level.
 
 ## Concurrency and Persistence
 

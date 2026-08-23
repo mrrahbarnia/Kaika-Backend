@@ -1,39 +1,58 @@
+from dataclasses import dataclass
+
 import sqlalchemy as sa
+import sqlalchemy.orm as so
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.shared.const import DBLock
 
 from .. import domain
-from .db_models import UserModel
+from .db_models import AccountModel, ProfileModel
+
+
+@dataclass(frozen=True, kw_only=True)
+class InvitationSummaryRecord:
+    invitation_code: str
+    activated_invite_count: int
 
 
 class PostgresUserRepository:
     async def add(self, session: AsyncSession, user: domain.User) -> None:
-        statement = sa.insert(UserModel).values(
-            {
-                UserModel.id: user.user_id,
-                UserModel.first_name: user.first_name,
-                UserModel.last_name: user.last_name,
-                UserModel.phone_number: str(user.phone_number),
-                UserModel.hashed_password: user.password_hash,
-                UserModel.role: user.role,
-                UserModel.status: user.status,
-                UserModel.created_at: user.created_at,
-                UserModel.updated_at: user.updated_at,
-            }
+        await session.execute(
+            sa.insert(AccountModel).values(
+                {
+                    AccountModel.id: user.user_id,
+                    AccountModel.phone_number: str(user.phone_number),
+                    AccountModel.hashed_password: user.password_hash,
+                    AccountModel.role: user.role,
+                    AccountModel.status: user.status,
+                    AccountModel.created_at: user.created_at,
+                    AccountModel.updated_at: user.updated_at,
+                }
+            )
         )
-        await session.execute(statement)
+        await session.execute(
+            sa.insert(ProfileModel).values(
+                {
+                    ProfileModel.user_id: user.user_id,
+                    ProfileModel.first_name: user.first_name,
+                    ProfileModel.last_name: user.last_name,
+                    ProfileModel.invitation_code: str(user.invitation_code),
+                    ProfileModel.invited_by_user_id: user.invited_by_user_id,
+                }
+            )
+        )
 
     async def get_by_phone(
         self, session: AsyncSession, phone_number: domain.PhoneNumber
     ) -> domain.User | None:
         statement = (
-            sa.select(UserModel)
-            .where(UserModel.phone_number == str(phone_number))
+            self._user_statement()
+            .where(AccountModel.phone_number == str(phone_number))
             .limit(1)
         )
-        model = await session.scalar(statement)
-        return self._to_domain(model) if model is not None else None
+        row = await session.scalar(statement)
+        return self._to_domain(row) if row is not None else None
 
     async def get_by_id(
         self,
@@ -41,50 +60,128 @@ class PostgresUserRepository:
         user_id: domain.UserId,
         db_lock: DBLock,
     ) -> domain.User | None:
-        statement = sa.select(UserModel).where(UserModel.id == user_id).limit(1)
+        statement = self._user_statement().where(AccountModel.id == user_id).limit(1)
         if db_lock.is_active:
             await session.execute(
                 sa.select(
                     sa.func.set_config(
-                        "lock_timeout",
-                        f"{db_lock.timeout_second}s",
-                        True,
+                        "lock_timeout", f"{db_lock.timeout_second}s", True
                     )
                 )
             )
             statement = statement.with_for_update(skip_locked=db_lock.skip_locked)
 
-        model = await session.scalar(statement)
-        return self._to_domain(model) if model is not None else None
+        row = await session.scalar(statement)
+        return self._to_domain(row) if row is not None else None
+
+    async def get_active_by_invitation_code(
+        self, session: AsyncSession, invitation_code: domain.InvitationCode
+    ) -> domain.UserId | None:
+        value = await session.scalar(
+            sa.select(AccountModel.id)
+            .select_from(AccountModel)
+            .join(ProfileModel, AccountModel.id == ProfileModel.user_id)
+            .where(
+                ProfileModel.invitation_code == str(invitation_code),
+                AccountModel.status == domain.AccountStatus.ACTIVE,
+            )
+            .limit(1)
+        )
+        return domain.UserId(value) if value is not None else None
+
+    async def get_invitation_summary(
+        self, session: AsyncSession, user_id: domain.UserId
+    ) -> InvitationSummaryRecord | None:
+        """
+        This functions tells how many times the
+        user_id verification code used.
+        """
+        invited_profile = so.aliased(ProfileModel)
+        invited_account = so.aliased(AccountModel)
+
+        statement = (
+            sa.select(
+                ProfileModel.invitation_code,
+                sa.func.count(invited_account.id).label("activated_invite_count"),
+            )
+            .select_from(ProfileModel)
+            .outerjoin(  # Left join
+                invited_profile,
+                invited_profile.invited_by_user_id == ProfileModel.user_id,
+            )
+            .outerjoin(
+                invited_account,
+                sa.and_(
+                    invited_account.id == invited_profile.user_id,
+                    invited_account.status == domain.AccountStatus.ACTIVE,
+                ),
+            )
+            .where(ProfileModel.user_id == user_id)
+            .group_by(ProfileModel.invitation_code)
+        )
+
+        row = (await session.execute(statement)).one_or_none()
+
+        if row is None:
+            return None
+
+        row_tuple = row.tuple()
+
+        return InvitationSummaryRecord(
+            invitation_code=row_tuple[0],
+            activated_invite_count=row_tuple[1],
+        )
 
     async def update(self, session: AsyncSession, user: domain.User) -> None:
-        statement = (
-            sa.update(UserModel)
-            .where(UserModel.id == user.user_id)
+        await session.execute(
+            sa.update(AccountModel)
+            .where(AccountModel.id == user.user_id)
             .values(
                 {
-                    UserModel.first_name: user.first_name,
-                    UserModel.last_name: user.last_name,
-                    UserModel.phone_number: str(user.phone_number),
-                    UserModel.hashed_password: user.password_hash,
-                    UserModel.role: user.role,
-                    UserModel.status: user.status,
-                    UserModel.updated_at: user.updated_at,
+                    AccountModel.phone_number: str(user.phone_number),
+                    AccountModel.hashed_password: user.password_hash,
+                    AccountModel.role: user.role,
+                    AccountModel.status: user.status,
+                    AccountModel.updated_at: user.updated_at,
                 }
             )
         )
-        await session.execute(statement)
+        await session.execute(
+            sa.update(ProfileModel)
+            .where(ProfileModel.user_id == user.user_id)
+            .values(
+                {
+                    ProfileModel.first_name: user.first_name,
+                    ProfileModel.last_name: user.last_name,
+                }
+            )
+        )
 
     @staticmethod
-    def _to_domain(model: UserModel) -> domain.User:
+    def _user_statement() -> sa.Select[tuple[AccountModel, ProfileModel]]:
+        return (
+            sa.select(AccountModel, ProfileModel)
+            .select_from(AccountModel)
+            .join(ProfileModel, AccountModel.id == ProfileModel.user_id)
+        )
+
+    @staticmethod
+    def _to_domain(row: sa.Row[tuple[AccountModel, ProfileModel]]) -> domain.User:
+        account, profile = row.tuple()
         return domain.User.rehydrate(
-            user_id=domain.UserId(model.id),
-            first_name=model.first_name,
-            last_name=model.last_name,
-            phone_number=domain.PhoneNumber(model.phone_number),
-            password_hash=model.hashed_password,
-            role=model.role,
-            status=model.status,
-            created_at=model.created_at,
-            updated_at=model.updated_at,
+            user_id=domain.UserId(account.id),
+            first_name=profile.first_name,
+            last_name=profile.last_name,
+            phone_number=domain.PhoneNumber(account.phone_number),
+            password_hash=account.hashed_password,
+            role=account.role,
+            invitation_code=domain.InvitationCode(profile.invitation_code),
+            invited_by_user_id=(
+                domain.UserId(profile.invited_by_user_id)
+                if profile.invited_by_user_id is not None
+                else None
+            ),
+            status=account.status,
+            created_at=account.created_at,
+            updated_at=account.updated_at,
         )

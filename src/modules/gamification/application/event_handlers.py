@@ -1,7 +1,7 @@
 from src.core.config import ENVS
 from src.modules.events import EventHandlerContext, OutboxWriter, register_handler
 from src.modules.events.infrastructure import PostgresEventRepo
-from src.modules.identity.domain import UserActivated
+from src.modules.identity.domain import InvitedUserActivated, UserActivated
 from src.modules.study.domain import StudySessionCompleted
 
 from .. import domain
@@ -33,6 +33,18 @@ async def create_profile_on_user_activated(
     await _service(context).process_user_activated(
         event_id=event.event_id,
         user_id=domain.UserId(event.user_id),
+        occurred_at=event.occurred_at,
+    )
+
+
+@register_handler(InvitedUserActivated)
+async def process_invited_user_activated(
+    event: InvitedUserActivated, context: EventHandlerContext
+) -> None:
+    await _service(context).process_invited_user_activated(
+        event_id=event.event_id,
+        inviter_user_id=domain.UserId(event.inviter_user_id),
+        invitee_user_id=domain.UserId(event.invitee_user_id),
         occurred_at=event.occurred_at,
     )
 

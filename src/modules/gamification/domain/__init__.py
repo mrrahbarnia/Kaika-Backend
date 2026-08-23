@@ -1,5 +1,4 @@
 from .catalog import (
-    ACHIEVEMENTS,
     LEVELS,
     AchievementCode,
     AchievementDefinition,
@@ -38,7 +37,6 @@ from .profile import UserGamification
 from .types import RecoveryChallengeId, RestId, SessionId, UserId, XPTransactionId
 
 __all__ = [
-    "ACHIEVEMENTS",
     "LEVELS",
     "AchievementCode",
     "AchievementDefinition",

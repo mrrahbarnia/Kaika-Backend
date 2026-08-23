@@ -10,7 +10,7 @@ from src.modules.events.infrastructure import PostgresEventRepo
 from src.shared.entrypoint.dependencies import get_redis_client
 from src.shared.infra import SESSION_MAKER
 
-from ....application import AuthService
+from ....application import AuthService, IdentityQueryService
 from ....infra import (
     JWT,
     HMACOTPCodeCodec,
@@ -71,3 +71,12 @@ def get_auth_service(
         otp_code_codec=otp_codec,
         outbox_writer=OutboxWriter(PostgresEventRepo()),
     )
+
+
+def get_identity_query_service(
+    session_maker: Annotated[
+        async_sessionmaker[AsyncSession], Depends(get_identity_session_maker)
+    ],
+    repo: Annotated[PostgresUserRepository, Depends(get_repo)],
+) -> IdentityQueryService:
+    return IdentityQueryService(repo=repo, session_maker=session_maker)

@@ -9,6 +9,8 @@ class RegisterCommand:
     last_name: str
     phone_number: str
     password: str
+    role: domain.PlatformRole
+    referral_code: str | None
 
 
 @dataclass(frozen=True)
@@ -33,3 +35,9 @@ class TokenPair:
 class TokenIdentity:
     user_id: domain.UserId
     role: domain.PlatformRole
+
+
+@dataclass(frozen=True)
+class InvitationSummary:
+    invitation_code: domain.InvitationCode
+    activated_invite_count: int

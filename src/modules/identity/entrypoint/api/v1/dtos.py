@@ -1,7 +1,8 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
+from src.core.config import ENVS
 from src.shared.utils import StrippedStr
 
 from ....domain import UserId
@@ -12,6 +13,17 @@ class RegisterIn(BaseModel):
     last_name: Annotated[StrippedStr, Field(max_length=255)]
     password: Annotated[StrippedStr, Field(min_length=8, max_length=72)]
     phone_number: Annotated[StrippedStr, Field(max_length=13)]
+    role: Literal["user", "counselor"]
+    referral_code: (
+        Annotated[
+            StrippedStr,
+            Field(
+                min_length=ENVS.VALIDATION.USER_INVITATION_CODE_LENGTH,
+                max_length=ENVS.VALIDATION.USER_INVITATION_CODE_LENGTH,
+            ),
+        ]
+        | None
+    ) = None
 
 
 class RegisterOut(BaseModel):
@@ -41,3 +53,8 @@ class VerifyOTPOut(BaseModel):
 
 class ResendOTPIn(BaseModel):
     phone_number: Annotated[StrippedStr, Field(max_length=13)]
+
+
+class InvitationSummaryOut(BaseModel):
+    invitation_code: str
+    activated_invite_count: int

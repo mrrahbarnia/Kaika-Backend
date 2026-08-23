@@ -12,13 +12,14 @@ class LevelOut(BaseModel):
 
 class AchievementLevelOut(BaseModel):
     level: int
-    required_streak_days: int
+    required_progress: int
     reward_xp: int
     reward_frozen_days: int
 
 
 class AchievementFamilyOut(BaseModel):
     code: domain.AchievementCode
+    progress: int
     current: AchievementLevelOut | None
     next: AchievementLevelOut | None
 

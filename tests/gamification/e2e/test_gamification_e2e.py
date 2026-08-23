@@ -158,6 +158,53 @@ def test_activation_session_delivery_maintenance_and_profile_api(
                     )
                     == 4
                 )
+
+            referral = identity_domain.InvitedUserActivated(
+                inviter_user_id=user_id,
+                invitee_user_id=identity_domain.UserId(uuid4()),
+                occurred_at=started_at + timedelta(days=2),
+            )
+            async with session_maker.begin() as session:
+                await writer.write(
+                    session=session, events=(referral,), schema_version=1
+                )
+            delivered = await consumer.run_once()
+            assert delivered.completed_deliveries == 1
+
+            # Both transport redelivery and a distinct duplicate fact are no-ops.
+            await service.process_invited_user_activated(
+                event_id=referral.event_id,
+                inviter_user_id=gamification_domain.UserId(
+                    referral.inviter_user_id
+                ),
+                invitee_user_id=gamification_domain.UserId(referral.invitee_user_id),
+                occurred_at=referral.occurred_at,
+            )
+            duplicate = identity_domain.InvitedUserActivated(
+                inviter_user_id=user_id,
+                invitee_user_id=referral.invitee_user_id,
+                occurred_at=referral.occurred_at,
+            )
+            async with session_maker.begin() as session:
+                await writer.write(
+                    session=session, events=(duplicate,), schema_version=1
+                )
+            await consumer.run_once()
+
+            updated = await service.get_profile(
+                user_id=gamification_domain.UserId(user_id)
+            )
+            referral_family = next(
+                item
+                for item in updated.achievements
+                if item.code is gamification_domain.AchievementCode.REFERRALS
+            )
+            assert updated.xp == 60
+            assert referral_family.progress == 1
+            assert referral_family.current is not None
+            assert referral_family.current.level == 1
+            assert referral_family.next is not None
+            assert referral_family.next.required_progress == 5
         finally:
             app.dependency_overrides.clear()
             await redis_client.aclose()

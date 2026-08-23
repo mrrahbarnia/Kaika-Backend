@@ -1,7 +1,9 @@
 import asyncio
 import re
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from functools import partial
+from uuid import UUID
 
 import pytest
 from alembic.config import Config
@@ -18,14 +20,19 @@ from src.modules.events import EventConsumer, RetryPolicy
 from src.modules.events.application import DEFAULT_REGISTRY
 from src.modules.events.entrypoint.worker import load_handler_modules
 from src.modules.events.infrastructure import PostgresEventRepo
+from src.modules.identity import domain as identity_domain
+from src.modules.identity.application import TokenIdentity
 from src.modules.identity.entrypoint.api.v1.dependencies import (
     get_identity_session_maker,
 )
+from src.modules.identity.infra import JWT
 from src.shared.entrypoint.dependencies import get_redis_client
 
 from .support import ContainerEndpoints
 
 OTP_PATTERN = re.compile(r"Identity OTP for \+989121234567: (\d+)")
+INVITER_ID = UUID("0198d36d-11d0-7000-8000-000000000001")
+INVITATION_CODE = "ABCDEFGH2345"
 
 
 def _url(path: str) -> str:
@@ -53,6 +60,56 @@ def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession
     command.upgrade(alembic_config, "head")
     engine = create_async_engine(ENVS.POSTGRESQL.get_url)
     return async_sessionmaker(engine, expire_on_commit=False)
+
+
+async def _seed_inviter(
+    session_maker: async_sessionmaker[AsyncSession],
+) -> None:
+    now = datetime.now(UTC)
+    async with session_maker.begin() as session:
+        await session.execute(
+            text(
+                "INSERT INTO identity_accounts "
+                "(id, hashed_password, phone_number, role, status, created_at, updated_at) "
+                "VALUES (:id, 'seed-hash', '+989000000001', 'USER', 'ACTIVE', :now, :now) "
+                "ON CONFLICT (id) DO NOTHING"
+            ),
+            {"id": INVITER_ID, "now": now},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO identity_profiles "
+                "(user_id, first_name, last_name, invitation_code, invited_by_user_id) "
+                "VALUES (:id, 'Seed', 'Inviter', :code, NULL) "
+                "ON CONFLICT (user_id) DO NOTHING"
+            ),
+            {"id": INVITER_ID, "code": INVITATION_CODE},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO gamification_profiles "
+                "(user_id, total_xp_half_units, level, streak_days, "
+                "activated_invite_count, frozen_days, last_finalized_date, "
+                "created_at, updated_at) "
+                "VALUES (:id, 0, 1, 0, 0, 2, :day, :now, :now) "
+                "ON CONFLICT (user_id) DO NOTHING"
+            ),
+            {"id": INVITER_ID, "day": now.date() - timedelta(days=1), "now": now},
+        )
+
+
+def _inviter_token() -> str:
+    return JWT(
+        secret_key=ENVS.JWT.SECRET_KEY,
+        algorithm=ENVS.JWT.ALGORITHM,
+        access_expires_minutes=ENVS.JWT.ACCESS_TOKEN_EXPIRES_MINUTE,
+        refresh_expires_days=ENVS.JWT.REFRESH_TOKEN_EXPIRES_DAY,
+    ).create_access(
+        TokenIdentity(
+            user_id=identity_domain.UserId(INVITER_ID),
+            role=identity_domain.PlatformRole.USER,
+        )
+    )
 
 
 async def _client_and_consumer(
@@ -95,6 +152,55 @@ async def _client_and_consumer(
 
 
 @pytest.mark.e2e
+def test_existing_identity_rows_are_split_by_migration(
+    identity_containers: ContainerEndpoints,
+) -> None:
+    session_maker = _configure(identity_containers)
+    alembic_config = Config("alembic.ini")
+    command.downgrade(alembic_config, "e5c7a2b4d810")
+
+    async def seed_legacy_user() -> None:
+        now = datetime.now(UTC)
+        async with session_maker.begin() as session:
+            await session.execute(
+                text(
+                    "INSERT INTO users "
+                    "(id, hashed_password, phone_number, first_name, last_name, "
+                    "role, status, created_at, updated_at) VALUES "
+                    "(:id, 'legacy-hash', '+989000000002', 'Legacy', 'User', "
+                    "'USER', 'ACTIVE', :now, :now)"
+                ),
+                {
+                    "id": UUID("0198d36d-11d0-7000-8000-000000000002"),
+                    "now": now,
+                },
+            )
+
+    asyncio.run(seed_legacy_user())
+    command.upgrade(alembic_config, "head")
+
+    async def verify_split() -> None:
+        async with session_maker() as session:
+            row = (
+                await session.execute(
+                    text(
+                        "SELECT account.phone_number, profile.first_name, "
+                        "profile.last_name, profile.invitation_code, "
+                        "profile.invited_by_user_id FROM identity_accounts account "
+                        "JOIN identity_profiles profile ON profile.user_id = account.id "
+                        "WHERE account.phone_number = '+989000000002'"
+                    )
+                )
+            ).one()
+            assert row.phone_number == "+989000000002"
+            assert (row.first_name, row.last_name) == ("Legacy", "User")
+            assert len(row.invitation_code) == 12
+            assert row.invited_by_user_id is None
+
+    asyncio.run(verify_split())
+
+
+@pytest.mark.e2e
 def test_registration_activation_and_authentication_end_to_end(
     identity_containers: ContainerEndpoints,
     capsys: pytest.CaptureFixture[str],
@@ -102,7 +208,21 @@ def test_registration_activation_and_authentication_end_to_end(
     session_maker = _configure(identity_containers)
 
     async def scenario() -> None:
+        await _seed_inviter(session_maker)
         async for client, consumer in _client_and_consumer(session_maker):
+            invalid_invitation = await client.post(
+                _url("/auth/register"),
+                json={
+                    "first_name": "Invalid",
+                    "last_name": "Invitation",
+                    "phone_number": "09121111111",
+                    "password": "password",
+                    "role": "user",
+                    "referral_code": "ZZZZZZZZZZZZ",
+                },
+            )
+            assert invalid_invitation.status_code == 400
+
             registration = await client.post(
                 _url("/auth/register"),
                 json={
@@ -110,6 +230,8 @@ def test_registration_activation_and_authentication_end_to_end(
                     "last_name": "Ahmadi",
                     "phone_number": "09121234567",
                     "password": "password",
+                    "role": "counselor",
+                    "referral_code": INVITATION_CODE.lower(),
                 },
             )
 
@@ -124,7 +246,7 @@ def test_registration_activation_and_authentication_end_to_end(
                 assert (
                     await session.scalar(
                         text(
-                            "SELECT count(*) FROM users "
+                            "SELECT count(*) FROM identity_accounts "
                             "WHERE phone_number = '+989121234567'"
                         )
                     )
@@ -152,6 +274,8 @@ def test_registration_activation_and_authentication_end_to_end(
                     "last_name": "Ahmadi",
                     "phone_number": "+989121234567",
                     "password": "password",
+                    "role": "counselor",
+                    "referral_code": INVITATION_CODE,
                 },
             )
             assert duplicate.status_code == 409
@@ -191,6 +315,16 @@ def test_registration_activation_and_authentication_end_to_end(
             )
             assert login.status_code == 200
 
+            inviter_summary = await client.get(
+                _url("/users/me/invitation"),
+                headers={"Authorization": f"Bearer {_inviter_token()}"},
+            )
+            assert inviter_summary.status_code == 200
+            assert inviter_summary.json()["data"] == {
+                "invitation_code": INVITATION_CODE,
+                "activated_invite_count": 1,
+            }
+
             access_token = login.json()["data"]["access_token"]
             assert client.cookies.get("refresh_token")
 
@@ -206,7 +340,9 @@ def test_registration_activation_and_authentication_end_to_end(
 
             with pytest.raises(DBAPIError):
                 async with session_maker.begin() as session:
-                    await session.execute(text("UPDATE users SET role = 'invalid'"))
+                    await session.execute(
+                        text("UPDATE identity_accounts SET role = 'invalid'")
+                    )
 
     asyncio.run(scenario())
 
@@ -218,6 +354,7 @@ def test_redis_unavailability_returns_service_unavailable(
     session_maker = _configure(identity_containers)
 
     async def scenario() -> None:
+        await _seed_inviter(session_maker)
         async for client, _consumer in _client_and_consumer(session_maker):
             registration = await client.post(
                 _url("/auth/register"),
@@ -226,6 +363,7 @@ def test_redis_unavailability_returns_service_unavailable(
                     "last_name": "Moradi",
                     "phone_number": "09901234567",
                     "password": "password",
+                    "role": "user",
                 },
             )
             assert registration.status_code == 201
@@ -259,6 +397,7 @@ def test_otp_attempt_and_resend_limits_end_to_end(
     session_maker = _configure(identity_containers)
 
     async def scenario() -> None:
+        await _seed_inviter(session_maker)
         async for client, consumer in _client_and_consumer(session_maker):
             registration = await client.post(
                 _url("/auth/register"),
@@ -267,6 +406,8 @@ def test_otp_attempt_and_resend_limits_end_to_end(
                     "last_name": "Karimi",
                     "phone_number": "09351234567",
                     "password": "password",
+                    "role": "user",
+                    "referral_code": INVITATION_CODE,
                 },
             )
 

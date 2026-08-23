@@ -1,10 +1,12 @@
 import logging
+import secrets
 from datetime import UTC, datetime
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from uuid6 import uuid7
 
+from src.core.config import ENVS
 from src.modules.events import OutboxWriter
 from src.shared.const import DBLock
 
@@ -18,6 +20,7 @@ from ..infra import (
 )
 from . import errors
 from .models import (
+    InvitationSummary,
     LoginCommand,
     RegisterCommand,
     RegisterResult,
@@ -26,6 +29,8 @@ from .models import (
 )
 
 logger = logging.getLogger(__name__)
+_INVITATION_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+_INVITATION_CODE_ATTEMPTS = 5
 
 
 def _now() -> datetime:
@@ -54,37 +59,71 @@ class AuthService:
 
     async def register(self, command: RegisterCommand) -> RegisterResult:
         domain.validate_password(command.password)
-
         phone_number = domain.PhoneNumber(command.phone_number)
-
+        supplied_referral_code = (
+            domain.InvitationCode(command.referral_code)
+            if command.referral_code is not None
+            else None
+        )
         registered_at = _now()
         user_id = domain.UserId(uuid7())
         challenge_id = domain.OtpChallengeId(uuid7())
+        password_hash = self._password_hasher.hash(command.password)
 
-        user = domain.User(
-            user_id=user_id,
-            challenge_id=challenge_id,
-            first_name=command.first_name,
-            last_name=command.last_name,
-            phone_number=phone_number,
-            password_hash=self._password_hasher.hash(command.password),
-            registered_at=registered_at,
-        )
-
-        try:
-            async with self._session_maker.begin() as session:
-                await self._repo.add(session, user)
-                await self._outbox_writer.write(
-                    session=session,
-                    events=user.collect_events(),
-                    schema_version=1,
+        for attempt in range(_INVITATION_CODE_ATTEMPTS):
+            invitation_code = domain.InvitationCode(
+                "".join(
+                    secrets.choice(_INVITATION_ALPHABET)
+                    for _ in range(ENVS.VALIDATION.USER_INVITATION_CODE_LENGTH)
                 )
-        except IntegrityError as error:
-            raise errors.UserAlreadyExists(
-                "phone number is already registered"
-            ) from error
+            )
+            try:
+                async with self._session_maker.begin() as session:
+                    inviter_user_id: domain.UserId | None = None
+                    if supplied_referral_code is not None:
+                        inviter_user_id = (
+                            await self._repo.get_active_by_invitation_code(
+                                session, supplied_referral_code
+                            )
+                        )
+                        if inviter_user_id is None:
+                            raise errors.InvalidInvitationCode()
 
-        return RegisterResult(user_id=user_id, challenge_id=challenge_id)
+                    user = domain.User(
+                        user_id=user_id,
+                        challenge_id=challenge_id,
+                        first_name=command.first_name,
+                        last_name=command.last_name,
+                        phone_number=phone_number,
+                        password_hash=password_hash,
+                        role=command.role,
+                        invitation_code=invitation_code,
+                        invited_by_user_id=inviter_user_id,
+                        registered_at=registered_at,
+                    )
+                    await self._repo.add(session, user)
+                    await self._outbox_writer.write(
+                        session=session,
+                        events=user.collect_events(),
+                        schema_version=1,
+                    )
+
+            except IntegrityError as error:
+                constraint_name = getattr(error.orig, "constraint_name", None)
+                if (
+                    constraint_name == "uq_identity_profiles_invitation_code"
+                    and attempt + 1 < _INVITATION_CODE_ATTEMPTS
+                ):
+                    continue
+                if constraint_name == "uq_identity_accounts_phone_number":
+                    raise errors.UserAlreadyExists(
+                        "phone number is already registered"
+                    ) from error
+                raise
+
+            return RegisterResult(user_id=user_id, challenge_id=challenge_id)
+
+        raise errors.IdentityApplicationError("could not allocate an invitation code")
 
     async def login(self, command: LoginCommand) -> TokenPair:
         try:
@@ -189,3 +228,28 @@ class AuthService:
             )
 
         return challenge_id
+
+
+class IdentityQueryService:
+    def __init__(
+        self,
+        *,
+        repo: PostgresUserRepository,
+        session_maker: async_sessionmaker[AsyncSession],
+    ) -> None:
+        self._repo = repo
+        self._session_maker = session_maker
+
+    async def get_invitation_summary(
+        self, *, user_id: domain.UserId
+    ) -> InvitationSummary:
+        async with self._session_maker() as session:
+            record = await self._repo.get_invitation_summary(session, user_id)
+
+        if record is None:
+            raise errors.AuthenticationFailed()
+
+        return InvitationSummary(
+            invitation_code=domain.InvitationCode(record.invitation_code),
+            activated_invite_count=record.activated_invite_count,
+        )
