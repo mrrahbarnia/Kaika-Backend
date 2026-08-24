@@ -6,11 +6,12 @@ from .models import (
     RecoveryView,
     RestView,
 )
-from .services import GamificationService
+from .services import GamificationBootstrapService, GamificationService
 
 __all__ = [
     "AchievementFamilyView",
     "AchievementLevelView",
+    "GamificationBootstrapService",
     "GamificationService",
     "LevelView",
     "ProfileView",

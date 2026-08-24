@@ -468,6 +468,7 @@ async def submit_session_reflection(
         )
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(
         success=True,
         message="Study session reflection submitted.",

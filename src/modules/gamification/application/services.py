@@ -27,6 +27,23 @@ def utc_now() -> datetime:
 _STUDY_STREAK_SOURCE = domain.ActivitySourceCode("study_session")
 
 
+class GamificationBootstrapService:
+    def __init__(
+        self,
+        *,
+        repo: PostgresGamificationRepository,
+        session_maker: async_sessionmaker[AsyncSession],
+    ) -> None:
+        self._repo = repo
+        self._session_maker = session_maker
+
+    async def seed_required_data(self) -> int:
+        async with self._session_maker.begin() as session:
+            return await self._repo.add_missing_achievement_definitions(
+                session, domain.INITIAL_ACHIEVEMENT_DEFINITIONS
+            )
+
+
 class GamificationService:
     def __init__(
         self,

@@ -9,6 +9,7 @@ from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+import src.core.setup.lifespan as lifespan_module
 from alembic import command
 from src.core.config import ENVS
 from src.core.setup import application as app
@@ -60,6 +61,19 @@ def _service(
         rest_cooldown_days=settings.REST_COOLDOWN_DAYS,
         finalization_grace_minutes=settings.FINALIZATION_GRACE_MINUTES,
     )
+
+
+def _bootstrap_service(
+    session_maker: async_sessionmaker[AsyncSession],
+) -> gamification_application.GamificationBootstrapService:
+    return gamification_application.GamificationBootstrapService(
+        repo=PostgresGamificationRepository(), session_maker=session_maker
+    )
+
+
+class _NoopRedisClient:
+    async def aclose(self) -> None:
+        pass
 
 
 def _consumer(
@@ -139,12 +153,96 @@ def _maintenance_through(at: datetime) -> date:
 
 
 @pytest.mark.e2e
+def test_api_startup_seeds_missing_achievement_definitions_idempotently(
+    gamification_containers: ContainerEndpoints,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session_maker = _configure(gamification_containers)
+
+    async def scenario() -> None:
+        bootstrap = _bootstrap_service(session_maker)
+        async with session_maker.begin() as session:
+            await session.execute(text("DELETE FROM gamification_achievement_definitions"))
+
+        assert await bootstrap.seed_required_data() == 6
+
+        async with session_maker.begin() as session:
+            await session.execute(
+                text(
+                    "UPDATE gamification_achievement_definitions "
+                    "SET required_progress = 8, reward_xp = 125, enabled = false "
+                    "WHERE achievement_code = 'CONSISTENCY' AND level = 1"
+                )
+            )
+            await session.execute(
+                text(
+                    "DELETE FROM gamification_achievement_definitions "
+                    "WHERE achievement_code = 'REFERRALS' AND level = 3"
+                )
+            )
+
+        monkeypatch.setattr(lifespan_module, "SESSION_MAKER", session_maker)
+        monkeypatch.setattr(lifespan_module, "REDIS_CLIENT", _NoopRedisClient())
+        async with app.router.lifespan_context(app):
+            pass
+
+        assert await bootstrap.seed_required_data() == 0
+        async with session_maker() as session:
+            rows = (
+                await session.execute(
+                    text(
+                        "SELECT achievement_code::text AS code, level, "
+                        "required_progress, reward_xp, reward_frozen_days, enabled "
+                        "FROM gamification_achievement_definitions "
+                        "ORDER BY achievement_code, level"
+                    )
+                )
+            ).mappings().all()
+        assert len(rows) == 6
+        preserved = next(
+            row
+            for row in rows
+            if row["code"] == "CONSISTENCY" and row["level"] == 1
+        )
+        assert preserved["required_progress"] == 8
+        assert preserved["reward_xp"] == 125
+        assert preserved["enabled"] is False
+
+        async with session_maker.begin() as session:
+            await session.execute(
+                text(
+                    "UPDATE gamification_achievement_definitions "
+                    "SET required_progress = 7, reward_xp = 100, enabled = true "
+                    "WHERE achievement_code = 'CONSISTENCY' AND level = 1"
+                )
+            )
+
+        unavailable_engine = create_async_engine(
+            "postgresql+asyncpg://unavailable:unavailable@127.0.0.1:1/unavailable",
+            connect_args={"timeout": 0.1},
+        )
+        try:
+            unavailable_session_maker = async_sessionmaker(
+                unavailable_engine, expire_on_commit=False
+            )
+            with pytest.raises(OSError):
+                await _bootstrap_service(
+                    unavailable_session_maker
+                ).seed_required_data()
+        finally:
+            await unavailable_engine.dispose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.e2e
 def test_activation_session_delivery_maintenance_and_profile_api(
     gamification_containers: ContainerEndpoints,
 ) -> None:
     session_maker = _configure(gamification_containers)
 
     async def scenario() -> None:
+        await _bootstrap_service(session_maker).seed_required_data()
         app.dependency_overrides[get_session_maker] = lambda: session_maker
         load_handler_modules()
         redis_client = Redis.from_url(  # # type: ignore
@@ -302,6 +400,7 @@ def test_xp_boundaries_late_delivery_achievements_and_monthly_refill(
     session_maker = _configure(gamification_containers)
 
     async def scenario() -> None:
+        await _bootstrap_service(session_maker).seed_required_data()
         service = _service(session_maker)
 
         short_user_id = identity_domain.UserId(uuid4())
@@ -537,6 +636,7 @@ def test_planned_rest_api_enforces_rules_and_protects_rest_days(
     session_maker = _configure(gamification_containers)
 
     async def scenario() -> None:
+        await _bootstrap_service(session_maker).seed_required_data()
         app.dependency_overrides[get_session_maker] = lambda: session_maker
         service = _service(session_maker)
         user_id = identity_domain.UserId(uuid4())
@@ -635,6 +735,7 @@ def test_recovery_api_counts_distinct_qualifying_sessions_and_expires_offers(
     session_maker = _configure(gamification_containers)
 
     async def scenario() -> None:
+        await _bootstrap_service(session_maker).seed_required_data()
         app.dependency_overrides[get_session_maker] = lambda: session_maker
         service = _service(session_maker)
         now = datetime.now(UTC)

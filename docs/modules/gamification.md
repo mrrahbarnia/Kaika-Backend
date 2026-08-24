@@ -98,8 +98,10 @@ next qualifying day begins at one.
 
 Achievement families and their progress semantics are code-defined. PostgreSQL
 stores the enabled levels for each family, including required progress and XP or
-frozen-day rewards. Definitions are seeded and changed through controlled database
-migrations; Redis is not used for achievement configuration.
+frozen-day rewards. FastAPI startup inserts any missing initial definitions before
+serving requests and preserves existing rows, including changed or disabled values.
+Changes to existing definitions remain controlled database operations. Redis is not
+used for achievement configuration.
 
 `CONSISTENCY` measures streak days. `REFERRALS` measures the number of distinct
 invited accounts that completed activation. Initial referral levels are one, five,

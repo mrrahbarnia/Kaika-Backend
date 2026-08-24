@@ -4,6 +4,7 @@ from enum import StrEnum, auto
 from . import errors, types
 
 
+# TODO - I will change this later
 class LessonKey(StrEnum):
     MATHEMATICS = auto()
     PHYSICS = auto()

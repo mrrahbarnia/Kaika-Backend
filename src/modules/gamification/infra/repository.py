@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -26,6 +27,33 @@ from .db_models import (
 
 
 class PostgresGamificationRepository:
+    async def add_missing_achievement_definitions(
+        self,
+        session: AsyncSession,
+        definitions: Sequence[domain.AchievementDefinition],
+    ) -> int:
+        if not definitions:
+            return 0
+
+        values: list[dict[Any, Any]] = [
+            {
+                GamificationAchievementDefinitionModel.achievement_code: definition.code,
+                GamificationAchievementDefinitionModel.level: definition.level,
+                GamificationAchievementDefinitionModel.required_progress: definition.required_progress,
+                GamificationAchievementDefinitionModel.reward_xp: definition.reward_xp,
+                GamificationAchievementDefinitionModel.reward_frozen_days: definition.reward_frozen_days,
+                GamificationAchievementDefinitionModel.enabled: definition.enabled,
+            }
+            for definition in definitions
+        ]
+        result = await session.execute(
+            pg_insert(GamificationAchievementDefinitionModel)
+            .values(values)
+            .on_conflict_do_nothing()
+            .returning(GamificationAchievementDefinitionModel.level)
+        )
+        return len(result.scalars().all())
+
     async def ensure_profile(
         self,
         session: AsyncSession,

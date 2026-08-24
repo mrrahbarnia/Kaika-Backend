@@ -371,10 +371,7 @@ class SessionService:
                     schema_version=1,
                 )
         except IntegrityError as error:
-            if (
-                _integrity_constraint_name(error)
-                == "uq_study_active_session_per_user"
-            ):
+            if _integrity_constraint_name(error) == "uq_study_active_session_per_user":
                 raise domain.SessionNotAllowed(
                     "user already has an active study session"
                 ) from error
@@ -410,8 +407,10 @@ class SessionService:
             )
             if study_session is None:
                 raise errors.StudySessionNotFound(str(command.session_id))
+
             if study_session.user_id != actor.user_id:
                 raise errors.StudyAccessDenied("session belongs to another user")
+
             if study_session.status is not domain.StudySessionStatus.COMPLETED:
                 raise domain.SessionNotAllowed(
                     "reflection requires a completed study session"

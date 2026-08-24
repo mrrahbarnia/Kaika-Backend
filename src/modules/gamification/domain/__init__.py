@@ -1,4 +1,5 @@
 from .catalog import (
+    INITIAL_ACHIEVEMENT_DEFINITIONS,
     LEVELS,
     AchievementCode,
     AchievementDefinition,
@@ -54,6 +55,7 @@ from .types import (
 )
 
 __all__ = [
+    "INITIAL_ACHIEVEMENT_DEFINITIONS",
     "LEVELS",
     "STREAK_TIME_ZONE",
     "AchievementCode",
