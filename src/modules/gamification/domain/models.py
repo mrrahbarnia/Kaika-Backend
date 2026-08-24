@@ -3,7 +3,7 @@ from datetime import date, datetime
 from enum import StrEnum, auto
 
 from .catalog import AchievementCode, RecoveryChallengeCode
-from .types import RecoveryChallengeId, RestId
+from .types import ActivitySourceCode, RecoveryChallengeId, RestId
 
 
 class RestStatus(StrEnum):
@@ -26,6 +26,26 @@ class RecoveryStatus(StrEnum):
     ACTIVE = auto()
     COMPLETED = auto()
     EXPIRED = auto()
+
+
+class StreakDayStatus(StrEnum):
+    QUALIFIED_PENDING = auto()
+    ADVANCED = auto()
+    PAUSED = auto()
+    FROZEN = auto()
+    BROKEN = auto()
+    INACTIVE = auto()
+
+
+@dataclass(frozen=True, kw_only=True)
+class StreakDayDecision:
+    activity_date: date
+    status: StreakDayStatus
+    source_code: ActivitySourceCode | None
+    source_key: str | None
+    qualified_at: datetime | None
+    resolved_at: datetime | None
+    finalized_at: datetime | None
 
 
 @dataclass(frozen=True, kw_only=True)

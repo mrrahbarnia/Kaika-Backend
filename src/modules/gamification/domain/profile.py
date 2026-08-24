@@ -16,6 +16,7 @@ from .models import (
     RecoveryChallenge,
     RecoveryStatus,
     RestStatus,
+    StreakDayStatus,
 )
 from .policies import streak_date, streak_day_start_utc
 from .types import RecoveryChallengeId, RestId, UserId, XPTransactionId
@@ -49,6 +50,7 @@ class UserGamification(AggregateRoot):
         self.activated_invite_count = 0
         self.frozen_days = max_frozen_days
         self.last_finalized_date = streak_date(created_at) - timedelta(days=1)
+        self.last_reconciled_date = self.last_finalized_date
         self.created_at = created_at
         self.updated_at = created_at
         self.earned_achievements: dict[tuple[AchievementCode, int], datetime] = {}
@@ -66,6 +68,7 @@ class UserGamification(AggregateRoot):
         activated_invite_count: int,
         frozen_days: int,
         last_finalized_date: date,
+        last_reconciled_date: date,
         created_at: datetime,
         updated_at: datetime,
         achievements: tuple[EarnedAchievement, ...] = (),
@@ -84,6 +87,7 @@ class UserGamification(AggregateRoot):
             )
             < 0
             or level < 1
+            or last_reconciled_date < last_finalized_date
         ):
             raise errors.InvalidGamificationState("invalid profile counters")
 
@@ -96,6 +100,7 @@ class UserGamification(AggregateRoot):
         instance.activated_invite_count = activated_invite_count
         instance.frozen_days = frozen_days
         instance.last_finalized_date = last_finalized_date
+        instance.last_reconciled_date = last_reconciled_date
         instance.created_at = created_at
         instance.updated_at = updated_at
         instance.earned_achievements = {
@@ -150,8 +155,39 @@ class UserGamification(AggregateRoot):
                     )
                 )
 
-    def advance_streak(self, *, day: date, at: datetime) -> None:
+    def reconcile_streak_day(
+        self,
+        *,
+        day: date,
+        qualified: bool,
+        paused: bool,
+        challenge_id: RecoveryChallengeId | None,
+        at: datetime,
+    ) -> StreakDayStatus:
         _validate_utc(at)
+
+        expected = self.last_reconciled_date + timedelta(days=1)
+        if day != expected:
+            raise errors.InvalidGamificationState(
+                "streak dates must be reconciled chronologically"
+            )
+
+        self.last_reconciled_date = day
+        self.updated_at = at
+        if paused:
+            return StreakDayStatus.PAUSED
+
+        if not qualified:
+            if self.streak_days == 0:
+                return StreakDayStatus.INACTIVE
+            if self.consume_frozen_day(day=day, at=at):
+                return StreakDayStatus.FROZEN
+            if challenge_id is None:
+                raise errors.InvalidGamificationState(
+                    "a recovery challenge identifier is required for a broken streak"
+                )
+            self.offer_recovery(challenge_id=challenge_id, at=at)
+            return StreakDayStatus.BROKEN
 
         self.streak_days += 1
         self.updated_at = at
@@ -163,6 +199,30 @@ class UserGamification(AggregateRoot):
                 occurred_at=at,
             )
         )
+        return StreakDayStatus.ADVANCED
+
+    def finalize_streak_day(self, *, day: date, at: datetime) -> None:
+        _validate_utc(at)
+        expected = self.last_finalized_date + timedelta(days=1)
+        if day != expected or day > self.last_reconciled_date:
+            raise errors.InvalidGamificationState(
+                "streak dates must be finalized chronologically after reconciliation"
+            )
+        self.last_finalized_date = day
+        self.updated_at = at
+
+    def advance_streak(self, *, day: date, at: datetime) -> None:
+        status = self.reconcile_streak_day(
+            day=day,
+            qualified=True,
+            paused=False,
+            challenge_id=None,
+            at=at,
+        )
+        if status is not StreakDayStatus.ADVANCED:
+            raise errors.InvalidGamificationState(
+                "qualified streak day did not advance"
+            )
 
     def record_activated_invite(self, *, at: datetime) -> None:
         _validate_utc(at)

@@ -31,16 +31,27 @@ from .models import (
     RecoveryChallenge,
     RecoveryStatus,
     RestStatus,
+    StreakDayDecision,
+    StreakDayStatus,
 )
 from .policies import (
     STREAK_TIME_ZONE,
     calculate_study_xp_half_units,
+    qualifies_study_recovery_session,
+    qualifies_study_streak_date,
     split_session_seconds,
     streak_date,
     streak_day_start_utc,
 )
 from .profile import UserGamification
-from .types import RecoveryChallengeId, RestId, SessionId, UserId, XPTransactionId
+from .types import (
+    ActivitySourceCode,
+    RecoveryChallengeId,
+    RestId,
+    SessionId,
+    UserId,
+    XPTransactionId,
+)
 
 __all__ = [
     "LEVELS",
@@ -48,6 +59,7 @@ __all__ = [
     "AchievementCode",
     "AchievementDefinition",
     "AchievementEarned",
+    "ActivitySourceCode",
     "EarnedAchievement",
     "FrozenDayConsumed",
     "FrozenDaysRefilled",
@@ -67,6 +79,8 @@ __all__ = [
     "RestStatus",
     "SessionId",
     "StreakAdvanced",
+    "StreakDayDecision",
+    "StreakDayStatus",
     "StreakRecovered",
     "StreakRecoveryAccepted",
     "StreakRecoveryExpired",
@@ -77,6 +91,8 @@ __all__ = [
     "XPGranted",
     "XPTransactionId",
     "calculate_study_xp_half_units",
+    "qualifies_study_recovery_session",
+    "qualifies_study_streak_date",
     "split_session_seconds",
     "streak_date",
     "streak_day_start_utc",

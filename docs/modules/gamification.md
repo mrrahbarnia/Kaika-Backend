@@ -18,15 +18,26 @@ publishes its own past-tense facts in the same transaction as state changes.
 - `Asia/Tehran` defines Gregorian streak dates, frozen-day month boundaries, and
   planned-rest dates. Persisted timestamps and duration-based deadlines remain
   timezone-aware UTC.
-- Every ended Study session grants one half-XP unit per completed minute, capped at
-  240 eligible minutes per session. Half units accumulate exactly; the public XP
-  value and level calculation round a remaining half upward.
+- Every ended Study session is evaluated for XP independently of streak and
+  recovery rules. It grants one half-XP unit per completed minute, capped at 240
+  eligible minutes per session. Half units accumulate exactly; the public XP value
+  and level calculation round a remaining half upward. The 20-minute daily streak
+  threshold is never an XP eligibility threshold.
 - Levels use cumulative public XP thresholds: level 1 at 0, level 2 at 100, level
   3 at 300, level 4 at 600, and level 5 at 1000. Levels never decrease and have no
   rewards in MVP.
-- A Tehran calendar day qualifies after 20 cumulative minutes. Session time
-  spanning Tehran midnight is split across the Tehran dates actually studied. A
+- Study qualifies a Tehran calendar date for streak purposes after 20 cumulative
+  minutes across all Study sessions assigned to that date. Session time spanning
+  Tehran midnight is split across the Tehran dates actually studied. Reaching the
+  threshold normally advances the streak immediately during event handling, and a
   date advances a streak at most once.
+- Streak qualification is source-extensible. Each activity source owns an
+  independent Gamification policy and projection, and satisfying any one source
+  qualifies the date once. Sources do not share equivalent minutes or other common
+  progress units. Adding a source requires a producer-specific event handler and
+  policy, then delegates the qualified date to the shared streak reconciliation
+  use case. A new source does not grant Study XP or count toward Study-session
+  recovery unless its approved requirements say so explicitly.
 - Consistency achievements are earned once: I at 7 days grants 100 XP, II at 30
   days grants 200 XP, and III at 100 days grants 300 XP plus one frozen day.
   Achievement XP can cause level advancement. Frozen rewards obey the configured
@@ -40,12 +51,22 @@ missed ordinary day automatically consumes one frozen day and leaves the streak
 unchanged. With no frozen day, a positive streak becomes zero and its former value
 is preserved in a recovery offer. A zero streak simply remains zero.
 
+Producer business timestamps, including Study session `started_at` and
+`completed_at`, determine activity duration and Tehran dates; event processing time
+is retained only for delivery and idempotency records. A qualified date advances
+immediately only when every preceding date has already been reconciled. An
+out-of-order qualified date remains pending and is applied after its earlier dates
+are resolved.
+
 Days are finalized 15 minutes after Tehran midnight. Events delivered after a date
 has been finalized still grant XP, but never rewrite streak, frozen-day,
 achievement, rest, or recovery history. Catch-up processing is chronological; it
 finalizes the preceding month's last date before applying the new month's refill.
 Maintenance runs once per Tehran day at the configured minute after midnight and
-also catches up all outstanding dates when the scheduler process starts.
+also catches up all outstanding dates when the scheduler process starts. It is a
+clock trigger for missed dates, frozen consumption, refill, recovery expiry, and
+catch-up; event handling and maintenance both use the same Gamification-owned
+streak-day reconciliation rules.
 
 ## Planned Rest
 
@@ -62,10 +83,16 @@ user must accept within 72 hours. Once accepted, three distinct Study sessions o
 at least 120 minutes each must complete within seven days. Only sessions completed
 after acceptance and no later than the deadline count.
 
+Recovery progress is independent of the daily 20-minute Study streak threshold.
+Only a distinct Study session of at least 120 minutes that completes within the
+accepted challenge window counts, regardless of other Study time accumulated on
+that date. Every such session still receives its ordinary capped Study XP.
+
 While an offer or accepted challenge is open, study grants XP and may advance
-challenge progress but cannot advance the streak or consume frozen days. Success
-restores exactly the pre-break streak. Expiry permanently loses it; the next
-qualifying day begins at one. Challenge-period days are never added retroactively.
+challenge progress but cannot advance the streak or consume frozen days. A date
+that otherwise qualifies is resolved as paused and is never added retroactively.
+Success restores exactly the pre-break streak. Expiry permanently loses it; the
+next qualifying day begins at one.
 
 ## Achievement Definitions and Referrals
 
@@ -117,7 +144,12 @@ locked level.
 PostgreSQL is authoritative. Profile mutations lock the owning profile row.
 `activity_date`, `last_finalized_date`, and planned-rest dates represent Gregorian
 calendar dates in `Asia/Tehran`; timestamp columns remain timezone-aware UTC.
-Unique constraints protect incoming event receipts, XP sources, achievement
-levels, recovery session progress, and open rest/recovery records. Repositories use
-explicit statements rather than ORM identity-map mutation. Time-based maintenance
-is idempotent and safe to run more than once.
+`last_reconciled_date` tracks the latest chronologically resolved streak date and
+may be ahead of `last_finalized_date` when current qualifying activity advances
+immediately. A durable daily decision records pending qualification, advancement,
+pause, frozen protection, break, or inactivity. Unique constraints protect incoming
+event receipts, semantic Study-session processing, one daily streak decision, XP
+sources, achievement levels, recovery session progress, and open rest/recovery
+records. Repositories use explicit statements rather than ORM identity-map
+mutation. Event-driven reconciliation and time-based maintenance are idempotent and
+safe to run more than once.

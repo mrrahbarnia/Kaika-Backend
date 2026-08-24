@@ -24,6 +24,9 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+_STUDY_STREAK_SOURCE = domain.ActivitySourceCode("study_session")
+
+
 class GamificationService:
     def __init__(
         self,
@@ -164,8 +167,26 @@ class GamificationService:
             )
 
             profile = await self._required_profile(session, user_id)
+            if not await self._repo.add_study_session(
+                session,
+                event_id=event_id,
+                session_id=session_id,
+                user_id=user_id,
+                started_at=started_at,
+                completed_at=completed_at,
+            ):
+                return
+
+            event_through = self._finalization_through(completed_at)
+            if profile.last_finalized_date < event_through:
+                await self._finalize_through(
+                    session,
+                    profile=profile,
+                    through=event_through,
+                    now=processed_at,
+                )
+
             duration_seconds = int((completed_at - started_at).total_seconds())
-            completed_minutes = duration_seconds // 60
             amount_half_units = domain.calculate_study_xp_half_units(
                 duration_seconds=duration_seconds,
                 half_units_per_minute=self._xp_half_units_per_minute,
@@ -192,25 +213,39 @@ class GamificationService:
 
             for activity_date, seconds in allocations.items():
                 if activity_date > profile.last_finalized_date:
-                    await self._repo.add_daily_seconds(
+                    studied_seconds = await self._repo.add_daily_seconds(
                         session,
                         user_id=user_id,
                         activity_date=activity_date,
                         seconds=seconds,
                         at=completed_at,
                     )
+                    if domain.qualifies_study_streak_date(
+                        cumulative_seconds=studied_seconds,
+                        required_seconds=self._daily_study_seconds,
+                    ):
+                        await self._repo.add_streak_qualification(
+                            session,
+                            user_id=user_id,
+                            activity_date=activity_date,
+                            source_code=_STUDY_STREAK_SOURCE,
+                            source_key=f"study-session:{session_id}",
+                            qualified_at=completed_at,
+                        )
 
             recovery = profile.open_recovery
             if (
                 (recovery is not None)
                 and (recovery.status is domain.RecoveryStatus.ACTIVE)
+                and (domain.streak_date(completed_at) > profile.last_finalized_date)
                 and (recovery.accepted_at is not None)
                 and (recovery.completion_deadline is not None)
                 and (
                     recovery.accepted_at <= completed_at <= recovery.completion_deadline
                 )
-                # TODO - Later we can read this from a constant place.
-                and (completed_minutes >= 120)
+                and domain.qualifies_study_recovery_session(
+                    duration_seconds=duration_seconds
+                )
                 and await self._repo.add_recovery_session(
                     session,
                     challenge_id=recovery.challenge_id,
@@ -222,6 +257,59 @@ class GamificationService:
                 profile.set_recovery_progress(
                     progress=recovery.progress + 1, at=completed_at
                 )
+            await self._reconcile_pending_qualifications(
+                session, profile=profile, at=processed_at
+            )
+            await self._save_with_events(session, profile)
+
+    async def process_streak_qualification(
+        self,
+        *,
+        event_id: UUID,
+        user_id: domain.UserId,
+        activity_date: date,
+        source_code: domain.ActivitySourceCode,
+        source_key: str,
+        qualified_at: datetime,
+    ) -> None:
+        """Record a source-qualified date without assuming Study semantics."""
+        source_value = str(source_code).strip()
+        if not source_value or len(source_value) > 64:
+            raise ValueError("source_code must contain between 1 and 64 characters")
+        if not source_key or len(source_key) > 255:
+            raise ValueError("source_key must contain between 1 and 255 characters")
+
+        processed_at = utc_now()
+        async with self._session_maker.begin() as session:
+            if not await self._repo.add_receipt(
+                session,
+                event_id=event_id,
+                handler_name=f"process_streak_qualification:{source_value}",
+                processed_at=processed_at,
+            ):
+                return
+
+            await self._repo.ensure_profile(
+                session,
+                user_id=user_id,
+                max_frozen_days=self._max_frozen_days,
+                at=qualified_at,
+            )
+            profile = await self._required_profile(session, user_id)
+            if activity_date <= profile.last_finalized_date:
+                return
+
+            await self._repo.add_streak_qualification(
+                session,
+                user_id=user_id,
+                activity_date=activity_date,
+                source_code=domain.ActivitySourceCode(source_value),
+                source_key=source_key,
+                qualified_at=qualified_at,
+            )
+            await self._reconcile_pending_qualifications(
+                session, profile=profile, at=processed_at
+            )
             await self._save_with_events(session, profile)
 
     async def get_profile(self, *, user_id: domain.UserId) -> ProfileView:
@@ -281,11 +369,7 @@ class GamificationService:
         self, *, at: datetime | None = None, batch_size: int = 100
     ) -> int:
         now = at or utc_now()
-        today = domain.streak_date(now)
-        grace_boundary = domain.streak_day_start_utc(today) + timedelta(
-            minutes=self._finalization_grace_minutes,
-        )
-        through = today - timedelta(days=1 if now >= grace_boundary else 2)
+        through = self._finalization_through(now)
         processed = 0
         while True:
             async with self._session_maker() as read_session:
@@ -300,11 +384,18 @@ class GamificationService:
                     if profile.last_finalized_date >= through:
                         continue
                     await self._finalize_through(
-                        session, profile=profile, through=through
+                        session, profile=profile, through=through, now=now
                     )
                     await self._save_with_events(session, profile)
                     processed += 1
         return processed
+
+    def _finalization_through(self, at: datetime) -> date:
+        today = domain.streak_date(at)
+        grace_boundary = domain.streak_day_start_utc(today) + timedelta(
+            minutes=self._finalization_grace_minutes,
+        )
+        return today - timedelta(days=1 if at >= grace_boundary else 2)
 
     async def _finalize_through(
         self,
@@ -312,10 +403,8 @@ class GamificationService:
         *,
         profile: domain.UserGamification,
         through: date,
+        now: datetime,
     ) -> None:
-        consistency_definitions = await self._repo.achievement_definitions(
-            session, code=domain.AchievementCode.CONSISTENCY
-        )
         day = profile.last_finalized_date + timedelta(days=1)
         while day <= through:
             decision_at = domain.streak_day_start_utc(day + timedelta(days=1))
@@ -326,34 +415,27 @@ class GamificationService:
                 # create a new recovery offer.
                 await self._repo.update_profile(session, profile)
                 profile.discard_terminal_recovery()
-            is_paused = await self._repo.rest_covers(
-                session, user_id=profile.user_id, day=day
-            ) or self._profile_recovery_covers(profile=profile, day=day)
-            if not is_paused:
-                is_paused = await self._repo.recovery_covers(
-                    session, user_id=profile.user_id, day=day
+            if day > profile.last_reconciled_date:
+                decision = await self._repo.get_streak_day_decision(
+                    session, user_id=profile.user_id, activity_date=day
                 )
-            studied_seconds = await self._repo.daily_seconds(
-                session, user_id=profile.user_id, activity_date=day
-            )
-            if not is_paused and studied_seconds >= self._daily_study_seconds:
-                profile.advance_streak(day=day, at=decision_at)
-                newly_earned = profile.evaluate_achievements(
-                    code=domain.AchievementCode.CONSISTENCY,
-                    progress=profile.streak_days,
-                    definitions=consistency_definitions,
+                await self._resolve_streak_day(
+                    session,
+                    profile=profile,
+                    day=day,
+                    qualified=(
+                        decision is not None
+                        and decision.status is domain.StreakDayStatus.QUALIFIED_PENDING
+                    ),
                     at=decision_at,
                 )
-                await self._apply_achievement_rewards(
-                    session, profile=profile, definitions=newly_earned, at=decision_at
-                )
-            elif not is_paused and profile.streak_days > 0:
-                if not profile.consume_frozen_day(day=day, at=decision_at):
-                    profile.offer_recovery(
-                        challenge_id=domain.RecoveryChallengeId(uuid7()),
-                        at=decision_at,
-                    )
-            profile.last_finalized_date = day
+            await self._repo.finalize_streak_day(
+                session,
+                user_id=profile.user_id,
+                activity_date=day,
+                finalized_at=decision_at,
+            )
+            profile.finalize_streak_day(day=day, at=decision_at)
             next_day = day + timedelta(days=1)
             if next_day.day == 1:
                 profile.refill_frozen_days(
@@ -361,6 +443,77 @@ class GamificationService:
                 )
             profile.refresh_rest_status(day=next_day, at=decision_at)
             day = next_day
+        await self._reconcile_pending_qualifications(session, profile=profile, at=now)
+
+    async def _reconcile_pending_qualifications(
+        self,
+        session: AsyncSession,
+        *,
+        profile: domain.UserGamification,
+        at: datetime,
+    ) -> None:
+        while True:
+            day = profile.last_reconciled_date + timedelta(days=1)
+            decision = await self._repo.get_streak_day_decision(
+                session, user_id=profile.user_id, activity_date=day
+            )
+            if (
+                decision is None
+                or decision.status is not domain.StreakDayStatus.QUALIFIED_PENDING
+            ):
+                return
+            await self._resolve_streak_day(
+                session,
+                profile=profile,
+                day=day,
+                qualified=True,
+                at=at,
+            )
+
+    async def _resolve_streak_day(
+        self,
+        session: AsyncSession,
+        *,
+        profile: domain.UserGamification,
+        day: date,
+        qualified: bool,
+        at: datetime,
+    ) -> None:
+        is_paused = await self._repo.rest_covers(
+            session, user_id=profile.user_id, day=day
+        ) or self._profile_recovery_covers(profile=profile, day=day)
+        if not is_paused:
+            is_paused = await self._repo.recovery_covers(
+                session, user_id=profile.user_id, day=day
+            )
+        status = profile.reconcile_streak_day(
+            day=day,
+            qualified=qualified,
+            paused=is_paused,
+            challenge_id=domain.RecoveryChallengeId(uuid7()),
+            at=at,
+        )
+        await self._repo.resolve_streak_day(
+            session,
+            user_id=profile.user_id,
+            activity_date=day,
+            status=status,
+            resolved_at=at,
+        )
+        if status is not domain.StreakDayStatus.ADVANCED:
+            return
+        consistency_definitions = await self._repo.achievement_definitions(
+            session, code=domain.AchievementCode.CONSISTENCY
+        )
+        newly_earned = profile.evaluate_achievements(
+            code=domain.AchievementCode.CONSISTENCY,
+            progress=profile.streak_days,
+            definitions=consistency_definitions,
+            at=at,
+        )
+        await self._apply_achievement_rewards(
+            session, profile=profile, definitions=newly_earned, at=at
+        )
 
     @staticmethod
     def _profile_recovery_covers(

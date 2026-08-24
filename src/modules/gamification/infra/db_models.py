@@ -8,12 +8,14 @@ from src.shared.infra import BaseModel
 
 from ..domain import (
     AchievementCode,
+    ActivitySourceCode,
     RecoveryChallengeCode,
     RecoveryChallengeId,
     RecoveryStatus,
     RestId,
     RestStatus,
     SessionId,
+    StreakDayStatus,
     UserId,
     XPTransactionId,
 )
@@ -36,6 +38,10 @@ class GamificationProfileModel(BaseModel):
         sa.CheckConstraint(
             "frozen_days >= 0", name="ck_gamification_frozen_nonnegative"
         ),
+        sa.CheckConstraint(
+            "last_reconciled_date >= last_finalized_date",
+            name="ck_gamification_reconciliation_order",
+        ),
         sa.Index(
             "ix_gamification_profiles_finalization",
             "last_finalized_date",
@@ -52,6 +58,7 @@ class GamificationProfileModel(BaseModel):
     activated_invite_count: so.Mapped[int]
     frozen_days: so.Mapped[int]
     last_finalized_date: so.Mapped[date]
+    last_reconciled_date: so.Mapped[date]
     created_at: so.Mapped[datetime]
     updated_at: so.Mapped[datetime]
 
@@ -92,6 +99,51 @@ class GamificationDailyActivityModel(BaseModel):
     activity_date: so.Mapped[date] = so.mapped_column(primary_key=True)
     studied_seconds: so.Mapped[int] = so.mapped_column(sa.BigInteger())
     updated_at: so.Mapped[datetime]
+
+
+class GamificationStudySessionModel(BaseModel):
+    __tablename__ = "gamification_study_sessions"
+
+    session_id: so.Mapped[SessionId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), primary_key=True
+    )
+    user_id: so.Mapped[UserId] = so.mapped_column(
+        sa.ForeignKey("gamification_profiles.user_id", ondelete="RESTRICT"),
+        index=True,
+    )
+    source_event_id: so.Mapped[UUID] = so.mapped_column(unique=True)
+    started_at: so.Mapped[datetime]
+    completed_at: so.Mapped[datetime]
+
+
+class GamificationStreakDayDecisionModel(BaseModel):
+    __tablename__ = "gamification_streak_day_decisions"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "(source_code IS NULL AND source_key IS NULL AND qualified_at IS NULL) "
+            "OR (source_code IS NOT NULL AND source_key IS NOT NULL "
+            "AND qualified_at IS NOT NULL)",
+            name="ck_gamification_streak_day_source",
+        ),
+        sa.CheckConstraint(
+            "(status = 'QUALIFIED_PENDING' AND resolved_at IS NULL "
+            "AND qualified_at IS NOT NULL) OR "
+            "(status <> 'QUALIFIED_PENDING' AND resolved_at IS NOT NULL)",
+            name="ck_gamification_streak_day_resolution",
+        ),
+    )
+
+    user_id: so.Mapped[UserId] = so.mapped_column(
+        sa.ForeignKey("gamification_profiles.user_id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    activity_date: so.Mapped[date] = so.mapped_column(primary_key=True)
+    status: so.Mapped[StreakDayStatus] = so.mapped_column(sa.Enum(StreakDayStatus))
+    source_code: so.Mapped[ActivitySourceCode | None] = so.mapped_column(sa.String(64))
+    source_key: so.Mapped[str | None] = so.mapped_column(sa.String(255))
+    qualified_at: so.Mapped[datetime | None]
+    resolved_at: so.Mapped[datetime | None]
+    finalized_at: so.Mapped[datetime | None]
 
 
 class GamificationAchievementModel(BaseModel):

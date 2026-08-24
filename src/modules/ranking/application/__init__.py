@@ -4,7 +4,12 @@ from .errors import (
     RankingApplicationError,
     RankingRoomNotFound,
 )
-from .models import ActorContext, LeaderboardEntryView, LeaderboardPageView
+from .models import (
+    ActorContext,
+    LeaderboardEntryView,
+    LeaderboardPageView,
+    PreviousPeriodTopView,
+)
 from .queries import RankingQueryService
 from .services import RankingProjectionService
 
@@ -13,6 +18,7 @@ __all__ = [
     "LeaderboardEntryView",
     "LeaderboardNotFound",
     "LeaderboardPageView",
+    "PreviousPeriodTopView",
     "RankingAccessDenied",
     "RankingApplicationError",
     "RankingProjectionService",

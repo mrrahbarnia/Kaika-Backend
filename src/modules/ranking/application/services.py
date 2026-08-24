@@ -1,5 +1,5 @@
-from datetime import UTC, datetime
-from uuid import UUID
+from datetime import UTC, date, datetime
+from uuid import UUID, uuid5
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -10,6 +10,7 @@ _ROOM_CREATED_CONSUMER = "ranking.project_room_created"
 _ROOM_LIFECYCLE_CONSUMER = "ranking.project_room_lifecycle"
 _MEMBERSHIP_CONSUMER = "ranking.project_membership"
 _SESSION_CONSUMER = "ranking.project_study_session"
+_STREAK_CONSUMER = "ranking.project_streak_advanced"
 
 
 class RankingProjectionService:
@@ -37,6 +38,7 @@ class RankingProjectionService:
                 processed_at=datetime.now(UTC),
             ):
                 return
+
             await self._repo.project_room_lifecycle(
                 session,
                 room_id=room_id,
@@ -45,12 +47,17 @@ class RankingProjectionService:
                 event_id=event_id,
                 created_at=occurred_at,
             )
-            await self._repo.ensure_overall_study_time_leaderboard(
+
+            await self._repo.ensure_default_leaderboards(
                 session,
-                leaderboard_id=domain.LeaderboardId(event_id),
+                overall_study_time_id=domain.LeaderboardId(event_id),
+                consistency_id=domain.LeaderboardId(
+                    uuid5(event_id, domain.LeaderboardKind.CONSISTENCY.value)
+                ),
                 room_id=room_id,
                 created_at=occurred_at,
             )
+
             await self._repo.project_membership(
                 session,
                 room_id=room_id,
@@ -76,6 +83,7 @@ class RankingProjectionService:
                 processed_at=datetime.now(UTC),
             ):
                 return
+
             await self._repo.project_room_lifecycle(
                 session,
                 room_id=room_id,
@@ -101,7 +109,9 @@ class RankingProjectionService:
                 processed_at=datetime.now(UTC),
             ):
                 return
+
             await self._repo.ensure_room(session, room_id)
+
             await self._repo.project_membership(
                 session,
                 room_id=room_id,
@@ -129,14 +139,17 @@ class RankingProjectionService:
                 processed_at=datetime.now(UTC),
             ):
                 return
+
             if started_at is None:
                 return
+
             contribution = domain.StudyContribution(
                 session_id=session_id,
                 started_at=started_at,
                 completed_at=completed_at,
             )
             await self._repo.ensure_room(session, room_id)
+
             await self._repo.add_contribution(
                 session,
                 event_id=event_id,
@@ -145,4 +158,34 @@ class RankingProjectionService:
                 user_id=user_id,
                 started_at=contribution.started_at,
                 completed_at=contribution.completed_at,
+            )
+
+    async def project_streak_advanced(
+        self,
+        *,
+        event_id: UUID,
+        user_id: domain.UserId,
+        activity_date: date,
+        streak_days: int,
+    ) -> None:
+        contribution = domain.ConsistencyContribution(
+            activity_date=activity_date,
+            streak_days=streak_days,
+        )
+
+        async with self._session_maker.begin() as session:
+            if not await self._repo.record_receipt(
+                session,
+                event_id=event_id,
+                consumer_name=_STREAK_CONSUMER,
+                processed_at=datetime.now(UTC),
+            ):
+                return
+
+            await self._repo.add_consistency_contribution(
+                session,
+                event_id=event_id,
+                user_id=user_id,
+                activity_date=contribution.activity_date,
+                streak_days=contribution.streak_days,
             )

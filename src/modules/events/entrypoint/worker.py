@@ -69,7 +69,9 @@ def load_handler_modules() -> tuple[str, ...]:
     module_names = discover_handler_modules()
     for module_name in module_names:
         importlib.import_module(module_name)
-        logger.info("Loaded event handler module", extra={"module": module_name})  # noqa
+        logger.info(
+            "Loaded event handler module", extra={"handler_module": module_name}
+        )
     return module_names
 
 

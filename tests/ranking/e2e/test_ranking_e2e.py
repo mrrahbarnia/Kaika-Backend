@@ -1,5 +1,5 @@
 import asyncio
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -16,6 +16,7 @@ from src.modules.events import EventConsumer, OutboxWriter, RetryPolicy
 from src.modules.events.application import DEFAULT_REGISTRY
 from src.modules.events.entrypoint.worker import load_handler_modules
 from src.modules.events.infrastructure import PostgresEventRepo
+from src.modules.gamification import domain as gamification_domain
 from src.modules.identity import domain as identity_domain
 from src.modules.identity.application import TokenIdentity
 from src.modules.identity.infra import JWT
@@ -63,16 +64,19 @@ def test_out_of_order_projection_ranking_access_and_api(
 
     async def scenario() -> None:
         calculated_at = datetime(2026, 8, 17, 12, tzinfo=UTC)
+        clock_value = [calculated_at]
         app.dependency_overrides[get_session_maker] = lambda: session_maker
         app.dependency_overrides[get_ranking_query_service] = lambda: (
             ranking_application.RankingQueryService(
                 repo=PostgresRankingRepository(),
                 session_maker=session_maker,
-                clock=lambda: calculated_at,
+                clock=lambda: clock_value[0],
             )
         )
         load_handler_modules()
-        redis_client = Redis.from_url(ENVS.REDIS.get_url, decode_responses=False)
+        redis_client = Redis.from_url(  # # type: ignore
+            ENVS.REDIS.get_url, decode_responses=False
+        )
         consumer = EventConsumer(
             repo=PostgresEventRepo(),
             session_maker=session_maker,
@@ -154,6 +158,50 @@ def test_out_of_order_projection_ranking_access_and_api(
             completed_at=datetime(2026, 8, 16, 11, tzinfo=UTC),
             occurred_at=datetime(2026, 8, 16, 11, tzinfo=UTC),
         )
+        streak_events = (
+            gamification_domain.StreakAdvanced(
+                user_id=gamification_domain.UserId(owner_id),
+                day=date(2026, 8, 14),
+                streak_days=1,
+                occurred_at=datetime(2026, 8, 14, 19, 30, tzinfo=UTC),
+            ),
+            gamification_domain.StreakAdvanced(
+                user_id=gamification_domain.UserId(tied_user_a),
+                day=date(2026, 8, 15),
+                streak_days=2,
+                occurred_at=datetime(2026, 8, 15, 10, tzinfo=UTC),
+            ),
+            gamification_domain.StreakAdvanced(
+                user_id=gamification_domain.UserId(tied_user_a),
+                day=date(2026, 8, 16),
+                streak_days=3,
+                occurred_at=datetime(2026, 8, 16, 10, tzinfo=UTC),
+            ),
+            gamification_domain.StreakAdvanced(
+                user_id=gamification_domain.UserId(tied_user_a),
+                day=date(2026, 8, 17),
+                streak_days=4,
+                occurred_at=datetime(2026, 8, 17, 10, tzinfo=UTC),
+            ),
+            gamification_domain.StreakAdvanced(
+                user_id=gamification_domain.UserId(tied_user_b),
+                day=date(2026, 8, 15),
+                streak_days=2,
+                occurred_at=datetime(2026, 8, 15, 10, tzinfo=UTC),
+            ),
+            gamification_domain.StreakAdvanced(
+                user_id=gamification_domain.UserId(tied_user_b),
+                day=date(2026, 8, 16),
+                streak_days=3,
+                occurred_at=datetime(2026, 8, 16, 10, tzinfo=UTC),
+            ),
+            gamification_domain.StreakAdvanced(
+                user_id=gamification_domain.UserId(owner_id),
+                day=date(2026, 8, 15),
+                streak_days=2,
+                occurred_at=datetime(2026, 8, 15, 10, tzinfo=UTC),
+            ),
+        )
         activations = tuple(
             identity_domain.UserActivated(
                 user_id=identity_domain.UserId(user_id),
@@ -164,6 +212,7 @@ def test_out_of_order_projection_ranking_access_and_api(
         # Delivery order intentionally disagrees with membership occurrence order.
         events = (
             *activations,
+            *streak_events,
             rejoin_event,
             leave_event,
             initial_join_event,
@@ -192,11 +241,20 @@ def test_out_of_order_projection_ranking_access_and_api(
             started_at=tied_a_session.started_at,
             completed_at=tied_a_session.completed_at,
         )
+        await ranking_application.RankingProjectionService(
+            repo=PostgresRankingRepository(), session_maker=session_maker
+        ).project_streak_advanced(
+            event_id=streak_events[2].event_id,
+            user_id=ranking_domain.UserId(tied_user_a),
+            activity_date=streak_events[2].day,
+            streak_days=streak_events[2].streak_days,
+        )
 
         member_token = _token(UUID(str(tied_user_a)), identity_domain.PlatformRole.USER)
         outsider_token = _token(outsider_id, identity_domain.PlatformRole.USER)
         admin_token = _token(admin_id, identity_domain.PlatformRole.ADMIN)
         path = f"/v1/ranking/rooms/{room_id}/leaderboards/overall-study-time"
+        consistency_path = f"/v1/ranking/rooms/{room_id}/leaderboards/consistency"
         try:
             async with AsyncClient(
                 transport=ASGITransport(app=app), base_url="http://testserver"
@@ -214,12 +272,18 @@ def test_out_of_order_projection_ranking_access_and_api(
                 assert forbidden.status_code == 403
                 first_data = first.json()["data"]
                 assert first_data["timezone"] == "Asia/Tehran"
-                assert [
-                    item["study_time_seconds"] for item in first_data["items"]
-                ] == [7200, 7200], first_data
+                assert first_data["score_unit"] == "seconds"
+                assert first_data["period_start"].endswith("+03:30")
+                assert [item["score"] for item in first_data["items"]] == [
+                    7200,
+                    7200,
+                ], first_data
                 assert [item["rank"] for item in first_data["items"]] == [1, 1]
                 assert first_data["next_cursor"] is not None
+                assert len(first_data["previous_period_top"]["items"]) == 3
+                assert first_data["previous_period_top"]["items"][0]["score"] == 1800
 
+                clock_value[0] = calculated_at + timedelta(days=7)
                 second = await client.get(
                     path,
                     params={
@@ -232,10 +296,43 @@ def test_out_of_order_projection_ranking_access_and_api(
                 assert second.status_code == 200
                 second_items = second.json()["data"]["items"]
                 assert [item["rank"] for item in second_items] == [3, 4]
-                assert [item["study_time_seconds"] for item in second_items] == [
-                    3600,
-                    0,
+                assert [item["score"] for item in second_items] == [3600, 0]
+                assert (
+                    second.json()["data"]["calculated_at"]
+                    == first_data["calculated_at"]
+                )
+                clock_value[0] = calculated_at
+
+                consistency = await client.get(
+                    consistency_path,
+                    params={"period": "weekly", "limit": 2},
+                    headers={"Authorization": f"Bearer {member_token}"},
+                )
+                assert consistency.status_code == 200
+                consistency_data = consistency.json()["data"]
+                assert consistency_data["score_unit"] == "days"
+                assert [item["score"] for item in consistency_data["items"]] == [
+                    2,
+                    2,
                 ]
+                assert [item["rank"] for item in consistency_data["items"]] == [
+                    1,
+                    1,
+                ]
+                assert len(consistency_data["previous_period_top"]["items"]) == 3
+                assert consistency_data["previous_period_top"]["items"][0]["score"] == 1
+                mismatched_cursor = await client.get(
+                    consistency_path,
+                    params={"cursor": first_data["next_cursor"]},
+                    headers={"Authorization": f"Bearer {member_token}"},
+                )
+                assert mismatched_cursor.status_code == 400
+                unsupported_period = await client.get(
+                    consistency_path,
+                    params={"period": "yearly"},
+                    headers={"Authorization": f"Bearer {member_token}"},
+                )
+                assert unsupported_period.status_code == 422
 
                 archived = study_domain.StudyRoomArchived(
                     room_id=room_id,
@@ -278,9 +375,21 @@ def test_out_of_order_projection_ranking_access_and_api(
                 ).status_code == 200
 
             async with session_maker() as session:
+                assert (
+                    await session.scalar(
+                        text("SELECT count(*) FROM ranking_study_contributions")
+                    )
+                    == 4
+                )
                 assert await session.scalar(
-                    text("SELECT count(*) FROM ranking_study_contributions")
-                ) == 4
+                    text("SELECT count(*) FROM ranking_consistency_contributions")
+                ) == len(streak_events)
+                assert (
+                    await session.scalar(
+                        text("SELECT count(*) FROM ranking_leaderboards")
+                    )
+                    == 2
+                )
                 index_names = set(
                     (
                         await session.scalars(
@@ -288,13 +397,15 @@ def test_out_of_order_projection_ranking_access_and_api(
                                 "SELECT indexname FROM pg_indexes "
                                 "WHERE tablename IN "
                                 "('ranking_room_members', "
-                                "'ranking_study_contributions')"
+                                "'ranking_study_contributions', "
+                                "'ranking_consistency_contributions')"
                             )
                         )
                     ).all()
                 )
                 assert "ix_ranking_members_room_status" in index_names
                 assert "ix_ranking_contributions_room_completed" in index_names
+                assert "uq_ranking_consistency_user_date" in index_names
                 await session.execute(text("SET LOCAL enable_seqscan = off"))
                 member_plan = "\n".join(
                     (
@@ -319,15 +430,31 @@ def test_out_of_order_projection_ranking_access_and_api(
                             ),
                             {
                                 "room_id": room_id,
-                                "starts_at": datetime(
-                                    2026, 8, 14, 20, 30, tzinfo=UTC
-                                ),
+                                "starts_at": datetime(2026, 8, 14, 20, 30, tzinfo=UTC),
+                            },
+                        )
+                    ).all()
+                )
+                consistency_plan = "\n".join(
+                    (
+                        await session.scalars(
+                            text(
+                                "EXPLAIN (ANALYZE, BUFFERS) "
+                                "SELECT source_event_id "
+                                "FROM ranking_consistency_contributions "
+                                "WHERE user_id = :user_id "
+                                "AND activity_date >= :starts_on"
+                            ),
+                            {
+                                "user_id": tied_user_a,
+                                "starts_on": date(2026, 8, 15),
                             },
                         )
                     ).all()
                 )
                 assert "ix_ranking_members_room_status" in member_plan
                 assert "ix_ranking_contributions_room_completed" in contribution_plan
+                assert "uq_ranking_consistency_user_date" in consistency_plan
         finally:
             app.dependency_overrides.clear()
             await redis_client.aclose()

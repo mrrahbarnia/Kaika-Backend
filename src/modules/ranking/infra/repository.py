@@ -1,13 +1,15 @@
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.selectable import CTE
 
 from .. import domain
 from .db_models import (
+    RankingConsistencyContributionModel,
     RankingEventReceiptModel,
     RankingLeaderboardModel,
     RankingRoomMemberModel,
@@ -24,8 +26,8 @@ class RankingRoomRecord:
 @dataclass(frozen=True)
 class RankedScoreRecord:
     rank: int
-    user_id: UUID
-    study_time_seconds: int
+    user_id: domain.UserId
+    score: int
 
 
 class PostgresRankingRepository:
@@ -85,6 +87,7 @@ class PostgresRankingRepository:
                 RankingRoomModel.lifecycle_event_id: event_id,
             }
         )
+
         newer = sa.or_(
             RankingRoomModel.lifecycle_occurred_at.is_(None),
             statement.excluded.lifecycle_occurred_at
@@ -96,6 +99,7 @@ class PostgresRankingRepository:
                 > RankingRoomModel.lifecycle_event_id,
             ),
         )
+
         await session.execute(
             statement.on_conflict_do_update(
                 index_elements=[RankingRoomModel.room_id],
@@ -119,24 +123,34 @@ class PostgresRankingRepository:
             )
         )
 
-    async def ensure_overall_study_time_leaderboard(
+    async def ensure_default_leaderboards(
         self,
         session: AsyncSession,
         *,
-        leaderboard_id: domain.LeaderboardId,
+        overall_study_time_id: domain.LeaderboardId,
+        consistency_id: domain.LeaderboardId,
         room_id: domain.RoomId,
         created_at: datetime,
     ) -> None:
         await session.execute(
             pg_insert(RankingLeaderboardModel)
             .values(
-                {
-                    RankingLeaderboardModel.id: leaderboard_id,
-                    RankingLeaderboardModel.room_id: room_id,
-                    RankingLeaderboardModel.kind: domain.LeaderboardKind.OVERALL_STUDY_TIME,
-                    RankingLeaderboardModel.enabled: True,
-                    RankingLeaderboardModel.created_at: created_at,
-                }
+                [
+                    {
+                        RankingLeaderboardModel.id: overall_study_time_id,
+                        RankingLeaderboardModel.room_id: room_id,
+                        RankingLeaderboardModel.kind: domain.LeaderboardKind.OVERALL_STUDY_TIME,
+                        RankingLeaderboardModel.enabled: True,
+                        RankingLeaderboardModel.created_at: created_at,
+                    },
+                    {
+                        RankingLeaderboardModel.id: consistency_id,
+                        RankingLeaderboardModel.room_id: room_id,
+                        RankingLeaderboardModel.kind: domain.LeaderboardKind.CONSISTENCY,
+                        RankingLeaderboardModel.enabled: True,
+                        RankingLeaderboardModel.created_at: created_at,
+                    },
+                ]
             )
             .on_conflict_do_nothing(
                 index_elements=[
@@ -159,6 +173,7 @@ class PostgresRankingRepository:
         latest_joined_at = (
             occurred_at if status is domain.RankingMembershipStatus.ACTIVE else None
         )
+
         statement = pg_insert(RankingRoomMemberModel).values(
             {
                 RankingRoomMemberModel.room_id: room_id,
@@ -228,6 +243,28 @@ class PostgresRankingRepository:
             .on_conflict_do_nothing()
         )
 
+    async def add_consistency_contribution(
+        self,
+        session: AsyncSession,
+        *,
+        event_id: UUID,
+        user_id: domain.UserId,
+        activity_date: date,
+        streak_days: int,
+    ) -> None:
+        await session.execute(
+            pg_insert(RankingConsistencyContributionModel)
+            .values(
+                {
+                    RankingConsistencyContributionModel.source_event_id: event_id,
+                    RankingConsistencyContributionModel.user_id: user_id,
+                    RankingConsistencyContributionModel.activity_date: activity_date,
+                    RankingConsistencyContributionModel.streak_days: streak_days,
+                }
+            )
+            .on_conflict_do_nothing()
+        )
+
     async def get_room(
         self, session: AsyncSession, room_id: domain.RoomId
     ) -> RankingRoomRecord | None:
@@ -239,8 +276,10 @@ class PostgresRankingRepository:
                 )
             )
         ).one_or_none()
+
         if row is None:
             return None
+
         status = row.status
         return RankingRoomRecord(
             status=domain.RankingRoomStatus(status) if status is not None else None
@@ -273,14 +312,13 @@ class PostgresRankingRepository:
             sa.select(RankingRoomMemberModel.user_id).where(
                 RankingRoomMemberModel.room_id == room_id,
                 RankingRoomMemberModel.user_id == user_id,
-                RankingRoomMemberModel.status
-                == domain.RankingMembershipStatus.ACTIVE,
+                RankingRoomMemberModel.status == domain.RankingMembershipStatus.ACTIVE,
                 RankingRoomMemberModel.latest_joined_at.is_not(None),
             )
         )
         return found is not None
 
-    async def ranked_scores(
+    async def ranked_study_time_scores(
         self,
         session: AsyncSession,
         *,
@@ -313,7 +351,7 @@ class PostgresRankingRepository:
         score = sa.cast(
             sa.func.floor(sa.func.coalesce(sa.func.sum(overlap_seconds), 0)),
             sa.BigInteger,
-        ).label("study_time_seconds")
+        ).label("score")
         contributions = sa.and_(
             RankingStudyContributionModel.room_id == RankingRoomMemberModel.room_id,
             RankingStudyContributionModel.user_id == RankingRoomMemberModel.user_id,
@@ -332,44 +370,102 @@ class PostgresRankingRepository:
             .outerjoin(RankingStudyContributionModel, contributions)
             .where(
                 RankingRoomMemberModel.room_id == room_id,
-                RankingRoomMemberModel.status
-                == domain.RankingMembershipStatus.ACTIVE,
+                RankingRoomMemberModel.status == domain.RankingMembershipStatus.ACTIVE,
                 RankingRoomMemberModel.latest_joined_at.is_not(None),
             )
             .group_by(RankingRoomMemberModel.user_id)
-            .cte("ranking_scores")
+            .cte("ranking_study_time_scores")
         )
+        return await self._ranked_scores(
+            session, scores=scores, cursor=cursor, limit=limit
+        )
+
+    async def ranked_consistency_scores(
+        self,
+        session: AsyncSession,
+        *,
+        room_id: domain.RoomId,
+        starts_on: date,
+        ends_on: date,
+        calculated_on: date,
+        cursor: tuple[int, domain.UserId] | None,
+        limit: int,
+    ) -> list[RankedScoreRecord]:
+        joined_on = sa.cast(
+            sa.func.timezone(
+                domain.TEHRAN_TIMEZONE_NAME,
+                RankingRoomMemberModel.latest_joined_at,
+            ),
+            sa.Date,
+        )
+        contributions = sa.and_(
+            RankingConsistencyContributionModel.user_id
+            == RankingRoomMemberModel.user_id,
+            RankingConsistencyContributionModel.activity_date >= starts_on,
+            RankingConsistencyContributionModel.activity_date < ends_on,
+            RankingConsistencyContributionModel.activity_date <= calculated_on,
+            RankingConsistencyContributionModel.activity_date >= joined_on,
+        )
+        score = sa.cast(
+            sa.func.count(RankingConsistencyContributionModel.source_event_id),
+            sa.BigInteger,
+        ).label("score")
+        scores = (
+            sa.select(
+                RankingRoomMemberModel.user_id.label("user_id"),
+                score,
+            )
+            .select_from(RankingRoomMemberModel)
+            .outerjoin(RankingConsistencyContributionModel, contributions)
+            .where(
+                RankingRoomMemberModel.room_id == room_id,
+                RankingRoomMemberModel.status == domain.RankingMembershipStatus.ACTIVE,
+                RankingRoomMemberModel.latest_joined_at.is_not(None),
+            )
+            .group_by(RankingRoomMemberModel.user_id)
+            .cte("ranking_consistency_scores")
+        )
+        return await self._ranked_scores(
+            session, scores=scores, cursor=cursor, limit=limit
+        )
+
+    async def _ranked_scores(
+        self,
+        session: AsyncSession,
+        *,
+        scores: CTE,
+        cursor: tuple[int, domain.UserId] | None,
+        limit: int,
+    ) -> list[RankedScoreRecord]:
         ranked = sa.select(
             scores.c.user_id,
-            scores.c.study_time_seconds,
-            sa.func.rank()
-            .over(order_by=scores.c.study_time_seconds.desc())
-            .label("rank"),
+            scores.c.score,
+            sa.func.rank().over(order_by=scores.c.score.desc()).label("rank"),
         ).cte("ranked_scores")
         statement = sa.select(ranked)
         if cursor is not None:
             cursor_score, cursor_user_id = cursor
             statement = statement.where(
                 sa.or_(
-                    ranked.c.study_time_seconds < cursor_score,
+                    ranked.c.score < cursor_score,
                     sa.and_(
-                        ranked.c.study_time_seconds == cursor_score,
+                        ranked.c.score == cursor_score,
                         ranked.c.user_id > cursor_user_id,
                     ),
                 )
             )
         rows = (
             await session.execute(
-                statement.order_by(
-                    ranked.c.study_time_seconds.desc(), ranked.c.user_id
-                ).limit(limit + 1)
+                statement.order_by(ranked.c.score.desc(), ranked.c.user_id).limit(
+                    limit + 1
+                )
             )
         ).all()
         return [
             RankedScoreRecord(
                 rank=int(row.rank),
-                user_id=row.user_id,
-                study_time_seconds=int(row.study_time_seconds),
+                user_id=domain.UserId(row.user_id),
+                score=int(row.score),
             )
             for row in rows
         ]

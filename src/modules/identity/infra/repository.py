@@ -51,7 +51,7 @@ class PostgresUserRepository:
             .where(AccountModel.phone_number == str(phone_number))
             .limit(1)
         )
-        row = await session.scalar(statement)
+        row = (await session.execute(statement)).one_or_none()
         return self._to_domain(row) if row is not None else None
 
     async def get_by_id(
@@ -71,7 +71,7 @@ class PostgresUserRepository:
             )
             statement = statement.with_for_update(skip_locked=db_lock.skip_locked)
 
-        row = await session.scalar(statement)
+        row = (await session.execute(statement)).one_or_none()
         return self._to_domain(row) if row is not None else None
 
     async def get_active_by_invitation_code(

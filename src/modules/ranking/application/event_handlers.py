@@ -1,4 +1,5 @@
 from src.modules.events import EventHandlerContext, register_handler
+from src.modules.gamification.domain import StreakAdvanced
 from src.modules.study.domain import (
     StudyRoomArchived,
     StudyRoomCreated,
@@ -106,4 +107,16 @@ async def project_study_session_completed(
         user_id=domain.UserId(event.user_id),
         started_at=event.started_at,
         completed_at=event.completed_at,
+    )
+
+
+@register_handler(StreakAdvanced)
+async def project_streak_advanced(
+    event: StreakAdvanced, context: EventHandlerContext
+) -> None:
+    await _service(context).project_streak_advanced(
+        event_id=event.event_id,
+        user_id=domain.UserId(event.user_id),
+        activity_date=event.day,
+        streak_days=event.streak_days,
     )

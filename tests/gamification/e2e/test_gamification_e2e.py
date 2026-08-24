@@ -1,6 +1,6 @@
 import asyncio
-from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from datetime import UTC, date, datetime, timedelta
+from uuid import UUID, uuid4
 
 import pytest
 from alembic.config import Config
@@ -36,7 +36,7 @@ def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession
     ENVS.POSTGRESQL.DATABASE = endpoints.postgres_database
     ENVS.REDIS.HOST = endpoints.redis_host
     ENVS.REDIS.PORT = endpoints.redis_port
-    ENVS.JWT.SECRET_KEY = "gamification-e2e-secret"
+    ENVS.JWT.SECRET_KEY = "gamification-e2e-secret-key-32-bytes"
 
     command.upgrade(Config("alembic.ini"), "head")
     engine = create_async_engine(ENVS.POSTGRESQL.get_url)
@@ -60,6 +60,82 @@ def _service(
         rest_cooldown_days=settings.REST_COOLDOWN_DAYS,
         finalization_grace_minutes=settings.FINALIZATION_GRACE_MINUTES,
     )
+
+
+def _consumer(
+    session_maker: async_sessionmaker[AsyncSession], redis_client: Redis
+) -> EventConsumer:
+    return EventConsumer(
+        repo=PostgresEventRepo(),
+        session_maker=session_maker,
+        redis_client=redis_client,
+        registry=DEFAULT_REGISTRY,
+        batch_size=100,
+        lease_seconds=30,
+        retry_policy=RetryPolicy(
+            max_attempts=3,
+            base_delay_seconds=0.01,
+            backoff_multiplier=2,
+            max_delay_seconds=0.1,
+            jitter_ratio=0,
+        ),
+    )
+
+
+def _access_token(user_id: identity_domain.UserId) -> str:
+    return JWT(
+        secret_key=ENVS.JWT.SECRET_KEY,
+        algorithm=ENVS.JWT.ALGORITHM,
+        access_expires_minutes=ENVS.JWT.ACCESS_TOKEN_EXPIRES_MINUTE,
+        refresh_expires_days=ENVS.JWT.REFRESH_TOKEN_EXPIRES_DAY,
+    ).create_access(
+        TokenIdentity(user_id=user_id, role=identity_domain.PlatformRole.USER)
+    )
+
+
+def _completed_session(
+    *,
+    user_id: identity_domain.UserId,
+    day: date,
+    minutes: int,
+    session_id: study_domain.SessionId | None = None,
+    hour_after_tehran_midnight: int = 12,
+) -> study_domain.StudySessionCompleted:
+    started_at = gamification_domain.streak_day_start_utc(day) + timedelta(
+        hours=hour_after_tehran_midnight
+    )
+    completed_at = started_at + timedelta(minutes=minutes)
+    return study_domain.StudySessionCompleted(
+        session_id=session_id or study_domain.SessionId(uuid4()),
+        room_id=study_domain.RoomId(uuid4()),
+        user_id=study_domain.UserId(user_id),
+        started_at=started_at,
+        completed_at=completed_at,
+        occurred_at=completed_at,
+    )
+
+
+async def _process_session(
+    service: gamification_application.GamificationService,
+    completion: study_domain.StudySessionCompleted,
+    *,
+    event_id: UUID | None = None,
+) -> None:
+    await service.process_study_session(
+        event_id=completion.event_id if event_id is None else event_id,
+        session_id=gamification_domain.SessionId(completion.session_id),
+        user_id=gamification_domain.UserId(completion.user_id),
+        started_at=completion.started_at,
+        completed_at=completion.completed_at,
+    )
+
+
+def _maintenance_through(at: datetime) -> date:
+    today = gamification_domain.streak_date(at)
+    grace_boundary = gamification_domain.streak_day_start_utc(today) + timedelta(
+        minutes=ENVS.GAMIFICATION.FINALIZATION_GRACE_MINUTES
+    )
+    return today - timedelta(days=1 if at >= grace_boundary else 2)
 
 
 @pytest.mark.e2e
@@ -106,15 +182,22 @@ def test_activation_session_delivery_maintenance_and_profile_api(
             for offset in range(4)
         )
         writer = OutboxWriter(PostgresEventRepo())
+
         async with session_maker.begin() as session:
             await writer.write(session=session, events=(activation,), schema_version=1)
         await consumer.run_once()
+
         async with session_maker.begin() as session:
             await writer.write(session=session, events=completions, schema_version=1)
         await consumer.run_once()
 
         # Direct redelivery uses the same durable receipt and must be a no-op.
         service = _service(session_maker)
+        immediate = await service.get_profile(
+            user_id=gamification_domain.UserId(user_id)
+        )
+        assert immediate.xp == 10
+        assert immediate.streak_days == 1
         completion = completions[0]
         await service.process_study_session(
             event_id=completion.event_id,
@@ -208,5 +291,526 @@ def test_activation_session_delivery_maintenance_and_profile_api(
         finally:
             app.dependency_overrides.clear()
             await redis_client.aclose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.e2e
+def test_xp_boundaries_late_delivery_achievements_and_monthly_refill(
+    gamification_containers: ContainerEndpoints,
+) -> None:
+    session_maker = _configure(gamification_containers)
+
+    async def scenario() -> None:
+        service = _service(session_maker)
+
+        short_user_id = identity_domain.UserId(uuid4())
+        short_day = date(2025, 6, 1)
+        await service.ensure_profile(
+            user_id=gamification_domain.UserId(short_user_id),
+            at=gamification_domain.streak_day_start_utc(short_day),
+        )
+        await _process_session(
+            service,
+            _completed_session(user_id=short_user_id, day=short_day, minutes=5),
+        )
+        short_profile = await service.get_profile(
+            user_id=gamification_domain.UserId(short_user_id)
+        )
+        assert short_profile.xp == 3
+        assert short_profile.streak_days == 0
+
+        late_user_id = identity_domain.UserId(uuid4())
+        late_day = date(2025, 6, 10)
+        await service.ensure_profile(
+            user_id=gamification_domain.UserId(late_user_id),
+            at=gamification_domain.streak_day_start_utc(late_day),
+        )
+        await service.run_maintenance(
+            at=gamification_domain.streak_day_start_utc(late_day + timedelta(days=1))
+            + timedelta(minutes=ENVS.GAMIFICATION.FINALIZATION_GRACE_MINUTES),
+            batch_size=20,
+        )
+
+        late_session = _completed_session(
+            user_id=late_user_id, day=late_day, minutes=21
+        )
+        capped_session = _completed_session(
+            user_id=late_user_id,
+            day=late_day,
+            minutes=10 * 60,
+            hour_after_tehran_midnight=1,
+        )
+        subminute_session = _completed_session(
+            user_id=late_user_id, day=late_day, minutes=0
+        )
+        await _process_session(service, late_session)
+        await _process_session(service, capped_session)
+        await _process_session(service, subminute_session)
+
+        late_profile = await service.get_profile(
+            user_id=gamification_domain.UserId(late_user_id)
+        )
+        assert late_profile.xp == 131
+        assert late_profile.level == 2
+        assert late_profile.streak_days == 0
+        async with session_maker() as session:
+            assert (
+                await session.scalar(
+                    text(
+                        "SELECT count(*) FROM gamification_daily_activity "
+                        "WHERE user_id = :user_id"
+                    ),
+                    {"user_id": late_user_id},
+                )
+                == 0
+            )
+            assert (
+                await session.scalar(
+                    text(
+                        "SELECT count(*) FROM gamification_xp_transactions "
+                        "WHERE user_id = :user_id"
+                    ),
+                    {"user_id": late_user_id},
+                )
+                == 2
+            )
+
+        achievement_user_id = identity_domain.UserId(uuid4())
+        first_day = date(2025, 7, 1)
+        await service.ensure_profile(
+            user_id=gamification_domain.UserId(achievement_user_id),
+            at=gamification_domain.streak_day_start_utc(first_day),
+        )
+        for offset in range(7):
+            await _process_session(
+                service,
+                _completed_session(
+                    user_id=achievement_user_id,
+                    day=first_day + timedelta(days=offset),
+                    minutes=20,
+                ),
+            )
+        immediate_achievement = await service.get_profile(
+            user_id=gamification_domain.UserId(achievement_user_id)
+        )
+        assert immediate_achievement.streak_days == 7
+        assert immediate_achievement.xp == 170
+        maintenance_at = gamification_domain.streak_day_start_utc(
+            first_day + timedelta(days=7)
+        ) + timedelta(minutes=ENVS.GAMIFICATION.FINALIZATION_GRACE_MINUTES)
+        await service.run_maintenance(at=maintenance_at, batch_size=20)
+
+        achieved = await service.get_profile(
+            user_id=gamification_domain.UserId(achievement_user_id)
+        )
+        consistency = next(
+            item
+            for item in achieved.achievements
+            if item.code is gamification_domain.AchievementCode.CONSISTENCY
+        )
+        assert achieved.xp == 170
+        assert achieved.level == 2
+        assert achieved.streak_days == 7
+        assert consistency.current is not None
+        assert consistency.current.level == 1
+        assert consistency.next is not None
+        assert consistency.next.level == 2
+
+        pending_user_id = identity_domain.UserId(uuid4())
+        pending_first_day = date(2025, 7, 20)
+        await service.ensure_profile(
+            user_id=gamification_domain.UserId(pending_user_id),
+            at=gamification_domain.streak_day_start_utc(pending_first_day),
+        )
+        future_source = gamification_domain.ActivitySourceCode("future_activity")
+        second_day = pending_first_day + timedelta(days=1)
+        await service.process_streak_qualification(
+            event_id=uuid4(),
+            user_id=gamification_domain.UserId(pending_user_id),
+            activity_date=second_day,
+            source_code=future_source,
+            source_key="future-activity:second-day",
+            qualified_at=gamification_domain.streak_day_start_utc(second_day),
+        )
+        pending_profile = await service.get_profile(
+            user_id=gamification_domain.UserId(pending_user_id)
+        )
+        assert pending_profile.streak_days == 0
+        async with session_maker() as session:
+            pending_status = await session.scalar(
+                text(
+                    "SELECT status::text "
+                    "FROM gamification_streak_day_decisions "
+                    "WHERE user_id = :user_id AND activity_date = :activity_date"
+                ),
+                {
+                    "user_id": pending_user_id,
+                    "activity_date": second_day,
+                },
+            )
+            assert pending_status == "QUALIFIED_PENDING"
+
+        await service.process_streak_qualification(
+            event_id=uuid4(),
+            user_id=gamification_domain.UserId(pending_user_id),
+            activity_date=pending_first_day,
+            source_code=future_source,
+            source_key="future-activity:first-day",
+            qualified_at=gamification_domain.streak_day_start_utc(pending_first_day),
+        )
+        reconciled_profile = await service.get_profile(
+            user_id=gamification_domain.UserId(pending_user_id)
+        )
+        assert reconciled_profile.streak_days == 2
+        await service.process_streak_qualification(
+            event_id=uuid4(),
+            user_id=gamification_domain.UserId(pending_user_id),
+            activity_date=pending_first_day,
+            source_code=future_source,
+            source_key="future-activity:first-day",
+            qualified_at=gamification_domain.streak_day_start_utc(pending_first_day),
+        )
+        duplicate_qualification_profile = await service.get_profile(
+            user_id=gamification_domain.UserId(pending_user_id)
+        )
+        assert duplicate_qualification_profile.streak_days == 2
+
+        before_repeat = achieved
+        await service.run_maintenance(at=maintenance_at, batch_size=20)
+        after_repeat = await service.get_profile(
+            user_id=gamification_domain.UserId(achievement_user_id)
+        )
+        assert after_repeat == before_repeat
+
+        refill_user_id = identity_domain.UserId(uuid4())
+        month_day = date(2025, 8, 29)
+        await service.ensure_profile(
+            user_id=gamification_domain.UserId(refill_user_id),
+            at=gamification_domain.streak_day_start_utc(month_day),
+        )
+        await _process_session(
+            service,
+            _completed_session(user_id=refill_user_id, day=month_day, minutes=20),
+        )
+        await service.run_maintenance(
+            at=gamification_domain.streak_day_start_utc(date(2025, 9, 1))
+            + timedelta(minutes=ENVS.GAMIFICATION.FINALIZATION_GRACE_MINUTES),
+            batch_size=20,
+        )
+        refilled = await service.get_profile(
+            user_id=gamification_domain.UserId(refill_user_id)
+        )
+        assert refilled.streak_days == 1
+        assert refilled.frozen_days == ENVS.GAMIFICATION.MAX_FROZEN_DAYS
+
+        load_handler_modules()
+        redis_client = Redis.from_url(  # # type: ignore
+            ENVS.REDIS.get_url, decode_responses=False
+        )
+        try:
+            consumer = _consumer(session_maker, redis_client)
+            await consumer.run_once()
+            await consumer.run_once()
+            async with session_maker() as session:
+                assert (
+                    await session.scalar(
+                        text(
+                            "SELECT count(*) FROM outbox_events "
+                            "WHERE event_type LIKE "
+                            "'src.modules.gamification.domain.events:%' "
+                            "AND preparation_status <> 'PREPARED'"
+                        )
+                    )
+                    == 0
+                )
+        finally:
+            await redis_client.aclose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.e2e
+def test_planned_rest_api_enforces_rules_and_protects_rest_days(
+    gamification_containers: ContainerEndpoints,
+) -> None:
+    session_maker = _configure(gamification_containers)
+
+    async def scenario() -> None:
+        app.dependency_overrides[get_session_maker] = lambda: session_maker
+        service = _service(session_maker)
+        user_id = identity_domain.UserId(uuid4())
+        now = datetime.now(UTC)
+        through = _maintenance_through(now)
+        await service.ensure_profile(
+            user_id=gamification_domain.UserId(user_id),
+            at=gamification_domain.streak_day_start_utc(through),
+        )
+        await _process_session(
+            service,
+            _completed_session(user_id=user_id, day=through, minutes=20),
+        )
+        await service.run_maintenance(at=now, batch_size=20)
+
+        token = _access_token(user_id)
+        today = gamification_domain.streak_date(now)
+        start_date = today + timedelta(days=2)
+        end_date = start_date + timedelta(days=1)
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://testserver"
+            ) as client:
+                too_soon = await client.post(
+                    "/v1/gamification/rests",
+                    headers={"Authorization": f"Bearer {token}"},
+                    json={"start_date": str(today), "end_date": str(today)},
+                )
+                assert too_soon.status_code == 409
+
+                scheduled = await client.post(
+                    "/v1/gamification/rests",
+                    headers={"Authorization": f"Bearer {token}"},
+                    json={
+                        "start_date": str(start_date),
+                        "end_date": str(end_date),
+                    },
+                )
+                assert scheduled.status_code == 201
+                rest_id = scheduled.json()["data"]["rest_id"]
+
+                duplicate = await client.post(
+                    "/v1/gamification/rests",
+                    headers={"Authorization": f"Bearer {token}"},
+                    json={
+                        "start_date": str(start_date),
+                        "end_date": str(end_date),
+                    },
+                )
+                assert duplicate.status_code == 409
+
+                gap_days = tuple(
+                    through + timedelta(days=offset)
+                    for offset in range(1, (start_date - through).days)
+                )
+                for gap_day in gap_days:
+                    await _process_session(
+                        service,
+                        _completed_session(user_id=user_id, day=gap_day, minutes=20),
+                    )
+
+                after_rest = gamification_domain.streak_day_start_utc(
+                    end_date + timedelta(days=1)
+                ) + timedelta(minutes=ENVS.GAMIFICATION.FINALIZATION_GRACE_MINUTES)
+                await service.run_maintenance(at=after_rest, batch_size=20)
+
+                response = await client.get(
+                    "/v1/gamification/me",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                assert response.status_code == 200
+                payload = response.json()["data"]
+                assert payload["streak_days"] == 1 + len(gap_days)
+                assert payload["frozen_days"] == ENVS.GAMIFICATION.MAX_FROZEN_DAYS
+                assert payload["rest"] is None
+
+            async with session_maker() as session:
+                status_value = await session.scalar(
+                    text(
+                        "SELECT status::text FROM gamification_rests "
+                        "WHERE id = :rest_id"
+                    ),
+                    {"rest_id": rest_id},
+                )
+                assert status_value == "COMPLETED"
+        finally:
+            app.dependency_overrides.clear()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.e2e
+def test_recovery_api_counts_distinct_qualifying_sessions_and_expires_offers(
+    gamification_containers: ContainerEndpoints,
+) -> None:
+    session_maker = _configure(gamification_containers)
+
+    async def scenario() -> None:
+        app.dependency_overrides[get_session_maker] = lambda: session_maker
+        service = _service(session_maker)
+        now = datetime.now(UTC)
+        through = _maintenance_through(now)
+        user_id = identity_domain.UserId(uuid4())
+        qualifying_day = through - timedelta(days=3)
+        await service.ensure_profile(
+            user_id=gamification_domain.UserId(user_id),
+            at=gamification_domain.streak_day_start_utc(qualifying_day),
+        )
+        await _process_session(
+            service,
+            _completed_session(user_id=user_id, day=qualifying_day, minutes=20),
+        )
+        await service.run_maintenance(at=now, batch_size=20)
+        offered = await service.get_profile(user_id=gamification_domain.UserId(user_id))
+        assert offered.streak_days == 0
+        assert offered.frozen_days == 0
+        assert offered.recovery is not None
+        assert offered.recovery.status is gamification_domain.RecoveryStatus.OFFERED
+        challenge_id = offered.recovery.challenge_id
+
+        token = _access_token(user_id)
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://testserver"
+            ) as client:
+                missing = await client.post(
+                    f"/v1/gamification/recovery-challenges/{uuid4()}/accept",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                assert missing.status_code == 404
+
+                accepted = await client.post(
+                    f"/v1/gamification/recovery-challenges/{challenge_id}/accept",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                assert accepted.status_code == 200
+
+            accepted_profile = await service.get_profile(
+                user_id=gamification_domain.UserId(user_id)
+            )
+            assert accepted_profile.recovery is not None
+            assert accepted_profile.recovery.completion_deadline is not None
+            accepted_at = accepted_profile.recovery.completion_deadline - timedelta(
+                days=7
+            )
+            late_completed_at = accepted_at + timedelta(minutes=1)
+            late_day = gamification_domain.streak_date(late_completed_at)
+            await service.run_maintenance(
+                at=gamification_domain.streak_day_start_utc(
+                    late_day + timedelta(days=1)
+                )
+                + timedelta(minutes=ENVS.GAMIFICATION.FINALIZATION_GRACE_MINUTES),
+                batch_size=20,
+            )
+            late_recovery_session = study_domain.StudySessionCompleted(
+                session_id=study_domain.SessionId(uuid4()),
+                room_id=study_domain.RoomId(uuid4()),
+                user_id=study_domain.UserId(user_id),
+                started_at=late_completed_at - timedelta(minutes=120),
+                completed_at=late_completed_at,
+                occurred_at=late_completed_at,
+            )
+            await _process_session(service, late_recovery_session)
+            after_late_delivery = await service.get_profile(
+                user_id=gamification_domain.UserId(user_id)
+            )
+            assert after_late_delivery.recovery is not None
+            assert after_late_delivery.recovery.progress == 0
+
+            completion_anchor = gamification_domain.streak_day_start_utc(
+                late_day + timedelta(days=1)
+            ) + timedelta(hours=1)
+
+            def recovery_session(
+                *, minutes: int, offset: int, session_id: study_domain.SessionId
+            ) -> study_domain.StudySessionCompleted:
+                completed_at = completion_anchor + timedelta(hours=offset)
+                return study_domain.StudySessionCompleted(
+                    session_id=session_id,
+                    room_id=study_domain.RoomId(uuid4()),
+                    user_id=study_domain.UserId(user_id),
+                    started_at=completed_at - timedelta(minutes=minutes),
+                    completed_at=completed_at,
+                    occurred_at=completed_at,
+                )
+
+            short = recovery_session(
+                minutes=119, offset=1, session_id=study_domain.SessionId(uuid4())
+            )
+            first_id = study_domain.SessionId(uuid4())
+            first = recovery_session(minutes=120, offset=2, session_id=first_id)
+            duplicate_first = recovery_session(
+                minutes=120, offset=2, session_id=first_id
+            )
+            second = recovery_session(
+                minutes=120, offset=3, session_id=study_domain.SessionId(uuid4())
+            )
+            third = recovery_session(
+                minutes=120, offset=4, session_id=study_domain.SessionId(uuid4())
+            )
+
+            await _process_session(service, short)
+            await _process_session(service, first)
+            await _process_session(service, duplicate_first, event_id=uuid4())
+            active = await service.get_profile(
+                user_id=gamification_domain.UserId(user_id)
+            )
+            assert active.recovery is not None
+            assert active.recovery.progress == 1
+
+            await _process_session(service, second)
+            await _process_session(service, third)
+            recovered = await service.get_profile(
+                user_id=gamification_domain.UserId(user_id)
+            )
+            assert recovered.streak_days == 1
+            assert recovered.recovery is None
+            async with session_maker() as session:
+                assert (
+                    await session.scalar(
+                        text(
+                            "SELECT count(*) FROM gamification_recovery_sessions "
+                            "WHERE challenge_id = :challenge_id"
+                        ),
+                        {"challenge_id": challenge_id},
+                    )
+                    == 3
+                )
+                assert (
+                    await session.scalar(
+                        text(
+                            "SELECT count(*) FROM gamification_xp_transactions "
+                            "WHERE user_id = :user_id"
+                        ),
+                        {"user_id": user_id},
+                    )
+                    == 6
+                )
+
+            expiring_user_id = identity_domain.UserId(uuid4())
+            await service.ensure_profile(
+                user_id=gamification_domain.UserId(expiring_user_id),
+                at=gamification_domain.streak_day_start_utc(qualifying_day),
+            )
+            await _process_session(
+                service,
+                _completed_session(
+                    user_id=expiring_user_id, day=qualifying_day, minutes=20
+                ),
+            )
+            await service.run_maintenance(at=now, batch_size=20)
+            expiring = await service.get_profile(
+                user_id=gamification_domain.UserId(expiring_user_id)
+            )
+            assert expiring.recovery is not None
+            await service.run_maintenance(
+                at=expiring.recovery.acceptance_deadline + timedelta(days=2),
+                batch_size=20,
+            )
+            expired = await service.get_profile(
+                user_id=gamification_domain.UserId(expiring_user_id)
+            )
+            assert expired.streak_days == 0
+            assert expired.recovery is None
+            async with session_maker() as session:
+                status_value = await session.scalar(
+                    text(
+                        "SELECT status::text FROM gamification_recoveries "
+                        "WHERE user_id = :user_id"
+                    ),
+                    {"user_id": expiring_user_id},
+                )
+                assert status_value == "EXPIRED"
+        finally:
+            app.dependency_overrides.clear()
 
     asyncio.run(scenario())

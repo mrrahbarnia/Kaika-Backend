@@ -33,6 +33,16 @@ _INVITATION_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 _INVITATION_CODE_ATTEMPTS = 5
 
 
+def _integrity_constraint_name(error: IntegrityError) -> str | None:
+    original_error = error.orig
+    driver_error = original_error.__cause__ if original_error is not None else None
+    for candidate in (original_error, driver_error):
+        constraint_name = getattr(candidate, "constraint_name", None)
+        if isinstance(constraint_name, str):
+            return constraint_name
+    return None
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -109,7 +119,7 @@ class AuthService:
                     )
 
             except IntegrityError as error:
-                constraint_name = getattr(error.orig, "constraint_name", None)
+                constraint_name = _integrity_constraint_name(error)
                 if (
                     constraint_name == "uq_identity_profiles_invitation_code"
                     and attempt + 1 < _INVITATION_CODE_ATTEMPTS

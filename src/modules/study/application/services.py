@@ -35,6 +35,16 @@ from .models import (
 )
 
 
+def _integrity_constraint_name(error: IntegrityError) -> str | None:
+    original_error = error.orig
+    driver_error = original_error.__cause__ if original_error is not None else None
+    for candidate in (original_error, driver_error):
+        constraint_name = getattr(candidate, "constraint_name", None)
+        if isinstance(constraint_name, str):
+            return constraint_name
+    return None
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -361,9 +371,14 @@ class SessionService:
                     schema_version=1,
                 )
         except IntegrityError as error:
-            raise domain.SessionNotAllowed(
-                "user already has an active study session"
-            ) from error
+            if (
+                _integrity_constraint_name(error)
+                == "uq_study_active_session_per_user"
+            ):
+                raise domain.SessionNotAllowed(
+                    "user already has an active study session"
+                ) from error
+            raise
         return session_id
 
     async def complete(

@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -18,6 +19,8 @@ from .db_models import (
     GamificationRecoveryModel,
     GamificationRecoverySessionModel,
     GamificationRestModel,
+    GamificationStreakDayDecisionModel,
+    GamificationStudySessionModel,
     GamificationXPTransactionModel,
 )
 
@@ -42,6 +45,10 @@ class PostgresGamificationRepository:
                     GamificationProfileModel.activated_invite_count: 0,
                     GamificationProfileModel.frozen_days: max_frozen_days,
                     GamificationProfileModel.last_finalized_date: domain.streak_date(at)
+                    - timedelta(days=1),
+                    GamificationProfileModel.last_reconciled_date: domain.streak_date(
+                        at
+                    )
                     - timedelta(days=1),
                     GamificationProfileModel.created_at: at,
                     GamificationProfileModel.updated_at: at,
@@ -88,26 +95,27 @@ class PostgresGamificationRepository:
                     GamificationProfileModel.activated_invite_count: profile.activated_invite_count,
                     GamificationProfileModel.frozen_days: profile.frozen_days,
                     GamificationProfileModel.last_finalized_date: profile.last_finalized_date,
+                    GamificationProfileModel.last_reconciled_date: profile.last_reconciled_date,
                     GamificationProfileModel.updated_at: profile.updated_at,
                 }
             )
         )
 
-        await session.execute(
-            pg_insert(GamificationAchievementModel)
-            .values(
-                [
-                    {
-                        GamificationAchievementModel.user_id: profile.user_id,
-                        GamificationAchievementModel.achievement_code: code,
-                        GamificationAchievementModel.achievement_level: level,
-                        GamificationAchievementModel.earned_at: earned_at,
-                    }
-                    for (code, level), earned_at in profile.earned_achievements.items()
-                ]
+        achievement_values: list[dict[Any, Any]] = [
+            {
+                GamificationAchievementModel.user_id: profile.user_id,
+                GamificationAchievementModel.achievement_code: code,
+                GamificationAchievementModel.achievement_level: level,
+                GamificationAchievementModel.earned_at: earned_at,
+            }
+            for (code, level), earned_at in profile.earned_achievements.items()
+        ]
+        if achievement_values:
+            await session.execute(
+                pg_insert(GamificationAchievementModel)
+                .values(achievement_values)
+                .on_conflict_do_nothing()
             )
-            .on_conflict_do_nothing()
-        )
 
         if profile.open_rest is not None:
             rest = profile.open_rest
@@ -261,6 +269,32 @@ class PostgresGamificationRepository:
         )
         return result.scalar_one_or_none() is not None
 
+    async def add_study_session(
+        self,
+        session: AsyncSession,
+        *,
+        event_id: UUID,
+        session_id: domain.SessionId,
+        user_id: domain.UserId,
+        started_at: datetime,
+        completed_at: datetime,
+    ) -> bool:
+        result = await session.execute(
+            pg_insert(GamificationStudySessionModel)
+            .values(
+                {
+                    GamificationStudySessionModel.session_id: session_id,
+                    GamificationStudySessionModel.user_id: user_id,
+                    GamificationStudySessionModel.source_event_id: event_id,
+                    GamificationStudySessionModel.started_at: started_at,
+                    GamificationStudySessionModel.completed_at: completed_at,
+                }
+            )
+            .on_conflict_do_nothing()
+            .returning(GamificationStudySessionModel.session_id)
+        )
+        return result.scalar_one_or_none() is not None
+
     async def add_daily_seconds(
         self,
         session: AsyncSession,
@@ -269,8 +303,8 @@ class PostgresGamificationRepository:
         activity_date: date,
         seconds: int,
         at: datetime,
-    ) -> None:
-        await session.execute(
+    ) -> int:
+        result = await session.execute(
             pg_insert(GamificationDailyActivityModel)
             .values(
                 {
@@ -291,7 +325,9 @@ class PostgresGamificationRepository:
                     GamificationDailyActivityModel.updated_at: at,
                 },
             )
+            .returning(GamificationDailyActivityModel.studied_seconds)
         )
+        return int(result.scalar_one())
 
     async def daily_seconds(
         self, session: AsyncSession, *, user_id: domain.UserId, activity_date: date
@@ -303,6 +339,108 @@ class PostgresGamificationRepository:
             )
         )
         return int(value or 0)
+
+    async def add_streak_qualification(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: domain.UserId,
+        activity_date: date,
+        source_code: domain.ActivitySourceCode,
+        source_key: str,
+        qualified_at: datetime,
+    ) -> bool:
+        result = await session.execute(
+            pg_insert(GamificationStreakDayDecisionModel)
+            .values(
+                {
+                    GamificationStreakDayDecisionModel.user_id: user_id,
+                    GamificationStreakDayDecisionModel.activity_date: activity_date,
+                    GamificationStreakDayDecisionModel.status: domain.StreakDayStatus.QUALIFIED_PENDING,
+                    GamificationStreakDayDecisionModel.source_code: source_code,
+                    GamificationStreakDayDecisionModel.source_key: source_key,
+                    GamificationStreakDayDecisionModel.qualified_at: qualified_at,
+                    GamificationStreakDayDecisionModel.resolved_at: None,
+                    GamificationStreakDayDecisionModel.finalized_at: None,
+                }
+            )
+            .on_conflict_do_nothing()
+            .returning(GamificationStreakDayDecisionModel.activity_date)
+        )
+        return result.scalar_one_or_none() is not None
+
+    async def get_streak_day_decision(
+        self, session: AsyncSession, *, user_id: domain.UserId, activity_date: date
+    ) -> domain.StreakDayDecision | None:
+        model = await session.scalar(
+            sa.select(GamificationStreakDayDecisionModel).where(
+                GamificationStreakDayDecisionModel.user_id == user_id,
+                GamificationStreakDayDecisionModel.activity_date == activity_date,
+            )
+        )
+        if model is None:
+            return None
+        return domain.StreakDayDecision(
+            activity_date=model.activity_date,
+            status=model.status,
+            source_code=model.source_code,
+            source_key=model.source_key,
+            qualified_at=model.qualified_at,
+            resolved_at=model.resolved_at,
+            finalized_at=model.finalized_at,
+        )
+
+    async def resolve_streak_day(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: domain.UserId,
+        activity_date: date,
+        status: domain.StreakDayStatus,
+        resolved_at: datetime,
+    ) -> None:
+        await session.execute(
+            pg_insert(GamificationStreakDayDecisionModel)
+            .values(
+                {
+                    GamificationStreakDayDecisionModel.user_id: user_id,
+                    GamificationStreakDayDecisionModel.activity_date: activity_date,
+                    GamificationStreakDayDecisionModel.status: status,
+                    GamificationStreakDayDecisionModel.source_code: None,
+                    GamificationStreakDayDecisionModel.source_key: None,
+                    GamificationStreakDayDecisionModel.qualified_at: None,
+                    GamificationStreakDayDecisionModel.resolved_at: resolved_at,
+                    GamificationStreakDayDecisionModel.finalized_at: None,
+                }
+            )
+            .on_conflict_do_update(
+                index_elements=[
+                    GamificationStreakDayDecisionModel.user_id,
+                    GamificationStreakDayDecisionModel.activity_date,
+                ],
+                set_={
+                    GamificationStreakDayDecisionModel.status: status,
+                    GamificationStreakDayDecisionModel.resolved_at: resolved_at,
+                },
+            )
+        )
+
+    async def finalize_streak_day(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: domain.UserId,
+        activity_date: date,
+        finalized_at: datetime,
+    ) -> None:
+        await session.execute(
+            sa.update(GamificationStreakDayDecisionModel)
+            .where(
+                GamificationStreakDayDecisionModel.user_id == user_id,
+                GamificationStreakDayDecisionModel.activity_date == activity_date,
+            )
+            .values({GamificationStreakDayDecisionModel.finalized_at: finalized_at})
+        )
 
     async def previous_rest_start(
         self, session: AsyncSession, user_id: domain.UserId
@@ -473,6 +611,7 @@ class PostgresGamificationRepository:
             activated_invite_count=model.activated_invite_count,
             frozen_days=model.frozen_days,
             last_finalized_date=model.last_finalized_date,
+            last_reconciled_date=model.last_reconciled_date,
             created_at=model.created_at,
             updated_at=model.updated_at,
             achievements=achievements,

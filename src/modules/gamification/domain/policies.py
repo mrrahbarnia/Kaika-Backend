@@ -36,6 +36,22 @@ def calculate_study_xp_half_units(
     return min(completed_minutes, maximum_minutes) * half_units_per_minute
 
 
+def qualifies_study_streak_date(
+    *, cumulative_seconds: int, required_seconds: int
+) -> bool:
+    if cumulative_seconds < 0:
+        raise ValueError("cumulative study time cannot be negative")
+    if required_seconds < 1:
+        raise ValueError("required study time must be positive")
+    return cumulative_seconds >= required_seconds
+
+
+def qualifies_study_recovery_session(*, duration_seconds: int) -> bool:
+    if duration_seconds < 0:
+        raise ValueError("study duration cannot be negative")
+    return duration_seconds >= 120 * 60
+
+
 def split_session_seconds(
     *, started_at: datetime, completed_at: datetime
 ) -> dict[date, int]:

@@ -57,8 +57,39 @@ async def overall_study_time(
         )
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(
         success=True,
         message="Overall study-time leaderboard retrieved.",
+        data=dtos.LeaderboardPageOut.model_validate(page, from_attributes=True),
+    )
+
+
+@router.get("/rooms/{room_id}/leaderboards/consistency")
+async def consistency(
+    room_id: domain.RoomId,
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    query: Annotated[
+        application.RankingQueryService,
+        Depends(dependencies.get_ranking_query_service),
+    ],
+    period: domain.LeaderboardPeriod = domain.LeaderboardPeriod.WEEKLY,
+    cursor: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> HTTPResponse[dtos.LeaderboardPageOut]:
+    try:
+        page = await query.consistency(
+            _actor(identity),
+            room_id=room_id,
+            period=period,
+            cursor=cursor,
+            limit=limit,
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse(
+        success=True,
+        message="Consistency leaderboard retrieved.",
         data=dtos.LeaderboardPageOut.model_validate(page, from_attributes=True),
     )

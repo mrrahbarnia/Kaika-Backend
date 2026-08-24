@@ -115,6 +115,11 @@ async def verify_otp(
     service: Annotated[application.AuthService, Depends(dependencies.get_auth_service)],
     challenge_cookie: Annotated[str | None, Cookie(alias=_CHALLENGE_COOKIE)] = None,
 ) -> HTTPResponse[dtos.VerifyOTPOut]:
+    # curl --request POST \
+    # --url http://localhost:8000/auth/otp/verify \
+    # --header 'Content-Type: application/json' \
+    # --header 'Cookie: otp_challenge=YOUR_CHALLENGE_UUID' \
+    # --data '{"code":"YOUR_OTP_CODE"}'
     if challenge_cookie is None:
         _raise_http(application.InvalidOTP("invalid or expired OTP"))
 

@@ -17,6 +17,16 @@ from .models import (
 )
 
 
+def _integrity_constraint_name(error: IntegrityError) -> str | None:
+    original_error = error.orig
+    driver_error = original_error.__cause__ if original_error is not None else None
+    for candidate in (original_error, driver_error):
+        constraint_name = getattr(candidate, "constraint_name", None)
+        if isinstance(constraint_name, str):
+            return constraint_name
+    return None
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -69,9 +79,14 @@ class CategoryService:
                 )
 
         except IntegrityError as error:
-            raise errors.DuplicateCategoryName(
-                "category name already exists under this parent"
-            ) from error
+            if (
+                _integrity_constraint_name(error)
+                == "uq_taxonomy_category_sibling_name"
+            ):
+                raise errors.DuplicateCategoryName(
+                    "category name already exists under this parent"
+                ) from error
+            raise
 
         await self._cache.invalidate()
         return category.category_id
@@ -96,9 +111,14 @@ class CategoryService:
                 )
 
         except IntegrityError as error:
-            raise errors.DuplicateCategoryName(
-                "category name already exists under this parent"
-            ) from error
+            if (
+                _integrity_constraint_name(error)
+                == "uq_taxonomy_category_sibling_name"
+            ):
+                raise errors.DuplicateCategoryName(
+                    "category name already exists under this parent"
+                ) from error
+            raise
 
         await self._cache.invalidate()
 

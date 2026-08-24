@@ -75,7 +75,9 @@ def test_study_api_history_membership_sessions_and_outbox(
         admin_headers = {
             "Authorization": f"Bearer {_token(admin_id, identity_domain.PlatformRole.ADMIN)}"
         }
-        redis_client = Redis.from_url(ENVS.REDIS.get_url, decode_responses=False)
+        redis_client = Redis.from_url(  # # type: ignore
+            ENVS.REDIS.get_url, decode_responses=False
+        )
         app.dependency_overrides[get_session_maker] = lambda: session_maker
         app.dependency_overrides[get_redis_client] = lambda: redis_client
 

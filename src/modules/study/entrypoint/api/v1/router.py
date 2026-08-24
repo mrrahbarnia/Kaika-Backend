@@ -396,6 +396,7 @@ async def list_sessions(
         )
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(
         success=True,
         message="Study sessions retrieved.",
