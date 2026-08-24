@@ -32,9 +32,10 @@ class AchievementDefinition:
     enabled: bool = True
 
     def __post_init__(self) -> None:
-        if self.level < 1 or self.required_progress < 1:
+        if (self.level < 1) or (self.required_progress < 1):
             raise ValueError("achievement level and progress must be positive")
-        if self.reward_xp < 0 or self.reward_frozen_days < 0:
+
+        if (self.reward_xp < 0) or (self.reward_frozen_days < 0):
             raise ValueError("achievement rewards cannot be negative")
 
 

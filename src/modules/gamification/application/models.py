@@ -42,8 +42,8 @@ class RecoveryView:
     recoverable_streak: int
     progress: int
     required_sessions: int
-    accept_by: datetime
-    complete_by: datetime | None
+    acceptance_deadline: datetime
+    completion_deadline: datetime | None
 
 
 @dataclass(frozen=True, kw_only=True)

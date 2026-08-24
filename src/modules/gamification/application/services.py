@@ -1,11 +1,12 @@
 from collections.abc import Callable
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from uuid6 import uuid7
 
 from src.modules.events import OutboxWriter
+from src.shared.const import DBLock
 
 from .. import domain
 from ..infra import PostgresGamificationRepository
@@ -74,6 +75,7 @@ class GamificationService:
                 processed_at=utc_now(),
             ):
                 return
+
             await self._repo.ensure_profile(
                 session,
                 user_id=user_id,
@@ -97,6 +99,7 @@ class GamificationService:
                 processed_at=utc_now(),
             ):
                 return
+
             if not await self._repo.add_activated_referral(
                 session,
                 event_id=event_id,
@@ -105,11 +108,14 @@ class GamificationService:
                 activated_at=occurred_at,
             ):
                 return
+
             profile = await self._required_profile(session, inviter_user_id)
             profile.record_activated_invite(at=occurred_at)
+
             definitions = await self._repo.achievement_definitions(
                 session, code=domain.AchievementCode.REFERRALS
             )
+
             newly_earned = profile.evaluate_achievements(
                 code=domain.AchievementCode.REFERRALS,
                 progress=profile.activated_invite_count,
@@ -142,17 +148,21 @@ class GamificationService:
                 processed_at=processed_at,
             ):
                 return
+
             if started_at is None:
                 return
+
             allocations = domain.split_session_seconds(
                 started_at=started_at, completed_at=completed_at
             )
+
             await self._repo.ensure_profile(
                 session,
                 user_id=user_id,
                 max_frozen_days=self._max_frozen_days,
                 at=completed_at,
             )
+
             profile = await self._required_profile(session, user_id)
             duration_seconds = int((completed_at - started_at).total_seconds())
             completed_minutes = duration_seconds // 60
@@ -179,6 +189,7 @@ class GamificationService:
                         reason="study_session_completed",
                         at=completed_at,
                     )
+
             for activity_date, seconds in allocations.items():
                 if activity_date > profile.last_finalized_date:
                     await self._repo.add_daily_seconds(
@@ -188,14 +199,18 @@ class GamificationService:
                         seconds=seconds,
                         at=completed_at,
                     )
+
             recovery = profile.open_recovery
             if (
-                recovery is not None
-                and recovery.status is domain.RecoveryStatus.ACTIVE
-                and recovery.accepted_at is not None
-                and recovery.complete_by is not None
-                and recovery.accepted_at <= completed_at <= recovery.complete_by
-                and completed_minutes >= 120
+                (recovery is not None)
+                and (recovery.status is domain.RecoveryStatus.ACTIVE)
+                and (recovery.accepted_at is not None)
+                and (recovery.completion_deadline is not None)
+                and (
+                    recovery.accepted_at <= completed_at <= recovery.completion_deadline
+                )
+                # TODO - Later we can read this from a constant place.
+                and (completed_minutes >= 120)
                 and await self._repo.add_recovery_session(
                     session,
                     challenge_id=recovery.challenge_id,
@@ -211,17 +226,21 @@ class GamificationService:
 
     async def get_profile(self, *, user_id: domain.UserId) -> ProfileView:
         now = utc_now()
+
         async with self._session_maker.begin() as session:
+            # ensure_profile act as a self healing layer
             await self._repo.ensure_profile(
                 session,
                 user_id=user_id,
                 max_frozen_days=self._max_frozen_days,
                 at=now,
             )
+
             profile = await self._required_profile(session, user_id)
             profile.expire_recovery(at=now)
-            profile.refresh_rest_status(day=now.date(), at=now)
+            profile.refresh_rest_status(day=domain.streak_date(now), at=now)
             await self._save_with_events(session, profile)
+
             definitions = await self._repo.achievement_definitions(session)
             return self._view(profile, definitions)
 
@@ -230,9 +249,11 @@ class GamificationService:
     ) -> domain.RestId:
         now = utc_now()
         rest_id = domain.RestId(uuid7())
+
         async with self._session_maker.begin() as session:
             profile = await self._required_profile(session, user_id)
             previous_start = await self._repo.previous_rest_start(session, user_id)
+
             profile.schedule_rest(
                 rest_id=rest_id,
                 start_date=start_date,
@@ -244,6 +265,7 @@ class GamificationService:
                 previous_rest_start=previous_start,
             )
             await self._save_with_events(session, profile)
+
         return rest_id
 
     async def accept_recovery(
@@ -259,10 +281,11 @@ class GamificationService:
         self, *, at: datetime | None = None, batch_size: int = 100
     ) -> int:
         now = at or utc_now()
-        grace_boundary = datetime.combine(now.date(), time.min, tzinfo=UTC) + timedelta(
-            minutes=self._finalization_grace_minutes
+        today = domain.streak_date(now)
+        grace_boundary = domain.streak_day_start_utc(today) + timedelta(
+            minutes=self._finalization_grace_minutes,
         )
-        through = now.date() - timedelta(days=1 if now >= grace_boundary else 2)
+        through = today - timedelta(days=1 if now >= grace_boundary else 2)
         processed = 0
         while True:
             async with self._session_maker() as read_session:
@@ -295,14 +318,13 @@ class GamificationService:
         )
         day = profile.last_finalized_date + timedelta(days=1)
         while day <= through:
-            decision_at = datetime.combine(
-                day + timedelta(days=1), time.min, tzinfo=UTC
-            ) + timedelta(minutes=self._finalization_grace_minutes)
+            decision_at = domain.streak_day_start_utc(day + timedelta(days=1))
+            decision_at += timedelta(minutes=self._finalization_grace_minutes)
             if profile.expire_recovery(at=decision_at):
                 # Persist the terminal row before removing it from the aggregate's
                 # open slot, allowing a later break in the same catch-up run to
                 # create a new recovery offer.
-                await self._repo.save_profile(session, profile)
+                await self._repo.update_profile(session, profile)
                 profile.discard_terminal_recovery()
             is_paused = await self._repo.rest_covers(
                 session, user_id=profile.user_id, day=day
@@ -347,9 +369,13 @@ class GamificationService:
         recovery = profile.open_recovery
         if recovery is None:
             return False
-        day_start = datetime.combine(day, time.min, tzinfo=UTC)
-        day_end = day_start + timedelta(days=1)
-        end = recovery.completed_at or recovery.complete_by or recovery.accept_by
+        day_start = domain.streak_day_start_utc(day)
+        day_end = domain.streak_day_start_utc(day + timedelta(days=1))
+        end = (
+            recovery.completed_at
+            or recovery.completion_deadline
+            or recovery.acceptance_deadline
+        )
         return recovery.offered_at < day_end and end >= day_start
 
     async def _apply_achievement_rewards(
@@ -379,6 +405,7 @@ class GamificationService:
                         reason="achievement_reward",
                         at=at,
                     )
+
             if definition.reward_frozen_days:
                 profile.add_frozen_reward(
                     amount=definition.reward_frozen_days,
@@ -389,15 +416,18 @@ class GamificationService:
     async def _required_profile(
         self, session: AsyncSession, user_id: domain.UserId
     ) -> domain.UserGamification:
-        profile = await self._repo.get_profile_for_update(session, user_id)
+        profile = await self._repo.get_profile_by_id(
+            session, user_id, db_lock=DBLock(is_active=True)
+        )
         if profile is None:
             raise domain.InvalidGamificationState("Gamification profile was not found")
+
         return profile
 
     async def _save_with_events(
         self, session: AsyncSession, profile: domain.UserGamification
     ) -> None:
-        await self._repo.save_profile(session, profile)
+        await self._repo.update_profile(session, profile)
         await self._outbox_writer.write(
             session=session, events=profile.collect_events(), schema_version=1
         )
@@ -410,11 +440,13 @@ class GamificationService:
         next_level_definition = next(
             (item for item in domain.LEVELS if item.level > profile.level), None
         )
+
         def achievement_level(
             item: domain.AchievementDefinition | None,
         ) -> AchievementLevelView | None:
             if item is None:
                 return None
+
             return AchievementLevelView(
                 level=item.level,
                 required_progress=item.required_progress,
@@ -424,6 +456,7 @@ class GamificationService:
 
         rest = profile.open_rest
         recovery = profile.open_recovery
+
         return ProfileView(
             user_id=profile.user_id,
             xp=profile.public_xp,
@@ -456,8 +489,8 @@ class GamificationService:
                     recoverable_streak=recovery.recoverable_streak,
                     progress=recovery.progress,
                     required_sessions=3,
-                    accept_by=recovery.accept_by,
-                    complete_by=recovery.complete_by,
+                    acceptance_deadline=recovery.acceptance_deadline,
+                    completion_deadline=recovery.completion_deadline,
                 )
                 if recovery is not None
                 and recovery.status
@@ -503,10 +536,11 @@ class GamificationService:
             (
                 item
                 for item in family_definitions
-                if item.enabled and item.level not in earned_levels
+                if (item.enabled) and (item.level not in earned_levels)
             ),
             None,
         )
+        # TODO - Change this based on AchievementCode, maybe I use switch case later.
         progress = (
             profile.streak_days
             if code is domain.AchievementCode.CONSISTENCY

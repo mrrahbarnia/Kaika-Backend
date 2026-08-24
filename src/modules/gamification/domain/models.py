@@ -35,9 +35,9 @@ class RecoveryChallenge:
     status: RecoveryStatus
     recoverable_streak: int
     offered_at: datetime
-    accept_by: datetime
+    acceptance_deadline: datetime
     accepted_at: datetime | None = None
-    complete_by: datetime | None = None
+    completion_deadline: datetime | None = None
     completed_at: datetime | None = None
     progress: int = 0
 

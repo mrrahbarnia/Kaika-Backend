@@ -17,6 +17,7 @@ from .models import (
     RecoveryStatus,
     RestStatus,
 )
+from .policies import streak_date, streak_day_start_utc
 from .types import RecoveryChallengeId, RestId, UserId, XPTransactionId
 
 
@@ -35,16 +36,19 @@ class UserGamification(AggregateRoot):
         created_at: datetime,
     ) -> None:
         super().__init__()
+
         _validate_utc(created_at)
+
         if max_frozen_days < 0:
             raise errors.InvalidGamificationState("negative frozen-day capacity")
+
         self.user_id = user_id
         self.total_xp_half_units = 0
         self.level = 1
         self.streak_days = 0
         self.activated_invite_count = 0
         self.frozen_days = max_frozen_days
-        self.last_finalized_date = created_at.date() - timedelta(days=1)
+        self.last_finalized_date = streak_date(created_at) - timedelta(days=1)
         self.created_at = created_at
         self.updated_at = created_at
         self.earned_achievements: dict[tuple[AchievementCode, int], datetime] = {}
@@ -70,6 +74,7 @@ class UserGamification(AggregateRoot):
     ) -> "UserGamification":
         _validate_utc(created_at)
         _validate_utc(updated_at)
+
         if (
             min(
                 total_xp_half_units,
@@ -81,6 +86,7 @@ class UserGamification(AggregateRoot):
             or level < 1
         ):
             raise errors.InvalidGamificationState("invalid profile counters")
+
         instance = cls.__new__(cls)
         AggregateRoot.__init__(instance)
         instance.user_id = user_id
@@ -112,8 +118,10 @@ class UserGamification(AggregateRoot):
         at: datetime,
     ) -> None:
         _validate_utc(at)
+
         if amount_half_units <= 0:
             return
+
         self.total_xp_half_units += amount_half_units
         self.updated_at = at
         self._record(
@@ -125,6 +133,7 @@ class UserGamification(AggregateRoot):
                 occurred_at=at,
             )
         )
+
         for definition in LEVELS:
             if (
                 definition.level > self.level
@@ -143,6 +152,7 @@ class UserGamification(AggregateRoot):
 
     def advance_streak(self, *, day: date, at: datetime) -> None:
         _validate_utc(at)
+
         self.streak_days += 1
         self.updated_at = at
         self._record(
@@ -156,6 +166,7 @@ class UserGamification(AggregateRoot):
 
     def record_activated_invite(self, *, at: datetime) -> None:
         _validate_utc(at)
+
         self.activated_invite_count += 1
         self.updated_at = at
 
@@ -168,16 +179,18 @@ class UserGamification(AggregateRoot):
         at: datetime,
     ) -> tuple[AchievementDefinition, ...]:
         _validate_utc(at)
+
         if progress < 0:
             raise errors.InvalidGamificationState("negative achievement progress")
+
         newly_earned: list[AchievementDefinition] = []
         for definition in definitions:
-            if definition.code is not code or not definition.enabled:
+            if (definition.code is not code) or (not definition.enabled):
                 continue
+
             key = (definition.code, definition.level)
-            if (
-                key not in self.earned_achievements
-                and progress >= definition.required_progress
+            if (key not in self.earned_achievements) and (
+                progress >= definition.required_progress
             ):
                 self.earned_achievements[key] = at
                 newly_earned.append(definition)
@@ -189,12 +202,15 @@ class UserGamification(AggregateRoot):
                         occurred_at=at,
                     )
                 )
+
         return tuple(newly_earned)
 
     def consume_frozen_day(self, *, day: date, at: datetime) -> bool:
         _validate_utc(at)
+
         if self.frozen_days == 0:
             return False
+
         self.frozen_days -= 1
         self.updated_at = at
         self._record(
@@ -211,8 +227,10 @@ class UserGamification(AggregateRoot):
         _validate_utc(at)
         if maximum < 0:
             raise errors.InvalidGamificationState("negative frozen-day capacity")
+
         if self.frozen_days == maximum:
             return
+
         self.frozen_days = maximum
         self.updated_at = at
         self._record(
@@ -225,6 +243,7 @@ class UserGamification(AggregateRoot):
 
     def add_frozen_reward(self, *, amount: int, maximum: int, at: datetime) -> None:
         _validate_utc(at)
+
         self.frozen_days = min(maximum, self.frozen_days + amount)
         self.updated_at = at
 
@@ -241,34 +260,36 @@ class UserGamification(AggregateRoot):
         previous_rest_start: date | None,
     ) -> PlannedRest:
         _validate_utc(now)
+
         duration = (end_date - start_date).days + 1
         if (
-            self.streak_days <= 0
-            or self.open_recovery is not None
-            or self.open_rest is not None
+            (self.streak_days <= 0)
+            or (self.open_recovery is not None)
+            or (self.open_rest is not None)
         ):
             raise errors.PlannedRestNotAllowed(
                 "active streak without open rest or recovery required"
             )
-        if duration < 1 or duration > max_days:
+
+        if (duration < 1) or (duration > max_days):
             raise errors.PlannedRestNotAllowed(
                 "rest duration is outside the allowed range"
             )
-        if datetime.combine(
-            start_date, datetime.min.time(), tzinfo=now.tzinfo
-        ) < now + timedelta(hours=lead_hours):
+
+        if streak_day_start_utc(start_date) < now + timedelta(hours=lead_hours):
             raise errors.PlannedRestNotAllowed("rest does not meet the lead time")
-        if (
-            previous_rest_start is not None
-            and start_date < previous_rest_start + timedelta(days=cooldown_days)
+
+        if (previous_rest_start is not None) and (
+            start_date < previous_rest_start + timedelta(days=cooldown_days)
         ):
             raise errors.PlannedRestNotAllowed("rest cooldown is active")
+
         rest = PlannedRest(
             rest_id=rest_id,
             start_date=start_date,
             end_date=end_date,
             status=self._rest_status(
-                start_date=start_date, end_date=end_date, today=now.date()
+                start_date=start_date, end_date=end_date, today=streak_date(now)
             ),
             created_at=now,
         )
@@ -292,15 +313,19 @@ class UserGamification(AggregateRoot):
         at: datetime,
     ) -> RecoveryChallenge | None:
         _validate_utc(at)
-        if self.streak_days <= 0 or self.open_recovery is not None:
+
+        if (self.streak_days <= 0) or (self.open_recovery is not None):
             return None
+
         challenge = RecoveryChallenge(
             challenge_id=challenge_id,
+            # TODO - Later we can make this dynamic
             code=RecoveryChallengeCode.THREE_TWO_HOUR_SESSIONS,
             status=RecoveryStatus.OFFERED,
             recoverable_streak=self.streak_days,
             offered_at=at,
-            accept_by=at + timedelta(hours=72),
+            # TODO - Later we can read 72 hours from .env
+            acceptance_deadline=at + timedelta(hours=72),
         )
         self.streak_days = 0
         self.open_recovery = challenge
@@ -311,7 +336,7 @@ class UserGamification(AggregateRoot):
                 user_id=self.user_id,
                 challenge_code=challenge.code,
                 recoverable_streak=challenge.recoverable_streak,
-                accept_by=challenge.accept_by,
+                acceptance_deadline=challenge.acceptance_deadline,
                 occurred_at=at,
             )
         )
@@ -321,31 +346,36 @@ class UserGamification(AggregateRoot):
         self, *, challenge_id: RecoveryChallengeId, at: datetime
     ) -> RecoveryChallenge:
         _validate_utc(at)
+
         recovery = self.open_recovery
-        if recovery is None or recovery.challenge_id != challenge_id:
+        if (recovery is None) or (recovery.challenge_id != challenge_id):
             raise errors.RecoveryChallengeNotFound(str(challenge_id))
-        if recovery.status is not RecoveryStatus.OFFERED or at > recovery.accept_by:
+
+        if (recovery.status is not RecoveryStatus.OFFERED) or (
+            at > recovery.acceptance_deadline
+        ):
             raise errors.RecoveryChallengeNotAllowed("recovery offer is not available")
+
         accepted = RecoveryChallenge(
             challenge_id=recovery.challenge_id,
             code=recovery.code,
             status=RecoveryStatus.ACTIVE,
             recoverable_streak=recovery.recoverable_streak,
             offered_at=recovery.offered_at,
-            accept_by=recovery.accept_by,
+            acceptance_deadline=recovery.acceptance_deadline,
             accepted_at=at,
-            complete_by=at + timedelta(days=7),
+            completion_deadline=at + timedelta(days=7),
         )
         self.open_recovery = accepted
         self.updated_at = at
-        complete_by = accepted.complete_by
-        if complete_by is None:
+        completion_deadline = accepted.completion_deadline
+        if completion_deadline is None:
             raise errors.InvalidGamificationState("accepted recovery has no deadline")
         self._record(
             events.StreakRecoveryAccepted(
                 challenge_id=challenge_id,
                 user_id=self.user_id,
-                complete_by=complete_by,
+                completion_deadline=completion_deadline,
                 occurred_at=at,
             )
         )
@@ -353,11 +383,14 @@ class UserGamification(AggregateRoot):
 
     def set_recovery_progress(self, *, progress: int, at: datetime) -> None:
         recovery = self.open_recovery
-        if recovery is None or recovery.status is not RecoveryStatus.ACTIVE:
+        if (recovery is None) or (recovery.status is not RecoveryStatus.ACTIVE):
             return
+
+        # TODO - We can later read this from .env
         if progress < 3:
             self.open_recovery = replace(recovery, progress=progress)
             return
+
         self.streak_days = recovery.recoverable_streak
         self.open_recovery = replace(
             recovery,
@@ -379,17 +412,20 @@ class UserGamification(AggregateRoot):
         recovery = self.open_recovery
         if recovery is None:
             return False
+
         deadline = (
-            recovery.accept_by
+            recovery.acceptance_deadline
             if recovery.status is RecoveryStatus.OFFERED
-            else recovery.complete_by
+            else recovery.completion_deadline
         )
+
         if (
-            recovery.status not in (RecoveryStatus.OFFERED, RecoveryStatus.ACTIVE)
-            or deadline is None
-            or at <= deadline
+            (recovery.status not in (RecoveryStatus.OFFERED, RecoveryStatus.ACTIVE))
+            or (deadline is None)
+            or (at <= deadline)
         ):
             return False
+
         self.open_recovery = replace(
             recovery, status=RecoveryStatus.EXPIRED, completed_at=at
         )
@@ -407,6 +443,7 @@ class UserGamification(AggregateRoot):
         recovery = self.open_recovery
         if recovery is None:
             return
+
         if recovery.status not in (
             RecoveryStatus.COMPLETED,
             RecoveryStatus.EXPIRED,
@@ -414,17 +451,21 @@ class UserGamification(AggregateRoot):
             raise errors.InvalidGamificationState(
                 "an open recovery cannot be discarded"
             )
+
         self.open_recovery = None
 
     def refresh_rest_status(self, *, day: date, at: datetime) -> None:
         rest = self.open_rest
         if rest is None:
             return
+
         status = self._rest_status(
             start_date=rest.start_date, end_date=rest.end_date, today=day
         )
+
         if rest.status is status:
             return
+
         self.open_rest = replace(rest, status=status)
         self.updated_at = at
 
@@ -432,6 +473,8 @@ class UserGamification(AggregateRoot):
     def _rest_status(*, start_date: date, end_date: date, today: date) -> RestStatus:
         if today < start_date:
             return RestStatus.SCHEDULED
+
         if today <= end_date:
             return RestStatus.ACTIVE
+
         return RestStatus.COMPLETED

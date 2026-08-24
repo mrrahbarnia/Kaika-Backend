@@ -71,7 +71,9 @@ def test_activation_session_delivery_maintenance_and_profile_api(
     async def scenario() -> None:
         app.dependency_overrides[get_session_maker] = lambda: session_maker
         load_handler_modules()
-        redis_client = Redis.from_url(ENVS.REDIS.get_url, decode_responses=False)
+        redis_client = Redis.from_url(  # # type: ignore
+            ENVS.REDIS.get_url, decode_responses=False
+        )
         consumer = EventConsumer(
             repo=PostgresEventRepo(),
             session_maker=session_maker,
@@ -174,9 +176,7 @@ def test_activation_session_delivery_maintenance_and_profile_api(
             # Both transport redelivery and a distinct duplicate fact are no-ops.
             await service.process_invited_user_activated(
                 event_id=referral.event_id,
-                inviter_user_id=gamification_domain.UserId(
-                    referral.inviter_user_id
-                ),
+                inviter_user_id=gamification_domain.UserId(referral.inviter_user_id),
                 invitee_user_id=gamification_domain.UserId(referral.invitee_user_id),
                 occurred_at=referral.occurred_at,
             )

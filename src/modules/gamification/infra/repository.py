@@ -1,9 +1,11 @@
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.shared.const import DBLock
 
 from .. import domain
 from .db_models import (
@@ -39,7 +41,7 @@ class PostgresGamificationRepository:
                     GamificationProfileModel.streak_days: 0,
                     GamificationProfileModel.activated_invite_count: 0,
                     GamificationProfileModel.frozen_days: max_frozen_days,
-                    GamificationProfileModel.last_finalized_date: at.date()
+                    GamificationProfileModel.last_finalized_date: domain.streak_date(at)
                     - timedelta(days=1),
                     GamificationProfileModel.created_at: at,
                     GamificationProfileModel.updated_at: at,
@@ -49,31 +51,30 @@ class PostgresGamificationRepository:
         )
         await session.execute(statement)
 
-    async def get_profile_for_update(
-        self, session: AsyncSession, user_id: domain.UserId
+    async def get_profile_by_id(
+        self, session: AsyncSession, user_id: domain.UserId, db_lock: DBLock
     ) -> domain.UserGamification | None:
-        model = await session.scalar(
-            sa.select(GamificationProfileModel)
-            .where(GamificationProfileModel.user_id == user_id)
-            .with_for_update()
+        statement = sa.select(GamificationProfileModel).where(
+            GamificationProfileModel.user_id == user_id
         )
-        if model is None:
-            return None
-        return await self._to_domain(session, model)
-
-    async def get_profile(
-        self, session: AsyncSession, user_id: domain.UserId
-    ) -> domain.UserGamification | None:
-        model = await session.scalar(
-            sa.select(GamificationProfileModel).where(
-                GamificationProfileModel.user_id == user_id
+        if db_lock.is_active:
+            await session.execute(
+                sa.select(
+                    sa.func.set_config(
+                        "lock_timeout", f"{db_lock.timeout_second}s", True
+                    )
+                )
             )
-        )
+            statement = statement.with_for_update(skip_locked=db_lock.skip_locked)
+
+        model = await session.scalar(statement)
+
         if model is None:
             return None
+
         return await self._to_domain(session, model)
 
-    async def save_profile(
+    async def update_profile(
         self, session: AsyncSession, profile: domain.UserGamification
     ) -> None:
         await session.execute(
@@ -91,19 +92,23 @@ class PostgresGamificationRepository:
                 }
             )
         )
-        for (code, level), earned_at in profile.earned_achievements.items():
-            await session.execute(
-                pg_insert(GamificationAchievementModel)
-                .values(
+
+        await session.execute(
+            pg_insert(GamificationAchievementModel)
+            .values(
+                [
                     {
                         GamificationAchievementModel.user_id: profile.user_id,
                         GamificationAchievementModel.achievement_code: code,
                         GamificationAchievementModel.achievement_level: level,
                         GamificationAchievementModel.earned_at: earned_at,
                     }
-                )
-                .on_conflict_do_nothing()
+                    for (code, level), earned_at in profile.earned_achievements.items()
+                ]
             )
+            .on_conflict_do_nothing()
+        )
+
         if profile.open_rest is not None:
             rest = profile.open_rest
             await session.execute(
@@ -123,6 +128,7 @@ class PostgresGamificationRepository:
                     set_={GamificationRestModel.status: rest.status},
                 )
             )
+
         if profile.open_recovery is not None:
             recovery = profile.open_recovery
             await session.execute(
@@ -136,9 +142,9 @@ class PostgresGamificationRepository:
                         GamificationRecoveryModel.recoverable_streak: recovery.recoverable_streak,
                         GamificationRecoveryModel.progress: recovery.progress,
                         GamificationRecoveryModel.offered_at: recovery.offered_at,
-                        GamificationRecoveryModel.accept_by: recovery.accept_by,
+                        GamificationRecoveryModel.acceptance_deadline: recovery.acceptance_deadline,
                         GamificationRecoveryModel.accepted_at: recovery.accepted_at,
-                        GamificationRecoveryModel.complete_by: recovery.complete_by,
+                        GamificationRecoveryModel.completion_deadline: recovery.completion_deadline,
                         GamificationRecoveryModel.completed_at: recovery.completed_at,
                     }
                 )
@@ -148,7 +154,7 @@ class PostgresGamificationRepository:
                         GamificationRecoveryModel.status: recovery.status,
                         GamificationRecoveryModel.progress: recovery.progress,
                         GamificationRecoveryModel.accepted_at: recovery.accepted_at,
-                        GamificationRecoveryModel.complete_by: recovery.complete_by,
+                        GamificationRecoveryModel.completion_deadline: recovery.completion_deadline,
                         GamificationRecoveryModel.completed_at: recovery.completed_at,
                     },
                 )
@@ -214,7 +220,7 @@ class PostgresGamificationRepository:
             statement = statement.where(
                 GamificationAchievementDefinitionModel.achievement_code == code
             )
-        models = await session.scalars(statement)
+        models = (await session.scalars(statement)).all()
         return tuple(
             domain.AchievementDefinition(
                 code=model.achievement_code,
@@ -327,8 +333,8 @@ class PostgresGamificationRepository:
     async def recovery_covers(
         self, session: AsyncSession, *, user_id: domain.UserId, day: date
     ) -> bool:
-        day_start = datetime.combine(day, time.min, tzinfo=UTC)
-        day_end = day_start + timedelta(days=1)
+        day_start = domain.streak_day_start_utc(day)
+        day_end = domain.streak_day_start_utc(day + timedelta(days=1))
         return bool(
             await session.scalar(
                 sa.select(sa.literal(True)).where(
@@ -337,8 +343,8 @@ class PostgresGamificationRepository:
                         GamificationRecoveryModel.offered_at < day_end,
                         sa.func.coalesce(
                             GamificationRecoveryModel.completed_at,
-                            GamificationRecoveryModel.complete_by,
-                            GamificationRecoveryModel.accept_by,
+                            GamificationRecoveryModel.completion_deadline,
+                            GamificationRecoveryModel.acceptance_deadline,
                         )
                         >= day_start,
                     )
@@ -388,34 +394,39 @@ class PostgresGamificationRepository:
         self, session: AsyncSession, model: GamificationProfileModel
     ) -> domain.UserGamification:
         achievement_rows = (
-            await session.execute(
-                sa.select(
-                    GamificationAchievementModel.achievement_code,
-                    GamificationAchievementModel.achievement_level,
-                    GamificationAchievementModel.earned_at,
-                ).where(GamificationAchievementModel.user_id == model.user_id)
+            await session.scalars(
+                sa.select(GamificationAchievementModel).where(
+                    GamificationAchievementModel.user_id == model.user_id
+                )
             )
         ).all()
+
         rest_model = await session.scalar(
             sa.select(GamificationRestModel)
             .where(
-                GamificationRestModel.user_id == model.user_id,
-                GamificationRestModel.status.in_(
-                    (domain.RestStatus.SCHEDULED, domain.RestStatus.ACTIVE)
-                ),
+                sa.and_(
+                    GamificationRestModel.user_id == model.user_id,
+                    GamificationRestModel.status.in_(
+                        (domain.RestStatus.SCHEDULED, domain.RestStatus.ACTIVE)
+                    ),
+                )
             )
             .limit(1)
         )
+
         recovery_model = await session.scalar(
             sa.select(GamificationRecoveryModel)
             .where(
-                GamificationRecoveryModel.user_id == model.user_id,
-                GamificationRecoveryModel.status.in_(
-                    (domain.RecoveryStatus.OFFERED, domain.RecoveryStatus.ACTIVE)
-                ),
+                sa.and_(
+                    GamificationRecoveryModel.user_id == model.user_id,
+                    GamificationRecoveryModel.status.in_(
+                        (domain.RecoveryStatus.OFFERED, domain.RecoveryStatus.ACTIVE)
+                    ),
+                )
             )
             .limit(1)
         )
+
         achievements = tuple(
             domain.EarnedAchievement(
                 code=row.achievement_code,
@@ -424,6 +435,7 @@ class PostgresGamificationRepository:
             )
             for row in achievement_rows
         )
+
         rest = (
             domain.PlannedRest(
                 rest_id=domain.RestId(rest_model.id),
@@ -435,6 +447,7 @@ class PostgresGamificationRepository:
             if rest_model is not None
             else None
         )
+
         recovery = (
             domain.RecoveryChallenge(
                 challenge_id=domain.RecoveryChallengeId(recovery_model.id),
@@ -442,17 +455,18 @@ class PostgresGamificationRepository:
                 status=recovery_model.status,
                 recoverable_streak=recovery_model.recoverable_streak,
                 offered_at=recovery_model.offered_at,
-                accept_by=recovery_model.accept_by,
+                acceptance_deadline=recovery_model.acceptance_deadline,
                 accepted_at=recovery_model.accepted_at,
-                complete_by=recovery_model.complete_by,
+                completion_deadline=recovery_model.completion_deadline,
                 completed_at=recovery_model.completed_at,
                 progress=recovery_model.progress,
             )
             if recovery_model is not None
             else None
         )
+
         return domain.UserGamification.rehydrate(
-            user_id=domain.UserId(model.user_id),
+            user_id=model.user_id,
             total_xp_half_units=model.total_xp_half_units,
             level=model.level,
             streak_days=model.streak_days,

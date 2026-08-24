@@ -32,12 +32,19 @@ from .models import (
     RecoveryStatus,
     RestStatus,
 )
-from .policies import calculate_study_xp_half_units, split_session_seconds
+from .policies import (
+    STREAK_TIME_ZONE,
+    calculate_study_xp_half_units,
+    split_session_seconds,
+    streak_date,
+    streak_day_start_utc,
+)
 from .profile import UserGamification
 from .types import RecoveryChallengeId, RestId, SessionId, UserId, XPTransactionId
 
 __all__ = [
     "LEVELS",
+    "STREAK_TIME_ZONE",
     "AchievementCode",
     "AchievementDefinition",
     "AchievementEarned",
@@ -71,4 +78,6 @@ __all__ = [
     "XPTransactionId",
     "calculate_study_xp_half_units",
     "split_session_seconds",
+    "streak_date",
+    "streak_day_start_utc",
 ]

@@ -1,11 +1,10 @@
-from pydantic import Field
 from pydantic_settings import BaseSettings
 
 
 class Redis(BaseSettings):
-    HOST: str = "redis"
-    PORT: int = Field(default=6379, ge=1, le=65535)
-    DATABASE: int = Field(default=0, ge=0)
+    HOST: str
+    PORT: int
+    DATABASE: int
     PASSWORD: str | None = None
 
     @property

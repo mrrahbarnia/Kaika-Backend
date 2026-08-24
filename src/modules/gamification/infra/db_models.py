@@ -9,9 +9,13 @@ from src.shared.infra import BaseModel
 from ..domain import (
     AchievementCode,
     RecoveryChallengeCode,
+    RecoveryChallengeId,
     RecoveryStatus,
+    RestId,
     RestStatus,
+    SessionId,
     UserId,
+    XPTransactionId,
 )
 
 
@@ -32,9 +36,16 @@ class GamificationProfileModel(BaseModel):
         sa.CheckConstraint(
             "frozen_days >= 0", name="ck_gamification_frozen_nonnegative"
         ),
+        sa.Index(
+            "ix_gamification_profiles_finalization",
+            "last_finalized_date",
+            "user_id",
+        ),
     )
 
-    user_id: so.Mapped[UUID] = so.mapped_column(primary_key=True)
+    user_id: so.Mapped[UserId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), primary_key=True
+    )
     total_xp_half_units: so.Mapped[int] = so.mapped_column(sa.BigInteger())
     level: so.Mapped[int]
     streak_days: so.Mapped[int]
@@ -53,8 +64,13 @@ class GamificationXPTransactionModel(BaseModel):
         ),
     )
 
-    id: so.Mapped[UUID] = so.mapped_column(primary_key=True)
-    user_id: so.Mapped[UUID] = so.mapped_column(index=True)
+    id: so.Mapped[XPTransactionId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), primary_key=True
+    )
+    user_id: so.Mapped[UserId] = so.mapped_column(
+        sa.ForeignKey("gamification_profiles.user_id", ondelete="RESTRICT"),
+        index=True,
+    )
     amount_half_units: so.Mapped[int] = so.mapped_column(sa.BigInteger())
     reason: so.Mapped[str] = so.mapped_column(sa.String(64))
     source_key: so.Mapped[str] = so.mapped_column(sa.String(255), unique=True)
@@ -69,7 +85,10 @@ class GamificationDailyActivityModel(BaseModel):
         ),
     )
 
-    user_id: so.Mapped[UUID] = so.mapped_column(primary_key=True)
+    user_id: so.Mapped[UserId] = so.mapped_column(
+        sa.ForeignKey("gamification_profiles.user_id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
     activity_date: so.Mapped[date] = so.mapped_column(primary_key=True)
     studied_seconds: so.Mapped[int] = so.mapped_column(sa.BigInteger())
     updated_at: so.Mapped[datetime]
@@ -88,9 +107,13 @@ class GamificationAchievementModel(BaseModel):
         ),
     )
 
-    user_id: so.Mapped[UUID] = so.mapped_column(primary_key=True)
+    user_id: so.Mapped[UserId] = so.mapped_column(
+        sa.ForeignKey("gamification_profiles.user_id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
     achievement_code: so.Mapped[AchievementCode] = so.mapped_column(
-        sa.Enum(AchievementCode), primary_key=True
+        sa.Enum(AchievementCode),
+        primary_key=True,
     )
     achievement_level: so.Mapped[int] = so.mapped_column(primary_key=True)
     earned_at: so.Mapped[datetime]
@@ -144,8 +167,11 @@ class GamificationRestModel(BaseModel):
         ),
     )
 
-    id: so.Mapped[UUID] = so.mapped_column(primary_key=True)
-    user_id: so.Mapped[UUID] = so.mapped_column(index=True)
+    id: so.Mapped[RestId] = so.mapped_column(sa.Uuid(as_uuid=True), primary_key=True)
+    user_id: so.Mapped[UserId] = so.mapped_column(
+        sa.ForeignKey("gamification_profiles.user_id", ondelete="RESTRICT"),
+        index=True,
+    )
     start_date: so.Mapped[date]
     end_date: so.Mapped[date]
     status: so.Mapped[RestStatus] = so.mapped_column(sa.Enum(RestStatus), index=True)
@@ -169,8 +195,13 @@ class GamificationRecoveryModel(BaseModel):
         ),
     )
 
-    id: so.Mapped[UUID] = so.mapped_column(primary_key=True)
-    user_id: so.Mapped[UUID] = so.mapped_column(index=True)
+    id: so.Mapped[RecoveryChallengeId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), primary_key=True
+    )
+    user_id: so.Mapped[UserId] = so.mapped_column(
+        sa.ForeignKey("gamification_profiles.user_id", ondelete="RESTRICT"),
+        index=True,
+    )
     challenge_code: so.Mapped[RecoveryChallengeCode] = so.mapped_column(
         sa.Enum(RecoveryChallengeCode)
     )
@@ -180,20 +211,22 @@ class GamificationRecoveryModel(BaseModel):
     recoverable_streak: so.Mapped[int]
     progress: so.Mapped[int]
     offered_at: so.Mapped[datetime]
-    accept_by: so.Mapped[datetime]
+    acceptance_deadline: so.Mapped[datetime]
     accepted_at: so.Mapped[datetime | None]
-    complete_by: so.Mapped[datetime | None]
+    completion_deadline: so.Mapped[datetime | None]
     completed_at: so.Mapped[datetime | None]
 
 
 class GamificationRecoverySessionModel(BaseModel):
     __tablename__ = "gamification_recovery_sessions"
 
-    challenge_id: so.Mapped[UUID] = so.mapped_column(
+    challenge_id: so.Mapped[RecoveryChallengeId] = so.mapped_column(
         sa.ForeignKey("gamification_recoveries.id", ondelete="CASCADE"),
         primary_key=True,
     )
-    session_id: so.Mapped[UUID] = so.mapped_column(primary_key=True)
+    session_id: so.Mapped[SessionId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), primary_key=True
+    )
     completed_at: so.Mapped[datetime]
     duration_seconds: so.Mapped[int]
 

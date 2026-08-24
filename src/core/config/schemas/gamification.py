@@ -5,16 +5,20 @@ from pydantic_settings import BaseSettings
 
 
 class Gamification(BaseSettings):
-    DAILY_STUDY_MINUTES: int = Field(default=20, ge=1)
-    XP_PER_MINUTE: Decimal = Field(default=Decimal("0.5"), gt=0)
-    MAX_XP_SESSION_MINUTES: int = Field(default=240, ge=1)
-    MAX_FROZEN_DAYS: int = Field(default=2, ge=0)
-    FINALIZATION_GRACE_MINUTES: int = Field(default=15, ge=0, le=59)
-    REST_MAX_DAYS: int = Field(default=7, ge=1)
-    REST_LEAD_HOURS: int = Field(default=24, ge=0)
-    REST_COOLDOWN_DAYS: int = Field(default=90, ge=0)
-    SCHEDULER_MINUTE: int = Field(default=15, ge=0, le=59)
-    MAINTENANCE_BATCH_SIZE: int = Field(default=100, ge=1)
+    DAILY_STUDY_MINUTES: int
+    XP_PER_MINUTE: Decimal
+    # Maximum number of minutes from one Study session that can award XP. With 240, a ten-hour session grants at most four hours of XP. This cap applies only to XP; the full duration is still allocated to daily study activity, and recovery qualification uses the actual completed duration.
+    MAX_XP_SESSION_MINUTES: int
+    MAX_FROZEN_DAYS: int
+    # Delay after Tehran midnight before the previous streak day becomes final. With 15, the previous day is finalized at 00:15 Tehran. Events delivered afterward can still grant XP but cannot change that day’s streak, frozen-day, rest, recovery, or achievement decisions.
+    FINALIZATION_GRACE_MINUTES: int
+    REST_MAX_DAYS: int
+    # Minimum notice required before a planned rest begins.The Tehran midnight starting the requested rest date must be at least 24 hours after the booking time.
+    REST_LEAD_HOURS: int
+    REST_COOLDOWN_DAYS: int
+    # Minute after Tehran midnight when daily maintenance runs.
+    SCHEDULER_MINUTE: int = Field(ge=0, le=59)
+    MAINTENANCE_BATCH_SIZE: int = Field(gt=0)
 
     @field_validator("XP_PER_MINUTE")
     @classmethod

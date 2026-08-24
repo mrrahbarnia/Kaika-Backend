@@ -1,5 +1,10 @@
 from src.core.config import ENVS
-from src.modules.events import EventHandlerContext, OutboxWriter, register_handler
+from src.modules.events import (
+    EventHandlerContext,
+    OutboxWriter,
+    register_event,
+    register_handler,
+)
 from src.modules.events.infrastructure import PostgresEventRepo
 from src.modules.identity.domain import InvitedUserActivated, UserActivated
 from src.modules.study.domain import StudySessionCompleted
@@ -7,6 +12,21 @@ from src.modules.study.domain import StudySessionCompleted
 from .. import domain
 from ..infra import PostgresGamificationRepository
 from .services import GamificationService
+
+for event_class in (
+    domain.AchievementEarned,
+    domain.FrozenDayConsumed,
+    domain.FrozenDaysRefilled,
+    domain.PlannedRestScheduled,
+    domain.StreakAdvanced,
+    domain.StreakRecovered,
+    domain.StreakRecoveryAccepted,
+    domain.StreakRecoveryExpired,
+    domain.StreakRecoveryOffered,
+    domain.UserLeveledUp,
+    domain.XPGranted,
+):
+    register_event(event_class)
 
 
 def _service(context: EventHandlerContext) -> GamificationService:

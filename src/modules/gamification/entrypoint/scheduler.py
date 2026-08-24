@@ -14,6 +14,7 @@ from src.modules.events.infrastructure import PostgresEventRepo
 from src.shared.infra import SESSION_MAKER
 
 from ..application import GamificationService
+from ..domain import STREAK_TIME_ZONE
 from ..infra import PostgresGamificationRepository
 
 logger = logging.getLogger(__name__)
@@ -46,15 +47,19 @@ async def run_scheduler() -> None:
         logger.info("Gamification maintenance completed", extra={"profiles": processed})
 
     await run_maintenance()
-    scheduler = AsyncIOScheduler(timezone="UTC")
-    scheduler.add_job(
+    scheduler = AsyncIOScheduler(timezone=STREAK_TIME_ZONE)
+    scheduler.add_job(  # # type: ignore
         run_maintenance,
-        CronTrigger(minute=ENVS.GAMIFICATION.SCHEDULER_MINUTE, timezone="UTC"),
+        CronTrigger(
+            hour=0,
+            minute=ENVS.GAMIFICATION.SCHEDULER_MINUTE,
+            timezone=STREAK_TIME_ZONE,
+        ),
         id="gamification-maintenance",
         replace_existing=True,
         coalesce=True,
         max_instances=1,
-        misfire_grace_time=3600,
+        misfire_grace_time=86_400,
     )
     scheduler.start()
     stopping = asyncio.Event()

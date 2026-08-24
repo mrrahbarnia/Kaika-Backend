@@ -56,14 +56,14 @@ class StreakRecoveryOffered(DomainEvent):
     user_id: UserId
     challenge_code: RecoveryChallengeCode
     recoverable_streak: int
-    accept_by: datetime
+    acceptance_deadline: datetime
 
 
 @dataclass(frozen=True, kw_only=True)
 class StreakRecoveryAccepted(DomainEvent):
     challenge_id: RecoveryChallengeId
     user_id: UserId
-    complete_by: datetime
+    completion_deadline: datetime
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -46,8 +46,10 @@ async def get_my_profile(
 ) -> HTTPResponse[dtos.ProfileOut]:
     try:
         view = await service.get_profile(user_id=domain.UserId(identity.user_id))
+
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(
         success=True,
         message="Gamification profile retrieved.",
@@ -72,6 +74,7 @@ async def book_rest(
         )
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(
         success=True,
         message="Planned rest scheduled.",
@@ -94,6 +97,7 @@ async def accept_recovery(
         )
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(
         success=True,
         message="Streak recovery challenge accepted.",
