@@ -20,7 +20,6 @@ def _raise_http(error: Exception) -> NoReturn:
     if isinstance(
         error,
         (
-            application.UnknownOrInactiveCategories,
             domain.InvalidRoomConfiguration,
             domain.InvalidSessionReflection,
             domain.InvitationCodeRequired,
@@ -82,7 +81,6 @@ async def discover_rooms(
         Depends(dependencies.get_study_query_service),
     ],
     text: str | None = None,
-    category_id: Annotated[list[domain.CategoryId] | None, Query()] = None,
     join_policy: domain.RoomJoinPolicy | None = None,
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
@@ -90,7 +88,6 @@ async def discover_rooms(
     try:
         page = await query.discover_rooms(
             text=text,
-            category_ids=frozenset(category_id or ()),
             join_policy=join_policy,
             cursor=cursor,
             limit=limit,
@@ -119,7 +116,6 @@ async def create_room(
                 visibility=payload.visibility,
                 join_policy=payload.join_policy,
                 capacity=payload.capacity,
-                category_ids=payload.category_ids,
                 closes_at=payload.closes_at,
             ),
         )
@@ -396,7 +392,6 @@ async def list_sessions(
         )
     except Exception as error:
         _raise_http(error)
-
     return HTTPResponse(
         success=True,
         message="Study sessions retrieved.",
@@ -497,6 +492,7 @@ async def answer_session_reflection(
         )
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(
         success=True, message="Study session reflection answered.", data=None
     )

@@ -1,5 +1,3 @@
-from uuid import UUID
-
 from src.shared.const import MessageError
 
 
@@ -21,12 +19,3 @@ class StudySessionReflectionNotFound(StudyApplicationError):
 
 class StudyAccessDenied(StudyApplicationError):
     default_message = "study access denied"
-
-
-class UnknownOrInactiveCategories(StudyApplicationError):
-    default_message = "one or more categories are unknown or inactive"
-
-    def __init__(self, category_ids: frozenset[UUID]) -> None:
-        self.category_ids = category_ids
-        values = ", ".join(sorted(str(category_id) for category_id in category_ids))
-        super().__init__(f"unknown or inactive category IDs: {values}")

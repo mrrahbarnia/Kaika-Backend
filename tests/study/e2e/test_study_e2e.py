@@ -62,7 +62,6 @@ def test_study_api_history_membership_sessions_and_outbox(
         owner_id = uuid7()
         member_id = uuid7()
         outsider_id = uuid7()
-        admin_id = uuid7()
         owner_headers = {
             "Authorization": f"Bearer {_token(owner_id, identity_domain.PlatformRole.USER)}"
         }
@@ -71,9 +70,6 @@ def test_study_api_history_membership_sessions_and_outbox(
         }
         outsider_headers = {
             "Authorization": f"Bearer {_token(outsider_id, identity_domain.PlatformRole.USER)}"
-        }
-        admin_headers = {
-            "Authorization": f"Bearer {_token(admin_id, identity_domain.PlatformRole.ADMIN)}"
         }
         redis_client = Redis.from_url(  # # type: ignore
             ENVS.REDIS.get_url, decode_responses=False
@@ -85,27 +81,6 @@ def test_study_api_history_membership_sessions_and_outbox(
             async with AsyncClient(
                 transport=ASGITransport(app=app), base_url="http://testserver"
             ) as client:
-                category = await client.post(
-                    "/v1/taxonomy/categories",
-                    json={"name": "Study E2E"},
-                    headers=admin_headers,
-                )
-                assert category.status_code == 201, category.text
-                category_id = category.json()["data"]["category_id"]
-
-                unknown_category = await client.post(
-                    "/v1/study/rooms",
-                    json={
-                        "name": "Unknown category",
-                        "visibility": "visible",
-                        "join_policy": "open",
-                        "capacity": None,
-                        "category_ids": [str(uuid7())],
-                    },
-                    headers=owner_headers,
-                )
-                assert unknown_category.status_code == 400
-
                 created = await client.post(
                     "/v1/study/rooms",
                     json={
@@ -114,7 +89,6 @@ def test_study_api_history_membership_sessions_and_outbox(
                         "visibility": "visible",
                         "join_policy": "open",
                         "capacity": None,
-                        "category_ids": [category_id],
                     },
                     headers=owner_headers,
                 )
@@ -414,7 +388,7 @@ def test_study_api_history_membership_sessions_and_outbox(
                         "ON ccu.constraint_name = tc.constraint_name "
                         "WHERE tc.constraint_type = 'FOREIGN KEY' "
                         "AND tc.table_name LIKE 'study_%' "
-                        "AND ccu.table_name IN ('users', 'taxonomy_categories')"
+                        "AND ccu.table_name = 'users'"
                     )
                 )
                 assert cross_context_fks == 0
@@ -431,7 +405,6 @@ def test_study_api_history_membership_sessions_and_outbox(
                 assert {
                     "ix_study_rooms_discovery",
                     "ix_study_rooms_name_trgm",
-                    "ix_study_room_categories_category_room",
                     "ix_study_active_membership_page",
                     "ix_study_pending_request_page",
                     "ix_study_user_session_page",

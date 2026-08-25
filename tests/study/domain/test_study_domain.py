@@ -279,7 +279,6 @@ def test_rehydrated_room_does_not_record_creation_events() -> None:
         join_policy=aggregate.join_policy,
         capacity=aggregate.capacity,
         invitation_code=aggregate.invitation_code,
-        category_ids=aggregate.category_ids,
         created_at=aggregate.created_at,
         closes_at=aggregate.closes_at,
         status=aggregate.status,

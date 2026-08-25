@@ -8,7 +8,9 @@ Approved domain specification for the Study bounded context. Implementations mus
 
 Study owns study communities (rooms), their membership and moderation lifecycle, and study sessions.
 
-A room is a community/container, not a learning subject. Its name, description, categories, visibility, or other metadata must never be used to infer what a member studied or why XP was granted.
+A room is a community/container, not a learning subject. Its name, description,
+visibility, or other metadata must never be used to infer what a member studied or
+why XP was granted.
 
 ## Ownership Boundary
 
@@ -27,7 +29,6 @@ Study does not own:
 - XP grants, XP balances, achievements, missions, or the reasons XP was granted (Gamification and other source modules).
 - Room levels, progression requirements, and XP attribution. These concepts are intentionally deferred beyond MVP and require a fresh domain design when their product rules are known.
 - Global rankings or leaderboards (Ranking).
-- Category definitions or category hierarchy (Taxonomy).
 - Notifications or messaging.
 
 Study stores foreign identifiers from those contexts where necessary, but must not read or mutate their internal models or tables directly.
@@ -40,14 +41,11 @@ The aggregate root for room lifecycle and membership decisions. It owns:
 
 - owner identifier;
 - room metadata;
-- zero or more taxonomy category identifiers;
 - visibility and join policy;
 - capacity, which may be unlimited;
 - membership and pending join decisions;
 - archive/soft-delete state;
 - the MVP invitation code.
-
-Room categories are discovery metadata only. Study references Taxonomy-owned category IDs; it does not own or duplicate the category tree.
 
 The current room row stores the latest user-facing configuration. Revision 1 is
 recorded at creation, and every real owner edit appends an immutable full snapshot
@@ -129,7 +127,7 @@ For MVP, each room's invitation code is constant and does not expire or rotate a
 - If the owner is the room's only member, leaving soft-deletes the room.
 - User departure never erases membership history.
 - An owner may edit an `ACTIVE` room's name, description, visibility, join policy,
-  capacity, and closing time. Categories and invitation codes are immutable.
+  capacity, and closing time. Invitation codes are immutable.
 - A passed closing time does not change stored lifecycle status; the owner may extend
   or clear it to reopen the room. Archived and soft-deleted rooms are immutable.
 
@@ -169,8 +167,8 @@ For MVP, each room's invitation code is constant and does not expire or rotate a
 
 ### Semantic neutrality
 
-- Room names, descriptions, and categories must not drive mission matching, subject classification, or XP eligibility.
-- Category associations exist only for discovery and filtering.
+- Room names and descriptions must not drive mission matching, subject
+  classification, or XP eligibility.
 
 ## MVP XP Boundary
 
@@ -214,7 +212,9 @@ Event payloads must contain stable identifiers, occurred-at time, event ID, sche
 
 ## Incoming Integration Events
 
-Study has no required incoming integration event for MVP. Future identity or taxonomy lifecycle requirements may introduce application-layer handlers after their behavior is explicitly defined.
+Study has no required incoming integration event for MVP. Future identity lifecycle
+requirements may introduce application-layer handlers after their behavior is
+explicitly defined.
 
 Incoming handlers must be idempotent. External event contracts should be translated into Study-owned commands or values at the module boundary rather than leaking external domain models into Study.
 
@@ -241,7 +241,7 @@ a stable, human-readable default message, while entrypoints own transport mappin
 
 Forbidden unless the project owner explicitly approves a specific exception:
 
-- direct service calls from Study to Gamification, Ranking, Taxonomy, Identity, or another module;
+- direct service calls from Study to Gamification, Ranking, Identity, or another module;
 - importing another module's domain or persistence models;
 - querying or updating another module's tables;
 - publishing to the message broker directly from domain code;
@@ -251,16 +251,8 @@ Examples:
 
 - Gamification may consume Study session facts and owns every decision and record related to granting XP.
 - Ranking consumes Study events and owns leaderboard projections. Study does not update ranking tables.
-- Taxonomy owns categories; Study stores category identifiers for discovery and must not make subject-based business decisions from them.
 
-Study has one explicitly approved synchronous cross-module call: before creating a
-room, its application service calls Taxonomy's public read-only `CategoryLookup`
-contract with the requested UUIDs. Room creation fails when any identifier is unknown
-or archived. The contract exposes no Taxonomy domain model, repository, ORM mapping,
-or table. Validation is authoritative at lookup time; later category archival does
-not rewrite existing Study associations.
-
-No Study table has a foreign key to an Identity- or Taxonomy-owned table. A shared
+No Study table has a foreign key to an Identity-owned table. A shared
 PostgreSQL database does not transfer table ownership. Cross-context existence or
 state validation must use the producing context's narrow public application
 contract; Study never queries the producer's tables.

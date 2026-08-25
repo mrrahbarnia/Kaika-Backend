@@ -4,7 +4,6 @@ from .errors import (
     StudyRoomNotFound,
     StudySessionNotFound,
     StudySessionReflectionNotFound,
-    UnknownOrInactiveCategories,
 )
 from .models import (
     ActorContext,
@@ -68,5 +67,4 @@ __all__ = [
     "StudySessionReflectionNotFound",
     "SubmitSessionReflectionCommand",
     "SubmitSessionReflectionResult",
-    "UnknownOrInactiveCategories",
 ]

@@ -271,48 +271,6 @@ def upgrade() -> None:
         op.f("ix_study_rooms_visibility"), "study_rooms", ["visibility"], unique=False
     )
     op.create_table(
-        "taxonomy_categories",
-        sa.Column("id", sa.Uuid(), nullable=False),
-        sa.Column("name", sa.String(length=255), nullable=False),
-        sa.Column("normalized_name", sa.String(length=255), nullable=False),
-        sa.Column("parent_id", sa.Uuid(), nullable=True),
-        sa.Column(
-            "status",
-            sa.Enum("ACTIVE", "ARCHIVED", name="categorystatus"),
-            nullable=False,
-        ),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("archived_at", sa.DateTime(timezone=True), nullable=True),
-        sa.CheckConstraint(
-            "(status = 'ACTIVE' AND archived_at IS NULL) OR (status = 'ARCHIVED' AND archived_at IS NOT NULL)",
-            name="ck_taxonomy_category_lifecycle",
-        ),
-        sa.ForeignKeyConstraint(
-            ["parent_id"], ["taxonomy_categories.id"], ondelete="RESTRICT"
-        ),
-        sa.PrimaryKeyConstraint("id"),
-    )
-    op.create_index(
-        op.f("ix_taxonomy_categories_parent_id"),
-        "taxonomy_categories",
-        ["parent_id"],
-        unique=False,
-    )
-    op.create_index(
-        op.f("ix_taxonomy_categories_status"),
-        "taxonomy_categories",
-        ["status"],
-        unique=False,
-    )
-    op.create_index(
-        "uq_taxonomy_category_sibling_name",
-        "taxonomy_categories",
-        ["parent_id", "normalized_name"],
-        unique=True,
-        postgresql_nulls_not_distinct=True,
-    )
-    op.create_table(
         "event_handler_deliveries",
         sa.Column("id", sa.BIGINT(), autoincrement=True, nullable=False),
         sa.Column("event_id", sa.BIGINT(), nullable=False),
@@ -667,19 +625,6 @@ def upgrade() -> None:
         unique=False,
     )
     op.create_table(
-        "study_room_categories",
-        sa.Column("room_id", sa.Uuid(), nullable=False),
-        sa.Column("category_id", sa.Uuid(), nullable=False),
-        sa.ForeignKeyConstraint(["room_id"], ["study_rooms.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("room_id", "category_id"),
-    )
-    op.create_index(
-        "ix_study_room_categories_category_room",
-        "study_room_categories",
-        ["category_id", "room_id"],
-        unique=False,
-    )
-    op.create_table(
         "study_room_configuration_history",
         sa.Column("room_id", sa.Uuid(), nullable=False),
         sa.Column("revision", sa.Integer(), nullable=False),
@@ -993,10 +938,6 @@ def downgrade() -> None:
     op.drop_table("study_room_join_requests")
     op.drop_table("study_room_configuration_history")
     op.drop_index(
-        "ix_study_room_categories_category_room", table_name="study_room_categories"
-    )
-    op.drop_table("study_room_categories")
-    op.drop_index(
         "ix_ranking_contributions_room_user", table_name="ranking_study_contributions"
     )
     op.drop_index(
@@ -1064,18 +1005,6 @@ def downgrade() -> None:
         postgresql_where=sa.text("status IN ('PENDING', 'RETRY')"),
     )
     op.drop_table("event_handler_deliveries")
-    op.drop_index(
-        "uq_taxonomy_category_sibling_name",
-        table_name="taxonomy_categories",
-        postgresql_nulls_not_distinct=True,
-    )
-    op.drop_index(
-        op.f("ix_taxonomy_categories_status"), table_name="taxonomy_categories"
-    )
-    op.drop_index(
-        op.f("ix_taxonomy_categories_parent_id"), table_name="taxonomy_categories"
-    )
-    op.drop_table("taxonomy_categories")
     op.drop_index(op.f("ix_study_rooms_visibility"), table_name="study_rooms")
     op.drop_index(op.f("ix_study_rooms_status"), table_name="study_rooms")
     op.drop_index(op.f("ix_study_rooms_owner_id"), table_name="study_rooms")

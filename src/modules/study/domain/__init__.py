@@ -57,14 +57,13 @@ from .room import (
     StudyRoom,
 )
 from .session import ActiveSessionPolicy, StudySession, StudySessionStatus
-from .types import CategoryId, JoinRequestId, ReflectionId, RoomId, SessionId, UserId
+from .types import JoinRequestId, ReflectionId, RoomId, SessionId, UserId
 
 __all__ = [
     "LESSON_SUBJECTS",
     "QUESTION_ANSWER_KEYS",
     "ActiveSessionPolicy",
     "AlreadyRoomMember",
-    "CategoryId",
     "InvalidInvitationCode",
     "InvalidRoleChange",
     "InvalidRoomConfiguration",

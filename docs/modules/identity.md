@@ -105,7 +105,7 @@ Every concrete domain and application error defines a stable, human-readable,
 client-safe default message. A caller may provide a more specific safe message.
 Entrypoints remain responsible for mapping typed errors to HTTP status codes and may
 expose `str(error)` only when that message is suitable for clients. This hierarchy
-and message convention is the reference for Study, Taxonomy, Gamification, Ranking,
+and message convention is the reference for Study, Gamification, Ranking,
 and future bounded contexts.
 
 ### Infrastructure layer

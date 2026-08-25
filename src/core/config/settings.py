@@ -19,7 +19,6 @@ class _ENVS(BaseSettings):
     OTP: schemas.OTP
     EVENTS: schemas.Events
     GAMIFICATION: schemas.Gamification
-    TAXONOMY: schemas.Taxonomy
     # COURSE: schemas.Course
 
 

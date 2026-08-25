@@ -116,7 +116,6 @@ class StudyRoom(AggregateRoot):
         invitation_code: str,
         created_at: datetime,
         description: str | None,
-        category_ids: frozenset[types.CategoryId] = frozenset(),
         closes_at: datetime | None = None,
     ) -> None:
         super().__init__()
@@ -143,7 +142,6 @@ class StudyRoom(AggregateRoot):
         self.join_policy = join_policy
         self.capacity = capacity
         self.invitation_code = invitation_code
-        self.category_ids = category_ids
         self.created_at = created_at
         self.closes_at = closes_at
         self.status = RoomStatus.ACTIVE
@@ -174,7 +172,6 @@ class StudyRoom(AggregateRoot):
         invitation_code: str,
         created_at: datetime,
         description: str | None,
-        category_ids: frozenset[types.CategoryId],
         closes_at: datetime | None,
         status: RoomStatus,
         archived_at: datetime | None,
@@ -250,7 +247,6 @@ class StudyRoom(AggregateRoot):
         instance.join_policy = join_policy
         instance.capacity = capacity
         instance.invitation_code = invitation_code
-        instance.category_ids = category_ids
         instance.created_at = created_at
         instance.closes_at = closes_at
         instance.status = status

@@ -10,7 +10,6 @@ from .. import domain
 from .db_models import (
     RoomJoinRequestModel,
     RoomMembershipModel,
-    StudyRoomCategoryModel,
     StudyRoomConfigurationHistoryModel,
     StudyRoomModel,
     StudySessionModel,
@@ -58,18 +57,6 @@ class StudyRoomRepo:
                 }
             )
         )
-        if room.category_ids:
-            await session.execute(
-                sa.insert(StudyRoomCategoryModel).values(
-                    [
-                        {
-                            StudyRoomCategoryModel.room_id: room.room_id,
-                            StudyRoomCategoryModel.category_id: category_id,
-                        }
-                        for category_id in room.category_ids
-                    ]
-                )
-            )
         if room.memberships:
             await session.execute(
                 sa.insert(RoomMembershipModel).values(
@@ -233,9 +220,6 @@ class StudyRoomRepo:
     async def _hydrate(
         self, session: AsyncSession, model: StudyRoomModel
     ) -> domain.StudyRoom:
-        categories_statement = sa.select(StudyRoomCategoryModel.category_id).where(
-            StudyRoomCategoryModel.room_id == model.id
-        )
         membership_statement = (
             sa.select(RoomMembershipModel)
             .where(
@@ -252,7 +236,6 @@ class StudyRoomRepo:
             )
             .order_by(RoomJoinRequestModel.requested_at)
         )
-        category_ids = (await session.scalars(categories_statement)).all()
         memberships = (await session.scalars(membership_statement)).all()
         requests = (await session.scalars(requests_statement)).all()
 
@@ -265,7 +248,6 @@ class StudyRoomRepo:
             join_policy=model.join_policy,
             capacity=model.capacity,
             invitation_code=model.invitation_code,
-            category_ids=frozenset(domain.CategoryId(item) for item in category_ids),
             created_at=model.created_at,
             closes_at=model.closes_at,
             status=model.status,
@@ -528,7 +510,6 @@ class StudyReadRepo:
         *,
         now: datetime,
         text: str | None,
-        category_ids: frozenset[domain.CategoryId],
         join_policy: domain.RoomJoinPolicy | None,
         cursor: tuple[datetime, domain.RoomId] | None,
         limit: int,
@@ -543,16 +524,6 @@ class StudyReadRepo:
         if normalized_text:
             statement = statement.where(
                 StudyRoomModel.name.ilike(f"%{normalized_text}%")
-            )
-
-        if category_ids:
-            statement = statement.where(
-                sa.exists(
-                    sa.select(StudyRoomCategoryModel.room_id).where(
-                        StudyRoomCategoryModel.room_id == StudyRoomModel.id,
-                        StudyRoomCategoryModel.category_id.in_(category_ids),
-                    )
-                )
             )
 
         if join_policy is not None:

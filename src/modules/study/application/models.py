@@ -19,7 +19,6 @@ class CreateRoomCommand:
     join_policy: domain.RoomJoinPolicy
     capacity: int | None
     description: str | None = None
-    category_ids: frozenset[domain.CategoryId] = frozenset()
     closes_at: datetime | None = None
 
 
@@ -145,7 +144,6 @@ class RoomSummary:
 class RoomDetail(RoomSummary):
     owner_id: domain.UserId
     status: domain.RoomStatus
-    category_ids: frozenset[domain.CategoryId]
     invitation_code: str | None
 
 

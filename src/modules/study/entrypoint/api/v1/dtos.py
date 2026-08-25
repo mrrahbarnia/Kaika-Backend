@@ -14,7 +14,6 @@ class CreateRoomIn(BaseModel):
     visibility: domain.RoomVisibility
     join_policy: domain.RoomJoinPolicy
     capacity: Annotated[int | None, Field(gt=0)] = None
-    category_ids: frozenset[domain.CategoryId] = frozenset()
     closes_at: datetime | None = None
 
 
@@ -98,7 +97,6 @@ class RoomSummaryOut(BaseModel):
 class RoomDetailOut(RoomSummaryOut):
     owner_id: domain.UserId
     status: domain.RoomStatus
-    category_ids: frozenset[domain.CategoryId]
     invitation_code: str | None
 
 

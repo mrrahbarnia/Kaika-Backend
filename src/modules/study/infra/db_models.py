@@ -108,23 +108,6 @@ class StudyRoomConfigurationHistoryModel(BaseModel):
     changed_at: so.Mapped[datetime]
 
 
-class StudyRoomCategoryModel(BaseModel):
-    __tablename__ = "study_room_categories"
-    __table_args__ = (
-        sa.Index("ix_study_room_categories_category_room", "category_id", "room_id"),
-    )
-
-    room_id: so.Mapped[domain.RoomId] = so.mapped_column(
-        sa.Uuid(as_uuid=True),
-        sa.ForeignKey(f"{StudyRoomModel.__tablename__}.id", ondelete="CASCADE"),
-        primary_key=True,
-    )
-    category_id: so.Mapped[domain.CategoryId] = so.mapped_column(
-        sa.Uuid(as_uuid=True),
-        primary_key=True,
-    )
-
-
 class RoomMembershipModel(BaseModel):
     __tablename__ = "study_room_memberships"
     __table_args__ = (

@@ -1,13 +1,11 @@
 import secrets
 from datetime import UTC, datetime
-from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from uuid6 import uuid7
 
 from src.modules.events import OutboxWriter
-from src.modules.taxonomy.application import CategoryLookup
 from src.shared.const import DBLock
 
 from .. import domain
@@ -55,31 +53,14 @@ class RoomService:
         room_repo: StudyRoomRepo,
         session_maker: async_sessionmaker[AsyncSession],
         outbox_writer: OutboxWriter,
-        category_lookup: CategoryLookup,
     ) -> None:
         self._room_repo = room_repo
         self._session_maker = session_maker
         self._outbox_writer = outbox_writer
-        self._category_lookup = category_lookup
 
     async def create(
         self, actor: ActorContext, command: CreateRoomCommand
     ) -> CreateRoomResult:
-        requested_category_ids = frozenset(command.category_ids)
-        requested_category_uuids = frozenset(
-            UUID(str(category_id)) for category_id in requested_category_ids
-        )
-        active_category_uuids = await self._category_lookup.active_category_ids(
-            requested_category_uuids
-        )
-        missing_category_ids = frozenset(
-            domain.CategoryId(category_id)
-            for category_id in requested_category_uuids - active_category_uuids
-        )
-
-        if missing_category_ids:
-            raise errors.UnknownOrInactiveCategories(frozenset(missing_category_ids))
-
         created_at = _now()
         room_id = domain.RoomId(uuid7())
         invitation_code = secrets.token_urlsafe(18)
@@ -92,7 +73,6 @@ class RoomService:
             join_policy=command.join_policy,
             capacity=command.capacity,
             invitation_code=invitation_code,
-            category_ids=command.category_ids,
             created_at=created_at,
             closes_at=command.closes_at,
         )
