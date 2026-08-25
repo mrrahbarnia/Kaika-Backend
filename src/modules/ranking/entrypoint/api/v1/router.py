@@ -3,7 +3,7 @@ from typing import Annotated, NoReturn
 from fastapi import APIRouter, Depends, Query, status
 
 from src.modules.identity.application import TokenIdentity
-from src.shared.entrypoint import AppBaseException, HTTPResponse
+from src.shared.entrypoint import AppBaseException, HTTPResponse, documented_errors
 from src.shared.entrypoint.dependencies import get_token_payload
 
 from .... import application, domain
@@ -35,7 +35,19 @@ def _actor(identity: TokenIdentity) -> application.ActorContext:
     )
 
 
-@router.get("/rooms/{room_id}/leaderboards/overall-study-time")
+@router.get(
+    "/rooms/{room_id}/leaderboards/overall-study-time",
+    response_model=HTTPResponse[dtos.LeaderboardPageOut],
+    response_description="Overall study-time leaderboard page retrieved.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "The caller cannot view this leaderboard.",
+            status.HTTP_404_NOT_FOUND: "The room or leaderboard was not found.",
+        }
+    ),
+)
 async def overall_study_time(
     room_id: domain.RoomId,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
@@ -65,7 +77,19 @@ async def overall_study_time(
     )
 
 
-@router.get("/rooms/{room_id}/leaderboards/consistency")
+@router.get(
+    "/rooms/{room_id}/leaderboards/consistency",
+    response_model=HTTPResponse[dtos.LeaderboardPageOut],
+    response_description="Consistency leaderboard page retrieved.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "The caller cannot view this leaderboard.",
+            status.HTTP_404_NOT_FOUND: "The room or leaderboard was not found.",
+        }
+    ),
+)
 async def consistency(
     room_id: domain.RoomId,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],

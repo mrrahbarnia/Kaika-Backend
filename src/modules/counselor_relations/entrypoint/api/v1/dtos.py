@@ -1,6 +1,7 @@
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .... import domain
 
@@ -20,7 +21,12 @@ class InvitationOut(BaseModel):
 
 class InvitationPageOut(BaseModel):
     items: tuple[InvitationOut, ...]
-    next_cursor: str | None
+    next_cursor: Annotated[
+        str | None,
+        Field(
+            description="Opaque cursor for the next page; null when this is the last page."
+        ),
+    ]
 
 
 class AssignmentOut(BaseModel):
@@ -31,4 +37,9 @@ class AssignmentOut(BaseModel):
 
 class AssignmentPageOut(BaseModel):
     items: tuple[AssignmentOut, ...]
-    next_cursor: str | None
+    next_cursor: Annotated[
+        str | None,
+        Field(
+            description="Opaque cursor for the next page; null when this is the last page."
+        ),
+    ]

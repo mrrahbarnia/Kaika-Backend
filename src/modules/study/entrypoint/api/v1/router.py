@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query, status
 
 from src.modules.identity.application import TokenIdentity
 from src.shared.const import DomainError
-from src.shared.entrypoint import AppBaseException, HTTPResponse
+from src.shared.entrypoint import AppBaseException, HTTPResponse, documented_errors
 from src.shared.entrypoint.dependencies import (
     get_optional_token_payload,
     get_token_payload,
@@ -75,7 +75,14 @@ def _room_detail(view: application.RoomDetail) -> dtos.RoomDetailOut:
     return dtos.RoomDetailOut.model_validate(view, from_attributes=True)
 
 
-@router.get("/rooms")
+@router.get(
+    "/rooms",
+    response_model=HTTPResponse[dtos.RoomPageOut],
+    response_description="Discoverable study rooms retrieved.",
+    responses=documented_errors(
+        {status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid."}
+    ),
+)
 async def discover_rooms(
     query: Annotated[
         application.StudyQueryService,
@@ -102,7 +109,18 @@ async def discover_rooms(
     )
 
 
-@router.post("/rooms", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/rooms",
+    status_code=status.HTTP_201_CREATED,
+    response_model=HTTPResponse[dtos.CreateRoomOut],
+    response_description="Study room created.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The room configuration is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+        }
+    ),
+)
 async def create_room(
     payload: dtos.CreateRoomIn,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
@@ -129,7 +147,18 @@ async def create_room(
     )
 
 
-@router.get("/rooms/{room_id}")
+@router.get(
+    "/rooms/{room_id}",
+    response_model=HTTPResponse[dtos.RoomDetailOut],
+    response_description="Study room detail retrieved.",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The optional access token is invalid.",
+            status.HTTP_403_FORBIDDEN: "The room is not visible to the caller.",
+            status.HTTP_404_NOT_FOUND: "The study room was not found.",
+        }
+    ),
+)
 async def get_room(
     room_id: domain.RoomId,
     identity: Annotated[TokenIdentity | None, Depends(get_optional_token_payload)],
@@ -147,7 +176,20 @@ async def get_room(
     )
 
 
-@router.patch("/rooms/{room_id}")
+@router.patch(
+    "/rooms/{room_id}",
+    response_model=HTTPResponse[dtos.RoomDetailOut],
+    response_description="Study room configuration updated.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The room configuration is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "Room-owner permission is required.",
+            status.HTTP_404_NOT_FOUND: "The study room was not found.",
+            status.HTTP_409_CONFLICT: "The room state prevents this update.",
+        }
+    ),
+)
 async def edit_room(
     room_id: domain.RoomId,
     payload: dtos.EditRoomIn,
@@ -189,7 +231,21 @@ async def edit_room(
     )
 
 
-@router.post("/rooms/{room_id}/admissions", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/rooms/{room_id}/admissions",
+    status_code=status.HTTP_201_CREATED,
+    response_model=HTTPResponse[dtos.AdmissionOut],
+    response_description="Admission completed or a join request created.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "An invitation code is required or input is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "The invitation code is invalid.",
+            status.HTTP_404_NOT_FOUND: "The study room was not found.",
+            status.HTTP_409_CONFLICT: "The room state, capacity, or existing membership prevents admission.",
+        }
+    ),
+)
 async def admit_to_room(
     room_id: domain.RoomId,
     payload: dtos.AdmissionIn,
@@ -212,7 +268,19 @@ async def admit_to_room(
     )
 
 
-@router.get("/rooms/{room_id}/memberships")
+@router.get(
+    "/rooms/{room_id}/memberships",
+    response_model=HTTPResponse[dtos.MembershipPageOut],
+    response_description="Study room membership page retrieved.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "Active room membership is required.",
+            status.HTTP_404_NOT_FOUND: "The study room was not found.",
+        }
+    ),
+)
 async def list_memberships(
     room_id: domain.RoomId,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
@@ -236,7 +304,18 @@ async def list_memberships(
     )
 
 
-@router.delete("/rooms/{room_id}/memberships/me")
+@router.delete(
+    "/rooms/{room_id}/memberships/me",
+    response_model=HTTPResponse[None],
+    response_description="Caller left the study room.",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_404_NOT_FOUND: "The room or membership was not found.",
+            status.HTTP_409_CONFLICT: "The membership cannot be left in its current state.",
+        }
+    ),
+)
 async def leave_room(
     room_id: domain.RoomId,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
@@ -249,7 +328,19 @@ async def leave_room(
     return HTTPResponse(success=True, message="Study room left.", data=None)
 
 
-@router.delete("/rooms/{room_id}/memberships/{user_id}")
+@router.delete(
+    "/rooms/{room_id}/memberships/{user_id}",
+    response_model=HTTPResponse[None],
+    response_description="Study room member removed.",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "Room-owner permission is required.",
+            status.HTTP_404_NOT_FOUND: "The room or membership was not found.",
+            status.HTTP_409_CONFLICT: "The member cannot be removed.",
+        }
+    ),
+)
 async def remove_member(
     room_id: domain.RoomId,
     user_id: domain.UserId,
@@ -263,7 +354,19 @@ async def remove_member(
     return HTTPResponse(success=True, message="Study room member removed.", data=None)
 
 
-@router.patch("/rooms/{room_id}/memberships/{user_id}")
+@router.patch(
+    "/rooms/{room_id}/memberships/{user_id}",
+    response_model=HTTPResponse[None],
+    response_description="Study room membership role updated.",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "Room-owner permission is required.",
+            status.HTTP_404_NOT_FOUND: "The room or membership was not found.",
+            status.HTTP_409_CONFLICT: "The requested role transition is not allowed.",
+        }
+    ),
+)
 async def change_member_role(
     room_id: domain.RoomId,
     user_id: domain.UserId,
@@ -283,7 +386,19 @@ async def change_member_role(
     return HTTPResponse(success=True, message="Membership role updated.", data=None)
 
 
-@router.get("/rooms/{room_id}/join-requests")
+@router.get(
+    "/rooms/{room_id}/join-requests",
+    response_model=HTTPResponse[dtos.JoinRequestPageOut],
+    response_description="Pending join-request page retrieved.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "Room-moderator permission is required.",
+            status.HTTP_404_NOT_FOUND: "The study room was not found.",
+        }
+    ),
+)
 async def list_join_requests(
     room_id: domain.RoomId,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
@@ -307,7 +422,20 @@ async def list_join_requests(
     )
 
 
-@router.patch("/rooms/{room_id}/join-requests/{request_id}")
+@router.patch(
+    "/rooms/{room_id}/join-requests/{request_id}",
+    response_model=HTTPResponse[None],
+    response_description="Pending join request accepted or rejected.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The decision input is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "Room-moderator permission is required.",
+            status.HTTP_404_NOT_FOUND: "The room or join request was not found.",
+            status.HTTP_409_CONFLICT: "The join request cannot be decided in the current state.",
+        }
+    ),
+)
 async def decide_join_request(
     room_id: domain.RoomId,
     request_id: domain.JoinRequestId,
@@ -329,7 +457,19 @@ async def decide_join_request(
     return HTTPResponse(success=True, message="Join request decided.", data=None)
 
 
-@router.post("/rooms/{room_id}/archive")
+@router.post(
+    "/rooms/{room_id}/archive",
+    response_model=HTTPResponse[None],
+    response_description="Study room archived.",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "Room-owner permission is required.",
+            status.HTTP_404_NOT_FOUND: "The study room was not found.",
+            status.HTTP_409_CONFLICT: "The room cannot be archived in its current state.",
+        }
+    ),
+)
 async def archive_room(
     room_id: domain.RoomId,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
@@ -342,7 +482,19 @@ async def archive_room(
     return HTTPResponse(success=True, message="Study room archived.", data=None)
 
 
-@router.delete("/rooms/{room_id}")
+@router.delete(
+    "/rooms/{room_id}",
+    response_model=HTTPResponse[None],
+    response_description="Study room soft-deleted.",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "Platform-administrator permission is required.",
+            status.HTTP_404_NOT_FOUND: "The study room was not found.",
+            status.HTTP_409_CONFLICT: "The room cannot be deleted in its current state.",
+        }
+    ),
+)
 async def soft_delete_room(
     room_id: domain.RoomId,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
@@ -355,7 +507,19 @@ async def soft_delete_room(
     return HTTPResponse(success=True, message="Study room deleted.", data=None)
 
 
-@router.post("/rooms/{room_id}/sessions", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/rooms/{room_id}/sessions",
+    status_code=status.HTTP_201_CREATED,
+    response_model=HTTPResponse[dtos.SessionCreatedOut],
+    response_description="Study session started.",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_404_NOT_FOUND: "The room or learning-catalog item was not found.",
+            status.HTTP_409_CONFLICT: "A session cannot be started in the current state.",
+        }
+    ),
+)
 async def start_session(
     room_id: domain.RoomId,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
@@ -381,7 +545,18 @@ async def start_session(
     )
 
 
-@router.get("/sessions")
+@router.get(
+    "/sessions",
+    response_model=HTTPResponse[dtos.SessionPageOut],
+    response_description="Study session history page retrieved.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "The caller cannot view the requested user's sessions.",
+        }
+    ),
+)
 async def list_sessions(
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
     query: Annotated[
@@ -405,7 +580,17 @@ async def list_sessions(
     )
 
 
-@router.get("/sessions/active")
+@router.get(
+    "/sessions/active",
+    response_model=HTTPResponse[dtos.SessionOut | None],
+    response_description="Active study session retrieved, or data is null when absent.",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "The caller cannot view the requested user's session.",
+        }
+    ),
+)
 async def get_active_session(
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
     query: Annotated[
@@ -429,7 +614,19 @@ async def get_active_session(
     )
 
 
-@router.post("/sessions/{session_id}/complete")
+@router.post(
+    "/sessions/{session_id}/complete",
+    response_model=HTTPResponse[dtos.SessionCompletedOut],
+    response_description="Study session completed.",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "The study session belongs to another user.",
+            status.HTTP_404_NOT_FOUND: "The study session was not found.",
+            status.HTTP_409_CONFLICT: "The session cannot be completed in its current state.",
+        }
+    ),
+)
 async def complete_session(
     session_id: domain.SessionId,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
@@ -448,7 +645,20 @@ async def complete_session(
     )
 
 
-@router.post("/sessions/{session_id}/reflection")
+@router.post(
+    "/sessions/{session_id}/reflection",
+    response_model=HTTPResponse[dtos.SessionReflectionCreatedOut],
+    response_description="Study-session reflection created with its frontend question key.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The reflection lesson or subjects are invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "The study session belongs to another user.",
+            status.HTTP_404_NOT_FOUND: "The study session was not found.",
+            status.HTTP_409_CONFLICT: "A reflection cannot be submitted in the current state.",
+        }
+    ),
+)
 async def submit_session_reflection(
     session_id: domain.SessionId,
     payload: dtos.SubmitSessionReflectionIn,
@@ -479,7 +689,20 @@ async def submit_session_reflection(
     )
 
 
-@router.post("/reflections/{reflection_id}/answer")
+@router.post(
+    "/reflections/{reflection_id}/answer",
+    response_model=HTTPResponse[None],
+    response_description="Study-session reflection answer recorded.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The answer key is invalid for the question.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "The reflection belongs to another user.",
+            status.HTTP_404_NOT_FOUND: "The reflection was not found.",
+            status.HTTP_409_CONFLICT: "The reflection was already answered.",
+        }
+    ),
+)
 async def answer_session_reflection(
     reflection_id: domain.ReflectionId,
     payload: dtos.AnswerSessionReflectionIn,

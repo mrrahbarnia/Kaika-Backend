@@ -1,6 +1,7 @@
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .... import domain
 
@@ -8,7 +9,10 @@ from .... import domain
 class LeaderboardEntryOut(BaseModel):
     rank: int
     user_id: domain.UserId
-    score: int
+    score: Annotated[
+        int,
+        Field(description="Value interpreted using the response's score_unit field."),
+    ]
 
 
 class PreviousPeriodTopOut(BaseModel):
@@ -26,5 +30,10 @@ class LeaderboardPageOut(BaseModel):
     period_end: datetime
     calculated_at: datetime
     items: tuple[LeaderboardEntryOut, ...]
-    next_cursor: str | None
+    next_cursor: Annotated[
+        str | None,
+        Field(
+            description="Opaque cursor for the next page; null when this is the last page."
+        ),
+    ]
     previous_period_top: PreviousPeriodTopOut

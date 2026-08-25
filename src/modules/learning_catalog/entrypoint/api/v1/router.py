@@ -3,6 +3,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Response, status
 
+from src.shared.entrypoint import documented_errors
+
 from .... import application
 from . import dependencies, dtos
 
@@ -33,7 +35,23 @@ def _conditional_versions(if_none_match: str | None) -> tuple[frozenset[int], bo
 @router.get(
     "",
     response_model=list[dtos.CatalogItemOut],
-    responses={status.HTTP_304_NOT_MODIFIED: {"description": "Catalog unchanged"}},
+    response_description="Active learning catalog retrieved.",
+    responses={
+        **documented_errors({}),
+        status.HTTP_304_NOT_MODIFIED: {
+            "description": "Catalog unchanged; response has no body.",
+            "headers": {
+                "ETag": {
+                    "description": "Current catalog version tag.",
+                    "schema": {"type": "string", "example": '"catalog-v3"'},
+                },
+                "Cache-Control": {
+                    "description": "Requires clients to revalidate cached data.",
+                    "schema": {"type": "string", "example": "no-cache"},
+                },
+            },
+        },
+    },
 )
 async def get_learning_catalog(
     response: Response,

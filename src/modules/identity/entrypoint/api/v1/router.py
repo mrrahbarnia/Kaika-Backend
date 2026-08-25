@@ -6,7 +6,7 @@ from redis.exceptions import RedisError
 from uuid6 import uuid7
 
 from src.core.config import ENVS
-from src.shared.entrypoint import AppBaseException, HTTPResponse
+from src.shared.entrypoint import AppBaseException, HTTPResponse, documented_errors
 from src.shared.entrypoint.dependencies import get_token_payload
 
 from .... import application, domain
@@ -83,7 +83,18 @@ def _raise_http(error: Exception) -> NoReturn:
     ) from error
 
 
-@auth_router.post("/register", status_code=status.HTTP_201_CREATED)
+@auth_router.post(
+    "/register",
+    status_code=status.HTTP_201_CREATED,
+    response_model=HTTPResponse[dtos.RegisterOut],
+    response_description="Account registered and OTP challenge created.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "Registration data or referral code is invalid.",
+            status.HTTP_409_CONFLICT: "An account with this phone number already exists.",
+        }
+    ),
+)
 async def register(
     payload: dtos.RegisterIn,
     response: Response,
@@ -112,7 +123,19 @@ async def register(
     )
 
 
-@auth_router.post("/otp/verify", status_code=status.HTTP_200_OK)
+@auth_router.post(
+    "/otp/verify",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.VerifyOTPOut],
+    response_description="OTP verified and account activated.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The OTP challenge or code is invalid or expired.",
+            status.HTTP_429_TOO_MANY_REQUESTS: "OTP verification attempts are exhausted.",
+            status.HTTP_503_SERVICE_UNAVAILABLE: "The OTP service is unavailable.",
+        }
+    ),
+)
 async def verify_otp(
     payload: dtos.VerifyOTPIn,
     response: Response,
@@ -153,7 +176,19 @@ async def verify_otp(
     )
 
 
-@auth_router.post("/otp/resend", status_code=status.HTTP_202_ACCEPTED)
+@auth_router.post(
+    "/otp/resend",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=HTTPResponse[None],
+    response_description="OTP resend request accepted without revealing account state.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The phone number is invalid.",
+            status.HTTP_429_TOO_MANY_REQUESTS: "The OTP resend limit was reached.",
+            status.HTTP_503_SERVICE_UNAVAILABLE: "The OTP service is unavailable.",
+        }
+    ),
+)
 async def resend_otp(
     payload: dtos.ResendOTPIn,
     response: Response,
@@ -178,7 +213,19 @@ async def resend_otp(
     )
 
 
-@auth_router.post("/login", status_code=status.HTTP_200_OK)
+@auth_router.post(
+    "/login",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.LoginOut],
+    response_description="Authenticated with an access token and refresh cookie.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The supplied phone number is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The credentials are invalid.",
+            status.HTTP_403_FORBIDDEN: "The account must be activated before login.",
+        }
+    ),
+)
 async def login(
     payload: dtos.LoginIn,
     response: Response,
@@ -203,7 +250,18 @@ async def login(
     )
 
 
-@auth_router.post("/refresh", status_code=status.HTTP_200_OK)
+@auth_router.post(
+    "/refresh",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.RefreshOut],
+    response_description="Access token refreshed and refresh cookie rotated.",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The refresh token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "The account must be activated.",
+        }
+    ),
+)
 async def refresh_tokens(
     response: Response,
     service: Annotated[application.AuthService, Depends(dependencies.get_auth_service)],
@@ -226,7 +284,16 @@ async def refresh_tokens(
     )
 
 
-@auth_router.post("/logout", status_code=status.HTTP_200_OK)
+@auth_router.post(
+    "/logout",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[None],
+    response_description="Refresh cookie removed.",
+    responses=documented_errors(
+        {status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid."},
+        validation=False,
+    ),
+)
 async def logout(
     response: Response,
     _: Annotated[application.TokenIdentity, Depends(get_token_payload)],
@@ -246,7 +313,16 @@ async def logout(
     )
 
 
-@user_router.get("/me/invitation", status_code=status.HTTP_200_OK)
+@user_router.get(
+    "/me/invitation",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.InvitationSummaryOut],
+    response_description="Invitation code and activated-invite count retrieved.",
+    responses=documented_errors(
+        {status.HTTP_401_UNAUTHORIZED: "The access token or account is invalid."},
+        validation=False,
+    ),
+)
 async def get_my_invitation(
     identity: Annotated[application.TokenIdentity, Depends(get_token_payload)],
     service: Annotated[
@@ -268,7 +344,20 @@ async def get_my_invitation(
     )
 
 
-@user_router.post("/lookup", status_code=status.HTTP_200_OK)
+@user_router.post(
+    "/lookup",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.StudentLookupOut],
+    response_description="Eligible student identity retrieved.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The phone number is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "The caller cannot perform student lookup.",
+            status.HTTP_404_NOT_FOUND: "No eligible active student was found.",
+        }
+    ),
+)
 async def lookup_student(
     payload: dtos.StudentLookupIn,
     identity: Annotated[application.TokenIdentity, Depends(get_token_payload)],

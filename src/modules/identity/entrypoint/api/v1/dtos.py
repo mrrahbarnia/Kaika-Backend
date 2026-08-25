@@ -36,11 +36,21 @@ class LoginIn(BaseModel):
 
 
 class LoginOut(BaseModel):
-    access_token: str
+    access_token: Annotated[
+        str,
+        Field(
+            description="Bearer access token; the refresh token is set as an HTTP-only cookie."
+        ),
+    ]
 
 
 class RefreshOut(BaseModel):
-    access_token: str
+    access_token: Annotated[
+        str,
+        Field(
+            description="Rotated bearer access token; a new refresh cookie is also set."
+        ),
+    ]
 
 
 class VerifyOTPIn(BaseModel):
@@ -56,8 +66,14 @@ class ResendOTPIn(BaseModel):
 
 
 class InvitationSummaryOut(BaseModel):
-    invitation_code: str
-    activated_invite_count: int
+    invitation_code: Annotated[
+        str,
+        Field(description="Reusable registration referral code owned by the account."),
+    ]
+    activated_invite_count: Annotated[
+        int,
+        Field(description="Number of referred accounts that completed OTP activation."),
+    ]
 
 
 class StudentLookupIn(BaseModel):

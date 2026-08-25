@@ -52,12 +52,20 @@ class JoinRequestDecisionIn(BaseModel):
 
 class CreateRoomOut(BaseModel):
     room_id: domain.RoomId
-    invitation_code: str
+    invitation_code: Annotated[
+        str, Field(description="Secret code used to enter invitation-only rooms.")
+    ]
 
 
 class AdmissionOut(BaseModel):
-    status: application.AdmissionStatus
-    request_id: domain.JoinRequestId | None = None
+    status: Annotated[
+        application.AdmissionStatus,
+        Field(description="Whether admission joined immediately or remains pending."),
+    ]
+    request_id: Annotated[
+        domain.JoinRequestId | None,
+        Field(description="Created request ID for pending admission; otherwise null."),
+    ] = None
 
 
 class SessionCreatedOut(BaseModel):
@@ -80,7 +88,12 @@ class SubmitSessionReflectionIn(BaseModel):
 
 class SessionReflectionCreatedOut(BaseModel):
     reflection_id: domain.ReflectionId
-    question_key: domain.ReflectionQuestionKey
+    question_key: Annotated[
+        domain.ReflectionQuestionKey,
+        Field(
+            description="Stable key the frontend uses to render the assigned question."
+        ),
+    ]
 
 
 class AnswerSessionReflectionIn(BaseModel):
@@ -101,7 +114,12 @@ class RoomSummaryOut(BaseModel):
 class RoomDetailOut(RoomSummaryOut):
     owner_id: domain.UserId
     status: domain.RoomStatus
-    invitation_code: str | None
+    invitation_code: Annotated[
+        str | None,
+        Field(
+            description="Visible only to room moderators and platform administrators."
+        ),
+    ]
 
 
 class MembershipOut(BaseModel):
@@ -128,19 +146,39 @@ class SessionOut(BaseModel):
 
 class RoomPageOut(BaseModel):
     items: tuple[RoomSummaryOut, ...]
-    next_cursor: str | None
+    next_cursor: Annotated[
+        str | None,
+        Field(
+            description="Opaque cursor for the next page; null when this is the last page."
+        ),
+    ]
 
 
 class MembershipPageOut(BaseModel):
     items: tuple[MembershipOut, ...]
-    next_cursor: str | None
+    next_cursor: Annotated[
+        str | None,
+        Field(
+            description="Opaque cursor for the next page; null when this is the last page."
+        ),
+    ]
 
 
 class JoinRequestPageOut(BaseModel):
     items: tuple[JoinRequestOut, ...]
-    next_cursor: str | None
+    next_cursor: Annotated[
+        str | None,
+        Field(
+            description="Opaque cursor for the next page; null when this is the last page."
+        ),
+    ]
 
 
 class SessionPageOut(BaseModel):
     items: tuple[SessionOut, ...]
-    next_cursor: str | None
+    next_cursor: Annotated[
+        str | None,
+        Field(
+            description="Opaque cursor for the next page; null when this is the last page."
+        ),
+    ]

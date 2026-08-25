@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import Depends, Security
+from fastapi import Depends, Security, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -10,8 +10,9 @@ from src.modules.identity.application import TokenIdentity
 from src.modules.identity.infra import JWT
 
 from ..infra import REDIS_CLIENT, SESSION_MAKER
+from .http_exceptions import AppBaseException
 
-security = HTTPBearer(auto_error=True)
+security = HTTPBearer(auto_error=False)
 optional_security = HTTPBearer(auto_error=False)
 
 
@@ -26,8 +27,14 @@ def get_jwt_service() -> JWT:
 
 def get_token_payload(
     jwt_service: Annotated[JWT, Depends(get_jwt_service)],
-    credentials: Annotated[HTTPAuthorizationCredentials, Security(security)],
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Security(security)],
 ) -> TokenIdentity:
+    if credentials is None:
+        raise AppBaseException(
+            message="Authentication credentials were not provided.",
+            success=False,
+            status_code=status.HTTP_401_UNAUTHORIZED,
+        )
     token = credentials.credentials
 
     return jwt_service.decode_access(token)

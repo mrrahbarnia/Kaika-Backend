@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query, status
 
 from src.modules.identity import domain as identity_domain
 from src.modules.identity.application import TokenIdentity
-from src.shared.entrypoint import AppBaseException, HTTPResponse
+from src.shared.entrypoint import AppBaseException, HTTPResponse, documented_errors
 from src.shared.entrypoint.dependencies import get_token_payload
 
 from .... import application, domain
@@ -44,7 +44,21 @@ def _require_role(identity: TokenIdentity, role: identity_domain.PlatformRole) -
         _raise_http(application.CounselorRelationsAccessDenied())
 
 
-@router.post("/invitations", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/invitations",
+    status_code=status.HTTP_201_CREATED,
+    response_model=HTTPResponse[dtos.InvitationOut],
+    response_description="Counselor invitation created.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The invitation data is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "A counselor account is required.",
+            status.HTTP_404_NOT_FOUND: "The student is not eligible for invitation.",
+            status.HTTP_409_CONFLICT: "The student is assigned or already has a pending invitation.",
+        }
+    ),
+)
 async def invite_student(
     payload: dtos.InviteStudentIn,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
@@ -69,7 +83,18 @@ async def invite_student(
     )
 
 
-@router.get("/invitations/sent")
+@router.get(
+    "/invitations/sent",
+    response_model=HTTPResponse[dtos.InvitationPageOut],
+    response_description="Pending sent invitations retrieved.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "A counselor account is required.",
+        }
+    ),
+)
 async def list_sent_invitations(
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
     query: Annotated[
@@ -93,7 +118,18 @@ async def list_sent_invitations(
     )
 
 
-@router.get("/invitations/received")
+@router.get(
+    "/invitations/received",
+    response_model=HTTPResponse[dtos.InvitationPageOut],
+    response_description="Pending received invitations retrieved.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "A student account is required.",
+        }
+    ),
+)
 async def list_received_invitations(
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
     query: Annotated[
@@ -117,7 +153,20 @@ async def list_received_invitations(
     )
 
 
-@router.post("/invitations/{invitation_id}/accept")
+@router.post(
+    "/invitations/{invitation_id}/accept",
+    response_model=HTTPResponse[dtos.InvitationOut],
+    response_description="Counselor invitation accepted.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The invitation state is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "The caller cannot accept this invitation.",
+            status.HTTP_404_NOT_FOUND: "The invitation was not found.",
+            status.HTTP_409_CONFLICT: "The invitation can no longer be accepted.",
+        }
+    ),
+)
 async def accept_invitation(
     invitation_id: domain.InvitationId,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
@@ -139,7 +188,20 @@ async def accept_invitation(
     )
 
 
-@router.post("/invitations/{invitation_id}/reject")
+@router.post(
+    "/invitations/{invitation_id}/reject",
+    response_model=HTTPResponse[dtos.InvitationOut],
+    response_description="Counselor invitation rejected.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The invitation state is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "The caller cannot reject this invitation.",
+            status.HTTP_404_NOT_FOUND: "The invitation was not found.",
+            status.HTTP_409_CONFLICT: "The invitation can no longer be rejected.",
+        }
+    ),
+)
 async def reject_invitation(
     invitation_id: domain.InvitationId,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
@@ -161,7 +223,18 @@ async def reject_invitation(
     )
 
 
-@router.get("/students")
+@router.get(
+    "/students",
+    response_model=HTTPResponse[dtos.AssignmentPageOut],
+    response_description="Assigned students retrieved.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "A counselor account is required.",
+        }
+    ),
+)
 async def list_students(
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
     query: Annotated[

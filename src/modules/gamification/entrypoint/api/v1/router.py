@@ -3,7 +3,7 @@ from typing import Annotated, NoReturn
 from fastapi import APIRouter, Depends, status
 
 from src.modules.identity.application import TokenIdentity
-from src.shared.entrypoint import AppBaseException, HTTPResponse
+from src.shared.entrypoint import AppBaseException, HTTPResponse, documented_errors
 from src.shared.entrypoint.dependencies import get_token_payload
 
 from .... import application, domain
@@ -36,7 +36,18 @@ def _profile_out(view: application.ProfileView) -> dtos.ProfileOut:
     return dtos.ProfileOut.model_validate(view, from_attributes=True)
 
 
-@router.get("/me")
+@router.get(
+    "/me",
+    response_model=HTTPResponse[dtos.ProfileOut],
+    response_description="Current gamification profile retrieved.",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_409_CONFLICT: "The gamification profile is unavailable or invalid.",
+        },
+        validation=False,
+    ),
+)
 async def get_my_profile(
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
     service: Annotated[
@@ -57,7 +68,18 @@ async def get_my_profile(
     )
 
 
-@router.post("/rests", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/rests",
+    status_code=status.HTTP_201_CREATED,
+    response_model=HTTPResponse[dtos.BookRestOut],
+    response_description="Planned rest scheduled.",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_409_CONFLICT: "The planned rest violates a gamification rule.",
+        }
+    ),
+)
 async def book_rest(
     payload: dtos.BookRestIn,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
@@ -82,7 +104,18 @@ async def book_rest(
     )
 
 
-@router.post("/recovery-challenges/{challenge_id}/accept")
+@router.post(
+    "/recovery-challenges/{challenge_id}/accept",
+    response_model=HTTPResponse[None],
+    response_description="Recovery challenge accepted.",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_404_NOT_FOUND: "The recovery challenge was not found.",
+            status.HTTP_409_CONFLICT: "The recovery challenge cannot be accepted.",
+        }
+    ),
+)
 async def accept_recovery(
     challenge_id: domain.RecoveryChallengeId,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],

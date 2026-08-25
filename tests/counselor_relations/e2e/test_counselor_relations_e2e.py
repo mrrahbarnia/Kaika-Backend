@@ -246,7 +246,7 @@ def test_identity_lookup_and_counselor_relation_workflows(
                     )
                 ).json()["data"]["items"] == []
 
-                assigned_counts = []
+                assigned_counts: list[int] = []
                 for headers in (counselor_one_headers, counselor_two_headers):
                     response = await client.get(
                         "/v1/counselor-relations/students", headers=headers
