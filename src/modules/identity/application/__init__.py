@@ -1,18 +1,22 @@
 from .errors import (
     ActivationRequired,
     AuthenticationFailed,
+    IdentityAccessDenied,
     IdentityApplicationError,
     InvalidInvitationCode,
     InvalidOTP,
     OTPRateLimited,
     OTPUnavailable,
+    StudentNotFound,
     UserAlreadyExists,
 )
+from .interfaces import StudentEligibilityLookup
 from .models import (
     InvitationSummary,
     LoginCommand,
     RegisterCommand,
     RegisterResult,
+    StudentProfile,
     TokenIdentity,
     TokenPair,
 )
@@ -22,6 +26,7 @@ __all__ = [
     "ActivationRequired",
     "AuthService",
     "AuthenticationFailed",
+    "IdentityAccessDenied",
     "IdentityApplicationError",
     "IdentityQueryService",
     "InvalidInvitationCode",
@@ -32,6 +37,9 @@ __all__ = [
     "OTPUnavailable",
     "RegisterCommand",
     "RegisterResult",
+    "StudentEligibilityLookup",
+    "StudentNotFound",
+    "StudentProfile",
     "TokenIdentity",
     "TokenPair",
     "UserAlreadyExists",

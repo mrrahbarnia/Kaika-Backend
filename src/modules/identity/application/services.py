@@ -24,6 +24,7 @@ from .models import (
     LoginCommand,
     RegisterCommand,
     RegisterResult,
+    StudentProfile,
     TokenIdentity,
     TokenPair,
 )
@@ -262,4 +263,27 @@ class IdentityQueryService:
         return InvitationSummary(
             invitation_code=domain.InvitationCode(record.invitation_code),
             activated_invite_count=record.activated_invite_count,
+        )
+
+    async def lookup_student_by_phone(
+        self, *, requester: TokenIdentity, phone_number: str
+    ) -> StudentProfile:
+        if requester.role not in (
+            domain.PlatformRole.COUNSELOR,
+            domain.PlatformRole.ADMIN,
+        ):
+            raise errors.IdentityAccessDenied()
+
+        normalized_phone = domain.PhoneNumber(phone_number)
+        async with self._session_maker() as session:
+            record = await self._repo.get_active_student_profile_by_phone(
+                session, normalized_phone
+            )
+
+        if record is None:
+            raise errors.StudentNotFound()
+        return StudentProfile(
+            user_id=record.user_id,
+            first_name=record.first_name,
+            last_name=record.last_name,
         )

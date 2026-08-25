@@ -7,7 +7,8 @@ Approved domain specification for the Identity bounded context.
 ## Responsibility
 
 Identity owns user accounts, identity profiles, platform roles, credentials,
-account activation, invitation relationships, authentication tokens, and the
+account activation, registration-referral invitation relationships, authentication
+tokens, and the
 temporary OTP challenge used to activate a newly registered account. It does not
 own Study membership, XP, ranking, or notifications beyond selecting an OTP
 delivery adapter.
@@ -189,7 +190,22 @@ An invitation counts only when the invited account completes OTP activation.
 Activation records `InvitedUserActivated` in addition to `UserActivated`. The new
 fact contains inviter and invitee identifiers so consumers never query Identity
 tables. Authenticated users may retrieve their code and activated-invite count from
-the `/users/me/invitation` read endpoint.
+the `/users/me/invitation` read endpoint. These invitations are registration
+referrals only. Counselor-to-student invitations and assignments belong to
+CounselorRelations.
+
+## Student Lookup Contract
+
+Authenticated counselors and admins may perform an exact-phone lookup for an
+active `USER`. The HTTP response contains only the student user ID and profile
+names. Invalid phones are rejected, while missing, inactive, and non-user accounts
+are all treated as not found.
+
+Identity also exposes the narrow application-owned `StudentEligibilityLookup`
+contract, which accepts a UUID and reports whether it belongs to an active `USER`.
+CounselorRelations is explicitly approved to call this contract in the caller's
+transaction when creating an invitation. The contract returns no phone or profile
+data and does not permit the consumer to access Identity persistence directly.
 
 ## Registration and OTP Activation
 

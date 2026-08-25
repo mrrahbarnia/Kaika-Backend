@@ -58,3 +58,13 @@ class ResendOTPIn(BaseModel):
 class InvitationSummaryOut(BaseModel):
     invitation_code: str
     activated_invite_count: int
+
+
+class StudentLookupIn(BaseModel):
+    phone_number: Annotated[StrippedStr, Field(max_length=13)]
+
+
+class StudentLookupOut(BaseModel):
+    user_id: UserId
+    first_name: str
+    last_name: str

@@ -5,6 +5,14 @@ class IdentityApplicationError(MessageError):
     default_message = "identity operation failed"
 
 
+class IdentityAccessDenied(IdentityApplicationError):
+    default_message = "you are not allowed to perform this identity operation"
+
+
+class StudentNotFound(IdentityApplicationError):
+    default_message = "student not found"
+
+
 class UserAlreadyExists(IdentityApplicationError):
     default_message = "user already exists"
 

@@ -41,3 +41,10 @@ class TokenIdentity:
 class InvitationSummary:
     invitation_code: domain.InvitationCode
     activated_invite_count: int
+
+
+@dataclass(frozen=True)
+class StudentProfile:
+    user_id: domain.UserId
+    first_name: str
+    last_name: str

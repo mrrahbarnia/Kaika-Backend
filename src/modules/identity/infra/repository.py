@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from uuid import UUID
 
 import sqlalchemy as sa
 import sqlalchemy.orm as so
@@ -14,6 +15,13 @@ from .db_models import AccountModel, ProfileModel
 class InvitationSummaryRecord:
     invitation_code: str
     activated_invite_count: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class StudentProfileRecord:
+    user_id: domain.UserId
+    first_name: str
+    last_name: str
 
 
 class PostgresUserRepository:
@@ -53,6 +61,35 @@ class PostgresUserRepository:
         )
         row = (await session.execute(statement)).one_or_none()
         return self._to_domain(row) if row is not None else None
+
+    async def get_active_student_profile_by_phone(
+        self, session: AsyncSession, phone_number: domain.PhoneNumber
+    ) -> StudentProfileRecord | None:
+        row = (
+            await session.execute(
+                sa.select(
+                    AccountModel.id,
+                    ProfileModel.first_name,
+                    ProfileModel.last_name,
+                )
+                .select_from(AccountModel)
+                .join(ProfileModel, AccountModel.id == ProfileModel.user_id)
+                .where(
+                    AccountModel.phone_number == str(phone_number),
+                    AccountModel.status == domain.AccountStatus.ACTIVE,
+                    AccountModel.role == domain.PlatformRole.USER,
+                )
+                .limit(1)
+            )
+        ).one_or_none()
+        if row is None:
+            return None
+        user_id, first_name, last_name = row.tuple()
+        return StudentProfileRecord(
+            user_id=domain.UserId(user_id),
+            first_name=first_name,
+            last_name=last_name,
+        )
 
     async def get_by_id(
         self,
@@ -185,3 +222,17 @@ class PostgresUserRepository:
             created_at=account.created_at,
             updated_at=account.updated_at,
         )
+
+
+class PostgresStudentEligibilityLookup:
+    async def is_active_student(self, session: AsyncSession, user_id: UUID) -> bool:
+        value = await session.scalar(
+            sa.select(AccountModel.id)
+            .where(
+                AccountModel.id == user_id,
+                AccountModel.status == domain.AccountStatus.ACTIVE,
+                AccountModel.role == domain.PlatformRole.USER,
+            )
+            .with_for_update(read=True, key_share=True)
+        )
+        return value is not None

@@ -7,6 +7,9 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
 from src.core.config import ENVS
+from src.modules.counselor_relations.infra import (
+    db_models as counselor_relations_db_models,  # noqa: F401 # type: ignore
+)
 from src.modules.events.infrastructure import (
     db_models as events_db_models,  # noqa: F401 # type: ignore
 )

@@ -1,0 +1,36 @@
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Generic, TypeVar
+
+from .. import domain
+
+
+@dataclass(frozen=True, kw_only=True)
+class InviteStudentCommand:
+    student_id: domain.StudentId
+
+
+@dataclass(frozen=True)
+class InvitationView:
+    invitation_id: domain.InvitationId
+    counselor_id: domain.CounselorId
+    student_id: domain.StudentId
+    status: domain.InvitationStatus
+    created_at: datetime
+    decided_at: datetime | None
+
+
+@dataclass(frozen=True)
+class AssignmentView:
+    counselor_id: domain.CounselorId
+    student_id: domain.StudentId
+    assigned_at: datetime
+
+
+T = TypeVar("T")
+
+
+@dataclass(frozen=True)
+class CursorPage(Generic[T]):
+    items: tuple[T, ...]
+    next_cursor: str | None

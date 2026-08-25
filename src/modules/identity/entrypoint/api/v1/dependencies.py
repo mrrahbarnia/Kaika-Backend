@@ -10,11 +10,12 @@ from src.modules.events.infrastructure import PostgresEventRepo
 from src.shared.entrypoint.dependencies import get_redis_client
 from src.shared.infra import SESSION_MAKER
 
-from ....application import AuthService, IdentityQueryService
+from ....application import AuthService, IdentityQueryService, StudentEligibilityLookup
 from ....infra import (
     JWT,
     HMACOTPCodeCodec,
     PasswordEncryptor,
+    PostgresStudentEligibilityLookup,
     PostgresUserRepository,
     RedisOTPStore,
 )
@@ -80,3 +81,7 @@ def get_identity_query_service(
     repo: Annotated[PostgresUserRepository, Depends(get_repo)],
 ) -> IdentityQueryService:
     return IdentityQueryService(repo=repo, session_maker=session_maker)
+
+
+def get_student_eligibility_lookup() -> StudentEligibilityLookup:
+    return PostgresStudentEligibilityLookup()

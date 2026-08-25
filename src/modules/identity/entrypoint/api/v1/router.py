@@ -62,6 +62,10 @@ def _raise_http(error: Exception) -> NoReturn:
         code = status.HTTP_400_BAD_REQUEST
     elif isinstance(error, application.AuthenticationFailed):
         code = status.HTTP_401_UNAUTHORIZED
+    elif isinstance(error, application.IdentityAccessDenied):
+        code = status.HTTP_403_FORBIDDEN
+    elif isinstance(error, application.StudentNotFound):
+        code = status.HTTP_404_NOT_FOUND
     elif isinstance(error, application.ActivationRequired):
         code = status.HTTP_403_FORBIDDEN
     elif isinstance(error, application.InvalidOTP):
@@ -261,4 +265,27 @@ async def get_my_invitation(
             invitation_code=str(summary.invitation_code),
             activated_invite_count=summary.activated_invite_count,
         ),
+    )
+
+
+@user_router.post("/lookup", status_code=status.HTTP_200_OK)
+async def lookup_student(
+    payload: dtos.StudentLookupIn,
+    identity: Annotated[application.TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.IdentityQueryService,
+        Depends(dependencies.get_identity_query_service),
+    ],
+) -> HTTPResponse[dtos.StudentLookupOut]:
+    try:
+        student = await service.lookup_student_by_phone(
+            requester=identity,
+            phone_number=payload.phone_number,
+        )
+    except Exception as error:
+        _raise_http(error)
+    return HTTPResponse(
+        success=True,
+        message="Student retrieved.",
+        data=dtos.StudentLookupOut.model_validate(student, from_attributes=True),
     )
