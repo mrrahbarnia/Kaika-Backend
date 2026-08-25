@@ -95,6 +95,7 @@ class EditRoomCommand:
 @dataclass(frozen=True, kw_only=True)
 class StartSessionCommand:
     room_id: domain.RoomId
+    catalog_id: domain.CatalogId | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -169,6 +170,7 @@ class SessionView:
     status: domain.StudySessionStatus
     started_at: datetime
     completed_at: datetime | None
+    catalog_id: domain.CatalogId | None
 
 
 T = TypeVar("T")

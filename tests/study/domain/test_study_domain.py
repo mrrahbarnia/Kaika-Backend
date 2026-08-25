@@ -247,12 +247,18 @@ def test_closed_room_blocks_admission_and_sessions_without_changing_status() -> 
 
 
 def test_session_is_terminal_and_global_policy_rejects_second_active_session() -> None:
+    catalog_id = domain.CatalogId(uuid4())
     session = domain.StudySession(
         session_id=domain.SessionId(uuid4()),
         room_id=rid(),
         user_id=uid(),
         started_at=NOW,
+        catalog_id=catalog_id,
     )
+
+    started = session.events[0]
+    assert isinstance(started, domain.StudySessionStarted)
+    assert started.catalog_id == catalog_id
 
     with pytest.raises(domain.SessionNotAllowed):
         domain.ActiveSessionPolicy.ensure_can_start(session)
@@ -260,6 +266,9 @@ def test_session_is_terminal_and_global_policy_rejects_second_active_session() -
     session.complete(at=NOW + timedelta(hours=1))
 
     assert session.status is domain.StudySessionStatus.COMPLETED
+    completed = session.events[-1]
+    assert isinstance(completed, domain.StudySessionCompleted)
+    assert completed.catalog_id == catalog_id
 
     domain.ActiveSessionPolicy.ensure_can_start(session)
     with pytest.raises(domain.SessionAlreadyCompleted):

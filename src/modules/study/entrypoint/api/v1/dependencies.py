@@ -5,6 +5,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.modules.events import OutboxWriter
 from src.modules.events.infrastructure import PostgresEventRepo
+from src.modules.learning_catalog.application import LearningCatalogLookup
+from src.modules.learning_catalog.entrypoint.api.v1.dependencies import (
+    get_learning_catalog_lookup,
+)
 from src.shared.entrypoint.dependencies import get_session_maker
 
 from ....application import RoomService, SessionService, StudyQueryService
@@ -52,11 +56,15 @@ def get_session_service(
     room_repo: Annotated[StudyRoomRepo, Depends(get_room_repo)],
     session_repo: Annotated[StudySessionRepo, Depends(get_session_repo)],
     reflection_repo: Annotated[StudyReflectionRepo, Depends(get_reflection_repo)],
+    catalog_lookup: Annotated[
+        LearningCatalogLookup, Depends(get_learning_catalog_lookup)
+    ],
 ) -> SessionService:
     return SessionService(
         room_repo=room_repo,
         session_repo=session_repo,
         reflection_repo=reflection_repo,
+        catalog_lookup=catalog_lookup,
         session_maker=session_maker,
         outbox_writer=OutboxWriter(PostgresEventRepo()),
     )

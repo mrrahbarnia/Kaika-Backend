@@ -41,6 +41,7 @@ def _raise_http(error: Exception) -> NoReturn:
         error,
         (
             application.StudyRoomNotFound,
+            application.StudyCatalogNotFound,
             application.StudySessionNotFound,
             application.StudySessionReflectionNotFound,
             domain.JoinRequestNotFound,
@@ -361,10 +362,15 @@ async def start_session(
     service: Annotated[
         application.SessionService, Depends(dependencies.get_session_service)
     ],
+    payload: dtos.StartSessionIn | None = None,
 ) -> HTTPResponse[dtos.SessionCreatedOut]:
     try:
         session_id = await service.start(
-            _actor(identity), application.StartSessionCommand(room_id=room_id)
+            _actor(identity),
+            application.StartSessionCommand(
+                room_id=room_id,
+                catalog_id=payload.catalog_id if payload is not None else None,
+            ),
         )
     except Exception as error:
         _raise_http(error)

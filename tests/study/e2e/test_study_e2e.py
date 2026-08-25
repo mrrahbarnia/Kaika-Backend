@@ -12,13 +12,16 @@ from uuid6 import uuid7
 from alembic import command
 from src.core.config import ENVS
 from src.core.setup import application as app
-from src.modules.events import EventConsumer, RetryPolicy
+from src.modules.events import EventConsumer, OutboxWriter, RetryPolicy
 from src.modules.events.application import DEFAULT_REGISTRY
 from src.modules.events.entrypoint.worker import load_handler_modules
 from src.modules.events.infrastructure import PostgresEventRepo
 from src.modules.identity import domain as identity_domain
 from src.modules.identity.application import TokenIdentity
 from src.modules.identity.infra import JWT
+from src.modules.learning_catalog import domain as catalog_domain
+from src.modules.learning_catalog.application import LearningCatalogBootstrapService
+from src.modules.learning_catalog.infra import LearningCatalogRepository
 from src.shared.entrypoint.dependencies import get_redis_client, get_session_maker
 
 from .support import ContainerEndpoints
@@ -59,6 +62,11 @@ def test_study_api_history_membership_sessions_and_outbox(
     session_maker = _configure(study_containers)
 
     async def scenario() -> None:
+        await LearningCatalogBootstrapService(
+            repo=LearningCatalogRepository(),
+            session_maker=session_maker,
+            outbox_writer=OutboxWriter(PostgresEventRepo()),
+        ).reconcile()
         owner_id = uuid7()
         member_id = uuid7()
         outsider_id = uuid7()
@@ -173,11 +181,30 @@ def test_study_api_history_membership_sessions_and_outbox(
                 )
                 assert reduced.status_code == 200
 
+                invalid_catalog = await client.post(
+                    f"/v1/study/rooms/{room_id}/sessions",
+                    json={"catalog_id": str(uuid7())},
+                    headers=owner_headers,
+                )
+                assert invalid_catalog.status_code == 404
+
+                selected_catalog_id = catalog_domain.LEARNING_CATALOG_MANIFEST[
+                    0
+                ].item_id
                 start = await client.post(
-                    f"/v1/study/rooms/{room_id}/sessions", headers=owner_headers
+                    f"/v1/study/rooms/{room_id}/sessions",
+                    json={"catalog_id": str(selected_catalog_id)},
+                    headers=owner_headers,
                 )
                 assert start.status_code == 201, start.text
                 session_id = start.json()["data"]["session_id"]
+                active_session = await client.get(
+                    "/v1/study/sessions/active", headers=owner_headers
+                )
+                assert active_session.status_code == 200
+                assert active_session.json()["data"]["catalog_id"] == str(
+                    selected_catalog_id
+                )
                 second_start = await client.post(
                     f"/v1/study/rooms/{room_id}/sessions", headers=owner_headers
                 )
@@ -197,6 +224,21 @@ def test_study_api_history_membership_sessions_and_outbox(
                         )
                     )
                     assert completion_events == 1
+                    assert (
+                        await session.scalar(
+                            text(
+                                "SELECT catalog_id FROM study_sessions_v2 WHERE id = :id"
+                            ),
+                            {"id": UUID(session_id)},
+                        )
+                        == selected_catalog_id
+                    )
+                    assert await session.scalar(
+                        text(
+                            "SELECT payload->'data'->>'catalog_id' FROM outbox_events "
+                            "WHERE event_type LIKE '%StudySessionCompleted'"
+                        )
+                    ) == str(selected_catalog_id)
 
                 invalid_subject = await client.post(
                     f"/v1/study/sessions/{session_id}/reflection",

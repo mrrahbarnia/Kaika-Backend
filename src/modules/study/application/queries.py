@@ -271,6 +271,7 @@ class StudyQueryService:
             status=study_session.status,
             started_at=study_session.started_at,
             completed_at=study_session.completed_at,
+            catalog_id=study_session.catalog_id,
         )
 
     async def _required_room(
@@ -325,4 +326,7 @@ class StudyQueryService:
             status=domain.StudySessionStatus(row.status),
             started_at=row.started_at,
             completed_at=row.completed_at,
+            catalog_id=(
+                domain.CatalogId(row.catalog_id) if row.catalog_id is not None else None
+            ),
         )

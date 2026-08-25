@@ -13,6 +13,10 @@ class StudySessionNotFound(StudyApplicationError):
     default_message = "study session not found"
 
 
+class StudyCatalogNotFound(StudyApplicationError):
+    default_message = "learning catalog item not found"
+
+
 class StudySessionReflectionNotFound(StudyApplicationError):
     default_message = "study session reflection not found"
 

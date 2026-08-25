@@ -1,6 +1,7 @@
 from .errors import (
     StudyAccessDenied,
     StudyApplicationError,
+    StudyCatalogNotFound,
     StudyRoomNotFound,
     StudySessionNotFound,
     StudySessionReflectionNotFound,
@@ -61,6 +62,7 @@ __all__ = [
     "StartSessionCommand",
     "StudyAccessDenied",
     "StudyApplicationError",
+    "StudyCatalogNotFound",
     "StudyQueryService",
     "StudyRoomNotFound",
     "StudySessionNotFound",

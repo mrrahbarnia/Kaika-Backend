@@ -1,0 +1,1 @@
+"""Learning Catalog domain tests."""

@@ -304,6 +304,7 @@ class StudySessionRepo:
                     StudySessionModel.id: study_session.session_id,
                     StudySessionModel.room_id: study_session.room_id,
                     StudySessionModel.user_id: study_session.user_id,
+                    StudySessionModel.catalog_id: study_session.catalog_id,
                     StudySessionModel.started_at: study_session.started_at,
                     StudySessionModel.status: study_session.status,
                     StudySessionModel.completed_at: study_session.completed_at,
@@ -367,6 +368,11 @@ class StudySessionRepo:
             session_id=domain.SessionId(model.id),
             room_id=domain.RoomId(model.room_id),
             user_id=domain.UserId(model.user_id),
+            catalog_id=(
+                domain.CatalogId(model.catalog_id)
+                if model.catalog_id is not None
+                else None
+            ),
             started_at=model.started_at,
             status=model.status,
             completed_at=model.completed_at,

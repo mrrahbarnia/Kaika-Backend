@@ -64,6 +64,10 @@ class SessionCreatedOut(BaseModel):
     session_id: domain.SessionId
 
 
+class StartSessionIn(BaseModel):
+    catalog_id: domain.CatalogId | None = None
+
+
 class SessionCompletedOut(BaseModel):
     session_id: domain.SessionId
 
@@ -119,6 +123,7 @@ class SessionOut(BaseModel):
     status: domain.StudySessionStatus
     started_at: datetime
     completed_at: datetime | None
+    catalog_id: domain.CatalogId | None
 
 
 class RoomPageOut(BaseModel):
