@@ -3,18 +3,20 @@ from .events import Events
 from .fastapi import FastAPI
 from .gamification import Gamification
 from .jwt import JWT
+from .notifications import Notifications
 from .otp import OTP
 from .postgresql import PostgreSQL
 from .redis import Redis
 from .validation import Validation
 
+# Course is intentionally disabled until its configuration is restored.
 __all__ = [
     "JWT",
     "OTP",
-    # "Course",
     "Events",
     "FastAPI",
     "Gamification",
+    "Notifications",
     "PostgreSQL",
     "Redis",
     "Validation",

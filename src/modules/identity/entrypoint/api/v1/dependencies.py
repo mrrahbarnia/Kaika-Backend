@@ -10,11 +10,17 @@ from src.modules.events.infrastructure import PostgresEventRepo
 from src.shared.entrypoint.dependencies import get_redis_client
 from src.shared.infra import SESSION_MAKER
 
-from ....application import AuthService, IdentityQueryService, StudentEligibilityLookup
+from ....application import (
+    AuthService,
+    IdentityQueryService,
+    NotificationRecipientDirectory,
+    StudentEligibilityLookup,
+)
 from ....infra import (
     JWT,
     HMACOTPCodeCodec,
     PasswordEncryptor,
+    PostgresNotificationRecipientDirectory,
     PostgresStudentEligibilityLookup,
     PostgresUserRepository,
     RedisOTPStore,
@@ -85,3 +91,7 @@ def get_identity_query_service(
 
 def get_student_eligibility_lookup() -> StudentEligibilityLookup:
     return PostgresStudentEligibilityLookup()
+
+
+def get_notification_recipient_directory() -> NotificationRecipientDirectory:
+    return PostgresNotificationRecipientDirectory()

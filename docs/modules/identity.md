@@ -172,6 +172,14 @@ fixed code values rather than database-managed records. Account statuses are
 `PENDING_ACTIVATION` and `ACTIVE`. New registrations are pending and cannot
 authenticate until OTP verification.
 
+Identity persists the first activation time as a timezone-aware UTC `activated_at`
+value. Pending accounts have no activation time and active accounts always have one.
+Identity exposes a narrow `NotificationRecipientDirectory` application contract to
+Notifications. It can return one active recipient or a bounded page active at a
+specified cutoff, containing only user ID, role, phone number, and activation time.
+Notifications may not access Identity persistence directly and may not retain phone
+numbers.
+
 Iranian mobile numbers may be supplied as `09xxxxxxxxx`, `989xxxxxxxxx`, or
 `+989xxxxxxxxx` and are stored as `+989xxxxxxxxx`. Names must be non-empty after
 trimming. Passwords must contain at least eight characters and no more than 72

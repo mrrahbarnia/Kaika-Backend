@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -24,6 +25,14 @@ class StudentProfileRecord:
     last_name: str
 
 
+@dataclass(frozen=True, kw_only=True)
+class NotificationRecipientRecord:
+    user_id: domain.UserId
+    role: domain.PlatformRole
+    phone_number: str
+    activated_at: datetime
+
+
 class PostgresUserRepository:
     async def add(self, session: AsyncSession, user: domain.User) -> None:
         await session.execute(
@@ -36,6 +45,7 @@ class PostgresUserRepository:
                     AccountModel.status: user.status,
                     AccountModel.created_at: user.created_at,
                     AccountModel.updated_at: user.updated_at,
+                    AccountModel.activated_at: user.activated_at,
                 }
             )
         )
@@ -180,6 +190,7 @@ class PostgresUserRepository:
                     AccountModel.role: user.role,
                     AccountModel.status: user.status,
                     AccountModel.updated_at: user.updated_at,
+                    AccountModel.activated_at: user.activated_at,
                 }
             )
         )
@@ -219,6 +230,15 @@ class PostgresUserRepository:
                 else None
             ),
             status=account.status,
+            activated_at=(
+                account.activated_at
+                if account.activated_at is not None
+                else (
+                    account.updated_at
+                    if account.status is domain.AccountStatus.ACTIVE
+                    else None
+                )
+            ),
             created_at=account.created_at,
             updated_at=account.updated_at,
         )
@@ -236,3 +256,73 @@ class PostgresStudentEligibilityLookup:
             .with_for_update(read=True, key_share=True)
         )
         return value is not None
+
+
+class PostgresNotificationRecipientDirectory:
+    async def get_active_recipient(
+        self, session: AsyncSession, user_id: UUID
+    ) -> NotificationRecipientRecord | None:
+        row = (
+            await session.execute(
+                sa.select(
+                    AccountModel.id,
+                    AccountModel.role,
+                    AccountModel.phone_number,
+                    sa.func.coalesce(
+                        AccountModel.activated_at, AccountModel.updated_at
+                    ).label("activated_at"),
+                )
+                .where(
+                    AccountModel.id == user_id,
+                    AccountModel.status == domain.AccountStatus.ACTIVE,
+                )
+                .limit(1)
+            )
+        ).one_or_none()
+        if row is None:
+            return None
+        recipient_id, role, phone_number, activated_at = row.tuple()
+        if activated_at is None:
+            return None
+        return NotificationRecipientRecord(
+            user_id=domain.UserId(recipient_id),
+            role=role,
+            phone_number=phone_number,
+            activated_at=activated_at,
+        )
+
+    async def list_active_recipients(
+        self,
+        session: AsyncSession,
+        *,
+        activated_on_or_before: datetime,
+        cursor: UUID | None,
+        limit: int,
+    ) -> tuple[NotificationRecipientRecord, ...]:
+        statement = sa.select(
+            AccountModel.id,
+            AccountModel.role,
+            AccountModel.phone_number,
+            sa.func.coalesce(
+                AccountModel.activated_at, AccountModel.updated_at
+            ).label("activated_at"),
+        ).where(
+            AccountModel.status == domain.AccountStatus.ACTIVE,
+            sa.func.coalesce(AccountModel.activated_at, AccountModel.updated_at)
+            <= activated_on_or_before,
+        )
+        if cursor is not None:
+            statement = statement.where(AccountModel.id > cursor)
+        rows = (
+            await session.execute(statement.order_by(AccountModel.id).limit(limit))
+        ).all()
+        return tuple(
+            NotificationRecipientRecord(
+                user_id=domain.UserId(user_id),
+                role=role,
+                phone_number=phone_number,
+                activated_at=activated_at,
+            )
+            for user_id, role, phone_number, activated_at in rows
+            if activated_at is not None
+        )

@@ -20,6 +20,9 @@ from src.modules.identity.infra import db_models  # noqa: F401 # type: ignore
 from src.modules.learning_catalog.infra import (
     db_models as learning_catalog_db_models,  # noqa: F401 # type: ignore
 )
+from src.modules.notifications.infra import (
+    db_models as notifications_db_models,  # noqa: F401 # type: ignore
+)
 from src.modules.ranking.infra import (
     db_models as ranking_db_models,  # noqa: F401 # type: ignore
 )

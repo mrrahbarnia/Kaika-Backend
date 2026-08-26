@@ -59,6 +59,7 @@ class User(AggregateRoot):
         self.invitation_code = invitation_code
         self.invited_by_user_id: UserId | None = invited_by_user_id
         self.status = AccountStatus.PENDING_ACTIVATION
+        self.activated_at: datetime | None = None
         self.created_at = registered_at
         self.updated_at = registered_at
         self._record(
@@ -82,6 +83,7 @@ class User(AggregateRoot):
         invitation_code: InvitationCode,
         invited_by_user_id: UserId | None,
         status: AccountStatus,
+        activated_at: datetime | None,
         created_at: datetime,
         updated_at: datetime,
     ) -> "User":
@@ -90,6 +92,10 @@ class User(AggregateRoot):
 
         if updated_at < created_at:
             raise errors.InvalidUserData("updated_at cannot precede created_at")
+        if activated_at is not None:
+            _validate_utc(activated_at)
+        if (status is AccountStatus.ACTIVE) is not (activated_at is not None):
+            raise errors.InvalidUserData("account activation state is incomplete")
 
         if not password_hash:
             raise errors.InvalidUserData("password hash is required")
@@ -105,6 +111,7 @@ class User(AggregateRoot):
         instance.invitation_code = invitation_code
         instance.invited_by_user_id = invited_by_user_id
         instance.status = status
+        instance.activated_at = activated_at
         instance.created_at = created_at
         instance.updated_at = updated_at
         return instance
@@ -123,6 +130,7 @@ class User(AggregateRoot):
             return
 
         self.status = AccountStatus.ACTIVE
+        self.activated_at = at
         self.updated_at = at
         self._record(events.UserActivated(user_id=self.user_id, occurred_at=at))
         if self.invited_by_user_id is not None:

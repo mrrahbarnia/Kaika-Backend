@@ -36,6 +36,21 @@ services:
       - redis
     restart: always
 
+  notifications_worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: testing
+      network: host
+    command: python -u -m src.modules.notifications.entrypoint.worker
+    volumes:
+      - ./src:/app/src/
+    env_file:
+      - ./.env
+    depends_on:
+      - db
+    restart: always
+
   gamification_scheduler:
     build:
       context: .

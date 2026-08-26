@@ -10,7 +10,11 @@ from .errors import (
     StudentNotFound,
     UserAlreadyExists,
 )
-from .interfaces import StudentEligibilityLookup
+from .interfaces import (
+    NotificationRecipient,
+    NotificationRecipientDirectory,
+    StudentEligibilityLookup,
+)
 from .models import (
     InvitationSummary,
     LoginCommand,
@@ -33,6 +37,8 @@ __all__ = [
     "InvalidOTP",
     "InvitationSummary",
     "LoginCommand",
+    "NotificationRecipient",
+    "NotificationRecipientDirectory",
     "OTPRateLimited",
     "OTPUnavailable",
     "RegisterCommand",

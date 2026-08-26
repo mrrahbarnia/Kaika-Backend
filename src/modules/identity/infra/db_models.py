@@ -26,6 +26,7 @@ class AccountModel(BaseModel):
     )
     created_at: so.Mapped[datetime]
     updated_at: so.Mapped[datetime]
+    activated_at: so.Mapped[datetime | None] = so.mapped_column(default=None)
 
 
 class ProfileModel(BaseModel):

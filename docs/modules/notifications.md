@@ -1,0 +1,71 @@
+# Notifications Bounded Context
+
+## Status
+
+Approved MVP domain specification for Notifications.
+
+## Responsibility and Boundary
+
+Notifications owns in-app notification messages, administrator campaigns, sparse
+read receipts, SMS campaign progress, channel dispatch, and notification copy. It
+stores Identity user identifiers without foreign keys and never reads Identity
+tables. Identity remains the source of account status, role, phone number, and
+activation time. Notifications does not own authentication or counselor,
+achievement, or frozen-day business rules.
+
+`SYSTEM` means a persisted in-app notification, not operating-system push.
+Automated notifications use only `SYSTEM` in MVP. Administrator campaigns may use
+`SYSTEM`, `SMS`, or both. The SMS boundary is an application-owned `SmsSender`
+interface; MVP uses a console implementation and adds no external provider.
+
+## Notification Model
+
+Automated notification kinds are `ACHIEVEMENT_EARNED`,
+`FROZEN_DAYS_REFILLED`, `COUNSELOR_INVITATION_RECEIVED`, and
+`COUNSELOR_INVITATION_ANSWERED`. Administrator messages use
+`ADMIN_BROADCAST`. Automated copy is rendered in Persian and persisted with typed
+reference metadata. Each automated message belongs to one recipient and has a
+unique source event ID.
+
+Administrator broadcasts use one shared message and campaign row. The MVP audience
+is `ALL_ACTIVE`, meaning every user, counselor, and administrator active when the
+campaign is published. Later activations are excluded. In-app fan-out never creates
+one message row per recipient. Read receipts are sparse and are created only when a
+recipient explicitly marks a visible message read.
+
+## Identity Contract
+
+Identity exposes the narrow `NotificationRecipientDirectory` application contract.
+It returns one active recipient or a bounded page of active recipients containing
+only user ID, role, phone number, and activation timestamp. Notifications translates
+the user ID at the boundary and does not persist phone numbers. The contract may be
+used by the Notifications HTTP composition and dedicated worker; it does not expose
+Identity repositories, ORM mappings, or unrestricted account queries.
+
+## Events and Idempotency
+
+Notifications consumes `AchievementEarned`, `FrozenDaysRefilled`,
+`StudentInvitedByCounselor`, `CounselorInvitationAccepted`, and
+`CounselorInvitationRejected`. It does not consume
+`CounselorInvitationCancelled`. The source event UUID is a durable natural
+idempotency key committed with the message. Delivery remains safe under the Events
+module's at-least-once semantics.
+
+## Campaign Delivery
+
+Campaign creation returns immediately. A system-only campaign is complete at
+creation. Campaigns containing SMS are claimed by a dedicated Notifications worker
+using PostgreSQL leases, fencing, bounded recipient pages, and retry state. Each SMS
+uses `<campaign_id>:<user_id>` as its idempotency key. A successful page checkpoints
+its last recipient and processed count. A crash may repeat a page, so future real
+providers must honor that idempotency key. Terminal failures retain a safe error for
+administrator inspection.
+
+## HTTP API
+
+Authenticated accounts list newest-first in-app notifications with cursor and limit,
+read one visible detail, and idempotently mark it read. Inaccessible notification
+identifiers are reported as not found. Platform administrators create campaigns and
+read campaign delivery status. SMS-only campaigns never appear in user notification
+reads. There is no deletion, expiry, scheduling, unread-count endpoint, or read
+reversal in MVP.
