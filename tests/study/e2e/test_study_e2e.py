@@ -19,9 +19,9 @@ from src.modules.events.infrastructure import PostgresEventRepo
 from src.modules.identity import domain as identity_domain
 from src.modules.identity.application import TokenIdentity
 from src.modules.identity.infra import JWT
-from src.modules.learning_catalog import domain as catalog_domain
-from src.modules.learning_catalog.application import LearningCatalogBootstrapService
-from src.modules.learning_catalog.infra import LearningCatalogRepository
+from src.modules.learning_directory import domain as directory_domain
+from src.modules.learning_directory.application import LearningDirectoryBootstrapService
+from src.modules.learning_directory.infra import LearningDirectoryRepository
 from src.shared.entrypoint.dependencies import get_redis_client, get_session_maker
 
 from .support import ContainerEndpoints
@@ -62,8 +62,8 @@ def test_study_api_history_membership_sessions_and_outbox(
     session_maker = _configure(study_containers)
 
     async def scenario() -> None:
-        await LearningCatalogBootstrapService(
-            repo=LearningCatalogRepository(),
+        await LearningDirectoryBootstrapService(
+            repo=LearningDirectoryRepository(),
             session_maker=session_maker,
             outbox_writer=OutboxWriter(PostgresEventRepo()),
         ).reconcile()
@@ -188,7 +188,7 @@ def test_study_api_history_membership_sessions_and_outbox(
                 )
                 assert invalid_catalog.status_code == 404
 
-                selected_catalog_id = catalog_domain.LEARNING_CATALOG_MANIFEST[
+                selected_catalog_id = directory_domain.CATALOG_ITEM_MANIFEST[
                     0
                 ].item_id
                 start = await client.post(

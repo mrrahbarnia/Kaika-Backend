@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -25,6 +26,25 @@ class AssignmentRecord:
     counselor_id: domain.CounselorId
     student_id: domain.StudentId
     assigned_at: datetime
+
+
+class PostgresCounselorAssignmentLookup:
+    async def is_assigned(
+        self,
+        session: AsyncSession,
+        *,
+        counselor_id: UUID,
+        student_id: UUID,
+    ) -> bool:
+        statement = (
+            sa.select(StudentRelationModel.student_id)
+            .where(
+                StudentRelationModel.student_id == student_id,
+                StudentRelationModel.assigned_counselor_id == counselor_id,
+            )
+            .with_for_update(read=True, key_share=True)
+        )
+        return (await session.scalar(statement)) is not None
 
 
 class CounselorRelationRepository:

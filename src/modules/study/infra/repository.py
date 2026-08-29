@@ -305,6 +305,7 @@ class StudySessionRepo:
                     StudySessionModel.room_id: study_session.room_id,
                     StudySessionModel.user_id: study_session.user_id,
                     StudySessionModel.catalog_id: study_session.catalog_id,
+                    StudySessionModel.plan_block_id: study_session.plan_block_id,
                     StudySessionModel.started_at: study_session.started_at,
                     StudySessionModel.status: study_session.status,
                     StudySessionModel.completed_at: study_session.completed_at,
@@ -371,6 +372,11 @@ class StudySessionRepo:
             catalog_id=(
                 domain.CatalogId(model.catalog_id)
                 if model.catalog_id is not None
+                else None
+            ),
+            plan_block_id=(
+                domain.PlanBlockId(model.plan_block_id)
+                if model.plan_block_id is not None
                 else None
             ),
             started_at=model.started_at,
@@ -510,6 +516,42 @@ class StudyReflectionRepo:
 
 
 class StudyReadRepo:
+    async def my_rooms(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: domain.UserId,
+        cursor: tuple[datetime, domain.RoomId] | None,
+        limit: int,
+    ) -> list[StudyRoomModel]:
+        statement = (
+            sa.select(StudyRoomModel)
+            .select_from(StudyRoomModel)
+            .join(
+                RoomMembershipModel,
+                RoomMembershipModel.room_id == StudyRoomModel.id,
+            )
+            .where(
+                RoomMembershipModel.user_id == user_id,
+                RoomMembershipModel.status == domain.MembershipStatus.ACTIVE,
+            )
+        )
+
+        if cursor is not None:
+            statement = statement.where(
+                sa.tuple_(StudyRoomModel.created_at, StudyRoomModel.id) < cursor
+            )
+
+        return list(
+            (
+                await session.scalars(
+                    statement.order_by(
+                        StudyRoomModel.created_at.desc(), StudyRoomModel.id.desc()
+                    ).limit(limit + 1)
+                )
+            ).all()
+        )
+
     async def discover_rooms(
         self,
         session: AsyncSession,

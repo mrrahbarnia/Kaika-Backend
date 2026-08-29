@@ -20,6 +20,7 @@ class StudySession(AggregateRoot):
         user_id: types.UserId,
         started_at: datetime,
         catalog_id: types.CatalogId | None = None,
+        plan_block_id: types.PlanBlockId | None = None,
     ) -> None:
         super().__init__()
 
@@ -29,6 +30,7 @@ class StudySession(AggregateRoot):
         self.room_id = room_id
         self.user_id = user_id
         self.catalog_id = catalog_id
+        self.plan_block_id = plan_block_id
         self.started_at = started_at
         self.completed_at: datetime | None = None
         self.status = StudySessionStatus.ACTIVE
@@ -40,6 +42,7 @@ class StudySession(AggregateRoot):
                 user_id=user_id,
                 started_at=started_at,
                 catalog_id=catalog_id,
+                plan_block_id=plan_block_id,
                 occurred_at=started_at,
             )
         )
@@ -55,6 +58,7 @@ class StudySession(AggregateRoot):
         status: StudySessionStatus,
         completed_at: datetime | None,
         catalog_id: types.CatalogId | None = None,
+        plan_block_id: types.PlanBlockId | None = None,
     ) -> "StudySession":
         cls._validate_timestamp(started_at)
 
@@ -73,6 +77,7 @@ class StudySession(AggregateRoot):
         instance.room_id = room_id
         instance.user_id = user_id
         instance.catalog_id = catalog_id
+        instance.plan_block_id = plan_block_id
         instance.started_at = started_at
         instance.completed_at = completed_at
         instance.status = status
@@ -97,6 +102,7 @@ class StudySession(AggregateRoot):
                 completed_at=at,
                 started_at=self.started_at,
                 catalog_id=self.catalog_id,
+                plan_block_id=self.plan_block_id,
                 occurred_at=at,
             )
         )

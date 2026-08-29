@@ -1,3 +1,3 @@
-from .repository import CounselorRelationRepository
+from .repository import CounselorRelationRepository, PostgresCounselorAssignmentLookup
 
-__all__ = ["CounselorRelationRepository"]
+__all__ = ["CounselorRelationRepository", "PostgresCounselorAssignmentLookup"]

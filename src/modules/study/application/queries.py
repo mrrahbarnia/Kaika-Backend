@@ -14,6 +14,7 @@ from .models import (
     CursorPage,
     JoinRequestView,
     MembershipView,
+    MyRoomSummary,
     RoomDetail,
     RoomSummary,
     SessionView,
@@ -33,11 +34,14 @@ def _decode_cursor(value: str | None) -> tuple[datetime, UUID] | None:
         timestamp_text, identifier_text = raw.split("|", maxsplit=1)
         timestamp = datetime.fromisoformat(timestamp_text)
         identifier = UUID(identifier_text)
+
     except (binascii.Error, ValueError, UnicodeDecodeError) as error:
         raise ValueError("invalid Study cursor") from error
+
     offset = timestamp.utcoffset()
     if offset is None or offset.total_seconds() != 0:
         raise ValueError("invalid Study cursor timestamp")
+
     return timestamp, identifier
 
 
@@ -100,6 +104,59 @@ class StudyQueryService:
                     capacity=row.capacity,
                     created_at=row.created_at,
                     closes_at=row.closes_at,
+                )
+                for row in page_rows
+            ),
+            next_cursor=next_cursor,
+        )
+
+    async def list_my_rooms(
+        self,
+        actor: ActorContext,
+        *,
+        cursor: str | None = None,
+        limit: int = 20,
+    ) -> CursorPage[MyRoomSummary]:
+        _validate_limit(limit)
+
+        decoded_cursor = _decode_cursor(cursor)
+        typed_cursor = (
+            (decoded_cursor[0], domain.RoomId(decoded_cursor[1]))
+            if decoded_cursor is not None
+            else None
+        )
+        now = datetime.now(UTC)
+        async with self._session_maker.begin() as session:
+            rows = await self._read_repo.my_rooms(
+                session,
+                user_id=actor.user_id,
+                cursor=typed_cursor,
+                limit=limit,
+            )
+
+        page_rows = rows[:limit]
+        next_cursor = (
+            _encode_cursor(page_rows[-1].created_at, page_rows[-1].id)
+            if len(rows) > limit
+            else None
+        )
+
+        return CursorPage(
+            items=tuple(
+                MyRoomSummary(
+                    room_id=domain.RoomId(row.id),
+                    name=row.name,
+                    description=row.description,
+                    visibility=row.visibility,
+                    join_policy=row.join_policy,
+                    capacity=row.capacity,
+                    created_at=row.created_at,
+                    closes_at=row.closes_at,
+                    status=row.status,
+                    session_start_allowed=(
+                        (row.status is domain.RoomStatus.ACTIVE)
+                        and ((row.closes_at is None) or (row.closes_at > now))
+                    ),
                 )
                 for row in page_rows
             ),
@@ -272,6 +329,7 @@ class StudyQueryService:
             started_at=study_session.started_at,
             completed_at=study_session.completed_at,
             catalog_id=study_session.catalog_id,
+            plan_block_id=study_session.plan_block_id,
         )
 
     async def _required_room(
@@ -328,5 +386,10 @@ class StudyQueryService:
             completed_at=row.completed_at,
             catalog_id=(
                 domain.CatalogId(row.catalog_id) if row.catalog_id is not None else None
+            ),
+            plan_block_id=(
+                domain.PlanBlockId(row.plan_block_id)
+                if row.plan_block_id is not None
+                else None
             ),
         )

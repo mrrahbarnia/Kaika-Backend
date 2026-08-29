@@ -57,7 +57,15 @@ from .room import (
     StudyRoom,
 )
 from .session import ActiveSessionPolicy, StudySession, StudySessionStatus
-from .types import CatalogId, JoinRequestId, ReflectionId, RoomId, SessionId, UserId
+from .types import (
+    CatalogId,
+    JoinRequestId,
+    PlanBlockId,
+    ReflectionId,
+    RoomId,
+    SessionId,
+    UserId,
+)
 
 __all__ = [
     "LESSON_SUBJECTS",
@@ -81,6 +89,7 @@ __all__ = [
     "MembershipRole",
     "MembershipStatus",
     "OwnershipTransferRequired",
+    "PlanBlockId",
     "ReflectionId",
     "ReflectionQuestionKey",
     "RoomAdminAssigned",

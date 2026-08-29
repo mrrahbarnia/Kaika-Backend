@@ -1,0 +1,73 @@
+from typing import Annotated
+
+from fastapi import Depends
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from src.modules.counselor_relations.application import CounselorAssignmentLookup
+from src.modules.counselor_relations.infra import PostgresCounselorAssignmentLookup
+from src.modules.events import OutboxWriter
+from src.modules.events.infrastructure import PostgresEventRepo
+from src.modules.learning_directory.application import CatalogItemLookup
+from src.modules.learning_directory.entrypoint.api.v1.dependencies import (
+    get_catalog_item_lookup,
+)
+from src.shared.entrypoint.dependencies import get_session_maker
+
+from ....application import (
+    PlannedStudyBlockLookup,
+    StudyPlanningBlockLookupService,
+    StudyPlanQueryService,
+    StudyPlanService,
+)
+from ....infra import StudyPlanRepo
+
+
+def get_repo() -> StudyPlanRepo:
+    return StudyPlanRepo()
+
+
+def get_counselor_assignment_lookup() -> CounselorAssignmentLookup:
+    return PostgresCounselorAssignmentLookup()
+
+
+def get_service(
+    session_maker: Annotated[
+        async_sessionmaker[AsyncSession], Depends(get_session_maker)
+    ],
+    repo: Annotated[StudyPlanRepo, Depends(get_repo)],
+    counselor_lookup: Annotated[
+        CounselorAssignmentLookup, Depends(get_counselor_assignment_lookup)
+    ],
+    catalog_lookup: Annotated[
+        CatalogItemLookup, Depends(get_catalog_item_lookup)
+    ],
+) -> StudyPlanService:
+    return StudyPlanService(
+        repo=repo,
+        counselor_lookup=counselor_lookup,
+        catalog_lookup=catalog_lookup,
+        session_maker=session_maker,
+        outbox_writer=OutboxWriter(PostgresEventRepo()),
+    )
+
+
+def get_query_service(
+    session_maker: Annotated[
+        async_sessionmaker[AsyncSession], Depends(get_session_maker)
+    ],
+    repo: Annotated[StudyPlanRepo, Depends(get_repo)],
+    counselor_lookup: Annotated[
+        CounselorAssignmentLookup, Depends(get_counselor_assignment_lookup)
+    ],
+) -> StudyPlanQueryService:
+    return StudyPlanQueryService(
+        repo=repo,
+        counselor_lookup=counselor_lookup,
+        session_maker=session_maker,
+    )
+
+
+def get_planned_study_block_lookup(
+    repo: Annotated[StudyPlanRepo, Depends(get_repo)],
+) -> PlannedStudyBlockLookup:
+    return StudyPlanningBlockLookupService(repo)

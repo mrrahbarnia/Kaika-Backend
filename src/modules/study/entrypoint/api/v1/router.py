@@ -27,6 +27,7 @@ def _raise_http(error: Exception) -> NoReturn:
         ),
     ):
         code = status.HTTP_400_BAD_REQUEST
+
     elif isinstance(
         error,
         (
@@ -37,6 +38,7 @@ def _raise_http(error: Exception) -> NoReturn:
         ),
     ):
         code = status.HTTP_403_FORBIDDEN
+
     elif isinstance(
         error,
         (
@@ -49,10 +51,11 @@ def _raise_http(error: Exception) -> NoReturn:
         ),
     ):
         code = status.HTTP_404_NOT_FOUND
-    elif isinstance(error, DomainError):
+    elif isinstance(error, (DomainError, application.StudyPlanBlockUnavailable)):
         code = status.HTTP_409_CONFLICT
     else:
         raise error
+
     raise AppBaseException(
         message=str(error), success=False, status_code=code
     ) from error
@@ -106,6 +109,38 @@ async def discover_rooms(
         success=True,
         message="Study rooms retrieved.",
         data=dtos.RoomPageOut.model_validate(page, from_attributes=True),
+    )
+
+
+@router.get(
+    "/rooms/mine",
+    response_model=HTTPResponse[dtos.MyRoomPageOut],
+    response_description="Rooms with an active membership retrieved.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+        }
+    ),
+)
+async def list_my_rooms(
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    query: Annotated[
+        application.StudyQueryService,
+        Depends(dependencies.get_study_query_service),
+    ],
+    cursor: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> HTTPResponse[dtos.MyRoomPageOut]:
+    try:
+        page = await query.list_my_rooms(_actor(identity), cursor=cursor, limit=limit)
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse(
+        success=True,
+        message="My study rooms retrieved.",
+        data=dtos.MyRoomPageOut.model_validate(page, from_attributes=True),
     )
 
 
@@ -515,7 +550,9 @@ async def soft_delete_room(
     responses=documented_errors(
         {
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_404_NOT_FOUND: "The room or learning-catalog item was not found.",
+            status.HTTP_404_NOT_FOUND: (
+                "The room or learning-directory catalog item was not found."
+            ),
             status.HTTP_409_CONFLICT: "A session cannot be started in the current state.",
         }
     ),
@@ -534,6 +571,7 @@ async def start_session(
             application.StartSessionCommand(
                 room_id=room_id,
                 catalog_id=payload.catalog_id if payload is not None else None,
+                plan_block_id=(payload.plan_block_id if payload is not None else None),
             ),
         )
     except Exception as error:

@@ -24,8 +24,8 @@ class NotificationMessageModel(BaseModel):
         sa.Index(
             "ix_notification_personal_page",
             "recipient_id",
-            sa.desc("published_at"),
-            sa.desc("id"),
+            sa.column("published_at", sa.DateTime(timezone=True)).desc(),
+            sa.column("id", sa.Uuid(as_uuid=True)).desc(),
             postgresql_where=sa.text("recipient_id IS NOT NULL"),
         ),
     )
@@ -60,8 +60,8 @@ class NotificationCampaignModel(BaseModel):
         ),
         sa.Index(
             "ix_notification_campaign_page",
-            sa.desc("snapshot_at"),
-            sa.desc("id"),
+            sa.column("snapshot_at", sa.DateTime(timezone=True)).desc(),
+            sa.column("id", sa.Uuid(as_uuid=True)).desc(),
         ),
         sa.Index(
             "ix_notification_campaign_jobs_available",

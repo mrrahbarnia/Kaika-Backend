@@ -17,8 +17,8 @@ from src.modules.gamification.infra import (
     db_models as gamification_db_models,  # noqa: F401 # type: ignore
 )
 from src.modules.identity.infra import db_models  # noqa: F401 # type: ignore
-from src.modules.learning_catalog.infra import (
-    db_models as learning_catalog_db_models,  # noqa: F401 # type: ignore
+from src.modules.learning_directory.infra import (
+    db_models as learning_directory_db_models,  # noqa: F401 # type: ignore
 )
 from src.modules.notifications.infra import (
     db_models as notifications_db_models,  # noqa: F401 # type: ignore
@@ -28,6 +28,9 @@ from src.modules.ranking.infra import (
 )
 from src.modules.study.infra import (
     db_models as study_db_models,  # noqa: F401 # type: ignore
+)
+from src.modules.study_planning.infra import (
+    db_models as study_planning_db_models,  # noqa: F401 # type: ignore
 )
 from src.shared.infra import BaseModel
 

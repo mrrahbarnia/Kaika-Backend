@@ -5,9 +5,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.modules.events import OutboxWriter
 from src.modules.events.infrastructure import PostgresEventRepo
-from src.modules.learning_catalog.application import LearningCatalogLookup
-from src.modules.learning_catalog.entrypoint.api.v1.dependencies import (
-    get_learning_catalog_lookup,
+from src.modules.learning_directory.application import CatalogItemLookup
+from src.modules.learning_directory.entrypoint.api.v1.dependencies import (
+    get_catalog_item_lookup,
+)
+from src.modules.study_planning.application import PlannedStudyBlockLookup
+from src.modules.study_planning.entrypoint.api.v1.dependencies import (
+    get_planned_study_block_lookup,
 )
 from src.shared.entrypoint.dependencies import get_session_maker
 
@@ -57,7 +61,10 @@ def get_session_service(
     session_repo: Annotated[StudySessionRepo, Depends(get_session_repo)],
     reflection_repo: Annotated[StudyReflectionRepo, Depends(get_reflection_repo)],
     catalog_lookup: Annotated[
-        LearningCatalogLookup, Depends(get_learning_catalog_lookup)
+        CatalogItemLookup, Depends(get_catalog_item_lookup)
+    ],
+    planned_block_lookup: Annotated[
+        PlannedStudyBlockLookup, Depends(get_planned_study_block_lookup)
     ],
 ) -> SessionService:
     return SessionService(
@@ -65,6 +72,7 @@ def get_session_service(
         session_repo=session_repo,
         reflection_repo=reflection_repo,
         catalog_lookup=catalog_lookup,
+        planned_block_lookup=planned_block_lookup,
         session_maker=session_maker,
         outbox_writer=OutboxWriter(PostgresEventRepo()),
     )

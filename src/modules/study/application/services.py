@@ -6,7 +6,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from uuid6 import uuid7
 
 from src.modules.events import OutboxWriter
-from src.modules.learning_catalog.application import LearningCatalogLookup
+from src.modules.learning_directory.application import CatalogItemLookup
+from src.modules.study_planning.application import PlannedStudyBlockLookup
 from src.shared.const import DBLock
 
 from .. import domain
@@ -311,7 +312,8 @@ class SessionService:
         room_repo: StudyRoomRepo,
         session_repo: StudySessionRepo,
         reflection_repo: StudyReflectionRepo,
-        catalog_lookup: LearningCatalogLookup,
+        catalog_lookup: CatalogItemLookup,
+        planned_block_lookup: PlannedStudyBlockLookup,
         session_maker: async_sessionmaker[AsyncSession],
         outbox_writer: OutboxWriter,
     ) -> None:
@@ -319,6 +321,7 @@ class SessionService:
         self._session_repo = session_repo
         self._reflection_repo = reflection_repo
         self._catalog_lookup = catalog_lookup
+        self._planned_block_lookup = planned_block_lookup
         self._session_maker = session_maker
         self._outbox_writer = outbox_writer
 
@@ -336,14 +339,35 @@ class SessionService:
                 )
                 if room is None:
                     raise errors.StudyRoomNotFound(str(command.room_id))
+
                 room.assert_session_can_start(user_id=actor.user_id, at=started_at)
-                if (
-                    command.catalog_id is not None
-                    and not await self._catalog_lookup.is_active(
-                        session, command.catalog_id
-                    )
+                if (command.catalog_id is not None) and (
+                    command.plan_block_id is not None
                 ):
-                    raise errors.StudyCatalogNotFound(str(command.catalog_id))
+                    raise ValueError(
+                        "catalog_id and plan_block_id are mutually exclusive"
+                    )
+
+                catalog_id = command.catalog_id
+                if command.plan_block_id is not None:
+                    resolved_catalog_id = (
+                        await self._planned_block_lookup.resolve_catalog_id(
+                            session,
+                            block_id=command.plan_block_id,
+                            student_id=actor.user_id,
+                            started_at=started_at,
+                        )
+                    )
+                    if resolved_catalog_id is None:
+                        raise errors.StudyPlanBlockUnavailable()
+
+                    catalog_id = domain.CatalogId(resolved_catalog_id)
+
+                if (catalog_id is not None) and (
+                    not await self._catalog_lookup.is_active(session, catalog_id)
+                ):
+                    raise errors.StudyCatalogNotFound(str(catalog_id))
+
                 active_session = await self._session_repo.get_active_for_user(
                     session, actor.user_id
                 )
@@ -353,7 +377,8 @@ class SessionService:
                     room_id=command.room_id,
                     user_id=actor.user_id,
                     started_at=started_at,
-                    catalog_id=command.catalog_id,
+                    catalog_id=catalog_id,
+                    plan_block_id=command.plan_block_id,
                 )
                 await self._session_repo.add(session, study_session)
                 await self._outbox_writer.write(
@@ -361,12 +386,14 @@ class SessionService:
                     events=study_session.collect_events(),
                     schema_version=1,
                 )
+
         except IntegrityError as error:
             if _integrity_constraint_name(error) == "uq_study_active_session_per_user":
                 raise domain.SessionNotAllowed(
                     "user already has an active study session"
                 ) from error
             raise
+
         return session_id
 
     async def complete(

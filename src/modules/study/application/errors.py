@@ -14,7 +14,11 @@ class StudySessionNotFound(StudyApplicationError):
 
 
 class StudyCatalogNotFound(StudyApplicationError):
-    default_message = "learning catalog item not found"
+    default_message = "learning directory catalog item not found"
+
+
+class StudyPlanBlockUnavailable(StudyApplicationError):
+    default_message = "planned study block is not available to start"
 
 
 class StudySessionReflectionNotFound(StudyApplicationError):

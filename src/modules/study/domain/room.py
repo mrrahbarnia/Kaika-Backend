@@ -649,6 +649,7 @@ class StudyRoom(AggregateRoot):
     def assert_session_can_start(self, *, user_id: types.UserId, at: datetime) -> None:
         _validate_utc(at)
         self._assert_not_before_creation(at)
+
         try:
             self._assert_active(at)
 

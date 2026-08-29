@@ -1,1 +1,0 @@
-"""Learning Catalog HTTP entrypoints."""

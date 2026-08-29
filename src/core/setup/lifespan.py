@@ -9,8 +9,8 @@ from src.modules.events import OutboxWriter
 from src.modules.events.infrastructure import PostgresEventRepo
 from src.modules.gamification.application import GamificationBootstrapService
 from src.modules.gamification.infra import PostgresGamificationRepository
-from src.modules.learning_catalog.application import LearningCatalogBootstrapService
-from src.modules.learning_catalog.infra import LearningCatalogRepository
+from src.modules.learning_directory.application import LearningDirectoryBootstrapService
+from src.modules.learning_directory.infra import LearningDirectoryRepository
 from src.shared.infra import REDIS_CLIENT, SESSION_MAKER
 
 from .logger import LogConfig
@@ -32,16 +32,26 @@ async def lifespan(application: FastAPI) -> T.AsyncGenerator[None, None]:
         extra={"inserted_gamification_achievement_definitions": inserted_definitions},
     )
 
-    catalog_result = await LearningCatalogBootstrapService(
-        repo=LearningCatalogRepository(),
+    directory_result = await LearningDirectoryBootstrapService(
+        repo=LearningDirectoryRepository(),
         session_maker=SESSION_MAKER,
         outbox_writer=OutboxWriter(PostgresEventRepo()),
     ).reconcile()
     logger.info(
-        "Learning catalog is reconciled.",
+        "Learning directory is reconciled.",
         extra={
-            "learning_catalog_version": catalog_result.version,
-            "learning_catalog_changed": catalog_result.changed,
+            "learning_directory_catalog_version": (directory_result.catalog.version),
+            "learning_directory_catalog_changed": (directory_result.catalog.changed),
+            "learning_directory_instructor_version": (
+                directory_result.instructors.version
+            ),
+            "learning_directory_instructors_changed": (
+                directory_result.instructors.changed
+            ),
+            "learning_directory_resource_version": (directory_result.resources.version),
+            "learning_directory_resources_changed": (
+                directory_result.resources.changed
+            ),
         },
     )
 

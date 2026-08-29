@@ -93,6 +93,7 @@ class StudySessionStarted(DomainEvent):
     user_id: types.UserId
     started_at: datetime
     catalog_id: types.CatalogId | None = None
+    plan_block_id: types.PlanBlockId | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -103,3 +104,4 @@ class StudySessionCompleted(DomainEvent):
     completed_at: datetime
     started_at: datetime | None = None
     catalog_id: types.CatalogId | None = None
+    plan_block_id: types.PlanBlockId | None = None

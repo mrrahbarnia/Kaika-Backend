@@ -19,8 +19,10 @@ Study owns:
 - `StudyRoom`, including lifecycle, capacity, visibility, join policy, invitation code, and ownership.
 - Room membership, join requests/waiting lists, member administration, and ownership transfer.
 - `StudySession` and the rule that a user may have only one active session globally.
-- The optional Learning Catalog identifier selected for a study session. Study
+- The optional Learning Directory catalog identifier selected for a study session. Study
   stores only the selected identifier, not its catalog ancestry.
+- The optional Study Planning block identifier used to start a planned session.
+  Study stores it without a cross-context foreign key.
 - Post-session reflections linking one lesson, its selected subjects, and one
   frontend-rendered follow-up answer to a completed session.
 - Immutable room-configuration history used for internal audit.
@@ -32,7 +34,7 @@ Study does not own:
 - Room levels, progression requirements, and XP attribution. These concepts are intentionally deferred beyond MVP and require a fresh domain design when their product rules are known.
 - Global rankings or leaderboards (Ranking).
 - Notifications or messaging.
-- The Learning Catalog hierarchy, names, lifecycle, or dataset version.
+- The Learning Directory catalog hierarchy, names, lifecycle, or dataset version.
 
 Study stores foreign identifiers from those contexts where necessary, but must not read or mutate their internal models or tables directly.
 
@@ -153,8 +155,12 @@ For MVP, each room's invitation code is constant and does not expire or rotate a
 
 - A session belongs to exactly one user and one room.
 - A session may store one optional Study-owned `CatalogId`. When supplied at start,
-  it must identify any currently active Learning Catalog item; no root/leaf policy
+  it must identify any currently active Learning Directory catalog item; no root/leaf policy
   is enforced by Study.
+- A planned session supplies a Study Planning block ID instead of a client-selected
+  catalog ID. Study resolves the block through Study Planning's narrow application
+  lookup at the proposed start time, revalidates the returned catalog ID, and
+  persists the block ID. Existing unplanned session requests remain valid.
 - The user must be an active member of the room when starting a session.
 - Archived or soft-deleted rooms cannot start sessions.
 - A user may have at most one `ACTIVE` study session across all rooms, not one per room.
@@ -253,7 +259,7 @@ Forbidden unless the project owner explicitly approves a specific exception:
 - publishing to the message broker directly from domain code;
 - having another module write Study-owned state.
 
-The approved exception is Study's synchronous call to Learning Catalog's narrow
+The approved exception is Study's synchronous call to Learning Directory's narrow
 application-owned active-item lookup when starting a categorized session. Study
 does not import catalog domain/persistence types, query catalog tables, or create a
 cross-context foreign key.

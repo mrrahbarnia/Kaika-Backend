@@ -282,8 +282,6 @@ class PostgresNotificationRecipientDirectory:
         if row is None:
             return None
         recipient_id, role, phone_number, activated_at = row.tuple()
-        if activated_at is None:
-            return None
         return NotificationRecipientRecord(
             user_id=domain.UserId(recipient_id),
             role=role,

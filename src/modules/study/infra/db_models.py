@@ -237,6 +237,9 @@ class StudySessionModel(BaseModel):
     catalog_id: so.Mapped[domain.CatalogId | None] = so.mapped_column(
         sa.Uuid(as_uuid=True)
     )
+    plan_block_id: so.Mapped[domain.PlanBlockId | None] = so.mapped_column(
+        sa.Uuid(as_uuid=True), index=True
+    )
     started_at: so.Mapped[datetime] = so.mapped_column(index=True)
     status: so.Mapped[domain.StudySessionStatus] = so.mapped_column(
         sa.Enum(domain.StudySessionStatus),

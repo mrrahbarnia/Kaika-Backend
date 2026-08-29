@@ -74,6 +74,14 @@ class SessionCreatedOut(BaseModel):
 
 class StartSessionIn(BaseModel):
     catalog_id: domain.CatalogId | None = None
+    plan_block_id: domain.PlanBlockId | None = None
+
+    @model_validator(mode="after")
+    def validate_source(self) -> Self:
+        if (self.catalog_id is not None) and (self.plan_block_id is not None):
+            raise ValueError("catalog_id and plan_block_id are mutually exclusive")
+
+        return self
 
 
 class SessionCompletedOut(BaseModel):
@@ -142,6 +150,20 @@ class SessionOut(BaseModel):
     started_at: datetime
     completed_at: datetime | None
     catalog_id: domain.CatalogId | None
+    plan_block_id: domain.PlanBlockId | None
+
+
+class MyRoomSummaryOut(RoomSummaryOut):
+    status: domain.RoomStatus
+    session_start_allowed: bool
+
+
+class MyRoomPageOut(BaseModel):
+    items: tuple[MyRoomSummaryOut, ...]
+    next_cursor: Annotated[
+        str | None,
+        Field(description="Opaque cursor for the next page; null on the last page."),
+    ]
 
 
 class RoomPageOut(BaseModel):

@@ -4,6 +4,7 @@ from .errors import (
     CounselorRelationsApplicationError,
     StudentNotEligible,
 )
+from .interfaces import CounselorAssignmentLookup
 from .models import (
     AssignmentView,
     CursorPage,
@@ -15,6 +16,7 @@ from .services import CounselorRelationService
 
 __all__ = [
     "AssignmentView",
+    "CounselorAssignmentLookup",
     "CounselorInvitationNotFound",
     "CounselorRelationQueryService",
     "CounselorRelationService",

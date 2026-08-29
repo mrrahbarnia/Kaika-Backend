@@ -96,6 +96,7 @@ class EditRoomCommand:
 class StartSessionCommand:
     room_id: domain.RoomId
     catalog_id: domain.CatalogId | None = None
+    plan_block_id: domain.PlanBlockId | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -171,6 +172,13 @@ class SessionView:
     started_at: datetime
     completed_at: datetime | None
     catalog_id: domain.CatalogId | None
+    plan_block_id: domain.PlanBlockId | None
+
+
+@dataclass(frozen=True)
+class MyRoomSummary(RoomSummary):
+    status: domain.RoomStatus
+    session_start_allowed: bool
 
 
 T = TypeVar("T")

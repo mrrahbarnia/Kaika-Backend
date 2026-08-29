@@ -25,6 +25,10 @@ contract accepts only a user UUID and reports whether it identifies an active
 Identity domain or persistence models, query Identity tables, or create an Identity
 foreign key.
 
+CounselorRelations also exposes the application-owned `CounselorAssignmentLookup`.
+Study Planning is approved to call it with the caller's transaction when current
+assignment is required for authorization. The result contains no relation model.
+
 ## Model and Invariants
 
 - `StudentCounselorRelation` is the aggregate and concurrency boundary for one
