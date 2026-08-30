@@ -7,9 +7,13 @@ from src.modules.counselor_relations.application import CounselorAssignmentLooku
 from src.modules.counselor_relations.infra import PostgresCounselorAssignmentLookup
 from src.modules.events import OutboxWriter
 from src.modules.events.infrastructure import PostgresEventRepo
-from src.modules.learning_directory.application import CatalogItemLookup
+from src.modules.learning_directory.application import (
+    CatalogItemLookup,
+    DirectoryReferenceLookup,
+)
 from src.modules.learning_directory.entrypoint.api.v1.dependencies import (
     get_catalog_item_lookup,
+    get_directory_reference_lookup,
 )
 from src.shared.entrypoint.dependencies import get_session_maker
 
@@ -38,14 +42,16 @@ def get_service(
     counselor_lookup: Annotated[
         CounselorAssignmentLookup, Depends(get_counselor_assignment_lookup)
     ],
-    catalog_lookup: Annotated[
-        CatalogItemLookup, Depends(get_catalog_item_lookup)
+    catalog_lookup: Annotated[CatalogItemLookup, Depends(get_catalog_item_lookup)],
+    reference_lookup: Annotated[
+        DirectoryReferenceLookup, Depends(get_directory_reference_lookup)
     ],
 ) -> StudyPlanService:
     return StudyPlanService(
         repo=repo,
         counselor_lookup=counselor_lookup,
         catalog_lookup=catalog_lookup,
+        reference_lookup=reference_lookup,
         session_maker=session_maker,
         outbox_writer=OutboxWriter(PostgresEventRepo()),
     )

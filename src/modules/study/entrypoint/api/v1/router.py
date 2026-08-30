@@ -80,6 +80,7 @@ def _room_detail(view: application.RoomDetail) -> dtos.RoomDetailOut:
 
 @router.get(
     "/rooms",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.RoomPageOut],
     response_description="Discoverable study rooms retrieved.",
     responses=documented_errors(
@@ -114,6 +115,7 @@ async def discover_rooms(
 
 @router.get(
     "/rooms/mine",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.MyRoomPageOut],
     response_description="Rooms with an active membership retrieved.",
     responses=documented_errors(
@@ -184,6 +186,7 @@ async def create_room(
 
 @router.get(
     "/rooms/{room_id}",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.RoomDetailOut],
     response_description="Study room detail retrieved.",
     responses=documented_errors(
@@ -213,6 +216,7 @@ async def get_room(
 
 @router.patch(
     "/rooms/{room_id}",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.RoomDetailOut],
     response_description="Study room configuration updated.",
     responses=documented_errors(
@@ -305,6 +309,7 @@ async def admit_to_room(
 
 @router.get(
     "/rooms/{room_id}/memberships",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.MembershipPageOut],
     response_description="Study room membership page retrieved.",
     responses=documented_errors(
@@ -341,6 +346,7 @@ async def list_memberships(
 
 @router.delete(
     "/rooms/{room_id}/memberships/me",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[None],
     response_description="Caller left the study room.",
     responses=documented_errors(
@@ -365,6 +371,7 @@ async def leave_room(
 
 @router.delete(
     "/rooms/{room_id}/memberships/{user_id}",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[None],
     response_description="Study room member removed.",
     responses=documented_errors(
@@ -391,6 +398,7 @@ async def remove_member(
 
 @router.patch(
     "/rooms/{room_id}/memberships/{user_id}",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[None],
     response_description="Study room membership role updated.",
     responses=documented_errors(
@@ -423,6 +431,7 @@ async def change_member_role(
 
 @router.get(
     "/rooms/{room_id}/join-requests",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.JoinRequestPageOut],
     response_description="Pending join-request page retrieved.",
     responses=documented_errors(
@@ -459,6 +468,7 @@ async def list_join_requests(
 
 @router.patch(
     "/rooms/{room_id}/join-requests/{request_id}",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[None],
     response_description="Pending join request accepted or rejected.",
     responses=documented_errors(
@@ -494,6 +504,7 @@ async def decide_join_request(
 
 @router.post(
     "/rooms/{room_id}/archive",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[None],
     response_description="Study room archived.",
     responses=documented_errors(
@@ -519,6 +530,7 @@ async def archive_room(
 
 @router.delete(
     "/rooms/{room_id}",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[None],
     response_description="Study room soft-deleted.",
     responses=documented_errors(
@@ -576,6 +588,7 @@ async def start_session(
         )
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(
         success=True,
         message="Study session started.",
@@ -585,6 +598,7 @@ async def start_session(
 
 @router.get(
     "/sessions",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.SessionPageOut],
     response_description="Study session history page retrieved.",
     responses=documented_errors(
@@ -620,6 +634,7 @@ async def list_sessions(
 
 @router.get(
     "/sessions/active",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.SessionOut | None],
     response_description="Active study session retrieved, or data is null when absent.",
     responses=documented_errors(
@@ -654,6 +669,7 @@ async def get_active_session(
 
 @router.post(
     "/sessions/{session_id}/complete",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.SessionCompletedOut],
     response_description="Study session completed.",
     responses=documented_errors(
@@ -685,6 +701,7 @@ async def complete_session(
 
 @router.post(
     "/sessions/{session_id}/reflection",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.SessionReflectionCreatedOut],
     response_description="Study-session reflection created with its frontend question key.",
     responses=documented_errors(
@@ -729,6 +746,7 @@ async def submit_session_reflection(
 
 @router.post(
     "/reflections/{reflection_id}/answer",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[None],
     response_description="Study-session reflection answer recorded.",
     responses=documented_errors(

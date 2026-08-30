@@ -85,6 +85,7 @@ async def invite_student(
 
 @router.get(
     "/invitations/sent",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.InvitationPageOut],
     response_description="Pending sent invitations retrieved.",
     responses=documented_errors(
@@ -120,6 +121,7 @@ async def list_sent_invitations(
 
 @router.get(
     "/invitations/received",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.InvitationPageOut],
     response_description="Pending received invitations retrieved.",
     responses=documented_errors(
@@ -155,6 +157,7 @@ async def list_received_invitations(
 
 @router.post(
     "/invitations/{invitation_id}/accept",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.InvitationOut],
     response_description="Counselor invitation accepted.",
     responses=documented_errors(
@@ -190,6 +193,7 @@ async def accept_invitation(
 
 @router.post(
     "/invitations/{invitation_id}/reject",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.InvitationOut],
     response_description="Counselor invitation rejected.",
     responses=documented_errors(
@@ -225,6 +229,7 @@ async def reject_invitation(
 
 @router.get(
     "/students",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.AssignmentPageOut],
     response_description="Assigned students retrieved.",
     responses=documented_errors(

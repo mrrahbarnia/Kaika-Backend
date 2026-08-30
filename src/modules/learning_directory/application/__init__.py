@@ -1,4 +1,4 @@
-from .interfaces import CatalogItemLookup
+from .interfaces import CatalogItemLookup, DirectoryReferenceLookup
 from .models import (
     CatalogItemView,
     DatasetReadResult,
@@ -16,6 +16,7 @@ __all__ = [
     "DatasetReadResult",
     "DatasetReconciliationResult",
     "DirectoryReconciliationResult",
+    "DirectoryReferenceLookup",
     "InstructorView",
     "LearningDirectoryBootstrapService",
     "LearningDirectoryQueryService",

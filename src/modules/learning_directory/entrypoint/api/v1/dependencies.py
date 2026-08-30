@@ -5,8 +5,16 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.shared.entrypoint.dependencies import get_session_maker
 
-from ....application import CatalogItemLookup, LearningDirectoryQueryService
-from ....infra import LearningDirectoryRepository, PostgresCatalogItemLookup
+from ....application import (
+    CatalogItemLookup,
+    DirectoryReferenceLookup,
+    LearningDirectoryQueryService,
+)
+from ....infra import (
+    LearningDirectoryRepository,
+    PostgresCatalogItemLookup,
+    PostgresDirectoryReferenceLookup,
+)
 
 
 def get_learning_directory_repo() -> LearningDirectoryRepository:
@@ -15,6 +23,10 @@ def get_learning_directory_repo() -> LearningDirectoryRepository:
 
 def get_catalog_item_lookup() -> CatalogItemLookup:
     return PostgresCatalogItemLookup()
+
+
+def get_directory_reference_lookup() -> DirectoryReferenceLookup:
+    return PostgresDirectoryReferenceLookup()
 
 
 def get_learning_directory_query_service(

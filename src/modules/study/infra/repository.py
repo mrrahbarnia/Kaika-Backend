@@ -470,7 +470,7 @@ class StudyReflectionRepo:
             )
             .group_by(StudySessionReflectionModel.question_key)
         )
-        rows = (await session.execute(statement)).all()
+        rows = (await session.execute(statement)).tuples().all()
         return {
             domain.ReflectionQuestionKey(question_key): count
             for question_key, count in rows

@@ -154,7 +154,7 @@ class NotificationRepository:
                     NotificationMessageModel.id.desc(),
                 ).limit(limit)
             )
-        ).all()
+        ).tuples().all()
         return [self._message_record(message, read_at) for message, read_at in rows]
 
     async def get_visible(
@@ -173,8 +173,8 @@ class NotificationRepository:
                 .where(NotificationMessageModel.id == notification_id)
                 .limit(1)
             )
-        ).one_or_none()
-        return self._message_record(*row.tuple()) if row is not None else None
+        ).tuples().one_or_none()
+        return self._message_record(*row) if row is not None else None
 
     async def mark_read(
         self,
@@ -209,10 +209,10 @@ class NotificationRepository:
                 .where(NotificationCampaignModel.id == campaign_id)
                 .limit(1)
             )
-        ).one_or_none()
+        ).tuples().one_or_none()
         if row is None:
             return None
-        campaign, message = row.tuple()
+        campaign, message = row
         channels = await self._campaign_channels(session, campaign.id)
         return self._campaign_record(campaign, message, channels)
 

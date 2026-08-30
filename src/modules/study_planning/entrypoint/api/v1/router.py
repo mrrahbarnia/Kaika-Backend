@@ -22,13 +22,18 @@ def _raise_http(error: Exception) -> NoReturn:
         code = status.HTTP_403_FORBIDDEN
     elif isinstance(
         error,
-        (application.StudyPlanNotFound, application.StudyPlanCatalogNotFound),
+        (
+            application.StudyPlanNotFound,
+            application.StudyPlanCatalogNotFound,
+            application.StudyPlanDirectoryReferenceNotFound,
+        ),
     ):
         code = status.HTTP_404_NOT_FOUND
     elif isinstance(error, (DomainError, application.StudyPlanAlreadyExists)):
         code = status.HTTP_409_CONFLICT
     else:
         raise error
+
     raise AppBaseException(
         message=str(error), success=False, status_code=code
     ) from error
@@ -54,30 +59,93 @@ def _blocks(payload: list[dtos.PlanBlockIn]) -> tuple[application.BlockInput, ..
                     note=item.note,
                 )
             )
-        else:
+        elif isinstance(item, dtos.StudyBlockIn):
             blocks.append(
                 application.StudyBlockInput(
                     start_time=item.start_time,
                     end_time=item.end_time,
                     catalog_id=item.catalog_id,
-                    study_method=item.study_method,
-                    study_material=item.study_material,
-                    question_type=item.question_type,
+                    material=item.material,
+                    resource_ids=tuple(item.resource_ids),
+                    note=item.note,
                 )
             )
+        elif isinstance(item, dtos.ReviewBlockIn):
+            blocks.append(
+                application.ReviewBlockInput(
+                    start_time=item.start_time,
+                    end_time=item.end_time,
+                    catalog_id=item.catalog_id,
+                    material=item.material,
+                    resource_ids=tuple(item.resource_ids),
+                    note=item.note,
+                )
+            )
+        elif isinstance(item, dtos.VideoBlockIn):
+            blocks.append(
+                application.VideoBlockInput(
+                    start_time=item.start_time,
+                    end_time=item.end_time,
+                    catalog_id=item.catalog_id,
+                    instructor_ids=tuple(item.instructor_ids),
+                    note=item.note,
+                )
+            )
+        elif isinstance(item, dtos.QuestionsBlockIn):
+            blocks.append(
+                application.QuestionsBlockInput(
+                    start_time=item.start_time,
+                    end_time=item.end_time,
+                    catalog_id=item.catalog_id,
+                    question_type=item.question_type,
+                    question_mode=item.question_mode,
+                    question_origin=item.question_origin,
+                    question_count=item.question_count,
+                    resource_ids=tuple(item.resource_ids),
+                    note=item.note,
+                )
+            )
+        else:
+            blocks.append(
+                application.QuestionReportBlockInput(
+                    start_time=item.start_time,
+                    end_time=item.end_time,
+                    note=item.note,
+                )
+            )
+
     return tuple(blocks)
+
+
+def _todos(payload: list[dtos.PlanTodoIn]) -> tuple[application.TodoInput, ...]:
+    todos: list[application.TodoInput] = []
+    for item in payload:
+        if isinstance(item, dtos.WakeUpTodoIn):
+            todos.append(application.WakeUpTodoInput(time=item.time))
+        elif isinstance(item, dtos.SleepTodoIn):
+            todos.append(application.SleepTodoInput(time=item.time))
+        else:
+            todos.append(application.OtherTodoInput(text=item.text, time=item.time))
+
+    return tuple(todos)
 
 
 def _out(view: application.PlanView) -> dtos.PlanOut:
     return dtos.PlanOut.model_validate(view, from_attributes=True)
 
 
+def _summary_out(view: application.PlanSummaryView) -> dtos.PlanSummaryOut:
+    return dtos.PlanSummaryOut.model_validate(view, from_attributes=True)
+
+
 COMMON_WRITE_ERRORS = documented_errors(
     {
-        status.HTTP_400_BAD_REQUEST: "The complete schedule is invalid.",
+        status.HTTP_400_BAD_REQUEST: "The complete plan content is invalid.",
         status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
         status.HTTP_403_FORBIDDEN: "The caller is not permitted to modify this plan.",
-        status.HTTP_404_NOT_FOUND: "The plan, assignment, or catalog item was not found.",
+        status.HTTP_404_NOT_FOUND: (
+            "The plan, assignment, catalog item, resource, or instructor was not found."
+        ),
         status.HTTP_409_CONFLICT: "The plan already exists, is frozen, or has a stale revision.",
     }
 )
@@ -94,24 +162,20 @@ async def create_self_plan(
     payload: dtos.CreatePlanIn,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
     service: Annotated[application.StudyPlanService, Depends(dependencies.get_service)],
-    query: Annotated[
-        application.StudyPlanQueryService, Depends(dependencies.get_query_service)
-    ],
 ) -> HTTPResponse[dtos.PlanOut]:
     actor = _actor(identity)
     try:
-        plan_id = await service.create_self(
+        view = await service.create_self(
             actor,
             application.PlanScheduleInput(
                 plan_date=payload.plan_date,
-                wake_time=payload.wake_time,
-                sleep_time=payload.sleep_time,
+                todos=_todos(payload.todos),
                 blocks=_blocks(payload.blocks),
             ),
         )
-        view = await query.get(actor, plan_id)
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(success=True, message="Study plan created.", data=_out(view))
 
 
@@ -127,32 +191,29 @@ async def create_student_plan(
     payload: dtos.CreatePlanIn,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
     service: Annotated[application.StudyPlanService, Depends(dependencies.get_service)],
-    query: Annotated[
-        application.StudyPlanQueryService, Depends(dependencies.get_query_service)
-    ],
 ) -> HTTPResponse[dtos.PlanOut]:
     actor = _actor(identity)
     try:
-        plan_id = await service.create_for_student(
+        view = await service.create_for_student(
             actor,
             student_id,
             application.PlanScheduleInput(
                 plan_date=payload.plan_date,
-                wake_time=payload.wake_time,
-                sleep_time=payload.sleep_time,
+                todos=_todos(payload.todos),
                 blocks=_blocks(payload.blocks),
             ),
         )
-        view = await query.get(actor, plan_id)
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(success=True, message="Study plan created.", data=_out(view))
 
 
 @router.get(
     "/plans",
-    response_model=HTTPResponse[dtos.PlanListOut],
-    response_description="Student's daily plans retrieved.",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.PlanSummaryListOut],
+    response_description="Student's plan summaries for the requested dates retrieved.",
     responses=documented_errors(
         {
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
@@ -161,27 +222,41 @@ async def create_student_plan(
     ),
 )
 async def list_own_plans(
-    date_: Annotated[date, Query(alias="date")],
+    dates: Annotated[
+        list[date],
+        Query(
+            alias="date",
+            min_length=1,
+            description=(
+                "One or more repeated Gregorian target dates interpreted in "
+                "Asia/Tehran, for example ?date=2026-09-01&date=2026-09-02."
+            ),
+        ),
+    ],
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
     query: Annotated[
         application.StudyPlanQueryService, Depends(dependencies.get_query_service)
     ],
-) -> HTTPResponse[dtos.PlanListOut]:
+) -> HTTPResponse[dtos.PlanSummaryListOut]:
     try:
-        views = await query.list_own(_actor(identity), date_)
+        views = await query.list_own(_actor(identity), tuple(dates))
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(
         success=True,
         message="Study plans retrieved.",
-        data=dtos.PlanListOut(items=tuple(_out(view) for view in views)),
+        data=dtos.PlanSummaryListOut(items=tuple(_summary_out(view) for view in views)),
     )
 
 
 @router.get(
     "/students/{student_id}/plans",
-    response_model=HTTPResponse[dtos.PlanListOut],
-    response_description="Assigned student's daily plans retrieved.",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.PlanSummaryListOut],
+    response_description=(
+        "Assigned student's plan summaries for the requested dates retrieved."
+    ),
     responses=documented_errors(
         {
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
@@ -191,25 +266,37 @@ async def list_own_plans(
 )
 async def list_student_plans(
     student_id: domain.StudentId,
-    date_: Annotated[date, Query(alias="date")],
+    dates: Annotated[
+        list[date],
+        Query(
+            alias="date",
+            min_length=1,
+            description=(
+                "One or more repeated Gregorian target dates interpreted in "
+                "Asia/Tehran, for example ?date=2026-09-01&date=2026-09-02."
+            ),
+        ),
+    ],
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
     query: Annotated[
         application.StudyPlanQueryService, Depends(dependencies.get_query_service)
     ],
-) -> HTTPResponse[dtos.PlanListOut]:
+) -> HTTPResponse[dtos.PlanSummaryListOut]:
     try:
-        views = await query.list_for_student(_actor(identity), student_id, date_)
+        views = await query.list_for_student(_actor(identity), student_id, tuple(dates))
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(
         success=True,
         message="Study plans retrieved.",
-        data=dtos.PlanListOut(items=tuple(_out(view) for view in views)),
+        data=dtos.PlanSummaryListOut(items=tuple(_summary_out(view) for view in views)),
     )
 
 
 @router.get(
     "/plans/{plan_id}",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.PlanOut],
     response_description="Study plan retrieved.",
     responses=documented_errors(
@@ -229,6 +316,7 @@ async def get_plan(
 ) -> HTTPResponse[dtos.PlanOut]:
     try:
         view = await query.get(_actor(identity), plan_id)
+
     except Exception as error:
         _raise_http(error)
     return HTTPResponse(success=True, message="Study plan retrieved.", data=_out(view))
@@ -236,6 +324,7 @@ async def get_plan(
 
 @router.put(
     "/plans/{plan_id}",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.PlanOut],
     response_description="Complete study plan replaced.",
     responses=COMMON_WRITE_ERRORS,
@@ -245,30 +334,27 @@ async def replace_plan(
     payload: dtos.ReplacePlanIn,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
     service: Annotated[application.StudyPlanService, Depends(dependencies.get_service)],
-    query: Annotated[
-        application.StudyPlanQueryService, Depends(dependencies.get_query_service)
-    ],
 ) -> HTTPResponse[dtos.PlanOut]:
     actor = _actor(identity)
     try:
-        await service.replace(
+        view = await service.replace(
             actor,
             plan_id,
             application.ReplacePlanCommand(
                 expected_revision=payload.expected_revision,
-                wake_time=payload.wake_time,
-                sleep_time=payload.sleep_time,
+                todos=_todos(payload.todos),
                 blocks=_blocks(payload.blocks),
             ),
         )
-        view = await query.get(actor, plan_id)
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(success=True, message="Study plan replaced.", data=_out(view))
 
 
 @router.delete(
     "/plans/{plan_id}",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[None],
     response_description="Future study plan permanently deleted.",
     responses=documented_errors(
@@ -289,4 +375,5 @@ async def delete_plan(
         await service.delete(_actor(identity), plan_id)
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(success=True, message="Study plan deleted.", data=None)

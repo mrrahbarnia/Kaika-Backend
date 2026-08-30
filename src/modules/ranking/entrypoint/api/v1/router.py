@@ -37,6 +37,7 @@ def _actor(identity: TokenIdentity) -> application.ActorContext:
 
 @router.get(
     "/rooms/{room_id}/leaderboards/overall-study-time",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.LeaderboardPageOut],
     response_description="Overall study-time leaderboard page retrieved.",
     responses=documented_errors(
@@ -79,6 +80,7 @@ async def overall_study_time(
 
 @router.get(
     "/rooms/{room_id}/leaderboards/consistency",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.LeaderboardPageOut],
     response_description="Consistency leaderboard page retrieved.",
     responses=documented_errors(

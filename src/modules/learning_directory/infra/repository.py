@@ -69,11 +69,13 @@ class LearningDirectoryRepository:
             .where(LearningDirectoryStateModel.singleton_id == 1)
             .with_for_update()
         )
-        row = (await session.execute(statement)).one()
+        catalog_version, instructor_version, resource_version = (
+            (await session.execute(statement)).tuples().one()
+        )
         return DirectoryVersions(
-            catalog=int(row.catalog_version),
-            instructors=int(row.instructor_version),
-            resources=int(row.resource_version),
+            catalog=int(catalog_version),
+            instructors=int(instructor_version),
+            resources=int(resource_version),
         )
 
     async def lock_versions_for_read(self, session: AsyncSession) -> DirectoryVersions:
@@ -90,11 +92,13 @@ class LearningDirectoryRepository:
             # Read transaction must wait untill reconciliation finish its transaction
             .with_for_update(read=True)
         )
-        row = (await session.execute(statement)).one()
+        catalog_version, instructor_version, resource_version = (
+            (await session.execute(statement)).tuples().one()
+        )
         return DirectoryVersions(
-            catalog=int(row.catalog_version),
-            instructors=int(row.instructor_version),
-            resources=int(row.resource_version),
+            catalog=int(catalog_version),
+            instructors=int(instructor_version),
+            resources=int(resource_version),
         )
 
     async def update_versions(
@@ -363,7 +367,7 @@ class LearningDirectoryRepository:
                     InstructorCatalogItemModel.catalog_id.asc(),
                 )
             )
-        ).all()
+        ).tuples().all()
 
         catalogs_by_instructor: dict[
             domain.InstructorId, list[domain.CatalogItemId]
@@ -430,6 +434,38 @@ class PostgresCatalogItemLookup:
             .where(
                 CatalogItemModel.id.in_(item_ids),
                 CatalogItemModel.is_active.is_(True),
+            )
+            .with_for_update(read=True, key_share=True)
+        )
+        return frozenset((await session.scalars(statement)).all())
+
+
+class PostgresDirectoryReferenceLookup:
+    async def active_resource_ids(
+        self, session: AsyncSession, resource_ids: frozenset[UUID]
+    ) -> frozenset[UUID]:
+        if not resource_ids:
+            return frozenset()
+        statement = (
+            sa.select(ResourceModel.id)
+            .where(
+                ResourceModel.id.in_(resource_ids),
+                ResourceModel.is_active.is_(True),
+            )
+            .with_for_update(read=True, key_share=True)
+        )
+        return frozenset((await session.scalars(statement)).all())
+
+    async def active_instructor_ids(
+        self, session: AsyncSession, instructor_ids: frozenset[UUID]
+    ) -> frozenset[UUID]:
+        if not instructor_ids:
+            return frozenset()
+        statement = (
+            sa.select(InstructorModel.id)
+            .where(
+                InstructorModel.id.in_(instructor_ids),
+                InstructorModel.is_active.is_(True),
             )
             .with_for_update(read=True, key_share=True)
         )

@@ -160,7 +160,10 @@ For MVP, each room's invitation code is constant and does not expire or rotate a
 - A planned session supplies a Study Planning block ID instead of a client-selected
   catalog ID. Study resolves the block through Study Planning's narrow application
   lookup at the proposed start time, revalidates the returned catalog ID, and
-  persists the block ID. Existing unplanned session requests remain valid.
+  persists the block ID. `STUDY`, `REVIEW`, `VIDEO`, and `QUESTIONS` blocks resolve
+  only within their half-open interval; activity and question-report blocks never
+  resolve. A session started before the interval ends may complete afterward.
+  Existing unplanned session requests remain valid.
 - The user must be an active member of the room when starting a session.
 - Archived or soft-deleted rooms cannot start sessions.
 - A user may have at most one `ACTIVE` study session across all rooms, not one per room.

@@ -6,14 +6,17 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.modules.counselor_relations.application import CounselorAssignmentLookup
 
 from .. import domain
-from ..infra import StudyPlanRepo
+from ..infra import PlanSummaryBlockRecord, PlanSummaryRecord, StudyPlanRepo
 from . import errors
 from .models import (
-    ActivityBlockView,
+    ActivityBlockSummaryView,
     ActorContext,
-    PlanBlockView,
+    LearningBlockSummaryView,
+    PlanBlockSummaryView,
+    PlanSummaryView,
     PlanView,
-    StudyBlockView,
+    QuestionReportBlockSummaryView,
+    to_plan_view,
 )
 
 
@@ -30,44 +33,88 @@ class StudyPlanQueryService:
         self._session_maker = session_maker
 
     async def list_own(
-        self, actor: ActorContext, plan_date: date
-    ) -> tuple[PlanView, ...]:
+        self, actor: ActorContext, plan_dates: tuple[date, ...]
+    ) -> tuple[PlanSummaryView, ...]:
         if not actor.is_student:
             raise errors.StudyPlanningAccessDenied("a student account is required")
+
         async with self._session_maker.begin() as session:
-            plans = await self._repo.list_for_date(
+            plans = await self._repo.list_summaries_for_dates(
                 session,
                 student_id=domain.StudentId(actor.user_id),
-                plan_date=plan_date,
+                plan_dates=tuple(dict.fromkeys(plan_dates)),
             )
-        return tuple(self._view(plan) for plan in plans)
+
+        return tuple(self._summary_view(plan) for plan in plans)
 
     async def list_for_student(
         self,
         actor: ActorContext,
         student_id: domain.StudentId,
-        plan_date: date,
-    ) -> tuple[PlanView, ...]:
+        plan_dates: tuple[date, ...],
+    ) -> tuple[PlanSummaryView, ...]:
         if not actor.is_counselor:
             raise errors.StudyPlanningAccessDenied("a counselor account is required")
+
         async with self._session_maker.begin() as session:
             await self._require_assignment(session, actor.user_id, student_id)
-            plans = await self._repo.list_for_date(
-                session, student_id=student_id, plan_date=plan_date
+            plans = await self._repo.list_summaries_for_dates(
+                session,
+                student_id=student_id,
+                plan_dates=tuple(dict.fromkeys(plan_dates)),
             )
-        return tuple(self._view(plan) for plan in plans)
+
+        return tuple(self._summary_view(plan) for plan in plans)
 
     async def get(self, actor: ActorContext, plan_id: domain.PlanId) -> PlanView:
         async with self._session_maker.begin() as session:
             plan = await self._repo.get_by_id(session, plan_id)
             if plan is None:
                 raise errors.StudyPlanNotFound()
-            if actor.is_student and actor.user_id == plan.student_id:
-                return self._view(plan)
+
+            if (actor.is_student) and (actor.user_id == plan.student_id):
+                return to_plan_view(plan)
+
             if actor.is_counselor:
                 await self._require_assignment(session, actor.user_id, plan.student_id)
-                return self._view(plan)
+                return to_plan_view(plan)
+
             raise errors.StudyPlanningAccessDenied()
+
+    @staticmethod
+    def _summary_view(record: PlanSummaryRecord) -> PlanSummaryView:
+        return PlanSummaryView(
+            plan_id=record.plan_id,
+            plan_date=record.plan_date,
+            source=record.source,
+            blocks=tuple(
+                StudyPlanQueryService._block_summary_view(block)
+                for block in record.blocks
+            ),
+        )
+
+    @staticmethod
+    def _block_summary_view(record: PlanSummaryBlockRecord) -> PlanBlockSummaryView:
+        if record.kind is domain.BlockKind.ACTIVITY:
+            return ActivityBlockSummaryView(
+                starts_at=record.starts_at,
+                ends_at=record.ends_at,
+                kind=domain.BlockKind.ACTIVITY,
+            )
+        if record.kind is domain.BlockKind.QUESTION_REPORT:
+            return QuestionReportBlockSummaryView(
+                starts_at=record.starts_at,
+                ends_at=record.ends_at,
+                kind=domain.BlockKind.QUESTION_REPORT,
+            )
+        if record.catalog_id is None:
+            raise domain.InvalidStudyPlan("learning block catalog detail is invalid")
+        return LearningBlockSummaryView(
+            starts_at=record.starts_at,
+            ends_at=record.ends_at,
+            kind=record.kind,
+            catalog_id=record.catalog_id,
+        )
 
     async def _require_assignment(
         self,
@@ -83,52 +130,3 @@ class StudyPlanQueryService:
             raise errors.StudyPlanningAccessDenied(
                 "counselor is not assigned to this student"
             )
-
-    @staticmethod
-    def _view(plan: domain.StudyPlan) -> PlanView:
-        wake_local = plan.wake_at.astimezone(domain.TEHRAN)
-        sleep_local = plan.sleep_at.astimezone(domain.TEHRAN)
-        return PlanView(
-            plan_id=plan.plan_id,
-            student_id=plan.student_id,
-            source=plan.source,
-            creator_id=plan.creator_id,
-            plan_date=plan.plan_date,
-            timezone=plan.timezone,
-            wake_at=plan.wake_at,
-            sleep_at=plan.sleep_at,
-            wake_time=wake_local.time().replace(tzinfo=None),
-            sleep_time=sleep_local.time().replace(tzinfo=None),
-            revision=plan.revision,
-            created_at=plan.created_at,
-            updated_at=plan.updated_at,
-            blocks=tuple(StudyPlanQueryService._block_view(block) for block in plan.blocks),
-        )
-
-    @staticmethod
-    def _block_view(block: domain.PlanBlock) -> PlanBlockView:
-        start_time = block.starts_at.astimezone(domain.TEHRAN).time().replace(tzinfo=None)
-        end_time = block.ends_at.astimezone(domain.TEHRAN).time().replace(tzinfo=None)
-        if isinstance(block, domain.ActivityBlock):
-            return ActivityBlockView(
-                block_id=block.block_id,
-                starts_at=block.starts_at,
-                ends_at=block.ends_at,
-                start_time=start_time,
-                end_time=end_time,
-                kind=domain.BlockKind.ACTIVITY,
-                activity_type=block.activity_type,
-                note=block.note,
-            )
-        return StudyBlockView(
-            block_id=block.block_id,
-            starts_at=block.starts_at,
-            ends_at=block.ends_at,
-            start_time=start_time,
-            end_time=end_time,
-            kind=domain.BlockKind.STUDY,
-            catalog_id=block.catalog_id,
-            study_method=block.study_method,
-            study_material=block.study_material,
-            question_type=block.question_type,
-        )

@@ -275,14 +275,18 @@ class PostgresRankingRepository:
                     RankingRoomModel.created_at.is_not(None),
                 )
             )
-        ).one_or_none()
+        ).tuples().one_or_none()
 
         if row is None:
             return None
 
-        status = row.status
+        (room_status,) = row
         return RankingRoomRecord(
-            status=domain.RankingRoomStatus(status) if status is not None else None
+            status=(
+                domain.RankingRoomStatus(room_status)
+                if room_status is not None
+                else None
+            )
         )
 
     async def has_leaderboard(
@@ -460,12 +464,12 @@ class PostgresRankingRepository:
                     limit + 1
                 )
             )
-        ).all()
+        ).tuples().all()
         return [
             RankedScoreRecord(
-                rank=int(row.rank),
-                user_id=domain.UserId(row.user_id),
-                score=int(row.score),
+                rank=int(rank),
+                user_id=domain.UserId(user_id),
+                score=int(score),
             )
-            for row in rows
+            for user_id, score, rank in rows
         ]

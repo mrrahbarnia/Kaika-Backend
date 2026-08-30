@@ -14,7 +14,7 @@ from src.core.config import ENVS
 from src.core.setup import application as app
 from src.modules.counselor_relations import domain as relations_domain
 from src.modules.counselor_relations.infra.db_models import StudentRelationModel
-from src.modules.events import OutboxWriter
+from src.modules.events import OutboxWriter, event_type_for
 from src.modules.events.infrastructure import PostgresEventRepo
 from src.modules.identity import domain as identity_domain
 from src.modules.identity.application import TokenIdentity
@@ -30,6 +30,105 @@ from src.shared.entrypoint.dependencies import get_redis_client, get_session_mak
 from .support import ContainerEndpoints
 
 
+async def _seed_pre_redesign_state() -> tuple[UUID, UUID]:
+    engine = create_async_engine(ENVS.POSTGRESQL.get_url)
+    plan_id, block_id, room_id, session_id = uuid4(), uuid4(), uuid4(), uuid4()
+    student_id = uuid4()
+    now = datetime.now(UTC)
+    target_date = now.date() + timedelta(days=1)
+    wake_at = now + timedelta(days=1)
+    sleep_at = wake_at + timedelta(hours=1)
+    async with engine.begin() as connection:
+        await connection.execute(
+            sa.text(
+                "INSERT INTO study_plans "
+                "(id, student_id, source, creator_id, plan_date, wake_at, sleep_at, "
+                "revision, created_at, updated_at) VALUES "
+                "(:id, :student_id, 'SELF', :student_id, :plan_date, :wake_at, "
+                ":sleep_at, 1, :now, :now)"
+            ),
+            {
+                "id": plan_id,
+                "student_id": student_id,
+                "plan_date": target_date,
+                "wake_at": wake_at,
+                "sleep_at": sleep_at,
+                "now": now,
+            },
+        )
+        await connection.execute(
+            sa.text(
+                "INSERT INTO study_plan_blocks "
+                "(id, plan_id, starts_at, ends_at, kind) "
+                "VALUES (:id, :plan_id, :starts_at, :ends_at, 'ACTIVITY')"
+            ),
+            {
+                "id": block_id,
+                "plan_id": plan_id,
+                "starts_at": wake_at,
+                "ends_at": sleep_at,
+            },
+        )
+        await connection.execute(
+            sa.text(
+                "INSERT INTO study_plan_activity_blocks "
+                "(block_id, activity_type, note) VALUES (:block_id, 'REST', NULL)"
+            ),
+            {"block_id": block_id},
+        )
+        await connection.execute(
+            sa.text(
+                "INSERT INTO study_rooms "
+                "(id, owner_id, name, description, visibility, join_policy, capacity, "
+                "invitation_code, status, created_at, closes_at, archived_at, deleted_at, "
+                "deleted_by, configuration_version) VALUES "
+                "(:id, :owner_id, 'migration seed', NULL, 'HIDDEN', 'OPEN', NULL, "
+                ":invitation_code, 'ACTIVE', :now, NULL, NULL, NULL, NULL, 1)"
+            ),
+            {
+                "id": room_id,
+                "owner_id": student_id,
+                "invitation_code": f"migration-{room_id}",
+                "now": now,
+            },
+        )
+        await connection.execute(
+            sa.text(
+                "INSERT INTO study_sessions_v2 "
+                "(id, room_id, user_id, catalog_id, plan_block_id, started_at, status, "
+                "completed_at) VALUES "
+                "(:id, :room_id, :user_id, NULL, :plan_block_id, :now, 'COMPLETED', :now)"
+            ),
+            {
+                "id": session_id,
+                "room_id": room_id,
+                "user_id": student_id,
+                "plan_block_id": block_id,
+                "now": now,
+            },
+        )
+    await engine.dispose()
+    return plan_id, session_id
+
+
+async def _assert_migration_reset(plan_id: UUID, session_id: UUID) -> None:
+    engine = create_async_engine(ENVS.POSTGRESQL.get_url)
+    async with engine.connect() as connection:
+        plan_count = await connection.scalar(
+            sa.text("SELECT count(*) FROM study_plans WHERE id = :id"),
+            {"id": plan_id},
+        )
+        plan_block_id = await connection.scalar(
+            sa.text(
+                "SELECT plan_block_id FROM study_sessions_v2 WHERE id = :session_id"
+            ),
+            {"session_id": session_id},
+        )
+    await engine.dispose()
+    assert plan_count == 0
+    assert plan_block_id is None
+
+
 def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession]:
     ENVS.POSTGRESQL.HOST = endpoints.postgres_host
     ENVS.POSTGRESQL.PORT = str(endpoints.postgres_port)
@@ -43,8 +142,11 @@ def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession
     config = Config("alembic.ini")
     command.upgrade(config, "head")
     command.downgrade(config, "91a3c4d5e6f7")
+    command.upgrade(config, "e5f3a9c2d781")
+    plan_id, session_id = asyncio.run(_seed_pre_redesign_state())
     command.upgrade(config, "head")
     command.check(config)
+    asyncio.run(_assert_migration_reset(plan_id, session_id))
     engine = create_async_engine(ENVS.POSTGRESQL.get_url)
     return async_sessionmaker(engine, expire_on_commit=False)
 
@@ -92,20 +194,68 @@ def test_daily_plans_and_planned_session_flow(
             )
 
         catalog_id = directory_domain.CATALOG_ITEM_MANIFEST[0].item_id
+        resource_id = directory_domain.RESOURCE_MANIFEST[0].resource_id
+        instructor_id = directory_domain.INSTRUCTOR_MANIFEST[0].instructor_id
         target_date = datetime.now(planning_domain.TEHRAN).date() + timedelta(days=1)
         payload: dict[str, object] = {
             "plan_date": target_date.isoformat(),
-            "wake_time": "07:00:00",
-            "sleep_time": "08:00:00",
+            "todos": [
+                {"kind": "wake_up", "time": "06:30:00"},
+                {"kind": "other", "text": "Be happy today"},
+                {"kind": "sleep", "time": "23:00:00"},
+                {"kind": "other", "text": "Dance class", "time": "18:00:00"},
+            ],
             "blocks": [
                 {
                     "start_time": "07:00:00",
-                    "end_time": "08:00:00",
+                    "end_time": "07:10:00",
+                    "kind": "activity",
+                    "activity_type": "breakfast",
+                    "note": "Breakfast",
+                },
+                {
+                    "start_time": "07:11:00",
+                    "end_time": "07:20:00",
                     "kind": "study",
                     "catalog_id": str(catalog_id),
-                    "study_method": "study",
-                    "study_material": "textbook",
-                }
+                    "material": "supplementary_book_lesson",
+                    "resource_ids": [str(resource_id)],
+                    "note": "Study",
+                },
+                {
+                    "start_time": "07:20:00",
+                    "end_time": "07:30:00",
+                    "kind": "review",
+                    "catalog_id": str(catalog_id),
+                    "material": "class_notes",
+                    "note": "Review",
+                },
+                {
+                    "start_time": "07:30:00",
+                    "end_time": "07:40:00",
+                    "kind": "video",
+                    "catalog_id": str(catalog_id),
+                    "instructor_ids": [str(instructor_id)],
+                    "note": "Video",
+                },
+                {
+                    "start_time": "07:40:00",
+                    "end_time": "07:50:00",
+                    "kind": "questions",
+                    "catalog_id": str(catalog_id),
+                    "question_type": "test",
+                    "question_mode": "timed",
+                    "question_origin": "supplementary_book_lesson",
+                    "question_count": 10,
+                    "resource_ids": [str(resource_id)],
+                    "note": "Questions",
+                },
+                {
+                    "start_time": "07:50:00",
+                    "end_time": "08:00:00",
+                    "kind": "question_report",
+                    "note": "Report",
+                },
             ],
         }
         student_headers = _headers(student_id, identity_domain.PlatformRole.USER)
@@ -131,8 +281,55 @@ def test_daily_plans_and_planned_session_flow(
                 )
                 assert self_created.status_code == 201, self_created.text
                 self_plan = self_created.json()["data"]
-                original_block_id = self_plan["blocks"][0]["block_id"]
-                assert self_plan["timezone"] == "Asia/Tehran"
+                original_block_id = self_plan["blocks"][1]["block_id"]
+                original_todo_id = self_plan["todos"][0]["todo_id"]
+                assert "timezone" not in self_plan
+                assert "wake_at" not in self_plan
+                assert "sleep_at" not in self_plan
+                assert "wake_time" not in self_plan
+                assert "sleep_time" not in self_plan
+                assert "start_time" not in self_plan["blocks"][0]
+                assert "end_time" not in self_plan["blocks"][0]
+                assert [block["kind"] for block in self_plan["blocks"]] == [
+                    "activity",
+                    "study",
+                    "review",
+                    "video",
+                    "questions",
+                    "question_report",
+                ]
+                assert [todo["kind"] for todo in self_plan["todos"]] == [
+                    "wake_up",
+                    "other",
+                    "sleep",
+                    "other",
+                ]
+                assert self_plan["todos"][1]["scheduled_at"] is None
+
+                own_detail = await client.get(
+                    f"/v1/study-planning/plans/{self_plan['plan_id']}",
+                    headers=student_headers,
+                )
+                assert own_detail.status_code == 200
+                assert own_detail.json()["data"] == self_plan
+                counselor_detail = await client.get(
+                    f"/v1/study-planning/plans/{self_plan['plan_id']}",
+                    headers=counselor_headers,
+                )
+                assert counselor_detail.status_code == 200
+                assert counselor_detail.json()["data"] == self_plan
+                assert (
+                    await client.get(
+                        f"/v1/study-planning/plans/{self_plan['plan_id']}",
+                        headers=other_headers,
+                    )
+                ).status_code == 403
+                assert (
+                    await client.get(
+                        f"/v1/study-planning/plans/{uuid4()}",
+                        headers=student_headers,
+                    )
+                ).status_code == 404
 
                 duplicate = await client.post(
                     "/v1/study-planning/plans/self",
@@ -140,7 +337,7 @@ def test_daily_plans_and_planned_session_flow(
                     json=payload,
                 )
                 assert duplicate.status_code == 409
-                race_payload = {
+                race_payload: dict[str, object] = {
                     **payload,
                     "plan_date": (target_date + timedelta(days=1)).isoformat(),
                 }
@@ -160,18 +357,67 @@ def test_daily_plans_and_planned_session_flow(
                     201,
                     409,
                 ]
-                invalid_catalog_payload = {
+                raced_plan = next(
+                    response.json()["data"]
+                    for response in race_results
+                    if response.status_code == 201
+                )
+                concurrent_replacements = await asyncio.gather(
+                    client.put(
+                        f"/v1/study-planning/plans/{raced_plan['plan_id']}",
+                        headers=student_headers,
+                        json={
+                            "expected_revision": 1,
+                            "todos": [{"kind": "other", "text": "Device one"}],
+                        },
+                    ),
+                    client.put(
+                        f"/v1/study-planning/plans/{raced_plan['plan_id']}",
+                        headers=student_headers,
+                        json={
+                            "expected_revision": 1,
+                            "todos": [{"kind": "other", "text": "Device two"}],
+                        },
+                    ),
+                )
+                assert sorted(
+                    response.status_code for response in concurrent_replacements
+                ) == [200, 409], [
+                    (response.status_code, response.text)
+                    for response in concurrent_replacements
+                ]
+                replacement_winner = next(
+                    response.json()["data"]
+                    for response in concurrent_replacements
+                    if response.status_code == 200
+                )
+                raced_detail = await client.get(
+                    f"/v1/study-planning/plans/{raced_plan['plan_id']}",
+                    headers=student_headers,
+                )
+                assert raced_detail.status_code == 200
+                assert raced_detail.json()["data"] == replacement_winner
+                assert raced_detail.json()["data"]["revision"] == 2
+
+                inactive_catalog_id = directory_domain.CATALOG_ITEM_MANIFEST[-1].item_id
+                async with session_maker.begin() as session:
+                    await session.execute(
+                        sa.text(
+                            "UPDATE learning_directory_catalog_items "
+                            "SET is_active = false, deleted_at = :now, updated_at = :now "
+                            "WHERE id = :catalog_id"
+                        ),
+                        {"catalog_id": inactive_catalog_id, "now": now},
+                    )
+                invalid_catalog_payload: dict[str, object] = {
                     "plan_date": target_date.isoformat(),
-                    "wake_time": "07:00:00",
-                    "sleep_time": "08:00:00",
                     "blocks": [
                         {
                             "start_time": "07:00:00",
                             "end_time": "08:00:00",
                             "kind": "study",
                             "catalog_id": str(uuid4()),
-                            "study_method": "study",
-                            "study_material": "textbook",
+                            "material": "textbook",
                         }
                     ],
                 }
@@ -190,14 +436,89 @@ def test_daily_plans_and_planned_session_flow(
                 )
                 assert invalid_catalog.status_code == 404
 
-                invalid_gap_payload = {
-                    "plan_date": target_date.isoformat(),
-                    "wake_time": "07:00:00",
-                    "sleep_time": "08:00:00",
+                inactive_catalog = await client.post(
+                    f"/v1/study-planning/students/{student_id}/plans",
+                    headers=counselor_headers,
+                    json={
+                        **invalid_catalog_payload,
+                        "blocks": [
+                            {
+                                "start_time": "07:00:00",
+                                "end_time": "08:00:00",
+                                "kind": "study",
+                                "catalog_id": str(inactive_catalog_id),
+                                "material": "textbook",
+                            }
+                        ],
+                    },
+                )
+                assert inactive_catalog.status_code == 404
+
+                invalid_resource_payload: dict[str, object] = {
+                    **invalid_catalog_payload,
                     "blocks": [
                         {
                             "start_time": "07:00:00",
-                            "end_time": "07:20:00",
+                            "end_time": "08:00:00",
+                            "kind": "study",
+                            "catalog_id": str(catalog_id),
+                            "material": "supplementary_book_lesson",
+                            "resource_ids": [str(uuid4())],
+                        }
+                    ],
+                }
+                invalid_resource = await client.post(
+                    f"/v1/study-planning/students/{student_id}/plans",
+                    headers=counselor_headers,
+                    json=invalid_resource_payload,
+                )
+                assert invalid_resource.status_code == 404
+
+                invalid_instructor_payload: dict[str, object] = {
+                    **invalid_catalog_payload,
+                    "blocks": [
+                        {
+                            "start_time": "07:00:00",
+                            "end_time": "08:00:00",
+                            "kind": "video",
+                            "catalog_id": str(catalog_id),
+                            "instructor_ids": [str(uuid4())],
+                        }
+                    ],
+                }
+                invalid_instructor = await client.post(
+                    f"/v1/study-planning/students/{student_id}/plans",
+                    headers=counselor_headers,
+                    json=invalid_instructor_payload,
+                )
+                assert invalid_instructor.status_code == 404
+
+                duplicate_resource_payload: dict[str, object] = {
+                    **invalid_catalog_payload,
+                    "blocks": [
+                        {
+                            "start_time": "07:00:00",
+                            "end_time": "08:00:00",
+                            "kind": "review",
+                            "catalog_id": str(catalog_id),
+                            "material": "supplementary_book_lesson",
+                            "resource_ids": [str(resource_id), str(resource_id)],
+                        }
+                    ],
+                }
+                duplicate_resource = await client.post(
+                    f"/v1/study-planning/students/{student_id}/plans",
+                    headers=counselor_headers,
+                    json=duplicate_resource_payload,
+                )
+                assert duplicate_resource.status_code == 400
+
+                overlapping_payload: dict[str, object] = {
+                    "plan_date": target_date.isoformat(),
+                    "blocks": [
+                        {
+                            "start_time": "07:00:00",
+                            "end_time": "07:40:00",
                             "kind": "activity",
                             "activity_type": "rest",
                         },
@@ -206,16 +527,46 @@ def test_daily_plans_and_planned_session_flow(
                             "end_time": "08:00:00",
                             "kind": "study",
                             "catalog_id": str(catalog_id),
-                            "study_method": "video",
+                            "material": "textbook",
                         },
                     ],
                 }
-                invalid_gap = await client.post(
+                overlap = await client.post(
                     f"/v1/study-planning/students/{student_id}/plans",
                     headers=counselor_headers,
-                    json=invalid_gap_payload,
+                    json=overlapping_payload,
                 )
-                assert invalid_gap.status_code == 400
+                assert overlap.status_code == 400
+
+                duplicate_wake = await client.post(
+                    f"/v1/study-planning/students/{student_id}/plans",
+                    headers=counselor_headers,
+                    json={
+                        "plan_date": target_date.isoformat(),
+                        "todos": [
+                            {"kind": "wake_up", "time": "06:00:00"},
+                            {"kind": "wake_up", "time": "07:00:00"},
+                        ],
+                    },
+                )
+                assert duplicate_wake.status_code == 400
+
+                malformed_todo = await client.post(
+                    f"/v1/study-planning/students/{student_id}/plans",
+                    headers=counselor_headers,
+                    json={
+                        "plan_date": target_date.isoformat(),
+                        "todos": [{"kind": "other", "time": "09:00:00"}],
+                    },
+                )
+                assert malformed_todo.status_code == 422
+
+                empty_plan = await client.post(
+                    f"/v1/study-planning/students/{student_id}/plans",
+                    headers=counselor_headers,
+                    json={"plan_date": target_date.isoformat()},
+                )
+                assert empty_plan.status_code == 400
 
                 malformed_activity = await client.post(
                     f"/v1/study-planning/students/{student_id}/plans",
@@ -244,6 +595,7 @@ def test_daily_plans_and_planned_session_flow(
                 counselor_plan = counselor_created.json()["data"]
                 counselor_plan_id = counselor_plan["plan_id"]
                 counselor_block_id = counselor_plan["blocks"][0]["block_id"]
+                counselor_todo_id = counselor_plan["todos"][0]["todo_id"]
                 listed = await client.get(
                     "/v1/study-planning/plans",
                     params={"date": target_date.isoformat()},
@@ -252,51 +604,189 @@ def test_daily_plans_and_planned_session_flow(
                 assert listed.status_code == 200
                 assert len(listed.json()["data"]["items"]) == 2
 
+                todo_only = await client.post(
+                    f"/v1/study-planning/students/{student_id}/plans",
+                    headers=counselor_headers,
+                    json={
+                        "plan_date": (target_date + timedelta(days=1)).isoformat(),
+                        "todos": [{"kind": "other", "text": "Stay curious"}],
+                    },
+                )
+                assert todo_only.status_code == 201, todo_only.text
+                assert todo_only.json()["data"]["blocks"] == []
+
+                weekly_params: dict[str, list[str]] = {
+                    "date": [
+                        target_date.isoformat(),
+                        (target_date + timedelta(days=1)).isoformat(),
+                        target_date.isoformat(),
+                    ]
+                }
+                weekly = await client.get(
+                    "/v1/study-planning/plans",
+                    params=weekly_params,
+                    headers=student_headers,
+                )
+                assert weekly.status_code == 200, weekly.text
+                weekly_items = weekly.json()["data"]["items"]
+                assert len(weekly_items) == 4
+                assert [item["plan_date"] for item in weekly_items] == [
+                    target_date.isoformat(),
+                    target_date.isoformat(),
+                    (target_date + timedelta(days=1)).isoformat(),
+                    (target_date + timedelta(days=1)).isoformat(),
+                ]
+                assert all(
+                    set(item) == {"plan_id", "plan_date", "source", "blocks"}
+                    for item in weekly_items
+                )
+                assert all("todos" not in item for item in weekly_items)
+                summary_with_blocks = next(
+                    item
+                    for item in weekly_items
+                    if item["plan_id"] == self_plan["plan_id"]
+                )
+                assert [block["kind"] for block in summary_with_blocks["blocks"]] == [
+                    "activity",
+                    "study",
+                    "review",
+                    "video",
+                    "questions",
+                    "question_report",
+                ]
+                for block in summary_with_blocks["blocks"]:
+                    common_keys = {"starts_at", "ends_at", "kind"}
+                    if block["kind"] in {
+                        "study",
+                        "review",
+                        "video",
+                        "questions",
+                    }:
+                        assert set(block) == common_keys | {"catalog_id"}
+                        assert block["catalog_id"] == str(catalog_id)
+                    else:
+                        assert set(block) == common_keys
+                todo_only_summary = next(
+                    item
+                    for item in weekly_items
+                    if item["plan_id"] == todo_only.json()["data"]["plan_id"]
+                )
+                assert todo_only_summary["blocks"] == []
+
+                counselor_weekly = await client.get(
+                    f"/v1/study-planning/students/{student_id}/plans",
+                    params=weekly_params,
+                    headers=counselor_headers,
+                )
+                assert counselor_weekly.status_code == 200
+                assert counselor_weekly.json()["data"] == weekly.json()["data"]
+                assert (
+                    await client.get(
+                        f"/v1/study-planning/students/{student_id}/plans",
+                        params=weekly_params,
+                        headers=other_headers,
+                    )
+                ).status_code == 403
+
                 forbidden_replace = await client.put(
                     f"/v1/study-planning/plans/{self_plan['plan_id']}",
                     headers=counselor_headers,
                     json={
                         "expected_revision": 1,
-                        "wake_time": payload["wake_time"],
-                        "sleep_time": payload["sleep_time"],
+                        "todos": payload["todos"],
                         "blocks": payload["blocks"],
                     },
                 )
                 assert forbidden_replace.status_code == 403
 
-                replacement_blocks = [
+                replacement_blocks: list[dict[str, object]] = [
                     {
                         "start_time": "07:00:00",
-                        "end_time": "07:15:00",
+                        "end_time": "07:05:00",
                         "kind": "activity",
                         "activity_type": "rest",
                     },
                     {
-                        "start_time": "07:15:00",
-                        "end_time": "08:00:00",
+                        "start_time": "07:05:00",
+                        "end_time": "07:07:00",
+                        "kind": "question_report",
+                        "note": "Daily report reminder",
+                    },
+                    {
+                        "start_time": "07:07:00",
+                        "end_time": "07:10:00",
+                        "kind": "question_report",
+                        "note": "Second reminder",
+                    },
+                    {
+                        "start_time": "07:10:00",
+                        "end_time": "07:20:00",
                         "kind": "study",
                         "catalog_id": str(catalog_id),
-                        "study_method": "study",
-                        "study_material": "textbook",
+                        "material": "supplementary_book_lesson",
+                        "resource_ids": [str(resource_id)],
+                    },
+                    {
+                        "start_time": "07:20:00",
+                        "end_time": "07:30:00",
+                        "kind": "review",
+                        "catalog_id": str(catalog_id),
+                        "material": "class_notes",
+                    },
+                    {
+                        "start_time": "07:30:00",
+                        "end_time": "07:40:00",
+                        "kind": "video",
+                        "catalog_id": str(catalog_id),
+                    },
+                    {
+                        "start_time": "07:40:00",
+                        "end_time": "08:00:00",
+                        "kind": "questions",
+                        "catalog_id": str(catalog_id),
+                        "question_type": "descriptive",
+                        "question_mode": "practice",
+                        "question_origin": "exam_questions",
                     },
                 ]
+                replacement_todos: list[dict[str, object]] = [
+                    {"kind": "other", "text": "First untimed todo"},
+                    {
+                        "kind": "other",
+                        "text": "Second timed todo",
+                        "time": "12:00:00",
+                    },
+                ]
+                replacement_payload: dict[str, object] = {
+                    "expected_revision": 1,
+                    "todos": replacement_todos,
+                    "blocks": replacement_blocks,
+                }
                 replaced = await client.put(
                     f"/v1/study-planning/plans/{self_plan['plan_id']}",
                     headers=student_headers,
-                    json={
-                        "expected_revision": 1,
-                        "wake_time": payload["wake_time"],
-                        "sleep_time": payload["sleep_time"],
-                        "blocks": replacement_blocks,
-                    },
+                    json=replacement_payload,
                 )
                 assert replaced.status_code == 200, replaced.text
                 assert replaced.json()["data"]["revision"] == 2
                 replaced_blocks = replaced.json()["data"]["blocks"]
+                replaced_todos = replaced.json()["data"]["todos"]
+                assert [todo["text"] for todo in replaced_todos] == [
+                    "First untimed todo",
+                    "Second timed todo",
+                ]
+                assert all(todo["kind"] == "other" for todo in replaced_todos)
                 activity_block_id = replaced_blocks[0]["block_id"]
-                block_id = replaced_blocks[1]["block_id"]
+                report_block_id = replaced_blocks[1]["block_id"]
+                learning_block_ids: dict[str, str] = {
+                    block["kind"]: block["block_id"]
+                    for block in replaced_blocks
+                    if block["kind"] in {"study", "review", "video", "questions"}
+                }
+                block_id = learning_block_ids["study"]
                 assert "catalog_id" not in replaced_blocks[0]
-                assert "activity_type" not in replaced_blocks[1]
+                assert "catalog_id" not in replaced_blocks[1]
+                assert "activity_type" not in replaced_blocks[2]
 
                 async with session_maker() as session:
                     base_count = await session.scalar(
@@ -312,32 +802,88 @@ def test_daily_plans_and_planned_session_flow(
                         ),
                         {"block_id": UUID(activity_block_id)},
                     )
-                    study_count = await session.scalar(
+                    learning_count = await session.scalar(
                         sa.text(
-                            "SELECT count(*) FROM study_plan_study_blocks "
-                            "WHERE block_id = :block_id"
+                            "SELECT count(*) FROM study_plan_learning_blocks learning "
+                            "JOIN study_plan_blocks blocks ON blocks.id = learning.block_id "
+                            "WHERE blocks.plan_id = :plan_id"
                         ),
-                        {"block_id": UUID(block_id)},
+                        {"plan_id": UUID(self_plan["plan_id"])},
                     )
                     replaced_detail_count = await session.scalar(
                         sa.text(
-                            "SELECT count(*) FROM study_plan_study_blocks "
+                            "SELECT count(*) FROM study_plan_learning_blocks "
                             "WHERE block_id = :block_id"
                         ),
                         {"block_id": UUID(original_block_id)},
                     )
-                assert base_count == 2
+                    replaced_todo_count = await session.scalar(
+                        sa.text(
+                            "SELECT count(*) FROM study_plan_todos WHERE id = :todo_id"
+                        ),
+                        {"todo_id": UUID(original_todo_id)},
+                    )
+                    todo_texts = tuple(
+                        (
+                            await session.scalars(
+                                sa.text(
+                                    "SELECT text FROM study_plan_todos "
+                                    "WHERE plan_id = :plan_id ORDER BY position"
+                                ),
+                                {"plan_id": UUID(self_plan["plan_id"])},
+                            )
+                        ).all()
+                    )
+                    resource_count = await session.scalar(
+                        sa.text(
+                            "SELECT count(*) FROM study_plan_material_block_resources "
+                            "WHERE block_id = :block_id"
+                        ),
+                        {"block_id": UUID(block_id)},
+                    )
+                    instructor_count = await session.scalar(
+                        sa.text(
+                            "SELECT count(*) FROM study_plan_video_block_instructors "
+                            "WHERE block_id = :block_id"
+                        ),
+                        {"block_id": UUID(learning_block_ids["video"])},
+                    )
+                    video_marker_table = await session.scalar(
+                        sa.text("SELECT to_regclass('study_plan_video_blocks')")
+                    )
+                    video_instructor_parent = await session.scalar(
+                        sa.text(
+                            "SELECT ccu.table_name "
+                            "FROM information_schema.table_constraints AS tc "
+                            "JOIN information_schema.constraint_column_usage AS ccu "
+                            "ON ccu.constraint_name = tc.constraint_name "
+                            "AND ccu.constraint_schema = tc.constraint_schema "
+                            "WHERE tc.table_schema = current_schema() "
+                            "AND tc.table_name = "
+                            "'study_plan_video_block_instructors' "
+                            "AND tc.constraint_type = 'FOREIGN KEY'"
+                        )
+                    )
+                    assert base_count == 7
                 assert activity_count == 1
-                assert study_count == 1
+                assert learning_count == 4
                 assert replaced_detail_count == 0
+                assert replaced_todo_count == 0
+                assert todo_texts == (
+                    "First untimed todo",
+                    "Second timed todo",
+                )
+                assert resource_count == 1
+                assert instructor_count == 0
+                assert video_marker_table is None
+                assert video_instructor_parent == "study_plan_learning_blocks"
 
                 stale = await client.put(
                     f"/v1/study-planning/plans/{self_plan['plan_id']}",
                     headers=student_headers,
                     json={
                         "expected_revision": 1,
-                        "wake_time": payload["wake_time"],
-                        "sleep_time": payload["sleep_time"],
+                        "todos": payload["todos"],
                         "blocks": payload["blocks"],
                     },
                 )
@@ -357,13 +903,59 @@ def test_daily_plans_and_planned_session_flow(
                     )
                     deleted_detail_count = await session.scalar(
                         sa.text(
-                            "SELECT count(*) FROM study_plan_study_blocks "
+                            "SELECT count(*) FROM study_plan_activity_blocks "
                             "WHERE block_id = :block_id"
                         ),
                         {"block_id": UUID(counselor_block_id)},
                     )
+                    deleted_todo_count = await session.scalar(
+                        sa.text(
+                            "SELECT count(*) FROM study_plan_todos WHERE id = :todo_id"
+                        ),
+                        {"todo_id": UUID(counselor_todo_id)},
+                    )
                 assert deleted_base_count == 0
                 assert deleted_detail_count == 0
+                assert deleted_todo_count == 0
+
+                deletion_race_plan = await client.post(
+                    "/v1/study-planning/plans/self",
+                    headers=student_headers,
+                    json={
+                        "plan_date": (target_date + timedelta(days=2)).isoformat(),
+                        "todos": [{"kind": "other", "text": "Delete me once"}],
+                    },
+                )
+                assert deletion_race_plan.status_code == 201
+                deletion_race_plan_id = deletion_race_plan.json()["data"]["plan_id"]
+                concurrent_deletions = await asyncio.gather(
+                    client.delete(
+                        f"/v1/study-planning/plans/{deletion_race_plan_id}",
+                        headers=student_headers,
+                    ),
+                    client.delete(
+                        f"/v1/study-planning/plans/{deletion_race_plan_id}",
+                        headers=student_headers,
+                    ),
+                )
+                assert sorted(
+                    response.status_code for response in concurrent_deletions
+                ) == [200, 404]
+                async with session_maker() as session:
+                    deletion_event_count = await session.scalar(
+                        sa.text(
+                            "SELECT count(*) FROM outbox_events "
+                            "WHERE event_type = :event_type "
+                            "AND payload -> 'data' ->> 'plan_id' = :plan_id"
+                        ),
+                        {
+                            "event_type": event_type_for(
+                                planning_domain.StudyPlanDeleted
+                            ),
+                            "plan_id": deletion_race_plan_id,
+                        },
+                    )
+                assert deletion_event_count == 1
 
                 room = await client.post(
                     "/v1/study/rooms",
@@ -381,6 +973,16 @@ def test_daily_plans_and_planned_session_flow(
                 assert mine.status_code == 200, mine.text
                 assert mine.json()["data"]["items"][0]["room_id"] == room_id
 
+                mutually_exclusive_start = await client.post(
+                    f"/v1/study/rooms/{room_id}/sessions",
+                    headers=student_headers,
+                    json={
+                        "catalog_id": str(catalog_id),
+                        "plan_block_id": block_id,
+                    },
+                )
+                assert mutually_exclusive_start.status_code == 422
+
                 start_local = datetime.combine(
                     target_date, time(7, 30), planning_domain.TEHRAN
                 )
@@ -391,8 +993,7 @@ def test_daily_plans_and_planned_session_flow(
                     headers=student_headers,
                     json={
                         "expected_revision": 2,
-                        "wake_time": payload["wake_time"],
-                        "sleep_time": payload["sleep_time"],
+                        "todos": payload["todos"],
                         "blocks": payload["blocks"],
                     },
                 )
@@ -401,7 +1002,7 @@ def test_daily_plans_and_planned_session_flow(
                     study_services,
                     "_now",
                     lambda: datetime.combine(
-                        target_date, time(7, 5), planning_domain.TEHRAN
+                        target_date, time(7, 2), planning_domain.TEHRAN
                     ).astimezone(UTC),
                 )
                 activity_start = await client.post(
@@ -410,55 +1011,91 @@ def test_daily_plans_and_planned_session_flow(
                     json={"plan_block_id": activity_block_id},
                 )
                 assert activity_start.status_code == 409
+                monkeypatch.setattr(
+                    study_services,
+                    "_now",
+                    lambda: datetime.combine(
+                        target_date, time(7, 6), planning_domain.TEHRAN
+                    ).astimezone(UTC),
+                )
+                report_start = await client.post(
+                    f"/v1/study/rooms/{room_id}/sessions",
+                    headers=student_headers,
+                    json={"plan_block_id": report_block_id},
+                )
+                assert report_start.status_code == 409
 
-                monkeypatch.setattr(study_services, "_now", lambda: fixed_start)
-                started = await client.post(
-                    f"/v1/study/rooms/{room_id}/sessions",
-                    headers=student_headers,
-                    json={"plan_block_id": block_id},
+                learning_starts = (
+                    ("study", time(7, 19)),
+                    ("review", time(7, 29)),
+                    ("video", time(7, 39)),
+                    ("questions", time(7, 59)),
                 )
-                assert started.status_code == 201, started.text
-                first_session_id = started.json()["data"]["session_id"]
-                active = await client.get(
-                    "/v1/study/sessions/active", headers=student_headers
-                )
-                assert active.json()["data"]["plan_block_id"] == block_id
-                assert active.json()["data"]["catalog_id"] == str(catalog_id)
-                active_conflict = await client.post(
-                    f"/v1/study/rooms/{room_id}/sessions",
-                    headers=student_headers,
-                    json={"plan_block_id": block_id},
-                )
-                assert active_conflict.status_code == 409
-                assert (
-                    await client.post(
-                        f"/v1/study/sessions/{first_session_id}/complete",
+                for index, (kind, local_time) in enumerate(learning_starts):
+                    monkeypatch.setattr(
+                        study_services,
+                        "_now",
+                        lambda value=local_time: datetime.combine(
+                            target_date, value, planning_domain.TEHRAN
+                        ).astimezone(UTC),
+                    )
+                    planned_block_id = learning_block_ids[kind]
+                    started = await client.post(
+                        f"/v1/study/rooms/{room_id}/sessions",
+                        headers=student_headers,
+                        json={"plan_block_id": planned_block_id},
+                    )
+                    assert started.status_code == 201, started.text
+                    session_id = started.json()["data"]["session_id"]
+                    active = await client.get(
+                        "/v1/study/sessions/active", headers=student_headers
+                    )
+                    assert active.json()["data"]["plan_block_id"] == planned_block_id
+                    assert active.json()["data"]["catalog_id"] == str(catalog_id)
+                    if index == 0:
+                        active_conflict = await client.post(
+                            f"/v1/study/rooms/{room_id}/sessions",
+                            headers=student_headers,
+                            json={"plan_block_id": planned_block_id},
+                        )
+                        assert active_conflict.status_code == 409
+                    completed = await client.post(
+                        f"/v1/study/sessions/{session_id}/complete",
                         headers=student_headers,
                     )
-                ).status_code == 200
-                repeated = await client.post(
-                    f"/v1/study/rooms/{room_id}/sessions",
-                    headers=student_headers,
-                    json={"plan_block_id": block_id},
-                )
-                assert repeated.status_code == 201
-                repeated_session_id = repeated.json()["data"]["session_id"]
-                assert (
-                    await client.post(
-                        f"/v1/study/sessions/{repeated_session_id}/complete",
-                        headers=student_headers,
-                    )
-                ).status_code == 200
+                    assert completed.status_code == 200
+                    if index == 0:
+                        repeated = await client.post(
+                            f"/v1/study/rooms/{room_id}/sessions",
+                            headers=student_headers,
+                            json={"plan_block_id": planned_block_id},
+                        )
+                        assert repeated.status_code == 201
+                        monkeypatch.setattr(
+                            study_services,
+                            "_now",
+                            lambda: datetime.combine(
+                                target_date, time(7, 21), planning_domain.TEHRAN
+                            ).astimezone(UTC),
+                        )
+                        completed_after_end = await client.post(
+                            f"/v1/study/sessions/"
+                            f"{repeated.json()['data']['session_id']}/complete",
+                            headers=student_headers,
+                        )
+                        assert completed_after_end.status_code == 200
 
                 monkeypatch.setattr(
                     study_services,
                     "_now",
-                    lambda: fixed_start + timedelta(hours=1),
+                    lambda: datetime.combine(
+                        target_date, time(8), planning_domain.TEHRAN
+                    ).astimezone(UTC),
                 )
                 outside_window = await client.post(
                     f"/v1/study/rooms/{room_id}/sessions",
                     headers=student_headers,
-                    json={"plan_block_id": block_id},
+                    json={"plan_block_id": learning_block_ids["questions"]},
                 )
                 assert outside_window.status_code == 409
 
@@ -478,19 +1115,96 @@ def test_daily_plans_and_planned_session_flow(
                         {"student_id": student_id, "plan_date": target_date},
                     )
                     assert explained.all()
+                    todo_explained = await session.execute(
+                        sa.text(
+                            "EXPLAIN (ANALYZE, BUFFERS) SELECT * FROM study_plan_todos "
+                            "WHERE plan_id = :plan_id ORDER BY position"
+                        ),
+                        {"plan_id": UUID(self_plan["plan_id"])},
+                    )
+                    assert todo_explained.all()
 
                 schema = app.openapi()
                 block_input_schema = schema["components"]["schemas"]["PlanBlockIn"]
                 block_output_schema = schema["components"]["schemas"]["PlanBlockOut"]
-                assert len(block_input_schema["oneOf"]) == 2
+                todo_input_schema = schema["components"]["schemas"]["PlanTodoIn"]
+                todo_output_schema = schema["components"]["schemas"]["PlanTodoOut"]
+                summary_block_schema = schema["components"]["schemas"][
+                    "PlanBlockSummaryOut"
+                ]
+                assert len(block_input_schema["oneOf"]) == 6
                 assert block_input_schema["discriminator"]["propertyName"] == "kind"
-                assert len(block_output_schema["oneOf"]) == 2
+                assert len(block_output_schema["oneOf"]) == 6
                 assert block_output_schema["discriminator"]["propertyName"] == "kind"
-                assert set(
-                    schema["paths"]["/v1/study-planning/plans/self"]["post"][
-                        "responses"
-                    ]
-                ) == {"201", "400", "401", "403", "404", "409", "422"}
+                assert len(todo_input_schema["oneOf"]) == 3
+                assert todo_input_schema["discriminator"]["propertyName"] == "kind"
+                assert len(todo_output_schema["oneOf"]) == 3
+                assert todo_output_schema["discriminator"]["propertyName"] == "kind"
+                assert len(summary_block_schema["oneOf"]) == 3
+                assert summary_block_schema["discriminator"]["propertyName"] == "kind"
+                expected_responses: dict[tuple[str, str], set[str]] = {
+                    ("/v1/study-planning/plans/self", "post"): {
+                        "201",
+                        "400",
+                        "401",
+                        "403",
+                        "404",
+                        "409",
+                        "422",
+                    },
+                    ("/v1/study-planning/students/{student_id}/plans", "post"): {
+                        "201",
+                        "400",
+                        "401",
+                        "403",
+                        "404",
+                        "409",
+                        "422",
+                    },
+                    ("/v1/study-planning/plans", "get"): {
+                        "200",
+                        "401",
+                        "403",
+                        "422",
+                    },
+                    ("/v1/study-planning/students/{student_id}/plans", "get"): {
+                        "200",
+                        "401",
+                        "403",
+                        "422",
+                    },
+                    ("/v1/study-planning/plans/{plan_id}", "get"): {
+                        "200",
+                        "401",
+                        "403",
+                        "404",
+                        "422",
+                    },
+                    ("/v1/study-planning/plans/{plan_id}", "put"): {
+                        "200",
+                        "400",
+                        "401",
+                        "403",
+                        "404",
+                        "409",
+                        "422",
+                    },
+                    ("/v1/study-planning/plans/{plan_id}", "delete"): {
+                        "200",
+                        "401",
+                        "403",
+                        "404",
+                        "409",
+                        "422",
+                    },
+                }
+                for (path, method), statuses in expected_responses.items():
+                    operation = schema["paths"][path][method]
+                    assert set(operation["responses"]) == statuses
+                    assert all(
+                        response["description"]
+                        for response in operation["responses"].values()
+                    )
         finally:
             app.dependency_overrides.clear()
             await redis_client.aclose()

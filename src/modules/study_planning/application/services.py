@@ -1,5 +1,6 @@
 from collections.abc import Callable
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime
+from typing import assert_never
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
@@ -8,8 +9,10 @@ from uuid6 import uuid7
 
 from src.modules.counselor_relations.application import CounselorAssignmentLookup
 from src.modules.events import OutboxWriter
-from src.modules.learning_directory.application import CatalogItemLookup
-from src.shared.const import DBLock
+from src.modules.learning_directory.application import (
+    CatalogItemLookup,
+    DirectoryReferenceLookup,
+)
 
 from .. import domain
 from ..infra import StudyPlanRepo
@@ -18,9 +21,19 @@ from .models import (
     ActivityBlockInput,
     ActorContext,
     BlockInput,
+    OtherTodoInput,
     PlanScheduleInput,
+    PlanView,
+    QuestionReportBlockInput,
+    QuestionsBlockInput,
     ReplacePlanCommand,
+    ReviewBlockInput,
+    SleepTodoInput,
     StudyBlockInput,
+    TodoInput,
+    VideoBlockInput,
+    WakeUpTodoInput,
+    to_plan_view,
 )
 
 
@@ -45,6 +58,7 @@ class StudyPlanService:
         repo: StudyPlanRepo,
         counselor_lookup: CounselorAssignmentLookup,
         catalog_lookup: CatalogItemLookup,
+        reference_lookup: DirectoryReferenceLookup,
         session_maker: async_sessionmaker[AsyncSession],
         outbox_writer: OutboxWriter,
         clock: Callable[[], datetime] | None = None,
@@ -52,15 +66,17 @@ class StudyPlanService:
         self._repo = repo
         self._counselor_lookup = counselor_lookup
         self._catalog_lookup = catalog_lookup
+        self._reference_lookup = reference_lookup
         self._session_maker = session_maker
         self._outbox_writer = outbox_writer
         self._clock = clock or utc_now
 
     async def create_self(
         self, actor: ActorContext, schedule: PlanScheduleInput
-    ) -> domain.PlanId:
+    ) -> PlanView:
         if not actor.is_student:
             raise errors.StudyPlanningAccessDenied("a student account is required")
+
         return await self._create(
             actor=actor,
             student_id=domain.StudentId(actor.user_id),
@@ -73,9 +89,10 @@ class StudyPlanService:
         actor: ActorContext,
         student_id: domain.StudentId,
         schedule: PlanScheduleInput,
-    ) -> domain.PlanId:
+    ) -> PlanView:
         if not actor.is_counselor:
             raise errors.StudyPlanningAccessDenied("a counselor account is required")
+
         try:
             async with self._session_maker.begin() as session:
                 await self._require_assignment(session, actor.user_id, student_id)
@@ -86,6 +103,7 @@ class StudyPlanService:
                     source=domain.PlanSource.COUNSELOR,
                     schedule=schedule,
                 )
+
         except IntegrityError as error:
             if _constraint_name(error) == "uq_study_plans_student_date_source":
                 raise errors.StudyPlanAlreadyExists() from error
@@ -96,41 +114,49 @@ class StudyPlanService:
         actor: ActorContext,
         plan_id: domain.PlanId,
         command: ReplacePlanCommand,
-    ) -> None:
+    ) -> PlanView:
         at = self._clock()
         async with self._session_maker.begin() as session:
-            plan = await self._required_locked(session, plan_id)
-            await self._require_plan_creator_access(session, actor, plan)
-            wake_at, sleep_at = domain.resolve_schedule_window(
-                plan.plan_date, command.wake_time, command.sleep_time
-            )
-            blocks = self._blocks(
-                plan.plan_date, command.wake_time, command.blocks
-            )
-            domain.StudyPlan.validate_schedule(wake_at, sleep_at, blocks)
-            await self._validate_catalogs(session, blocks)
-            plan.revise(
+            candidate = await self._required_replacement_candidate(session, plan_id)
+            await self._require_plan_creator_access(session, actor, candidate)
+            todos = self._todos(candidate.plan_date, command.todos)
+            blocks = self._blocks(candidate.plan_date, command.blocks)
+            domain.StudyPlan.validate_content(candidate.plan_date, todos, blocks)
+            await self._validate_directory_references(session, blocks)
+            plan = candidate.revise(
                 actor_id=domain.CreatorId(actor.user_id),
                 expected_revision=command.expected_revision,
-                wake_at=wake_at,
-                sleep_at=sleep_at,
+                todos=todos,
                 blocks=blocks,
                 at=at,
             )
-            await self._repo.update(session, plan)
-            await self._outbox_writer.write(
-                session=session, events=plan.collect_events(), schema_version=1
+            updated = await self._repo.update(
+                session,
+                plan,
+                expected_revision=command.expected_revision,
             )
+            if not updated:
+                raise domain.StudyPlanRevisionConflict()
+
+            await self._outbox_writer.write(
+                session=session, events=candidate.collect_events(), schema_version=1
+            )
+            return to_plan_view(plan)
 
     async def delete(self, actor: ActorContext, plan_id: domain.PlanId) -> None:
         at = self._clock()
         async with self._session_maker.begin() as session:
-            plan = await self._required_locked(session, plan_id)
-            await self._require_plan_creator_access(session, actor, plan)
-            plan.mark_deleted(actor_id=domain.CreatorId(actor.user_id), at=at)
-            await self._repo.delete(session, plan_id)
+            candidate = await self._required_deletion_candidate(session, plan_id)
+            await self._require_plan_creator_access(session, actor, candidate)
+            candidate.mark_deleted(actor_id=domain.CreatorId(actor.user_id), at=at)
+            deleted = await self._repo.delete(session, plan_id)
+            if not deleted:
+                raise errors.StudyPlanNotFound()
+
             await self._outbox_writer.write(
-                session=session, events=plan.collect_events(), schema_version=1
+                session=session,
+                events=candidate.collect_events(),
+                schema_version=1,
             )
 
     async def _create(
@@ -140,7 +166,7 @@ class StudyPlanService:
         student_id: domain.StudentId,
         source: domain.PlanSource,
         schedule: PlanScheduleInput,
-    ) -> domain.PlanId:
+    ) -> PlanView:
         try:
             async with self._session_maker.begin() as session:
                 return await self._create_in_session(
@@ -150,6 +176,7 @@ class StudyPlanService:
                     source=source,
                     schedule=schedule,
                 )
+
         except IntegrityError as error:
             if _constraint_name(error) == "uq_study_plans_student_date_source":
                 raise errors.StudyPlanAlreadyExists() from error
@@ -163,90 +190,227 @@ class StudyPlanService:
         student_id: domain.StudentId,
         source: domain.PlanSource,
         schedule: PlanScheduleInput,
-    ) -> domain.PlanId:
+    ) -> PlanView:
         at = self._clock()
-        wake_at, sleep_at = domain.resolve_schedule_window(
-            schedule.plan_date, schedule.wake_time, schedule.sleep_time
-        )
-        blocks = self._blocks(
-            schedule.plan_date, schedule.wake_time, schedule.blocks
-        )
+        todos = self._todos(schedule.plan_date, schedule.todos)
+        blocks = self._blocks(schedule.plan_date, schedule.blocks)
         plan = domain.StudyPlan(
             plan_id=domain.PlanId(uuid7()),
             student_id=student_id,
             source=source,
             creator_id=domain.CreatorId(actor.user_id),
             plan_date=schedule.plan_date,
-            wake_at=wake_at,
-            sleep_at=sleep_at,
+            todos=todos,
             blocks=blocks,
             created_at=at,
         )
         plan.assert_can_be_created(at=at)
-        await self._validate_catalogs(session, blocks)
+        await self._validate_directory_references(session, blocks)
         await self._repo.add(session, plan)
         await self._outbox_writer.write(
             session=session, events=plan.collect_events(), schema_version=1
         )
-        return plan.plan_id
+
+        return to_plan_view(plan)
 
     @staticmethod
     def _blocks(
-        plan_date: date, wake_time: time, inputs: tuple[BlockInput, ...]
+        plan_date: date, inputs: tuple[BlockInput, ...]
     ) -> tuple[domain.PlanBlock, ...]:
         blocks: list[domain.PlanBlock] = []
         for item in inputs:
             block_id = domain.PlanBlockId(uuid7())
-            starts_at = domain.resolve_block_clock(
-                plan_date, wake_time, item.start_time
+            starts_at, ends_at = domain.resolve_block_interval(
+                plan_date, item.start_time, item.end_time
             )
-            ends_at = domain.resolve_block_clock(
-                plan_date, wake_time, item.end_time
-            )
-            if isinstance(item, ActivityBlockInput):
-                blocks.append(
-                    domain.ActivityBlock(
-                        block_id=block_id,
-                        starts_at=starts_at,
-                        ends_at=ends_at,
-                        activity_type=item.activity_type,
-                        note=item.note,
+            match item:
+                case ActivityBlockInput() as activity:
+                    blocks.append(
+                        domain.ActivityBlock(
+                            block_id=block_id,
+                            starts_at=starts_at,
+                            ends_at=ends_at,
+                            activity_type=activity.activity_type,
+                            note=activity.note,
+                        )
                     )
-                )
-            elif isinstance(item, StudyBlockInput):
-                blocks.append(
-                    domain.StudyBlock(
-                        block_id=block_id,
-                        starts_at=starts_at,
-                        ends_at=ends_at,
-                        catalog_id=item.catalog_id,
-                        study_method=item.study_method,
-                        study_material=item.study_material,
-                        question_type=item.question_type,
+                case StudyBlockInput() as study:
+                    blocks.append(
+                        domain.StudyBlock(
+                            block_id=block_id,
+                            starts_at=starts_at,
+                            ends_at=ends_at,
+                            catalog_id=study.catalog_id,
+                            material=study.material,
+                            resource_ids=study.resource_ids,
+                            note=study.note,
+                        )
                     )
-                )
-            else:
-                raise TypeError("unsupported study plan block input")
+                case ReviewBlockInput() as review:
+                    blocks.append(
+                        domain.ReviewBlock(
+                            block_id=block_id,
+                            starts_at=starts_at,
+                            ends_at=ends_at,
+                            catalog_id=review.catalog_id,
+                            material=review.material,
+                            resource_ids=review.resource_ids,
+                            note=review.note,
+                        )
+                    )
+                case VideoBlockInput() as video:
+                    blocks.append(
+                        domain.VideoBlock(
+                            block_id=block_id,
+                            starts_at=starts_at,
+                            ends_at=ends_at,
+                            catalog_id=video.catalog_id,
+                            instructor_ids=video.instructor_ids,
+                            note=video.note,
+                        )
+                    )
+                case QuestionsBlockInput() as questions:
+                    blocks.append(
+                        domain.QuestionsBlock(
+                            block_id=block_id,
+                            starts_at=starts_at,
+                            ends_at=ends_at,
+                            catalog_id=questions.catalog_id,
+                            question_type=questions.question_type,
+                            question_mode=questions.question_mode,
+                            question_origin=questions.question_origin,
+                            question_count=questions.question_count,
+                            resource_ids=questions.resource_ids,
+                            note=questions.note,
+                        )
+                    )
+                case QuestionReportBlockInput() as question_report:
+                    blocks.append(
+                        domain.QuestionReportBlock(
+                            block_id=block_id,
+                            starts_at=starts_at,
+                            ends_at=ends_at,
+                            note=question_report.note,
+                        )
+                    )
+                case _:
+                    assert_never(item)
+
         return tuple(blocks)
 
-    async def _validate_catalogs(
+    @staticmethod
+    def _todos(
+        plan_date: date,
+        inputs: tuple[TodoInput, ...],
+    ) -> tuple[domain.PlanTodo, ...]:
+        todos: list[domain.PlanTodo] = []
+        for item in inputs:
+            todo_id = domain.PlanTodoId(uuid7())
+            match item:
+                case WakeUpTodoInput() as wake_up:
+                    todos.append(
+                        domain.WakeUpTodo(
+                            todo_id=todo_id,
+                            scheduled_at=domain.resolve_todo_clock(
+                                plan_date, wake_up.time
+                            ),
+                        )
+                    )
+                case SleepTodoInput() as sleep:
+                    todos.append(
+                        domain.SleepTodo(
+                            todo_id=todo_id,
+                            scheduled_at=domain.resolve_todo_clock(
+                                plan_date, sleep.time
+                            ),
+                        )
+                    )
+                case OtherTodoInput() as other:
+                    todos.append(
+                        domain.OtherTodo(
+                            todo_id=todo_id,
+                            text=other.text,
+                            scheduled_at=(
+                                domain.resolve_todo_clock(plan_date, other.time)
+                                if other.time is not None
+                                else None
+                            ),
+                        )
+                    )
+                case _:
+                    assert_never(item)
+
+        return tuple(todos)
+
+    async def _validate_directory_references(
         self, session: AsyncSession, blocks: tuple[domain.PlanBlock, ...]
     ) -> None:
         catalog_ids = frozenset(
             UUID(str(block.catalog_id))
             for block in blocks
-            if isinstance(block, domain.StudyBlock)
+            if isinstance(
+                block,
+                (
+                    domain.StudyBlock,
+                    domain.ReviewBlock,
+                    domain.VideoBlock,
+                    domain.QuestionsBlock,
+                ),
+            )
         )
         active = await self._catalog_lookup.active_ids(session, catalog_ids)
         if active != catalog_ids:
             raise errors.StudyPlanCatalogNotFound()
 
-    async def _required_locked(
+        resource_ids = frozenset(
+            UUID(str(resource_id))
+            for block in blocks
+            if isinstance(
+                block,
+                (domain.StudyBlock, domain.ReviewBlock, domain.QuestionsBlock),
+            )
+            for resource_id in block.resource_ids
+        )
+        active_resources = await self._reference_lookup.active_resource_ids(
+            session, resource_ids
+        )
+        if active_resources != resource_ids:
+            raise errors.StudyPlanDirectoryReferenceNotFound()
+
+        instructor_ids = frozenset(
+            UUID(str(instructor_id))
+            for block in blocks
+            if isinstance(block, domain.VideoBlock)
+            for instructor_id in block.instructor_ids
+        )
+        active_instructors = await self._reference_lookup.active_instructor_ids(
+            session, instructor_ids
+        )
+        if active_instructors != instructor_ids:
+            raise errors.StudyPlanDirectoryReferenceNotFound()
+
+    async def _required_deletion_candidate(
+        self, session: AsyncSession, plan_id: domain.PlanId
+    ) -> domain.StudyPlanDeletionCandidate:
+        candidate = await self._repo.get_deletion_candidate(session, plan_id)
+        if candidate is None:
+            raise errors.StudyPlanNotFound()
+
+        return candidate
+
+    async def _required_replacement_candidate(
+        self, session: AsyncSession, plan_id: domain.PlanId
+    ) -> domain.StudyPlanReplacementCandidate:
+        candidate = await self._repo.get_replacement_candidate(session, plan_id)
+        if candidate is None:
+            raise errors.StudyPlanNotFound()
+
+        return candidate
+
+    async def _required(
         self, session: AsyncSession, plan_id: domain.PlanId
     ) -> domain.StudyPlan:
-        plan = await self._repo.get_by_id(
-            session, plan_id, db_lock=DBLock(is_active=True)
-        )
+        plan = await self._repo.get_by_id(session, plan_id)
         if plan is None:
             raise errors.StudyPlanNotFound()
         return plan
@@ -255,15 +419,24 @@ class StudyPlanService:
         self,
         session: AsyncSession,
         actor: ActorContext,
-        plan: domain.StudyPlan,
+        plan: (
+            domain.StudyPlan
+            | domain.StudyPlanDeletionCandidate
+            | domain.StudyPlanReplacementCandidate
+        ),
     ) -> None:
         if actor.user_id != plan.creator_id:
-            raise errors.StudyPlanningAccessDenied("only the creator may modify this plan")
-        if plan.source is domain.PlanSource.SELF and not actor.is_student:
+            raise errors.StudyPlanningAccessDenied(
+                "only the creator may modify this plan"
+            )
+
+        if (plan.source is domain.PlanSource.SELF) and (not actor.is_student):
             raise errors.StudyPlanningAccessDenied()
+
         if plan.source is domain.PlanSource.COUNSELOR:
             if not actor.is_counselor:
                 raise errors.StudyPlanningAccessDenied()
+
             await self._require_assignment(session, actor.user_id, plan.student_id)
 
     async def _require_assignment(

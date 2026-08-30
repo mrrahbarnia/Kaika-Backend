@@ -69,6 +69,11 @@ Study may call the single-item operation when starting a categorized session. St
 Planning may call the bulk operation when validating all study blocks in a complete
 daily plan. Any active catalog node is valid.
 
+Learning Directory also exposes a narrow application-owned reference lookup for
+bulk active resource IDs and bulk active instructor IDs. Study Planning uses at
+most one call per dataset while validating a complete plan. Instructor eligibility
+requires active existence only; catalog association is not part of this contract.
+
 ## HTTP API
 
 Anonymous endpoints return complete active datasets as flat top-level arrays:

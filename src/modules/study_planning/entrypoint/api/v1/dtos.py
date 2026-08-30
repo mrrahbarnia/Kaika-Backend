@@ -3,14 +3,43 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.shared.utils import StrippedStr
+
 from .... import domain
+
+TehranPlanDate = Annotated[
+    date,
+    Field(description="Gregorian calendar date interpreted in Asia/Tehran."),
+]
+TehranClock = Annotated[
+    time,
+    Field(
+        description=(
+            "Local wall-clock time interpreted in Asia/Tehran on the plan date. "
+            "For block end_time only, 00:00 may represent the following midnight."
+        )
+    ),
+]
+ResolvedUtcInstant = Annotated[
+    datetime,
+    Field(
+        description=(
+            "Timezone-aware UTC instant resolved from the plan's Asia/Tehran date "
+            "and local clock inputs."
+        )
+    ),
+]
+UtcTimestamp = Annotated[
+    datetime,
+    Field(description="Timezone-aware UTC timestamp."),
+]
 
 
 class ActivityBlockIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    start_time: time
-    end_time: time
+    start_time: TehranClock
+    end_time: TehranClock
     kind: Literal[domain.BlockKind.ACTIVITY]
     activity_type: domain.ActivityType
     note: str | None = None
@@ -19,40 +48,129 @@ class ActivityBlockIn(BaseModel):
 class StudyBlockIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    start_time: time
-    end_time: time
+    start_time: TehranClock
+    end_time: TehranClock
     kind: Literal[domain.BlockKind.STUDY]
     catalog_id: domain.CatalogId
-    study_method: domain.StudyMethod
-    study_material: domain.StudyMaterial | None = None
-    question_type: domain.QuestionType | None = None
+    material: domain.StudyMaterial
+    resource_ids: list[domain.ResourceId] = Field(
+        default_factory=list[domain.ResourceId]
+    )
+    note: str | None = None
+
+
+class ReviewBlockIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start_time: TehranClock
+    end_time: TehranClock
+    kind: Literal[domain.BlockKind.REVIEW]
+    catalog_id: domain.CatalogId
+    material: domain.StudyMaterial
+    resource_ids: list[domain.ResourceId] = Field(
+        default_factory=list[domain.ResourceId]
+    )
+    note: str | None = None
+
+
+class VideoBlockIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start_time: TehranClock
+    end_time: TehranClock
+    kind: Literal[domain.BlockKind.VIDEO]
+    catalog_id: domain.CatalogId
+    instructor_ids: list[domain.InstructorId] = Field(
+        default_factory=list[domain.InstructorId]
+    )
+    note: str | None = None
+
+
+class QuestionsBlockIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start_time: TehranClock
+    end_time: TehranClock
+    kind: Literal[domain.BlockKind.QUESTIONS]
+    catalog_id: domain.CatalogId
+    question_type: domain.QuestionType
+    question_mode: domain.QuestionMode
+    question_origin: domain.QuestionOrigin
+    question_count: Annotated[int | None, Field(gt=0)] = None
+    resource_ids: list[domain.ResourceId] = Field(
+        default_factory=list[domain.ResourceId]
+    )
+    note: str | None = None
+
+
+class QuestionReportBlockIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start_time: TehranClock
+    end_time: TehranClock
+    kind: Literal[domain.BlockKind.QUESTION_REPORT]
+    note: str | None = None
 
 
 type PlanBlockIn = Annotated[
-    ActivityBlockIn | StudyBlockIn, Field(discriminator="kind")
+    ActivityBlockIn
+    | StudyBlockIn
+    | ReviewBlockIn
+    | VideoBlockIn
+    | QuestionsBlockIn
+    | QuestionReportBlockIn,
+    Field(discriminator="kind"),
+]
+
+
+class WakeUpTodoIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal[domain.TodoKind.WAKE_UP]
+    time: TehranClock
+
+
+class SleepTodoIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal[domain.TodoKind.SLEEP]
+    time: TehranClock
+
+
+class OtherTodoIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal[domain.TodoKind.OTHER]
+    text: Annotated[StrippedStr, Field(min_length=1)]
+    time: TehranClock | None = None
+
+
+type PlanTodoIn = Annotated[
+    WakeUpTodoIn | SleepTodoIn | OtherTodoIn,
+    Field(discriminator="kind"),
 ]
 
 
 class CreatePlanIn(BaseModel):
-    plan_date: date
-    wake_time: time
-    sleep_time: time
-    blocks: Annotated[list[PlanBlockIn], Field(min_length=1)]
+    model_config = ConfigDict(extra="forbid")
+
+    plan_date: TehranPlanDate
+    todos: list[PlanTodoIn] = Field(default_factory=list[PlanTodoIn])
+    blocks: list[PlanBlockIn] = Field(default_factory=list[PlanBlockIn])
 
 
 class ReplacePlanIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     expected_revision: Annotated[int, Field(gt=0)]
-    wake_time: time
-    sleep_time: time
-    blocks: Annotated[list[PlanBlockIn], Field(min_length=1)]
+    todos: list[PlanTodoIn] = Field(default_factory=list[PlanTodoIn])
+    blocks: list[PlanBlockIn] = Field(default_factory=list[PlanBlockIn])
 
 
 class ActivityBlockOut(BaseModel):
     block_id: domain.PlanBlockId
-    starts_at: datetime
-    ends_at: datetime
-    start_time: time
-    end_time: time
+    starts_at: ResolvedUtcInstant
+    ends_at: ResolvedUtcInstant
     kind: Literal[domain.BlockKind.ACTIVITY]
     activity_type: domain.ActivityType
     note: str | None
@@ -60,19 +178,91 @@ class ActivityBlockOut(BaseModel):
 
 class StudyBlockOut(BaseModel):
     block_id: domain.PlanBlockId
-    starts_at: datetime
-    ends_at: datetime
-    start_time: time
-    end_time: time
+    starts_at: ResolvedUtcInstant
+    ends_at: ResolvedUtcInstant
     kind: Literal[domain.BlockKind.STUDY]
     catalog_id: domain.CatalogId
-    study_method: domain.StudyMethod
-    study_material: domain.StudyMaterial | None
-    question_type: domain.QuestionType | None
+    material: domain.StudyMaterial
+    resource_ids: tuple[domain.ResourceId, ...]
+    note: str | None
+
+
+class ReviewBlockOut(BaseModel):
+    block_id: domain.PlanBlockId
+    starts_at: ResolvedUtcInstant
+    ends_at: ResolvedUtcInstant
+    kind: Literal[domain.BlockKind.REVIEW]
+    catalog_id: domain.CatalogId
+    material: domain.StudyMaterial
+    resource_ids: tuple[domain.ResourceId, ...]
+    note: str | None
+
+
+class VideoBlockOut(BaseModel):
+    block_id: domain.PlanBlockId
+    starts_at: ResolvedUtcInstant
+    ends_at: ResolvedUtcInstant
+    kind: Literal[domain.BlockKind.VIDEO]
+    catalog_id: domain.CatalogId
+    instructor_ids: tuple[domain.InstructorId, ...]
+    note: str | None
+
+
+class QuestionsBlockOut(BaseModel):
+    block_id: domain.PlanBlockId
+    starts_at: ResolvedUtcInstant
+    ends_at: ResolvedUtcInstant
+    kind: Literal[domain.BlockKind.QUESTIONS]
+    catalog_id: domain.CatalogId
+    question_type: domain.QuestionType
+    question_mode: domain.QuestionMode
+    question_origin: domain.QuestionOrigin
+    question_count: int | None
+    resource_ids: tuple[domain.ResourceId, ...]
+    note: str | None
+
+
+class QuestionReportBlockOut(BaseModel):
+    block_id: domain.PlanBlockId
+    starts_at: ResolvedUtcInstant
+    ends_at: ResolvedUtcInstant
+    kind: Literal[domain.BlockKind.QUESTION_REPORT]
+    note: str | None
 
 
 type PlanBlockOut = Annotated[
-    ActivityBlockOut | StudyBlockOut, Field(discriminator="kind")
+    ActivityBlockOut
+    | StudyBlockOut
+    | ReviewBlockOut
+    | VideoBlockOut
+    | QuestionsBlockOut
+    | QuestionReportBlockOut,
+    Field(discriminator="kind"),
+]
+
+
+class WakeUpTodoOut(BaseModel):
+    todo_id: domain.PlanTodoId
+    kind: Literal[domain.TodoKind.WAKE_UP]
+    scheduled_at: ResolvedUtcInstant
+
+
+class SleepTodoOut(BaseModel):
+    todo_id: domain.PlanTodoId
+    kind: Literal[domain.TodoKind.SLEEP]
+    scheduled_at: ResolvedUtcInstant
+
+
+class OtherTodoOut(BaseModel):
+    todo_id: domain.PlanTodoId
+    kind: Literal[domain.TodoKind.OTHER]
+    text: str
+    scheduled_at: ResolvedUtcInstant | None
+
+
+type PlanTodoOut = Annotated[
+    WakeUpTodoOut | SleepTodoOut | OtherTodoOut,
+    Field(discriminator="kind"),
 ]
 
 
@@ -81,19 +271,50 @@ class PlanOut(BaseModel):
     student_id: domain.StudentId
     source: domain.PlanSource
     creator_id: domain.CreatorId
-    plan_date: date
-    timezone: Annotated[
-        str, Field(description="IANA timezone used for local clock fields.")
-    ]
-    wake_at: datetime
-    sleep_at: datetime
-    wake_time: time
-    sleep_time: time
+    plan_date: TehranPlanDate
     revision: int
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcTimestamp
+    updated_at: UtcTimestamp
+    todos: tuple[PlanTodoOut, ...]
     blocks: tuple[PlanBlockOut, ...]
 
 
-class PlanListOut(BaseModel):
-    items: tuple[PlanOut, ...]
+class ActivityBlockSummaryOut(BaseModel):
+    starts_at: ResolvedUtcInstant
+    ends_at: ResolvedUtcInstant
+    kind: Literal[domain.BlockKind.ACTIVITY]
+
+
+class QuestionReportBlockSummaryOut(BaseModel):
+    starts_at: ResolvedUtcInstant
+    ends_at: ResolvedUtcInstant
+    kind: Literal[domain.BlockKind.QUESTION_REPORT]
+
+
+class LearningBlockSummaryOut(BaseModel):
+    starts_at: ResolvedUtcInstant
+    ends_at: ResolvedUtcInstant
+    kind: Literal[
+        domain.BlockKind.STUDY,
+        domain.BlockKind.REVIEW,
+        domain.BlockKind.VIDEO,
+        domain.BlockKind.QUESTIONS,
+    ]
+    catalog_id: domain.CatalogId
+
+
+type PlanBlockSummaryOut = Annotated[
+    ActivityBlockSummaryOut | QuestionReportBlockSummaryOut | LearningBlockSummaryOut,
+    Field(discriminator="kind"),
+]
+
+
+class PlanSummaryOut(BaseModel):
+    plan_id: domain.PlanId
+    plan_date: TehranPlanDate
+    source: domain.PlanSource
+    blocks: tuple[PlanBlockSummaryOut, ...]
+
+
+class PlanSummaryListOut(BaseModel):
+    items: tuple[PlanSummaryOut, ...]

@@ -5,6 +5,16 @@ from pydantic import BaseModel, Field
 
 from .... import domain
 
+TehranOffsetTimestamp = Annotated[
+    datetime,
+    Field(
+        description=(
+            "Timezone-aware timestamp serialized with the response timezone's UTC "
+            "offset; the timezone is Asia/Tehran in v1."
+        )
+    ),
+]
+
 
 class LeaderboardEntryOut(BaseModel):
     rank: int
@@ -16,19 +26,27 @@ class LeaderboardEntryOut(BaseModel):
 
 
 class PreviousPeriodTopOut(BaseModel):
-    period_start: datetime
-    period_end: datetime
+    period_start: TehranOffsetTimestamp
+    period_end: TehranOffsetTimestamp
     items: tuple[LeaderboardEntryOut, ...]
 
 
 class LeaderboardPageOut(BaseModel):
     leaderboard: domain.LeaderboardKind
     period: domain.LeaderboardPeriod
-    timezone: str
+    timezone: Annotated[
+        str,
+        Field(
+            description=(
+                "IANA timezone used by all period and calculation timestamps in "
+                "this response; currently Asia/Tehran."
+            )
+        ),
+    ]
     score_unit: domain.LeaderboardScoreUnit
-    period_start: datetime
-    period_end: datetime
-    calculated_at: datetime
+    period_start: TehranOffsetTimestamp
+    period_end: TehranOffsetTimestamp
+    calculated_at: TehranOffsetTimestamp
     items: tuple[LeaderboardEntryOut, ...]
     next_cursor: Annotated[
         str | None,

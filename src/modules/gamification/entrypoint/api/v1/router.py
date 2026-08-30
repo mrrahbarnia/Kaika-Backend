@@ -38,6 +38,7 @@ def _profile_out(view: application.ProfileView) -> dtos.ProfileOut:
 
 @router.get(
     "/me",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.ProfileOut],
     response_description="Current gamification profile retrieved.",
     responses=documented_errors(
@@ -106,6 +107,7 @@ async def book_rest(
 
 @router.post(
     "/recovery-challenges/{challenge_id}/accept",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[None],
     response_description="Recovery challenge accepted.",
     responses=documented_errors(

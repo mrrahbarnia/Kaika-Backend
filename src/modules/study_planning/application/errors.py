@@ -19,3 +19,7 @@ class StudyPlanAlreadyExists(StudyPlanningApplicationError):
 
 class StudyPlanCatalogNotFound(StudyPlanningApplicationError):
     default_message = "a learning directory catalog item was not found"
+
+
+class StudyPlanDirectoryReferenceNotFound(StudyPlanningApplicationError):
+    default_message = "a learning directory resource or instructor was not found"

@@ -61,6 +61,7 @@ def _headers(
 
 @router.get(
     "/catalog-items",
+    status_code=status.HTTP_200_OK,
     response_model=list[dtos.CatalogItemOut],
     response_description="Active catalog items retrieved.",
     responses={
@@ -126,6 +127,7 @@ async def get_catalog_items(
 
 @router.get(
     "/instructors",
+    status_code=status.HTTP_200_OK,
     response_model=list[dtos.InstructorOut],
     response_description="Active instructors retrieved.",
     responses={
@@ -191,6 +193,7 @@ async def get_instructors(
 
 @router.get(
     "/resources",
+    status_code=status.HTTP_200_OK,
     response_model=list[dtos.ResourceOut],
     response_description="Active resources retrieved.",
     responses={

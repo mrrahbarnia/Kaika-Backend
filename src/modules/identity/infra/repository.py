@@ -69,32 +69,36 @@ class PostgresUserRepository:
             .where(AccountModel.phone_number == str(phone_number))
             .limit(1)
         )
-        row = (await session.execute(statement)).one_or_none()
+        row = (await session.execute(statement)).tuples().one_or_none()
         return self._to_domain(row) if row is not None else None
 
     async def get_active_student_profile_by_phone(
         self, session: AsyncSession, phone_number: domain.PhoneNumber
     ) -> StudentProfileRecord | None:
         row = (
-            await session.execute(
-                sa.select(
-                    AccountModel.id,
-                    ProfileModel.first_name,
-                    ProfileModel.last_name,
+            (
+                await session.execute(
+                    sa.select(
+                        AccountModel.id,
+                        ProfileModel.first_name,
+                        ProfileModel.last_name,
+                    )
+                    .select_from(AccountModel)
+                    .join(ProfileModel, AccountModel.id == ProfileModel.user_id)
+                    .where(
+                        AccountModel.phone_number == str(phone_number),
+                        AccountModel.status == domain.AccountStatus.ACTIVE,
+                        AccountModel.role == domain.PlatformRole.USER,
+                    )
+                    .limit(1)
                 )
-                .select_from(AccountModel)
-                .join(ProfileModel, AccountModel.id == ProfileModel.user_id)
-                .where(
-                    AccountModel.phone_number == str(phone_number),
-                    AccountModel.status == domain.AccountStatus.ACTIVE,
-                    AccountModel.role == domain.PlatformRole.USER,
-                )
-                .limit(1)
             )
-        ).one_or_none()
+            .tuples()
+            .one_or_none()
+        )
         if row is None:
             return None
-        user_id, first_name, last_name = row.tuple()
+        user_id, first_name, last_name = row
         return StudentProfileRecord(
             user_id=domain.UserId(user_id),
             first_name=first_name,
@@ -118,7 +122,7 @@ class PostgresUserRepository:
             )
             statement = statement.with_for_update(skip_locked=db_lock.skip_locked)
 
-        row = (await session.execute(statement)).one_or_none()
+        row = (await session.execute(statement)).tuples().one_or_none()
         return self._to_domain(row) if row is not None else None
 
     async def get_active_by_invitation_code(
@@ -167,16 +171,16 @@ class PostgresUserRepository:
             .group_by(ProfileModel.invitation_code)
         )
 
-        row = (await session.execute(statement)).one_or_none()
+        row = (await session.execute(statement)).tuples().one_or_none()
 
         if row is None:
             return None
 
-        row_tuple = row.tuple()
+        invitation_code, activated_invite_count = row
 
         return InvitationSummaryRecord(
-            invitation_code=row_tuple[0],
-            activated_invite_count=row_tuple[1],
+            invitation_code=invitation_code,
+            activated_invite_count=activated_invite_count,
         )
 
     async def update(self, session: AsyncSession, user: domain.User) -> None:
@@ -214,8 +218,8 @@ class PostgresUserRepository:
         )
 
     @staticmethod
-    def _to_domain(row: sa.Row[tuple[AccountModel, ProfileModel]]) -> domain.User:
-        account, profile = row.tuple()
+    def _to_domain(row: tuple[AccountModel, ProfileModel]) -> domain.User:
+        account, profile = row
         return domain.User.rehydrate(
             user_id=domain.UserId(account.id),
             first_name=profile.first_name,
@@ -263,25 +267,29 @@ class PostgresNotificationRecipientDirectory:
         self, session: AsyncSession, user_id: UUID
     ) -> NotificationRecipientRecord | None:
         row = (
-            await session.execute(
-                sa.select(
-                    AccountModel.id,
-                    AccountModel.role,
-                    AccountModel.phone_number,
-                    sa.func.coalesce(
-                        AccountModel.activated_at, AccountModel.updated_at
-                    ).label("activated_at"),
+            (
+                await session.execute(
+                    sa.select(
+                        AccountModel.id,
+                        AccountModel.role,
+                        AccountModel.phone_number,
+                        sa.func.coalesce(
+                            AccountModel.activated_at, AccountModel.updated_at
+                        ).label("activated_at"),
+                    )
+                    .where(
+                        AccountModel.id == user_id,
+                        AccountModel.status == domain.AccountStatus.ACTIVE,
+                    )
+                    .limit(1)
                 )
-                .where(
-                    AccountModel.id == user_id,
-                    AccountModel.status == domain.AccountStatus.ACTIVE,
-                )
-                .limit(1)
             )
-        ).one_or_none()
+            .tuples()
+            .one_or_none()
+        )
         if row is None:
             return None
-        recipient_id, role, phone_number, activated_at = row.tuple()
+        recipient_id, role, phone_number, activated_at = row
         return NotificationRecipientRecord(
             user_id=domain.UserId(recipient_id),
             role=role,
@@ -301,9 +309,9 @@ class PostgresNotificationRecipientDirectory:
             AccountModel.id,
             AccountModel.role,
             AccountModel.phone_number,
-            sa.func.coalesce(
-                AccountModel.activated_at, AccountModel.updated_at
-            ).label("activated_at"),
+            sa.func.coalesce(AccountModel.activated_at, AccountModel.updated_at).label(
+                "activated_at"
+            ),
         ).where(
             AccountModel.status == domain.AccountStatus.ACTIVE,
             sa.func.coalesce(AccountModel.activated_at, AccountModel.updated_at)
@@ -312,8 +320,10 @@ class PostgresNotificationRecipientDirectory:
         if cursor is not None:
             statement = statement.where(AccountModel.id > cursor)
         rows = (
-            await session.execute(statement.order_by(AccountModel.id).limit(limit))
-        ).all()
+            (await session.execute(statement.order_by(AccountModel.id).limit(limit)))
+            .tuples()
+            .all()
+        )
         return tuple(
             NotificationRecipientRecord(
                 user_id=domain.UserId(user_id),
@@ -322,5 +332,4 @@ class PostgresNotificationRecipientDirectory:
                 activated_at=activated_at,
             )
             for user_id, role, phone_number, activated_at in rows
-            if activated_at is not None
         )

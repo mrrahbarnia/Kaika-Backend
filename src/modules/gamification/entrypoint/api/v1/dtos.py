@@ -1,8 +1,18 @@
 from datetime import date, datetime
+from typing import Annotated
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .... import domain
+
+TehranCalendarDate = Annotated[
+    date,
+    Field(description="Gregorian calendar date interpreted in Asia/Tehran."),
+]
+UtcDeadline = Annotated[
+    datetime,
+    Field(description="Timezone-aware UTC deadline."),
+]
 
 
 class LevelOut(BaseModel):
@@ -26,8 +36,8 @@ class AchievementFamilyOut(BaseModel):
 
 class RestOut(BaseModel):
     rest_id: domain.RestId
-    start_date: date
-    end_date: date
+    start_date: TehranCalendarDate
+    end_date: TehranCalendarDate
     status: domain.RestStatus
 
 
@@ -38,8 +48,8 @@ class RecoveryOut(BaseModel):
     recoverable_streak: int
     progress: int
     required_sessions: int
-    acceptance_deadline: datetime
-    completion_deadline: datetime | None
+    acceptance_deadline: UtcDeadline
+    completion_deadline: UtcDeadline | None
 
 
 class ProfileOut(BaseModel):
@@ -55,8 +65,8 @@ class ProfileOut(BaseModel):
 
 
 class BookRestIn(BaseModel):
-    start_date: date
-    end_date: date
+    start_date: TehranCalendarDate
+    end_date: TehranCalendarDate
 
 
 class BookRestOut(BaseModel):

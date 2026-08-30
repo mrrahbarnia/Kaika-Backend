@@ -77,6 +77,7 @@ async def create_campaign(
 
 @router.get(
     "/campaigns/{campaign_id}",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.CampaignOut],
     response_description="Notification campaign status retrieved.",
     responses=documented_errors(
@@ -108,6 +109,7 @@ async def get_campaign(
 
 @router.get(
     "",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.NotificationPageOut],
     response_description="In-app notifications retrieved.",
     responses=documented_errors(
@@ -142,6 +144,7 @@ async def list_notifications(
 
 @router.post(
     "/{notification_id}/read",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.NotificationOut],
     response_description="Notification marked as read.",
     responses=documented_errors(
@@ -174,6 +177,7 @@ async def mark_notification_read(
 
 @router.get(
     "/{notification_id}",
+    status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.NotificationOut],
     response_description="Notification detail retrieved.",
     responses=documented_errors(

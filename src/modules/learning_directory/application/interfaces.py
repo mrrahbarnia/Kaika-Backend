@@ -10,3 +10,13 @@ class CatalogItemLookup(Protocol):
     async def active_ids(
         self, session: AsyncSession, item_ids: frozenset[UUID]
     ) -> frozenset[UUID]: ...
+
+
+class DirectoryReferenceLookup(Protocol):
+    async def active_resource_ids(
+        self, session: AsyncSession, resource_ids: frozenset[UUID]
+    ) -> frozenset[UUID]: ...
+
+    async def active_instructor_ids(
+        self, session: AsyncSession, instructor_ids: frozenset[UUID]
+    ) -> frozenset[UUID]: ...

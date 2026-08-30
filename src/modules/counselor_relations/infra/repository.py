@@ -185,7 +185,7 @@ class CounselorRelationRepository:
                     StudentRelationModel.student_id.desc(),
                 ).limit(limit)
             )
-        ).all()
+        ).tuples().all()
         return [
             AssignmentRecord(
                 counselor_id=domain.CounselorId(row[0]),

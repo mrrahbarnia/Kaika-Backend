@@ -139,7 +139,8 @@ Authenticated users may read their profile, book a planned rest, and accept thei
 offered recovery challenge. The profile returns rounded XP, current and next level,
 streak and frozen balance, open rest and recovery state, and for every achievement
 family its current progress, highest earned level, and exactly the next enabled
-locked level.
+locked level. Planned-rest `start_date` and `end_date` are Gregorian calendar dates
+interpreted in `Asia/Tehran`; recovery deadline timestamps are timezone-aware UTC.
 
 ## Concurrency and Persistence
 
