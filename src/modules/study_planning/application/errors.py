@@ -23,3 +23,15 @@ class StudyPlanCatalogNotFound(StudyPlanningApplicationError):
 
 class StudyPlanDirectoryReferenceNotFound(StudyPlanningApplicationError):
     default_message = "a learning directory resource or instructor was not found"
+
+
+class StudyPlanReportTargetNotFound(StudyPlanningApplicationError):
+    default_message = "the study plan report target was not found"
+
+
+class StudyPlanReportContentInvalid(StudyPlanningApplicationError):
+    default_message = "study plan report content is invalid"
+
+
+class StudyPlanReportConflict(StudyPlanningApplicationError):
+    default_message = "the study plan report cannot be written in its current state"

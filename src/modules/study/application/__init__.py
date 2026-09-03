@@ -23,9 +23,12 @@ from .models import (
     JoinRequestDecision,
     JoinRequestView,
     JoinRoomCommand,
+    LearningBlockReportCommand,
     MemberRoleChange,
     MembershipView,
     MyRoomSummary,
+    PlannedBlockProgressResult,
+    PlannedBlockProgressView,
     ResolveJoinRequestCommand,
     RoomDetail,
     RoomSummary,
@@ -35,7 +38,7 @@ from .models import (
     SubmitSessionReflectionResult,
 )
 from .queries import StudyQueryService
-from .services import RoomService, SessionService
+from .services import PlannedBlockReportingService, RoomService, SessionService
 
 __all__ = [
     "ActorContext",
@@ -53,9 +56,13 @@ __all__ = [
     "JoinRequestDecision",
     "JoinRequestView",
     "JoinRoomCommand",
+    "LearningBlockReportCommand",
     "MemberRoleChange",
     "MembershipView",
     "MyRoomSummary",
+    "PlannedBlockProgressResult",
+    "PlannedBlockProgressView",
+    "PlannedBlockReportingService",
     "ResolveJoinRequestCommand",
     "RoomDetail",
     "RoomService",

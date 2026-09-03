@@ -298,6 +298,26 @@ Session start accepts an optional `catalog_id`; session list and active-session
 responses return it. Missing or inactive catalog identifiers are reported as not
 found.
 
+Planned session start accepts a Study Planning block ID instead of a caller-supplied
+catalog ID. Study Planning resolves the authoritative catalog only for the owning
+student and only while a `STUDY`, `REVIEW`, `VIDEO`, or `QUESTIONS` block's
+half-open interval contains the start instant. `ACTIVITY` and `QUESTION_REPORT`
+never start sessions.
+
+Study owns planned-block progress. Its batch endpoints accept 1–100 unique block
+IDs, preserve request order, and return zero entries as well as whole completed
+seconds at a UTC calculation instant. Only completed sessions for the requested
+student and block contribute; active, generic, and foreign-user sessions do not.
+The full completed-session duration contributes even when completion occurs after
+the block end. Completion is `completed_seconds * 10 >= planned_seconds * 9`, and
+raw progress is not capped.
+
+Students submit learning notes and incomplete reasons through Study. For an
+incomplete reason, Study first rejects an active linked session, then aggregates
+completed duration and invokes Study Planning's application-owned report writer in
+the same transaction. Assigned counselors may use the counselor batch progress
+endpoint through CounselorRelations' assignment lookup but cannot write reports.
+
 ## Transaction and Consistency Rules
 
 - Aggregate state changes and their outbox records commit in one transaction.

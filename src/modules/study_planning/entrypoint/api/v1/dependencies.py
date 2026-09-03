@@ -20,14 +20,20 @@ from src.shared.entrypoint.dependencies import get_session_maker
 from ....application import (
     PlannedStudyBlockLookup,
     StudyPlanningBlockLookupService,
+    StudyPlanningLearningReportWriter,
     StudyPlanQueryService,
+    StudyPlanReportService,
     StudyPlanService,
 )
-from ....infra import StudyPlanRepo
+from ....infra import StudyPlanRepo, StudyPlanReportRepo
 
 
 def get_repo() -> StudyPlanRepo:
     return StudyPlanRepo()
+
+
+def get_report_repo() -> StudyPlanReportRepo:
+    return StudyPlanReportRepo()
 
 
 def get_counselor_assignment_lookup() -> CounselorAssignmentLookup:
@@ -55,6 +61,25 @@ def get_service(
         session_maker=session_maker,
         outbox_writer=OutboxWriter(PostgresEventRepo()),
     )
+
+
+def get_report_service(
+    session_maker: Annotated[
+        async_sessionmaker[AsyncSession], Depends(get_session_maker)
+    ],
+    repo: Annotated[StudyPlanReportRepo, Depends(get_report_repo)],
+) -> StudyPlanReportService:
+    return StudyPlanReportService(
+        repo=repo,
+        session_maker=session_maker,
+        outbox_writer=OutboxWriter(PostgresEventRepo()),
+    )
+
+
+def get_learning_report_writer(
+    repo: Annotated[StudyPlanReportRepo, Depends(get_report_repo)],
+) -> StudyPlanningLearningReportWriter:
+    return StudyPlanningLearningReportWriter(repo, OutboxWriter(PostgresEventRepo()))
 
 
 def get_query_service(

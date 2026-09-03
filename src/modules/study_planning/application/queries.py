@@ -6,17 +6,38 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.modules.counselor_relations.application import CounselorAssignmentLookup
 
 from .. import domain
-from ..infra import PlanSummaryBlockRecord, PlanSummaryRecord, StudyPlanRepo
+from ..infra import (
+    PlanDetailBlockRecord,
+    PlanDetailRecord,
+    PlanSummaryBlockRecord,
+    PlanSummaryRecord,
+    StudyPlanRepo,
+)
 from . import errors
 from .models import (
     ActivityBlockSummaryView,
+    ActivityBlockView,
     ActorContext,
+    CompletionReportView,
     LearningBlockSummaryView,
+    LearningReportView,
+    OtherTodoView,
     PlanBlockSummaryView,
+    PlanBlockView,
+    PlanDetailView,
+    PlanReportsView,
     PlanSummaryView,
+    PlanTodoView,
     PlanView,
     QuestionReportBlockSummaryView,
-    to_plan_view,
+    QuestionReportBlockView,
+    QuestionResultView,
+    QuestionsBlockView,
+    ReviewBlockView,
+    SleepTodoView,
+    StudyBlockView,
+    VideoBlockView,
+    WakeUpTodoView,
 )
 
 
@@ -66,20 +87,211 @@ class StudyPlanQueryService:
 
         return tuple(self._summary_view(plan) for plan in plans)
 
-    async def get(self, actor: ActorContext, plan_id: domain.PlanId) -> PlanView:
+    async def get(self, actor: ActorContext, plan_id: domain.PlanId) -> PlanDetailView:
         async with self._session_maker.begin() as session:
-            plan = await self._repo.get_by_id(session, plan_id)
-            if plan is None:
+            root = await self._repo.get_detail_root(session, plan_id)
+            if root is None:
                 raise errors.StudyPlanNotFound()
 
-            if (actor.is_student) and (actor.user_id == plan.student_id):
-                return to_plan_view(plan)
+            if (actor.is_student) and (actor.user_id == root.student_id):
+                return self._detail_view(await self._repo.get_detail(session, root))
 
             if actor.is_counselor:
-                await self._require_assignment(session, actor.user_id, plan.student_id)
-                return to_plan_view(plan)
+                await self._require_assignment(session, actor.user_id, root.student_id)
+                return self._detail_view(await self._repo.get_detail(session, root))
 
             raise errors.StudyPlanningAccessDenied()
+
+    @staticmethod
+    def _detail_view(record: PlanDetailRecord) -> PlanDetailView:
+        todos: list[PlanTodoView] = []
+        todo_reports: dict[domain.PlanTodoId, CompletionReportView] = {}
+        for todo_record in record.todos:
+            if todo_record.kind is domain.TodoKind.WAKE_UP:
+                if todo_record.scheduled_at is None:
+                    raise domain.InvalidStudyPlan("wake-up todo detail is invalid")
+                todos.append(
+                    WakeUpTodoView(
+                        todo_id=todo_record.todo_id,
+                        kind=domain.TodoKind.WAKE_UP,
+                        scheduled_at=todo_record.scheduled_at,
+                    )
+                )
+            elif todo_record.kind is domain.TodoKind.SLEEP:
+                if todo_record.scheduled_at is None:
+                    raise domain.InvalidStudyPlan("sleep todo detail is invalid")
+                todos.append(
+                    SleepTodoView(
+                        todo_id=todo_record.todo_id,
+                        kind=domain.TodoKind.SLEEP,
+                        scheduled_at=todo_record.scheduled_at,
+                    )
+                )
+            elif todo_record.kind is domain.TodoKind.OTHER:
+                if todo_record.text is None:
+                    raise domain.InvalidStudyPlan("other todo detail is invalid")
+                todos.append(
+                    OtherTodoView(
+                        todo_id=todo_record.todo_id,
+                        kind=domain.TodoKind.OTHER,
+                        text=todo_record.text,
+                        scheduled_at=todo_record.scheduled_at,
+                    )
+                )
+            else:
+                raise domain.InvalidStudyPlan("todo kind is invalid")
+            if todo_record.report is not None:
+                todo_reports[todo_record.todo_id] = CompletionReportView(
+                    completed=todo_record.report.completed,
+                    note=todo_record.report.note,
+                    updated_at=todo_record.report.updated_at,
+                )
+
+        blocks: list[PlanBlockView] = []
+        activity_reports: dict[domain.PlanBlockId, CompletionReportView] = {}
+        learning_reports: dict[domain.PlanBlockId, LearningReportView] = {}
+        question_results: dict[domain.PlanBlockId, QuestionResultView] = {}
+        for block_record in record.blocks:
+            blocks.append(StudyPlanQueryService._detail_block_view(block_record))
+            if block_record.activity_report is not None:
+                activity_reports[block_record.block_id] = CompletionReportView(
+                    completed=block_record.activity_report.completed,
+                    note=block_record.activity_report.note,
+                    updated_at=block_record.activity_report.updated_at,
+                )
+            if block_record.learning_report is not None:
+                learning_reports[block_record.block_id] = LearningReportView(
+                    note=block_record.learning_report.note,
+                    incomplete_reason=block_record.learning_report.incomplete_reason,
+                    incomplete_reason_other_note=(
+                        block_record.learning_report.incomplete_reason_other_note
+                    ),
+                    updated_at=block_record.learning_report.updated_at,
+                )
+            if block_record.question_result is not None:
+                result = block_record.question_result
+                question_results[block_record.block_id] = QuestionResultView(
+                    actual_question_count=result.actual_question_count,
+                    wrong_question_count=result.wrong_question_count,
+                    unanswered_question_count=result.unanswered_question_count,
+                    correct_question_count=(
+                        result.actual_question_count
+                        - result.wrong_question_count
+                        - result.unanswered_question_count
+                    ),
+                    wrong_reason=result.wrong_reason,
+                    unanswered_reason=result.unanswered_reason,
+                    wrong_reason_other_note=result.wrong_reason_other_note,
+                    unanswered_reason_other_note=(result.unanswered_reason_other_note),
+                    note=result.note,
+                    completed=True,
+                    updated_at=result.updated_at,
+                )
+
+        root = record.root
+        return PlanDetailView(
+            plan=PlanView(
+                plan_id=root.plan_id,
+                student_id=root.student_id,
+                source=root.source,
+                creator_id=root.creator_id,
+                plan_date=root.plan_date,
+                revision=root.revision,
+                created_at=root.created_at,
+                updated_at=root.updated_at,
+                todos=tuple(todos),
+                blocks=tuple(blocks),
+            ),
+            reports=PlanReportsView(
+                todo_reports=todo_reports,
+                activity_reports=activity_reports,
+                learning_reports=learning_reports,
+                question_results=question_results,
+            ),
+        )
+
+    @staticmethod
+    def _detail_block_view(record: PlanDetailBlockRecord) -> PlanBlockView:
+        if record.kind is domain.BlockKind.ACTIVITY:
+            if record.activity_type is None:
+                raise domain.InvalidStudyPlan("activity block detail is invalid")
+            return ActivityBlockView(
+                block_id=record.block_id,
+                starts_at=record.starts_at,
+                ends_at=record.ends_at,
+                kind=domain.BlockKind.ACTIVITY,
+                activity_type=record.activity_type,
+                note=record.note,
+            )
+        if record.kind in (domain.BlockKind.STUDY, domain.BlockKind.REVIEW):
+            if record.catalog_id is None or record.material is None:
+                raise domain.InvalidStudyPlan("material block detail is invalid")
+            if record.kind is domain.BlockKind.STUDY:
+                return StudyBlockView(
+                    block_id=record.block_id,
+                    starts_at=record.starts_at,
+                    ends_at=record.ends_at,
+                    kind=domain.BlockKind.STUDY,
+                    catalog_id=record.catalog_id,
+                    material=record.material,
+                    resource_ids=record.resource_ids,
+                    note=record.note,
+                )
+            return ReviewBlockView(
+                block_id=record.block_id,
+                starts_at=record.starts_at,
+                ends_at=record.ends_at,
+                kind=domain.BlockKind.REVIEW,
+                catalog_id=record.catalog_id,
+                material=record.material,
+                resource_ids=record.resource_ids,
+                note=record.note,
+            )
+        if record.kind is domain.BlockKind.VIDEO:
+            if record.catalog_id is None:
+                raise domain.InvalidStudyPlan("video block detail is invalid")
+            return VideoBlockView(
+                block_id=record.block_id,
+                starts_at=record.starts_at,
+                ends_at=record.ends_at,
+                kind=domain.BlockKind.VIDEO,
+                catalog_id=record.catalog_id,
+                instructor_ids=record.instructor_ids,
+                note=record.note,
+            )
+        if record.kind is domain.BlockKind.QUESTIONS:
+            if (
+                record.catalog_id is None
+                or record.question_type is None
+                or record.question_mode is None
+                or record.question_origin is None
+            ):
+                raise domain.InvalidStudyPlan("question block detail is invalid")
+            return QuestionsBlockView(
+                block_id=record.block_id,
+                starts_at=record.starts_at,
+                ends_at=record.ends_at,
+                kind=domain.BlockKind.QUESTIONS,
+                catalog_id=record.catalog_id,
+                question_type=record.question_type,
+                question_mode=record.question_mode,
+                question_origin=record.question_origin,
+                suggested_question_count=record.suggested_question_count,
+                resource_ids=record.resource_ids,
+                note=record.note,
+            )
+        if record.kind is not domain.BlockKind.QUESTION_REPORT:
+            raise domain.InvalidStudyPlan("block kind is invalid")
+        if record.questions_block_id is None:
+            raise domain.InvalidStudyPlan("question report block detail is invalid")
+        return QuestionReportBlockView(
+            block_id=record.block_id,
+            starts_at=record.starts_at,
+            ends_at=record.ends_at,
+            kind=domain.BlockKind.QUESTION_REPORT,
+            questions_block_id=record.questions_block_id,
+            note=record.note,
+        )
 
     @staticmethod
     def _summary_view(record: PlanSummaryRecord) -> PlanSummaryView:

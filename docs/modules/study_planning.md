@@ -40,14 +40,16 @@ counselor assignments, the Learning Directory, study rooms, or study sessions.
   Learning Directory instructors. Instructor-to-catalog association is not
   required.
 - `QUESTIONS` requires an active catalog ID, `TEST` or `DESCRIPTIVE`, a mode of
-  `EDUCATIONAL`, `PRACTICE`, `TIMED`, or `EXAM`, and an optional positive count.
+  `EDUCATIONAL`, `PRACTICE`, `TIMED`, or `EXAM`, and an optional positive
+  `suggested_question_count`.
   Both question types use the same origins: `SUPPLEMENTARY_BOOK_LESSON` or
   `EXAM_QUESTIONS`. Only a supplementary origin may select optional unique active
   resources.
-- `QUESTION_REPORT` is an unlinked schedule reminder with no catalog or result
-  fields. Any number may occur, but each must end by midnight following
-  `plan_date`. Future report submission is allowed throughout that Tehran target
-  date rather than only during the reminder interval.
+- Each `QUESTION_REPORT` is linked to exactly one `QUESTIONS` block from the same
+  submitted schedule, starts at or after that questions block ends, and has no
+  catalog. A questions block has at most one report reminder and may have none.
+  Clients link the pair with a request-only UUID; only generated stable block IDs
+  are persisted and returned.
 - Persistence gives every block one shared timeline identity and stores common
   learning, semantic detail, resource, and instructor selections in internal
   one-to-one or association tables.
@@ -82,10 +84,46 @@ it with the session transaction to resolve an owned `STUDY`, `REVIEW`, `VIDEO`, 
 result contains the authoritative catalog UUID. Study stores the block UUID
 without a foreign key. Activity and question-report blocks never resolve.
 
+Study Planning also exposes `LearningBlockReportWriter`. Study calls it with the
+caller's transaction after checking active linked sessions and calculating
+completed linked-session seconds. Study Planning remains authoritative for block
+ownership, kind, report windows, block-end eligibility, the 90% threshold, report
+persistence, and report Outbox facts.
+
+## Daily reporting
+
+- Report rows are mutable, last-write-wins records separate from immutable plan
+  schedules. No report revision or exclusive lock is used.
+- Only the student owning a plan writes reports. The student and their currently
+  assigned counselor may read them in plan detail; administrators have no implicit
+  access. List projections never contain reports.
+- Todo and activity reports distinguish no report from an explicit
+  `completed=false`; each accepts an optional nonblank general note.
+- Learning reports accept a general note and an optional incomplete reason. An
+  incomplete reason is accepted only after the block ends, when no linked Study
+  session is active, and completed linked-session time is below 90% of scheduled
+  seconds. `OTHER` alone permits its separate optional nonblank Other note.
+- Question results require nonnegative actual, wrong, and unanswered counts;
+  wrong plus unanswered cannot exceed actual. Correct count is derived. Wrong and
+  unanswered reasons are required exactly when their count is positive. Each
+  `OTHER` reason alone permits its own separate optional Other note. A valid result,
+  including actual zero, completes the linked `QUESTION_REPORT` reminder.
+- Question outcome reasons are `CARELESSNESS`, `CONCEPTUAL_WEAKNESS`,
+  `FORGETFULNESS`, `CALCULATION_PROBLEM`, `TIME_SHORTAGE`, `OPTION_HESITATION`,
+  and `OTHER`. Learning incomplete reasons are `TIME_SHORTAGE`,
+  `TOPIC_DIFFICULTY`, `DISTRACTION`, `FATIGUE`, `INAPPROPRIATE_PLANNING`,
+  `PERSONAL_PROBLEM`, and `OTHER`.
+- Todo, activity, and question-result writes are open only during the target
+  Tehran date. Learning report writes are open from target-date midnight until
+  midnight after the following Tehran day. Reads remain available afterward.
+
 ## Events
 
-`StudyPlanCreated`, `StudyPlanRevised`, and `StudyPlanDeleted` are schema-version-1
-facts persisted to the Outbox with the aggregate transaction.
+`StudyPlanCreated`, `StudyPlanRevised`, `StudyPlanDeleted`,
+`StudyPlanTodoReported`, `StudyPlanActivityBlockReported`,
+`StudyPlanLearningBlockReported`, and `StudyPlanQuestionResultReported` are
+schema-version-1 facts persisted to the Outbox with their transaction. Report
+events never contain free-form notes.
 
 ## HTTP API
 
@@ -101,13 +139,31 @@ responses expose resolved UTC `scheduled_at`, `starts_at`, and `ends_at` instant
 without redundant local-clock or timezone fields. Todo and block collections are
 returned in their semantic order.
 
-Report results, completion calculations, counts, failure reasons, and report notes
-are intentionally deferred.
+The detail response nests nullable report objects on todos and blocks. Student-only
+item PUT endpoints replace todo, activity, and question-result reports. Learning
+reports are submitted through Study because Study owns session-duration state.
+
+## Read projections
+
+- Study Planning read projections are designed for their specific response and
+  retrieve only the data that response requires. Selecting a small ORM entity is
+  acceptable when the response needs most of its columns and doing so materially
+  simplifies typed mapping.
+- A plan-detail read loads the plan root once, then loads todos with their optional
+  reports, blocks with their one-to-one semantic details and optional reports, and
+  multi-value resource/instructor selections as separate grouped stages. The
+  application assembles these records without rehydrating the command aggregate.
+- Selective one-to-one joins are acceptable when they preserve one result row per
+  todo or block. Multi-value associations are never joined into the main block
+  result; they are selected separately and grouped by block ID in the application
+  to prevent Cartesian row multiplication.
+- Reducing query count must not duplicate plan-root data across child rows, load
+  unrelated columns merely for convenience, or multiply result rows. Persistent
+  denormalized projections and caches require measured need and separate approval.
 
 ## Deployment
 
-The semantic-block/todo migration intentionally resets Study Planning data and
-clears Study session block references because legacy plan-level wake/sleep and
-video/question rows cannot satisfy the new model. Pending Study Planning Outbox
-records must be drained before deployment; terminal historical facts remain
-retained.
+The phase-two migration intentionally resets Study Planning data and clears Study
+session block references because existing question-report reminders have no target
+link. Pending Study Planning Outbox records must be drained before deployment;
+terminal historical facts remain retained.

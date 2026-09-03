@@ -173,7 +173,7 @@ class StudyPlanQuestionBlockModel(BaseModel):
     __tablename__ = "study_plan_question_blocks"
     __table_args__ = (
         sa.CheckConstraint(
-            "question_count IS NULL OR question_count > 0",
+            "suggested_question_count IS NULL OR suggested_question_count > 0",
             name="ck_study_plan_question_blocks_count_positive",
         ),
     )
@@ -192,7 +192,7 @@ class StudyPlanQuestionBlockModel(BaseModel):
     question_origin: so.Mapped[domain.QuestionOrigin] = so.mapped_column(
         sa.Enum(domain.QuestionOrigin)
     )
-    question_count: so.Mapped[int | None] = so.mapped_column(BIGINT)
+    suggested_question_count: so.Mapped[int | None] = so.mapped_column(BIGINT)
 
 
 class StudyPlanQuestionResourceModel(BaseModel):
@@ -206,3 +206,144 @@ class StudyPlanQuestionResourceModel(BaseModel):
     resource_id: so.Mapped[domain.ResourceId] = so.mapped_column(
         sa.Uuid(as_uuid=True), primary_key=True
     )
+
+
+class StudyPlanQuestionReportBlockModel(BaseModel):
+    __tablename__ = "study_plan_question_report_blocks"
+
+    block_id: so.Mapped[domain.PlanBlockId] = so.mapped_column(
+        sa.Uuid(as_uuid=True),
+        sa.ForeignKey("study_plan_blocks.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    questions_block_id: so.Mapped[domain.PlanBlockId] = so.mapped_column(
+        sa.Uuid(as_uuid=True),
+        sa.ForeignKey("study_plan_question_blocks.block_id", ondelete="CASCADE"),
+        unique=True,
+    )
+
+
+class StudyPlanTodoReportModel(BaseModel):
+    __tablename__ = "study_plan_todo_reports"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "note IS NULL OR btrim(note) <> ''",
+            name="ck_study_plan_todo_reports_note_not_blank",
+        ),
+    )
+
+    todo_id: so.Mapped[domain.PlanTodoId] = so.mapped_column(
+        sa.Uuid(as_uuid=True),
+        sa.ForeignKey("study_plan_todos.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    completed: so.Mapped[bool]
+    note: so.Mapped[str | None] = so.mapped_column(sa.Text)
+    created_at: so.Mapped[datetime]
+    updated_at: so.Mapped[datetime]
+
+
+class StudyPlanActivityBlockReportModel(BaseModel):
+    __tablename__ = "study_plan_activity_block_reports"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "note IS NULL OR btrim(note) <> ''",
+            name="ck_study_plan_activity_reports_note_not_blank",
+        ),
+    )
+
+    block_id: so.Mapped[domain.PlanBlockId] = so.mapped_column(
+        sa.Uuid(as_uuid=True),
+        sa.ForeignKey("study_plan_activity_blocks.block_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    completed: so.Mapped[bool]
+    note: so.Mapped[str | None] = so.mapped_column(sa.Text)
+    created_at: so.Mapped[datetime]
+    updated_at: so.Mapped[datetime]
+
+
+class StudyPlanLearningBlockReportModel(BaseModel):
+    __tablename__ = "study_plan_learning_block_reports"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "note IS NULL OR btrim(note) <> ''",
+            name="ck_study_plan_learning_reports_note_not_blank",
+        ),
+        sa.CheckConstraint(
+            "incomplete_reason_other_note IS NULL OR "
+            "(incomplete_reason = 'OTHER' AND "
+            "btrim(incomplete_reason_other_note) <> '')",
+            name="ck_study_plan_learning_reports_other_note",
+        ),
+    )
+
+    block_id: so.Mapped[domain.PlanBlockId] = so.mapped_column(
+        sa.Uuid(as_uuid=True),
+        sa.ForeignKey("study_plan_learning_blocks.block_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    note: so.Mapped[str | None] = so.mapped_column(sa.Text)
+    incomplete_reason: so.Mapped[domain.LearningIncompleteReason | None] = (
+        so.mapped_column(sa.Enum(domain.LearningIncompleteReason))
+    )
+    incomplete_reason_other_note: so.Mapped[str | None] = so.mapped_column(sa.Text)
+    created_at: so.Mapped[datetime]
+    updated_at: so.Mapped[datetime]
+
+
+class StudyPlanQuestionResultModel(BaseModel):
+    __tablename__ = "study_plan_question_results"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "actual_question_count >= 0 AND wrong_question_count >= 0 AND "
+            "unanswered_question_count >= 0 AND wrong_question_count + "
+            "unanswered_question_count <= actual_question_count",
+            name="ck_study_plan_question_results_counts",
+        ),
+        sa.CheckConstraint(
+            "(wrong_question_count = 0 AND wrong_reason IS NULL) OR "
+            "(wrong_question_count > 0 AND wrong_reason IS NOT NULL)",
+            name="ck_study_plan_question_results_wrong_reason",
+        ),
+        sa.CheckConstraint(
+            "(unanswered_question_count = 0 AND unanswered_reason IS NULL) OR "
+            "(unanswered_question_count > 0 AND unanswered_reason IS NOT NULL)",
+            name="ck_study_plan_question_results_unanswered_reason",
+        ),
+        sa.CheckConstraint(
+            "wrong_reason_other_note IS NULL OR (wrong_reason = 'OTHER' AND "
+            "btrim(wrong_reason_other_note) <> '')",
+            name="ck_study_plan_question_results_wrong_other_note",
+        ),
+        sa.CheckConstraint(
+            "unanswered_reason_other_note IS NULL OR "
+            "(unanswered_reason = 'OTHER' AND "
+            "btrim(unanswered_reason_other_note) <> '')",
+            name="ck_study_plan_question_results_unanswered_other_note",
+        ),
+        sa.CheckConstraint(
+            "note IS NULL OR btrim(note) <> ''",
+            name="ck_study_plan_question_results_note_not_blank",
+        ),
+    )
+
+    report_block_id: so.Mapped[domain.PlanBlockId] = so.mapped_column(
+        sa.Uuid(as_uuid=True),
+        sa.ForeignKey("study_plan_question_report_blocks.block_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    actual_question_count: so.Mapped[int] = so.mapped_column(BIGINT)
+    wrong_question_count: so.Mapped[int] = so.mapped_column(BIGINT)
+    unanswered_question_count: so.Mapped[int] = so.mapped_column(BIGINT)
+    wrong_reason: so.Mapped[domain.QuestionOutcomeReason | None] = so.mapped_column(
+        sa.Enum(domain.QuestionOutcomeReason)
+    )
+    unanswered_reason: so.Mapped[domain.QuestionOutcomeReason | None] = (
+        so.mapped_column(sa.Enum(domain.QuestionOutcomeReason))
+    )
+    wrong_reason_other_note: so.Mapped[str | None] = so.mapped_column(sa.Text)
+    unanswered_reason_other_note: so.Mapped[str | None] = so.mapped_column(sa.Text)
+    note: so.Mapped[str | None] = so.mapped_column(sa.Text)
+    created_at: so.Mapped[datetime]
+    updated_at: so.Mapped[datetime]

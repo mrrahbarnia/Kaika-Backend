@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from datetime import time as ClockTime
 from typing import Literal, assert_never
+from uuid import UUID
 
 from .. import domain
 
@@ -58,7 +59,8 @@ class QuestionsBlockInput:
     question_type: domain.QuestionType
     question_mode: domain.QuestionMode
     question_origin: domain.QuestionOrigin
-    question_count: int | None = None
+    suggested_question_count: int | None = None
+    client_reference_id: UUID | None = None
     resource_ids: tuple[domain.ResourceId, ...] = ()
     note: str | None = None
 
@@ -67,6 +69,7 @@ class QuestionsBlockInput:
 class QuestionReportBlockInput:
     start_time: ClockTime
     end_time: ClockTime
+    questions_client_reference_id: UUID
     note: str | None = None
 
 
@@ -111,6 +114,75 @@ class ReplacePlanCommand:
     expected_revision: int
     todos: tuple[TodoInput, ...] = ()
     blocks: tuple[BlockInput, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class CompletionReportCommand:
+    completed: bool
+    note: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class LearningReportCommand:
+    note: str | None = None
+    incomplete_reason: domain.LearningIncompleteReason | None = None
+    incomplete_reason_other_note: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class QuestionResultCommand:
+    actual_question_count: int
+    wrong_question_count: int
+    unanswered_question_count: int
+    wrong_reason: domain.QuestionOutcomeReason | None = None
+    unanswered_reason: domain.QuestionOutcomeReason | None = None
+    wrong_reason_other_note: str | None = None
+    unanswered_reason_other_note: str | None = None
+    note: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class CompletionReportView:
+    completed: bool
+    note: str | None
+    updated_at: datetime
+
+
+@dataclass(frozen=True, kw_only=True)
+class LearningReportView:
+    note: str | None
+    incomplete_reason: domain.LearningIncompleteReason | None
+    incomplete_reason_other_note: str | None
+    updated_at: datetime
+
+
+@dataclass(frozen=True, kw_only=True)
+class QuestionResultView:
+    actual_question_count: int
+    wrong_question_count: int
+    unanswered_question_count: int
+    correct_question_count: int
+    wrong_reason: domain.QuestionOutcomeReason | None
+    unanswered_reason: domain.QuestionOutcomeReason | None
+    wrong_reason_other_note: str | None
+    unanswered_reason_other_note: str | None
+    note: str | None
+    completed: Literal[True]
+    updated_at: datetime
+
+
+@dataclass(frozen=True, kw_only=True)
+class PlanReportsView:
+    todo_reports: dict[domain.PlanTodoId, CompletionReportView]
+    activity_reports: dict[domain.PlanBlockId, CompletionReportView]
+    learning_reports: dict[domain.PlanBlockId, LearningReportView]
+    question_results: dict[domain.PlanBlockId, QuestionResultView]
+
+
+@dataclass(frozen=True, kw_only=True)
+class PlanDetailView:
+    plan: "PlanView"
+    reports: PlanReportsView
 
 
 @dataclass(frozen=True)
@@ -168,7 +240,7 @@ class QuestionsBlockView:
     question_type: domain.QuestionType
     question_mode: domain.QuestionMode
     question_origin: domain.QuestionOrigin
-    question_count: int | None
+    suggested_question_count: int | None
     resource_ids: tuple[domain.ResourceId, ...]
     note: str | None
 
@@ -179,6 +251,7 @@ class QuestionReportBlockView:
     starts_at: datetime
     ends_at: datetime
     kind: Literal[domain.BlockKind.QUESTION_REPORT]
+    questions_block_id: domain.PlanBlockId
     note: str | None
 
 
@@ -364,7 +437,7 @@ def _block_view(block: domain.PlanBlock) -> PlanBlockView:
                 question_type=questions.question_type,
                 question_mode=questions.question_mode,
                 question_origin=questions.question_origin,
-                question_count=questions.question_count,
+                suggested_question_count=questions.suggested_question_count,
                 resource_ids=questions.resource_ids,
                 note=questions.note,
             )
@@ -374,6 +447,7 @@ def _block_view(block: domain.PlanBlock) -> PlanBlockView:
                 starts_at=question_report.starts_at,
                 ends_at=question_report.ends_at,
                 kind=domain.BlockKind.QUESTION_REPORT,
+                questions_block_id=question_report.questions_block_id,
                 note=question_report.note,
             )
         case _:

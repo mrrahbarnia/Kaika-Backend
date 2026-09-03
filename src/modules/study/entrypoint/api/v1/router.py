@@ -2,7 +2,9 @@ from typing import Annotated, NoReturn
 
 from fastapi import APIRouter, Depends, Query, status
 
+from src.modules.identity import domain as identity_domain
 from src.modules.identity.application import TokenIdentity
+from src.modules.study_planning import application as study_planning_application
 from src.shared.const import DomainError
 from src.shared.entrypoint import AppBaseException, HTTPResponse, documented_errors
 from src.shared.entrypoint.dependencies import (
@@ -23,6 +25,7 @@ def _raise_http(error: Exception) -> NoReturn:
             domain.InvalidRoomConfiguration,
             domain.InvalidSessionReflection,
             domain.InvitationCodeRequired,
+            study_planning_application.StudyPlanReportContentInvalid,
             ValueError,
         ),
     ):
@@ -46,12 +49,20 @@ def _raise_http(error: Exception) -> NoReturn:
             application.StudyCatalogNotFound,
             application.StudySessionNotFound,
             application.StudySessionReflectionNotFound,
+            study_planning_application.StudyPlanReportTargetNotFound,
             domain.JoinRequestNotFound,
             domain.MemberNotFound,
         ),
     ):
         code = status.HTTP_404_NOT_FOUND
-    elif isinstance(error, (DomainError, application.StudyPlanBlockUnavailable)):
+    elif isinstance(
+        error,
+        (
+            DomainError,
+            application.StudyPlanBlockUnavailable,
+            study_planning_application.StudyPlanReportConflict,
+        ),
+    ):
         code = status.HTTP_409_CONFLICT
     else:
         raise error
@@ -65,6 +76,8 @@ def _actor(identity: TokenIdentity) -> application.ActorContext:
     return application.ActorContext(
         user_id=domain.UserId(identity.user_id),
         is_platform_admin=identity.role.value == "admin",
+        is_student=identity.role is identity_domain.PlatformRole.USER,
+        is_counselor=identity.role is identity_domain.PlatformRole.COUNSELOR,
     )
 
 
@@ -593,6 +606,118 @@ async def start_session(
         success=True,
         message="Study session started.",
         data=dtos.SessionCreatedOut(session_id=session_id),
+    )
+
+
+PROGRESS_QUERY_ERRORS = documented_errors(
+    {
+        status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+        status.HTTP_403_FORBIDDEN: "The caller cannot query this student's progress.",
+    }
+)
+
+
+@router.post(
+    "/planned-block-progress/query",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.PlannedBlockProgressQueryOut],
+    response_description="Student planned-block progress calculated.",
+    responses=PROGRESS_QUERY_ERRORS,
+)
+async def query_own_planned_block_progress(
+    payload: dtos.PlannedBlockProgressQueryIn,
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.PlannedBlockReportingService,
+        Depends(dependencies.get_planned_block_reporting_service),
+    ],
+) -> HTTPResponse[dtos.PlannedBlockProgressQueryOut]:
+    try:
+        result = await service.query_own(_actor(identity), tuple(payload.block_ids))
+    except Exception as error:
+        _raise_http(error)
+    return HTTPResponse(
+        success=True,
+        message="Planned-block progress calculated.",
+        data=dtos.PlannedBlockProgressQueryOut.model_validate(
+            result, from_attributes=True
+        ),
+    )
+
+
+@router.post(
+    "/students/{student_id}/planned-block-progress/query",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.PlannedBlockProgressQueryOut],
+    response_description="Assigned student's planned-block progress calculated.",
+    responses=PROGRESS_QUERY_ERRORS,
+)
+async def query_student_planned_block_progress(
+    student_id: domain.UserId,
+    payload: dtos.PlannedBlockProgressQueryIn,
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.PlannedBlockReportingService,
+        Depends(dependencies.get_planned_block_reporting_service),
+    ],
+) -> HTTPResponse[dtos.PlannedBlockProgressQueryOut]:
+    try:
+        result = await service.query_student(
+            _actor(identity), student_id, tuple(payload.block_ids)
+        )
+    except Exception as error:
+        _raise_http(error)
+    return HTTPResponse(
+        success=True,
+        message="Planned-block progress calculated.",
+        data=dtos.PlannedBlockProgressQueryOut.model_validate(
+            result, from_attributes=True
+        ),
+    )
+
+
+@router.put(
+    "/planned-blocks/{plan_block_id}/report",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.LearningBlockReportOut],
+    response_description="Learning-block report created or replaced.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The report content is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "Only the owning student may report.",
+            status.HTTP_404_NOT_FOUND: "The planned learning block was not found.",
+            status.HTTP_409_CONFLICT: (
+                "The report window, completion state, or active session prevents reporting."
+            ),
+        }
+    ),
+)
+async def report_planned_learning_block(
+    plan_block_id: domain.PlanBlockId,
+    payload: dtos.LearningBlockReportIn,
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.PlannedBlockReportingService,
+        Depends(dependencies.get_planned_block_reporting_service),
+    ],
+) -> HTTPResponse[dtos.LearningBlockReportOut]:
+    try:
+        result = await service.report(
+            _actor(identity),
+            plan_block_id,
+            application.LearningBlockReportCommand(
+                note=payload.note,
+                incomplete_reason=payload.incomplete_reason,
+                incomplete_reason_other_note=payload.incomplete_reason_other_note,
+            ),
+        )
+    except Exception as error:
+        _raise_http(error)
+    return HTTPResponse(
+        success=True,
+        message="Learning-block report saved.",
+        data=dtos.LearningBlockReportOut.model_validate(result, from_attributes=True),
     )
 
 

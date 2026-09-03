@@ -24,6 +24,7 @@ from src.modules.learning_directory.application import LearningDirectoryBootstra
 from src.modules.learning_directory.infra import LearningDirectoryRepository
 from src.modules.study.application import services as study_services
 from src.modules.study_planning import domain as planning_domain
+from src.modules.study_planning.application import report_services
 from src.modules.study_planning.application import services as planning_services
 from src.shared.entrypoint.dependencies import get_redis_client, get_session_maker
 
@@ -174,7 +175,12 @@ def test_daily_plans_and_planned_session_flow(
             session_maker=session_maker,
             outbox_writer=OutboxWriter(PostgresEventRepo()),
         ).reconcile()
-        student_id, counselor_id, other_counselor_id = uuid4(), uuid4(), uuid4()
+        student_id, counselor_id, other_counselor_id, admin_id = (
+            uuid4(),
+            uuid4(),
+            uuid4(),
+            uuid4(),
+        )
         now = datetime.now(UTC)
         async with session_maker.begin() as session:
             await session.execute(
@@ -197,6 +203,7 @@ def test_daily_plans_and_planned_session_flow(
         resource_id = directory_domain.RESOURCE_MANIFEST[0].resource_id
         instructor_id = directory_domain.INSTRUCTOR_MANIFEST[0].instructor_id
         target_date = datetime.now(planning_domain.TEHRAN).date() + timedelta(days=1)
+        questions_reference_id = uuid4()
         payload: dict[str, object] = {
             "plan_date": target_date.isoformat(),
             "todos": [
@@ -246,7 +253,8 @@ def test_daily_plans_and_planned_session_flow(
                     "question_type": "test",
                     "question_mode": "timed",
                     "question_origin": "supplementary_book_lesson",
-                    "question_count": 10,
+                    "suggested_question_count": 10,
+                    "client_reference_id": str(questions_reference_id),
                     "resource_ids": [str(resource_id)],
                     "note": "Questions",
                 },
@@ -254,6 +262,7 @@ def test_daily_plans_and_planned_session_flow(
                     "start_time": "07:50:00",
                     "end_time": "08:00:00",
                     "kind": "question_report",
+                    "questions_client_reference_id": str(questions_reference_id),
                     "note": "Report",
                 },
             ],
@@ -265,6 +274,7 @@ def test_daily_plans_and_planned_session_flow(
         other_headers = _headers(
             other_counselor_id, identity_domain.PlatformRole.COUNSELOR
         )
+        admin_headers = _headers(admin_id, identity_domain.PlatformRole.ADMIN)
         redis_client = Redis.from_url(  # # type: ignore
             ENVS.REDIS.get_url, decode_responses=False
         )
@@ -311,13 +321,25 @@ def test_daily_plans_and_planned_session_flow(
                     headers=student_headers,
                 )
                 assert own_detail.status_code == 200
-                assert own_detail.json()["data"] == self_plan
+                own_detail_data = own_detail.json()["data"]
+                assert own_detail_data["plan_id"] == self_plan["plan_id"]
+                assert all(todo["report"] is None for todo in own_detail_data["todos"])
+                assert all(
+                    block.get("report", block.get("result")) is None
+                    for block in own_detail_data["blocks"]
+                )
                 counselor_detail = await client.get(
                     f"/v1/study-planning/plans/{self_plan['plan_id']}",
                     headers=counselor_headers,
                 )
                 assert counselor_detail.status_code == 200
-                assert counselor_detail.json()["data"] == self_plan
+                assert counselor_detail.json()["data"] == own_detail_data
+                assert (
+                    await client.get(
+                        f"/v1/study-planning/plans/{self_plan['plan_id']}",
+                        headers=admin_headers,
+                    )
+                ).status_code == 403
                 assert (
                     await client.get(
                         f"/v1/study-planning/plans/{self_plan['plan_id']}",
@@ -396,7 +418,10 @@ def test_daily_plans_and_planned_session_flow(
                     headers=student_headers,
                 )
                 assert raced_detail.status_code == 200
-                assert raced_detail.json()["data"] == replacement_winner
+                assert (
+                    raced_detail.json()["data"]["plan_id"]
+                    == replacement_winner["plan_id"]
+                )
                 assert raced_detail.json()["data"]["revision"] == 2
 
                 inactive_catalog_id = directory_domain.CATALOG_ITEM_MANIFEST[-1].item_id
@@ -707,18 +732,6 @@ def test_daily_plans_and_planned_session_flow(
                         "activity_type": "rest",
                     },
                     {
-                        "start_time": "07:05:00",
-                        "end_time": "07:07:00",
-                        "kind": "question_report",
-                        "note": "Daily report reminder",
-                    },
-                    {
-                        "start_time": "07:07:00",
-                        "end_time": "07:10:00",
-                        "kind": "question_report",
-                        "note": "Second reminder",
-                    },
-                    {
                         "start_time": "07:10:00",
                         "end_time": "07:20:00",
                         "kind": "study",
@@ -747,6 +760,14 @@ def test_daily_plans_and_planned_session_flow(
                         "question_type": "descriptive",
                         "question_mode": "practice",
                         "question_origin": "exam_questions",
+                        "client_reference_id": str(questions_reference_id),
+                    },
+                    {
+                        "start_time": "08:00:00",
+                        "end_time": "08:05:00",
+                        "kind": "question_report",
+                        "questions_client_reference_id": str(questions_reference_id),
+                        "note": "Daily report reminder",
                     },
                 ]
                 replacement_todos: list[dict[str, object]] = [
@@ -777,7 +798,7 @@ def test_daily_plans_and_planned_session_flow(
                 ]
                 assert all(todo["kind"] == "other" for todo in replaced_todos)
                 activity_block_id = replaced_blocks[0]["block_id"]
-                report_block_id = replaced_blocks[1]["block_id"]
+                report_block_id = replaced_blocks[-1]["block_id"]
                 learning_block_ids: dict[str, str] = {
                     block["kind"]: block["block_id"]
                     for block in replaced_blocks
@@ -785,8 +806,7 @@ def test_daily_plans_and_planned_session_flow(
                 }
                 block_id = learning_block_ids["study"]
                 assert "catalog_id" not in replaced_blocks[0]
-                assert "catalog_id" not in replaced_blocks[1]
-                assert "activity_type" not in replaced_blocks[2]
+                assert "catalog_id" not in replaced_blocks[-1]
 
                 async with session_maker() as session:
                     base_count = await session.scalar(
@@ -864,7 +884,7 @@ def test_daily_plans_and_planned_session_flow(
                             "AND tc.constraint_type = 'FOREIGN KEY'"
                         )
                     )
-                    assert base_count == 7
+                    assert base_count == 6
                 assert activity_count == 1
                 assert learning_count == 4
                 assert replaced_detail_count == 0
@@ -1106,6 +1126,130 @@ def test_daily_plans_and_planned_session_flow(
                 )
                 assert generic.status_code == 201
 
+                reporting_at = datetime.combine(
+                    target_date, time(9), planning_domain.TEHRAN
+                ).astimezone(UTC)
+                monkeypatch.setattr(report_services, "utc_now", lambda: reporting_at)
+                monkeypatch.setattr(study_services, "_now", lambda: reporting_at)
+                todo_reported = await client.put(
+                    f"/v1/study-planning/todos/{replaced_todos[0]['todo_id']}/report",
+                    headers=student_headers,
+                    json={"completed": False, "note": "Not yet"},
+                )
+                assert todo_reported.status_code == 200, todo_reported.text
+                assert (
+                    await client.put(
+                        "/v1/study-planning/todos/"
+                        f"{replaced_todos[0]['todo_id']}/report",
+                        headers=other_headers,
+                        json={"completed": True},
+                    )
+                ).status_code == 403
+                assert (
+                    await client.put(
+                        "/v1/study-planning/todos/"
+                        f"{replaced_todos[0]['todo_id']}/report",
+                        headers=admin_headers,
+                        json={"completed": True},
+                    )
+                ).status_code == 403
+                activity_reported = await client.put(
+                    f"/v1/study-planning/activity-blocks/{activity_block_id}/report",
+                    headers=student_headers,
+                    json={"completed": True, "note": "Done"},
+                )
+                assert activity_reported.status_code == 200, activity_reported.text
+                question_result = await client.put(
+                    "/v1/study-planning/question-report-blocks/"
+                    f"{report_block_id}/report",
+                    headers=student_headers,
+                    json={
+                        "actual_question_count": 12,
+                        "wrong_question_count": 2,
+                        "unanswered_question_count": 1,
+                        "wrong_reason": "carelessness",
+                        "unanswered_reason": "time_shortage",
+                        "note": "Question result",
+                    },
+                )
+                assert question_result.status_code == 200, question_result.text
+                assert question_result.json()["data"]["correct_question_count"] == 9
+                assert question_result.json()["data"]["completed"] is True
+                invalid_question_result = await client.put(
+                    "/v1/study-planning/question-report-blocks/"
+                    f"{report_block_id}/report",
+                    headers=student_headers,
+                    json={
+                        "actual_question_count": 0,
+                        "wrong_question_count": 0,
+                        "unanswered_question_count": 0,
+                        "wrong_reason": "carelessness",
+                    },
+                )
+                assert invalid_question_result.status_code == 400
+                learning_report = await client.put(
+                    f"/v1/study/planned-blocks/{block_id}/report",
+                    headers=student_headers,
+                    json={
+                        "note": "Needs work",
+                        "incomplete_reason": "fatigue",
+                    },
+                )
+                assert learning_report.status_code == 200, learning_report.text
+                empty_progress_block_id = uuid4()
+                progress = await client.post(
+                    "/v1/study/planned-block-progress/query",
+                    headers=student_headers,
+                    json={"block_ids": [block_id, str(empty_progress_block_id)]},
+                )
+                assert progress.status_code == 200, progress.text
+                assert [
+                    item["plan_block_id"] for item in progress.json()["data"]["items"]
+                ] == [
+                    block_id,
+                    str(empty_progress_block_id),
+                ]
+                assert progress.json()["data"]["items"][0]["completed_seconds"] == 120
+                assert progress.json()["data"]["items"][1]["completed_seconds"] == 0
+                counselor_progress = await client.post(
+                    f"/v1/study/students/{student_id}/planned-block-progress/query",
+                    headers=counselor_headers,
+                    json={"block_ids": [block_id]},
+                )
+                assert counselor_progress.status_code == 200
+                assert (
+                    await client.post(
+                        f"/v1/study/students/{student_id}/planned-block-progress/query",
+                        headers=other_headers,
+                        json={"block_ids": [block_id]},
+                    )
+                ).status_code == 403
+                monkeypatch.setattr(
+                    report_services,
+                    "utc_now",
+                    lambda: datetime.combine(
+                        target_date + timedelta(days=1),
+                        time.min,
+                        planning_domain.TEHRAN,
+                    ).astimezone(UTC),
+                )
+                closed_todo_report = await client.put(
+                    "/v1/study-planning/todos/"
+                    f"{replaced_todos[0]['todo_id']}/report",
+                    headers=student_headers,
+                    json={"completed": True},
+                )
+                assert closed_todo_report.status_code == 409
+                reported_detail = await client.get(
+                    f"/v1/study-planning/plans/{self_plan['plan_id']}",
+                    headers=counselor_headers,
+                )
+                assert reported_detail.status_code == 200
+                reported_data = reported_detail.json()["data"]
+                assert reported_data["todos"][0]["report"]["completed"] is False
+                assert reported_data["blocks"][0]["report"]["completed"] is True
+                assert reported_data["blocks"][-1]["result"]["completed"] is True
+
                 async with session_maker() as session:
                     explained = await session.execute(
                         sa.text(
@@ -1191,6 +1335,42 @@ def test_daily_plans_and_planned_session_flow(
                     },
                     ("/v1/study-planning/plans/{plan_id}", "delete"): {
                         "200",
+                        "401",
+                        "403",
+                        "404",
+                        "409",
+                        "422",
+                    },
+                    ("/v1/study-planning/todos/{todo_id}/report", "put"): {
+                        "200",
+                        "400",
+                        "401",
+                        "403",
+                        "404",
+                        "409",
+                        "422",
+                    },
+                    (
+                        "/v1/study-planning/activity-blocks/{block_id}/report",
+                        "put",
+                    ): {"200", "400", "401", "403", "404", "409", "422"},
+                    (
+                        "/v1/study-planning/question-report-blocks/{block_id}/report",
+                        "put",
+                    ): {"200", "400", "401", "403", "404", "409", "422"},
+                    ("/v1/study/planned-block-progress/query", "post"): {
+                        "200",
+                        "401",
+                        "403",
+                        "422",
+                    },
+                    (
+                        "/v1/study/students/{student_id}/planned-block-progress/query",
+                        "post",
+                    ): {"200", "401", "403", "422"},
+                    ("/v1/study/planned-blocks/{plan_block_id}/report", "put"): {
+                        "200",
+                        "400",
                         "401",
                         "403",
                         "404",

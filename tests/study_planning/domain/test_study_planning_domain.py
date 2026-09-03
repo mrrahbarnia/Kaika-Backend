@@ -169,13 +169,14 @@ def test_all_block_kinds_accept_non_blank_notes() -> None:
             question_type=domain.QuestionType.TEST,
             question_mode=domain.QuestionMode.TIMED,
             question_origin=domain.QuestionOrigin.EXAM_QUESTIONS,
-            question_count=20,
+            suggested_question_count=20,
             note="Track timing",
         ),
         domain.QuestionReportBlock(
             block_id=domain.PlanBlockId(uuid4()),
             starts_at=starts_at,
             ends_at=ends_at,
+            questions_block_id=domain.PlanBlockId(uuid4()),
             note="Report mistakes",
         ),
     )
@@ -254,7 +255,7 @@ def test_accepts_question_type_origin_combinations(
         question_mode=domain.QuestionMode.PRACTICE,
         question_origin=origin,
     )
-    assert block.question_count is None
+    assert block.suggested_question_count is None
 
 
 def test_rejects_invalid_question_count_and_resources() -> None:
@@ -270,7 +271,7 @@ def test_rejects_invalid_question_count_and_resources() -> None:
             question_type=domain.QuestionType.TEST,
             question_mode=domain.QuestionMode.EDUCATIONAL,
             question_origin=domain.QuestionOrigin.EXAM_QUESTIONS,
-            question_count=0,
+            suggested_question_count=0,
         )
     with pytest.raises(domain.InvalidStudyPlan, match="supplementary"):
         domain.QuestionsBlock(
@@ -459,3 +460,174 @@ def test_lightweight_deletion_candidate_enforces_the_same_policy_and_records_fac
     assert event.plan_id == candidate.plan_id
     assert event.student_id == candidate.student_id
     assert event.creator_id == candidate.creator_id
+
+
+def test_question_report_must_link_one_ended_questions_block() -> None:
+    question_start, question_end = interval(time(8), time(9))
+    report_start, report_end = interval(time(9), time(10))
+    questions = domain.QuestionsBlock(
+        block_id=domain.PlanBlockId(uuid4()),
+        starts_at=question_start,
+        ends_at=question_end,
+        catalog_id=domain.CatalogId(uuid4()),
+        question_type=domain.QuestionType.TEST,
+        question_mode=domain.QuestionMode.PRACTICE,
+        question_origin=domain.QuestionOrigin.EXAM_QUESTIONS,
+    )
+    report = domain.QuestionReportBlock(
+        block_id=domain.PlanBlockId(uuid4()),
+        starts_at=report_start,
+        ends_at=report_end,
+        questions_block_id=questions.block_id,
+    )
+    domain.StudyPlan.validate_content(PLAN_DATE, (), (questions, report))
+    duplicate = domain.QuestionReportBlock(
+        block_id=domain.PlanBlockId(uuid4()),
+        starts_at=report_end,
+        ends_at=report_end + timedelta(minutes=30),
+        questions_block_id=questions.block_id,
+    )
+    with pytest.raises(domain.InvalidStudyPlan, match="at most one"):
+        domain.StudyPlan.validate_content(PLAN_DATE, (), (questions, report, duplicate))
+    early = domain.QuestionReportBlock(
+        block_id=domain.PlanBlockId(uuid4()),
+        starts_at=question_start + timedelta(minutes=30),
+        ends_at=question_end,
+        questions_block_id=questions.block_id,
+    )
+    with pytest.raises(domain.InvalidStudyPlan, match="after"):
+        domain.StudyPlan.validate_content(PLAN_DATE, (), (questions, early))
+
+
+def test_question_result_validates_counts_reasons_and_derives_correct() -> None:
+    zero = domain.QuestionResult(
+        report_block_id=domain.PlanBlockId(uuid4()),
+        questions_block_id=domain.PlanBlockId(uuid4()),
+        student_id=domain.StudentId(uuid4()),
+        actual_question_count=0,
+        wrong_question_count=0,
+        unanswered_question_count=0,
+        wrong_reason=None,
+        unanswered_reason=None,
+        wrong_reason_other_note=None,
+        unanswered_reason_other_note=None,
+        note=None,
+        at=CREATED_AT,
+    )
+    assert zero.correct_question_count == 0
+    result = domain.QuestionResult(
+        report_block_id=domain.PlanBlockId(uuid4()),
+        questions_block_id=domain.PlanBlockId(uuid4()),
+        student_id=domain.StudentId(uuid4()),
+        actual_question_count=70,
+        wrong_question_count=10,
+        unanswered_question_count=5,
+        wrong_reason=domain.QuestionOutcomeReason.CARELESSNESS,
+        unanswered_reason=domain.QuestionOutcomeReason.TIME_SHORTAGE,
+        wrong_reason_other_note=None,
+        unanswered_reason_other_note=None,
+        note=None,
+        at=CREATED_AT,
+    )
+    assert result.correct_question_count == 55
+    assert isinstance(result.events[-1], domain.StudyPlanQuestionResultReported)
+    with pytest.raises(domain.InvalidStudyPlanReport, match="exceed"):
+        domain.QuestionResult(
+            report_block_id=result.report_block_id,
+            questions_block_id=result.questions_block_id,
+            student_id=result.student_id,
+            actual_question_count=10,
+            wrong_question_count=6,
+            unanswered_question_count=5,
+            wrong_reason=domain.QuestionOutcomeReason.CARELESSNESS,
+            unanswered_reason=domain.QuestionOutcomeReason.TIME_SHORTAGE,
+            wrong_reason_other_note=None,
+            unanswered_reason_other_note=None,
+            note=None,
+            at=CREATED_AT,
+        )
+
+
+@pytest.mark.parametrize(
+    ("count", "reason"),
+    [(0, domain.QuestionOutcomeReason.CARELESSNESS), (1, None)],
+)
+def test_question_result_requires_reason_exactly_for_positive_count(
+    count: int, reason: domain.QuestionOutcomeReason | None
+) -> None:
+    with pytest.raises(domain.InvalidStudyPlanReport, match="exactly"):
+        domain.QuestionResult(
+            report_block_id=domain.PlanBlockId(uuid4()),
+            questions_block_id=domain.PlanBlockId(uuid4()),
+            student_id=domain.StudentId(uuid4()),
+            actual_question_count=max(count, 1),
+            wrong_question_count=count,
+            unanswered_question_count=0,
+            wrong_reason=reason,
+            unanswered_reason=None,
+            wrong_reason_other_note=None,
+            unanswered_reason_other_note=None,
+            note=None,
+            at=CREATED_AT,
+        )
+
+
+def test_other_notes_are_conditional_and_general_notes_are_separate() -> None:
+    with pytest.raises(domain.InvalidStudyPlanReport, match="only for OTHER"):
+        domain.LearningBlockReport(
+            block_id=domain.PlanBlockId(uuid4()),
+            student_id=domain.StudentId(uuid4()),
+            note="general",
+            incomplete_reason=domain.LearningIncompleteReason.FATIGUE,
+            incomplete_reason_other_note="custom",
+            at=CREATED_AT,
+        )
+    report = domain.LearningBlockReport(
+        block_id=domain.PlanBlockId(uuid4()),
+        student_id=domain.StudentId(uuid4()),
+        note="general",
+        incomplete_reason=domain.LearningIncompleteReason.OTHER,
+        incomplete_reason_other_note="custom",
+        at=CREATED_AT,
+    )
+    assert report.note == "general"
+    assert report.incomplete_reason_other_note == "custom"
+
+
+def test_daily_and_learning_report_windows_use_tehran_dates() -> None:
+    first_midnight = datetime.combine(PLAN_DATE, time.min, domain.TEHRAN).astimezone(
+        UTC
+    )
+    domain.assert_daily_report_window(PLAN_DATE, first_midnight)
+    with pytest.raises(domain.StudyPlanReportWindowClosed):
+        domain.assert_daily_report_window(PLAN_DATE, first_midnight + timedelta(days=1))
+    domain.assert_learning_report_window(
+        PLAN_DATE, first_midnight + timedelta(days=1, hours=23)
+    )
+    with pytest.raises(domain.StudyPlanReportWindowClosed):
+        domain.assert_learning_report_window(
+            PLAN_DATE, first_midnight + timedelta(days=2)
+        )
+
+
+def test_learning_completion_uses_exact_ninety_percent_integer_rule() -> None:
+    assert not domain.learning_block_is_complete(
+        completed_seconds=8_999, planned_seconds=10_000
+    )
+    assert domain.learning_block_is_complete(
+        completed_seconds=9_000, planned_seconds=10_000
+    )
+    with pytest.raises(domain.StudyPlanReportStateConflict, match="after"):
+        domain.assert_incomplete_reason_allowed(
+            block_ends_at=CREATED_AT + timedelta(hours=1),
+            completed_seconds=0,
+            planned_seconds=3_600,
+            at=CREATED_AT,
+        )
+    with pytest.raises(domain.StudyPlanReportStateConflict, match="completed"):
+        domain.assert_incomplete_reason_allowed(
+            block_ends_at=CREATED_AT,
+            completed_seconds=3_240,
+            planned_seconds=3_600,
+            at=CREATED_AT,
+        )

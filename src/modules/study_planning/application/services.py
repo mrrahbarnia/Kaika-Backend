@@ -217,9 +217,22 @@ class StudyPlanService:
     def _blocks(
         plan_date: date, inputs: tuple[BlockInput, ...]
     ) -> tuple[domain.PlanBlock, ...]:
-        blocks: list[domain.PlanBlock] = []
+        question_references: dict[UUID, domain.PlanBlockId] = {}
+        generated_ids: list[domain.PlanBlockId] = []
         for item in inputs:
             block_id = domain.PlanBlockId(uuid7())
+            generated_ids.append(block_id)
+            if isinstance(item, QuestionsBlockInput) and (
+                item.client_reference_id is not None
+            ):
+                if item.client_reference_id in question_references:
+                    raise domain.InvalidStudyPlan(
+                        "question client references must be unique"
+                    )
+                question_references[item.client_reference_id] = block_id
+
+        blocks: list[domain.PlanBlock] = []
+        for item, block_id in zip(inputs, generated_ids, strict=True):
             starts_at, ends_at = domain.resolve_block_interval(
                 plan_date, item.start_time, item.end_time
             )
@@ -279,17 +292,27 @@ class StudyPlanService:
                             question_type=questions.question_type,
                             question_mode=questions.question_mode,
                             question_origin=questions.question_origin,
-                            question_count=questions.question_count,
+                            suggested_question_count=(
+                                questions.suggested_question_count
+                            ),
                             resource_ids=questions.resource_ids,
                             note=questions.note,
                         )
                     )
                 case QuestionReportBlockInput() as question_report:
+                    questions_block_id = question_references.get(
+                        question_report.questions_client_reference_id
+                    )
+                    if questions_block_id is None:
+                        raise domain.InvalidStudyPlan(
+                            "question report reference was not found"
+                        )
                     blocks.append(
                         domain.QuestionReportBlock(
                             block_id=block_id,
                             starts_at=starts_at,
                             ends_at=ends_at,
+                            questions_block_id=questions_block_id,
                             note=question_report.note,
                         )
                     )

@@ -348,6 +348,69 @@ class StudySessionRepo:
         model = await session.scalar(statement)
         return self._domain(model) if model else None
 
+    async def has_active_for_planned_block(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: domain.UserId,
+        plan_block_id: domain.PlanBlockId,
+    ) -> bool:
+        return bool(
+            await session.scalar(
+                sa.select(sa.literal(True)).where(
+                    sa.exists(
+                        sa.select(StudySessionModel.id).where(
+                            StudySessionModel.user_id == user_id,
+                            StudySessionModel.plan_block_id == plan_block_id,
+                            StudySessionModel.status
+                            == domain.StudySessionStatus.ACTIVE,
+                        )
+                    )
+                )
+            )
+        )
+
+    async def completed_seconds_by_planned_blocks(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: domain.UserId,
+        plan_block_ids: tuple[domain.PlanBlockId, ...],
+    ) -> dict[domain.PlanBlockId, int]:
+        if not plan_block_ids:
+            return {}
+        elapsed_seconds = sa.extract(
+            "epoch", StudySessionModel.completed_at - StudySessionModel.started_at
+        )
+        rows = (
+            (
+                await session.execute(
+                    sa.select(
+                        StudySessionModel.plan_block_id,
+                        sa.cast(
+                            sa.func.floor(
+                                sa.func.coalesce(sa.func.sum(elapsed_seconds), 0)
+                            ),
+                            sa.BigInteger,
+                        ),
+                    )
+                    .where(
+                        StudySessionModel.user_id == user_id,
+                        StudySessionModel.plan_block_id.in_(plan_block_ids),
+                        StudySessionModel.status == domain.StudySessionStatus.COMPLETED,
+                    )
+                    .group_by(StudySessionModel.plan_block_id)
+                )
+            )
+            .tuples()
+            .all()
+        )
+        result: dict[domain.PlanBlockId, int] = {}
+        for block_id, seconds in rows:
+            if block_id is not None:
+                result[domain.PlanBlockId(block_id)] = int(seconds)
+        return result
+
     async def update(
         self, session: AsyncSession, study_session: domain.StudySession
     ) -> None:

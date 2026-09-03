@@ -220,6 +220,14 @@ class StudySessionModel(BaseModel):
             sa.text("started_at DESC"),
             sa.text("id DESC"),
         ),
+        sa.Index(
+            "ix_study_completed_planned_block_duration",
+            "user_id",
+            "plan_block_id",
+            postgresql_where=sa.text(
+                "status = 'COMPLETED' AND plan_block_id IS NOT NULL"
+            ),
+        ),
     )
 
     id: so.Mapped[domain.SessionId] = so.mapped_column(

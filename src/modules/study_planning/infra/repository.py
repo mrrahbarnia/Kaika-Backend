@@ -1,21 +1,29 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
+from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import domain
 from .db_models import (
     StudyPlanActivityBlockModel,
+    StudyPlanActivityBlockReportModel,
     StudyPlanBlockModel,
     StudyPlanLearningBlockModel,
+    StudyPlanLearningBlockReportModel,
     StudyPlanMaterialBlockModel,
     StudyPlanMaterialResourceModel,
     StudyPlanModel,
     StudyPlanQuestionBlockModel,
+    StudyPlanQuestionReportBlockModel,
     StudyPlanQuestionResourceModel,
+    StudyPlanQuestionResultModel,
     StudyPlanTodoModel,
+    StudyPlanTodoReportModel,
     StudyPlanVideoInstructorModel,
 )
 
@@ -36,6 +44,93 @@ class PlanSummaryRecord:
     blocks: tuple[PlanSummaryBlockRecord, ...]
 
 
+@dataclass(frozen=True, kw_only=True)
+class ReportTargetRecord:
+    student_id: domain.StudentId
+    plan_date: date
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    questions_block_id: domain.PlanBlockId | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class CompletionReportRecord:
+    completed: bool
+    note: str | None
+    updated_at: datetime
+
+
+@dataclass(frozen=True, kw_only=True)
+class LearningReportRecord:
+    note: str | None
+    incomplete_reason: domain.LearningIncompleteReason | None
+    incomplete_reason_other_note: str | None
+    updated_at: datetime
+
+
+@dataclass(frozen=True, kw_only=True)
+class QuestionResultRecord:
+    actual_question_count: int
+    wrong_question_count: int
+    unanswered_question_count: int
+    wrong_reason: domain.QuestionOutcomeReason | None
+    unanswered_reason: domain.QuestionOutcomeReason | None
+    wrong_reason_other_note: str | None
+    unanswered_reason_other_note: str | None
+    note: str | None
+    updated_at: datetime
+
+
+@dataclass(frozen=True, kw_only=True)
+class PlanDetailRootRecord:
+    plan_id: domain.PlanId
+    student_id: domain.StudentId
+    source: domain.PlanSource
+    creator_id: domain.CreatorId
+    plan_date: date
+    revision: int
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, kw_only=True)
+class PlanDetailTodoRecord:
+    todo_id: domain.PlanTodoId
+    kind: domain.TodoKind
+    scheduled_at: datetime | None
+    text: str | None
+    report: CompletionReportRecord | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class PlanDetailBlockRecord:
+    block_id: domain.PlanBlockId
+    starts_at: datetime
+    ends_at: datetime
+    kind: domain.BlockKind
+    note: str | None
+    activity_type: domain.ActivityType | None
+    catalog_id: domain.CatalogId | None
+    material: domain.StudyMaterial | None
+    question_type: domain.QuestionType | None
+    question_mode: domain.QuestionMode | None
+    question_origin: domain.QuestionOrigin | None
+    suggested_question_count: int | None
+    questions_block_id: domain.PlanBlockId | None
+    resource_ids: tuple[domain.ResourceId, ...]
+    instructor_ids: tuple[domain.InstructorId, ...]
+    activity_report: CompletionReportRecord | None
+    learning_report: LearningReportRecord | None
+    question_result: QuestionResultRecord | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class PlanDetailRecord:
+    root: PlanDetailRootRecord
+    todos: tuple[PlanDetailTodoRecord, ...]
+    blocks: tuple[PlanDetailBlockRecord, ...]
+
+
 class StudyPlanRepo:
     async def add(self, session: AsyncSession, plan: domain.StudyPlan) -> None:
         await session.execute(sa.insert(StudyPlanModel).values(self._plan_values(plan)))
@@ -51,6 +146,36 @@ class StudyPlanRepo:
         model = await session.scalar(statement)
 
         return await self._domain(session, model) if model is not None else None
+
+    async def get_detail_root(
+        self,
+        session: AsyncSession,
+        plan_id: domain.PlanId,
+    ) -> PlanDetailRootRecord | None:
+        model = await session.scalar(
+            sa.select(StudyPlanModel).where(StudyPlanModel.id == plan_id)
+        )
+        if model is None:
+            return None
+        return PlanDetailRootRecord(
+            plan_id=model.id,
+            student_id=model.student_id,
+            source=model.source,
+            creator_id=model.creator_id,
+            plan_date=model.plan_date,
+            revision=model.revision,
+            created_at=model.created_at,
+            updated_at=model.updated_at,
+        )
+
+    async def get_detail(
+        self,
+        session: AsyncSession,
+        root: PlanDetailRootRecord,
+    ) -> PlanDetailRecord:
+        todos = await self._detail_todos(session, root.plan_id)
+        blocks = await self._detail_blocks(session, root.plan_id)
+        return PlanDetailRecord(root=root, todos=todos, blocks=blocks)
 
     async def get_deletion_candidate(
         self,
@@ -325,7 +450,9 @@ class StudyPlanRepo:
                 StudyPlanQuestionBlockModel.question_type: block.question_type,
                 StudyPlanQuestionBlockModel.question_mode: block.question_mode,
                 StudyPlanQuestionBlockModel.question_origin: block.question_origin,
-                StudyPlanQuestionBlockModel.question_count: block.question_count,
+                StudyPlanQuestionBlockModel.suggested_question_count: (
+                    block.suggested_question_count
+                ),
             }
             for block in plan.blocks
             if isinstance(block, domain.QuestionsBlock)
@@ -333,6 +460,23 @@ class StudyPlanRepo:
         if question_values:
             await session.execute(
                 sa.insert(StudyPlanQuestionBlockModel).values(question_values)
+            )
+
+        question_report_values: list[dict[Any, Any]] = [
+            {
+                StudyPlanQuestionReportBlockModel.block_id: block.block_id,
+                StudyPlanQuestionReportBlockModel.questions_block_id: (
+                    block.questions_block_id
+                ),
+            }
+            for block in plan.blocks
+            if isinstance(block, domain.QuestionReportBlock)
+        ]
+        if question_report_values:
+            await session.execute(
+                sa.insert(StudyPlanQuestionReportBlockModel).values(
+                    question_report_values
+                )
             )
 
         question_resource_values: list[dict[Any, Any]] = [
@@ -381,6 +525,342 @@ class StudyPlanRepo:
             StudyPlanModel.created_at: plan.created_at,
             StudyPlanModel.updated_at: plan.updated_at,
         }
+
+    @staticmethod
+    async def _detail_todos(
+        session: AsyncSession, plan_id: domain.PlanId
+    ) -> tuple[PlanDetailTodoRecord, ...]:
+        rows = (
+            (
+                await session.execute(
+                    sa.select(
+                        StudyPlanTodoModel,
+                        sa.Nullable(StudyPlanTodoReportModel.completed),
+                        sa.Nullable(StudyPlanTodoReportModel.note),
+                        sa.Nullable(StudyPlanTodoReportModel.updated_at),
+                    )
+                    .outerjoin(
+                        StudyPlanTodoReportModel,
+                        StudyPlanTodoReportModel.todo_id == StudyPlanTodoModel.id,
+                    )
+                    .where(StudyPlanTodoModel.plan_id == plan_id)
+                    .order_by(StudyPlanTodoModel.position)
+                )
+            )
+            .tuples()
+            .all()
+        )
+        todos: list[PlanDetailTodoRecord] = []
+        for todo, completed, report_note, report_updated_at in rows:
+            report: CompletionReportRecord | None = None
+            if report_updated_at is not None:
+                if completed is None:
+                    raise domain.InvalidStudyPlan("todo report detail is invalid")
+                report = CompletionReportRecord(
+                    completed=completed,
+                    note=report_note,
+                    updated_at=report_updated_at,
+                )
+            todos.append(
+                PlanDetailTodoRecord(
+                    todo_id=todo.id,
+                    kind=todo.kind,
+                    scheduled_at=todo.scheduled_at,
+                    text=todo.text,
+                    report=report,
+                )
+            )
+        return tuple(todos)
+
+    @staticmethod
+    async def _detail_blocks(
+        session: AsyncSession, plan_id: domain.PlanId
+    ) -> tuple[PlanDetailBlockRecord, ...]:
+        rows = (
+            (
+                await session.execute(
+                    sa.select(
+                        StudyPlanBlockModel,
+                        sa.Nullable(StudyPlanActivityBlockModel.activity_type),
+                        sa.Nullable(StudyPlanLearningBlockModel.catalog_id),
+                        sa.Nullable(StudyPlanMaterialBlockModel.material),
+                        sa.Nullable(StudyPlanQuestionBlockModel.question_type),
+                        sa.Nullable(StudyPlanQuestionBlockModel.question_mode),
+                        sa.Nullable(StudyPlanQuestionBlockModel.question_origin),
+                        sa.Nullable(
+                            StudyPlanQuestionBlockModel.suggested_question_count
+                        ),
+                        sa.Nullable(
+                            StudyPlanQuestionReportBlockModel.questions_block_id
+                        ),
+                        sa.Nullable(StudyPlanActivityBlockReportModel.completed),
+                        sa.Nullable(StudyPlanActivityBlockReportModel.note),
+                        sa.Nullable(StudyPlanActivityBlockReportModel.updated_at),
+                        sa.Nullable(StudyPlanLearningBlockReportModel.note),
+                        sa.Nullable(
+                            StudyPlanLearningBlockReportModel.incomplete_reason
+                        ),
+                        sa.Nullable(
+                            StudyPlanLearningBlockReportModel.incomplete_reason_other_note
+                        ),
+                        sa.Nullable(StudyPlanLearningBlockReportModel.updated_at),
+                        sa.Nullable(
+                            StudyPlanQuestionResultModel.actual_question_count
+                        ),
+                        sa.Nullable(
+                            StudyPlanQuestionResultModel.wrong_question_count
+                        ),
+                        sa.Nullable(
+                            StudyPlanQuestionResultModel.unanswered_question_count
+                        ),
+                        sa.Nullable(StudyPlanQuestionResultModel.wrong_reason),
+                        sa.Nullable(StudyPlanQuestionResultModel.unanswered_reason),
+                        sa.Nullable(
+                            StudyPlanQuestionResultModel.wrong_reason_other_note
+                        ),
+                        sa.Nullable(
+                            StudyPlanQuestionResultModel.unanswered_reason_other_note
+                        ),
+                        sa.Nullable(StudyPlanQuestionResultModel.note),
+                        sa.Nullable(StudyPlanQuestionResultModel.updated_at),
+                    )
+                    .outerjoin(
+                        StudyPlanActivityBlockModel,
+                        sa.and_(
+                            StudyPlanBlockModel.kind == domain.BlockKind.ACTIVITY,
+                            StudyPlanActivityBlockModel.block_id
+                            == StudyPlanBlockModel.id,
+                        ),
+                    )
+                    .outerjoin(
+                        StudyPlanLearningBlockModel,
+                        sa.and_(
+                            StudyPlanBlockModel.kind.in_(
+                                (
+                                    domain.BlockKind.STUDY,
+                                    domain.BlockKind.REVIEW,
+                                    domain.BlockKind.VIDEO,
+                                    domain.BlockKind.QUESTIONS,
+                                )
+                            ),
+                            StudyPlanLearningBlockModel.block_id
+                            == StudyPlanBlockModel.id,
+                        ),
+                    )
+                    .outerjoin(
+                        StudyPlanMaterialBlockModel,
+                        sa.and_(
+                            StudyPlanBlockModel.kind.in_(
+                                (domain.BlockKind.STUDY, domain.BlockKind.REVIEW)
+                            ),
+                            StudyPlanMaterialBlockModel.block_id
+                            == StudyPlanBlockModel.id,
+                        ),
+                    )
+                    .outerjoin(
+                        StudyPlanQuestionBlockModel,
+                        sa.and_(
+                            StudyPlanBlockModel.kind == domain.BlockKind.QUESTIONS,
+                            StudyPlanQuestionBlockModel.block_id
+                            == StudyPlanBlockModel.id,
+                        ),
+                    )
+                    .outerjoin(
+                        StudyPlanQuestionReportBlockModel,
+                        sa.and_(
+                            StudyPlanBlockModel.kind
+                            == domain.BlockKind.QUESTION_REPORT,
+                            StudyPlanQuestionReportBlockModel.block_id
+                            == StudyPlanBlockModel.id,
+                        ),
+                    )
+                    .outerjoin(
+                        StudyPlanActivityBlockReportModel,
+                        StudyPlanActivityBlockReportModel.block_id
+                        == StudyPlanActivityBlockModel.block_id,
+                    )
+                    .outerjoin(
+                        StudyPlanLearningBlockReportModel,
+                        StudyPlanLearningBlockReportModel.block_id
+                        == StudyPlanLearningBlockModel.block_id,
+                    )
+                    .outerjoin(
+                        StudyPlanQuestionResultModel,
+                        StudyPlanQuestionResultModel.report_block_id
+                        == StudyPlanQuestionReportBlockModel.block_id,
+                    )
+                    .where(StudyPlanBlockModel.plan_id == plan_id)
+                    .order_by(StudyPlanBlockModel.starts_at)
+                )
+            )
+            .tuples()
+            .all()
+        )
+        block_ids = tuple(row[0].id for row in rows)
+        material_resources: dict[domain.PlanBlockId, list[domain.ResourceId]] = {
+            block_id: [] for block_id in block_ids
+        }
+        video_instructors: dict[domain.PlanBlockId, list[domain.InstructorId]] = {
+            block_id: [] for block_id in block_ids
+        }
+        question_resources: dict[domain.PlanBlockId, list[domain.ResourceId]] = {
+            block_id: [] for block_id in block_ids
+        }
+        if block_ids:
+            selection_rows: Sequence[tuple[UUID, UUID, str]] = (
+                (
+                    await session.execute(
+                        sa.union_all(
+                            sa.select(
+                                StudyPlanMaterialResourceModel.block_id.label(
+                                    "block_id"
+                                ),
+                                StudyPlanMaterialResourceModel.resource_id.label(
+                                    "selection_id"
+                                ),
+                                sa.literal("MATERIAL_RESOURCE").label(
+                                    "selection_kind"
+                                ),
+                            ).where(
+                                StudyPlanMaterialResourceModel.block_id.in_(block_ids)
+                            ),
+                            sa.select(
+                                StudyPlanVideoInstructorModel.block_id.label("block_id"),
+                                StudyPlanVideoInstructorModel.instructor_id.label(
+                                    "selection_id"
+                                ),
+                                sa.literal("VIDEO_INSTRUCTOR").label(
+                                    "selection_kind"
+                                ),
+                            ).where(
+                                StudyPlanVideoInstructorModel.block_id.in_(block_ids)
+                            ),
+                            sa.select(
+                                StudyPlanQuestionResourceModel.block_id.label("block_id"),
+                                StudyPlanQuestionResourceModel.resource_id.label(
+                                    "selection_id"
+                                ),
+                                sa.literal("QUESTION_RESOURCE").label(
+                                    "selection_kind"
+                                ),
+                            ).where(
+                                StudyPlanQuestionResourceModel.block_id.in_(block_ids)
+                            ),
+                        ).order_by("block_id", "selection_kind", "selection_id")
+                    )
+                )
+                .tuples()
+                .all()
+            )
+            for block_id, selection_id, selection_kind in selection_rows:
+                typed_block_id = domain.PlanBlockId(block_id)
+                if selection_kind == "MATERIAL_RESOURCE":
+                    material_resources[typed_block_id].append(
+                        domain.ResourceId(selection_id)
+                    )
+                elif selection_kind == "VIDEO_INSTRUCTOR":
+                    video_instructors[typed_block_id].append(
+                        domain.InstructorId(selection_id)
+                    )
+                elif selection_kind == "QUESTION_RESOURCE":
+                    question_resources[typed_block_id].append(
+                        domain.ResourceId(selection_id)
+                    )
+                else:
+                    raise domain.InvalidStudyPlan("block selection detail is invalid")
+
+        blocks: list[PlanDetailBlockRecord] = []
+        for row in rows:
+            (
+                block,
+                activity_type,
+                catalog_id,
+                material,
+                question_type,
+                question_mode,
+                question_origin,
+                suggested_question_count,
+                questions_block_id,
+                activity_completed,
+                activity_report_note,
+                activity_report_updated_at,
+                learning_report_note,
+                incomplete_reason,
+                incomplete_reason_other_note,
+                learning_report_updated_at,
+                actual_question_count,
+                wrong_question_count,
+                unanswered_question_count,
+                wrong_reason,
+                unanswered_reason,
+                wrong_reason_other_note,
+                unanswered_reason_other_note,
+                question_result_note,
+                question_result_updated_at,
+            ) = row
+            activity_report: CompletionReportRecord | None = None
+            if activity_report_updated_at is not None:
+                if activity_completed is None:
+                    raise domain.InvalidStudyPlan("activity report detail is invalid")
+                activity_report = CompletionReportRecord(
+                    completed=activity_completed,
+                    note=activity_report_note,
+                    updated_at=activity_report_updated_at,
+                )
+            learning_report: LearningReportRecord | None = None
+            if learning_report_updated_at is not None:
+                learning_report = LearningReportRecord(
+                    note=learning_report_note,
+                    incomplete_reason=incomplete_reason,
+                    incomplete_reason_other_note=incomplete_reason_other_note,
+                    updated_at=learning_report_updated_at,
+                )
+            question_result: QuestionResultRecord | None = None
+            if question_result_updated_at is not None:
+                if (
+                    actual_question_count is None
+                    or wrong_question_count is None
+                    or unanswered_question_count is None
+                ):
+                    raise domain.InvalidStudyPlan("question result detail is invalid")
+                question_result = QuestionResultRecord(
+                    actual_question_count=actual_question_count,
+                    wrong_question_count=wrong_question_count,
+                    unanswered_question_count=unanswered_question_count,
+                    wrong_reason=wrong_reason,
+                    unanswered_reason=unanswered_reason,
+                    wrong_reason_other_note=wrong_reason_other_note,
+                    unanswered_reason_other_note=unanswered_reason_other_note,
+                    note=question_result_note,
+                    updated_at=question_result_updated_at,
+                )
+            blocks.append(
+                PlanDetailBlockRecord(
+                    block_id=block.id,
+                    starts_at=block.starts_at,
+                    ends_at=block.ends_at,
+                    kind=block.kind,
+                    note=block.note,
+                    activity_type=activity_type,
+                    catalog_id=catalog_id,
+                    material=material,
+                    question_type=question_type,
+                    question_mode=question_mode,
+                    question_origin=question_origin,
+                    suggested_question_count=suggested_question_count,
+                    questions_block_id=questions_block_id,
+                    resource_ids=(
+                        tuple(question_resources[block.id])
+                        if block.kind is domain.BlockKind.QUESTIONS
+                        else tuple(material_resources[block.id])
+                    ),
+                    instructor_ids=tuple(video_instructors[block.id]),
+                    activity_report=activity_report,
+                    learning_report=learning_report,
+                    question_result=question_result,
+                )
+            )
+        return tuple(blocks)
 
     async def _domain(
         self, session: AsyncSession, model: StudyPlanModel
@@ -459,6 +939,13 @@ class StudyPlanRepo:
                 )
             )
         ).all()
+        question_report_models = (
+            await session.scalars(
+                sa.select(StudyPlanQuestionReportBlockModel).where(
+                    StudyPlanQuestionReportBlockModel.block_id.in_(block_ids)
+                )
+            )
+        ).all()
         material_resource_rows = (
             (
                 await session.execute(
@@ -515,6 +1002,7 @@ class StudyPlanRepo:
         learning = {item.block_id: item for item in learning_models}
         materials = {item.block_id: item for item in material_models}
         questions = {item.block_id: item for item in question_models}
+        question_reports = {item.block_id: item for item in question_report_models}
         material_resources: dict[domain.PlanBlockId, list[domain.ResourceId]] = {
             block_id: [] for block_id in block_ids
         }
@@ -598,17 +1086,25 @@ class StudyPlanRepo:
                         question_type=question.question_type,
                         question_mode=question.question_mode,
                         question_origin=question.question_origin,
-                        question_count=question.question_count,
+                        suggested_question_count=(question.suggested_question_count),
                         resource_ids=tuple(question_resources[block.id]),
                         note=block.note,
                     )
                 )
             else:
+                question_report = question_reports.get(block.id)
+                if question_report is None:
+                    raise domain.InvalidStudyPlan(
+                        "question report block detail is invalid"
+                    )
                 blocks.append(
                     domain.QuestionReportBlock(
                         block_id=domain.PlanBlockId(block.id),
                         starts_at=block.starts_at,
                         ends_at=block.ends_at,
+                        questions_block_id=domain.PlanBlockId(
+                            question_report.questions_block_id
+                        ),
                         note=block.note,
                     )
                 )
@@ -624,4 +1120,243 @@ class StudyPlanRepo:
             revision=model.revision,
             created_at=model.created_at,
             updated_at=model.updated_at,
+        )
+
+
+class StudyPlanReportRepo:
+    async def get_todo_target(
+        self, session: AsyncSession, todo_id: domain.PlanTodoId
+    ) -> ReportTargetRecord | None:
+        row = (
+            (
+                await session.execute(
+                    sa.select(StudyPlanModel.student_id, StudyPlanModel.plan_date)
+                    .join(
+                        StudyPlanTodoModel,
+                        StudyPlanTodoModel.plan_id == StudyPlanModel.id,
+                    )
+                    .where(StudyPlanTodoModel.id == todo_id)
+                )
+            )
+            .tuples()
+            .one_or_none()
+        )
+        if row is None:
+            return None
+        student_id, plan_date = row
+        return ReportTargetRecord(student_id=student_id, plan_date=plan_date)
+
+    async def get_activity_target(
+        self, session: AsyncSession, block_id: domain.PlanBlockId
+    ) -> ReportTargetRecord | None:
+        row = (
+            (
+                await session.execute(
+                    sa.select(StudyPlanModel.student_id, StudyPlanModel.plan_date)
+                    .join(
+                        StudyPlanBlockModel,
+                        StudyPlanBlockModel.plan_id == StudyPlanModel.id,
+                    )
+                    .join(
+                        StudyPlanActivityBlockModel,
+                        StudyPlanActivityBlockModel.block_id == StudyPlanBlockModel.id,
+                    )
+                    .where(StudyPlanBlockModel.id == block_id)
+                )
+            )
+            .tuples()
+            .one_or_none()
+        )
+        if row is None:
+            return None
+        student_id, plan_date = row
+        return ReportTargetRecord(student_id=student_id, plan_date=plan_date)
+
+    async def get_learning_target(
+        self, session: AsyncSession, block_id: domain.PlanBlockId
+    ) -> ReportTargetRecord | None:
+        row = (
+            (
+                await session.execute(
+                    sa.select(
+                        StudyPlanModel.student_id,
+                        StudyPlanModel.plan_date,
+                        StudyPlanBlockModel.starts_at,
+                        StudyPlanBlockModel.ends_at,
+                    )
+                    .join(
+                        StudyPlanBlockModel,
+                        StudyPlanBlockModel.plan_id == StudyPlanModel.id,
+                    )
+                    .join(
+                        StudyPlanLearningBlockModel,
+                        StudyPlanLearningBlockModel.block_id == StudyPlanBlockModel.id,
+                    )
+                    .where(StudyPlanBlockModel.id == block_id)
+                )
+            )
+            .tuples()
+            .one_or_none()
+        )
+        if row is None:
+            return None
+        student_id, plan_date, starts_at, ends_at = row
+        return ReportTargetRecord(
+            student_id=student_id,
+            plan_date=plan_date,
+            starts_at=starts_at,
+            ends_at=ends_at,
+        )
+
+    async def get_question_report_target(
+        self, session: AsyncSession, block_id: domain.PlanBlockId
+    ) -> ReportTargetRecord | None:
+        row = (
+            (
+                await session.execute(
+                    sa.select(
+                        StudyPlanModel.student_id,
+                        StudyPlanModel.plan_date,
+                        StudyPlanQuestionReportBlockModel.questions_block_id,
+                    )
+                    .join(
+                        StudyPlanBlockModel,
+                        StudyPlanBlockModel.plan_id == StudyPlanModel.id,
+                    )
+                    .join(
+                        StudyPlanQuestionReportBlockModel,
+                        StudyPlanQuestionReportBlockModel.block_id
+                        == StudyPlanBlockModel.id,
+                    )
+                    .where(StudyPlanBlockModel.id == block_id)
+                )
+            )
+            .tuples()
+            .one_or_none()
+        )
+        if row is None:
+            return None
+        student_id, plan_date, questions_block_id = row
+        return ReportTargetRecord(
+            student_id=student_id,
+            plan_date=plan_date,
+            questions_block_id=questions_block_id,
+        )
+
+    async def upsert_todo(
+        self, session: AsyncSession, report: domain.TodoReport
+    ) -> None:
+        statement = pg_insert(StudyPlanTodoReportModel).values(
+            {
+                StudyPlanTodoReportModel.todo_id: report.todo_id,
+                StudyPlanTodoReportModel.completed: report.completed,
+                StudyPlanTodoReportModel.note: report.note,
+                StudyPlanTodoReportModel.created_at: report.updated_at,
+                StudyPlanTodoReportModel.updated_at: report.updated_at,
+            }
+        )
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[StudyPlanTodoReportModel.todo_id],
+                set_={
+                    StudyPlanTodoReportModel.completed: statement.excluded.completed,
+                    StudyPlanTodoReportModel.note: statement.excluded.note,
+                    StudyPlanTodoReportModel.updated_at: statement.excluded.updated_at,
+                },
+            )
+        )
+
+    async def upsert_activity(
+        self, session: AsyncSession, report: domain.ActivityBlockReport
+    ) -> None:
+        statement = pg_insert(StudyPlanActivityBlockReportModel).values(
+            {
+                StudyPlanActivityBlockReportModel.block_id: report.block_id,
+                StudyPlanActivityBlockReportModel.completed: report.completed,
+                StudyPlanActivityBlockReportModel.note: report.note,
+                StudyPlanActivityBlockReportModel.created_at: report.updated_at,
+                StudyPlanActivityBlockReportModel.updated_at: report.updated_at,
+            }
+        )
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[StudyPlanActivityBlockReportModel.block_id],
+                set_={
+                    StudyPlanActivityBlockReportModel.completed: statement.excluded.completed,
+                    StudyPlanActivityBlockReportModel.note: statement.excluded.note,
+                    StudyPlanActivityBlockReportModel.updated_at: statement.excluded.updated_at,
+                },
+            )
+        )
+
+    async def upsert_learning(
+        self, session: AsyncSession, report: domain.LearningBlockReport
+    ) -> None:
+        statement = pg_insert(StudyPlanLearningBlockReportModel).values(
+            {
+                StudyPlanLearningBlockReportModel.block_id: report.block_id,
+                StudyPlanLearningBlockReportModel.note: report.note,
+                StudyPlanLearningBlockReportModel.incomplete_reason: report.incomplete_reason,
+                StudyPlanLearningBlockReportModel.incomplete_reason_other_note: (
+                    report.incomplete_reason_other_note
+                ),
+                StudyPlanLearningBlockReportModel.created_at: report.updated_at,
+                StudyPlanLearningBlockReportModel.updated_at: report.updated_at,
+            }
+        )
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[StudyPlanLearningBlockReportModel.block_id],
+                set_={
+                    StudyPlanLearningBlockReportModel.note: statement.excluded.note,
+                    StudyPlanLearningBlockReportModel.incomplete_reason: (
+                        statement.excluded.incomplete_reason
+                    ),
+                    StudyPlanLearningBlockReportModel.incomplete_reason_other_note: (
+                        statement.excluded.incomplete_reason_other_note
+                    ),
+                    StudyPlanLearningBlockReportModel.updated_at: statement.excluded.updated_at,
+                },
+            )
+        )
+
+    async def upsert_question_result(
+        self, session: AsyncSession, result: domain.QuestionResult
+    ) -> None:
+        statement = pg_insert(StudyPlanQuestionResultModel).values(
+            {
+                StudyPlanQuestionResultModel.report_block_id: result.report_block_id,
+                StudyPlanQuestionResultModel.actual_question_count: result.actual_question_count,
+                StudyPlanQuestionResultModel.wrong_question_count: result.wrong_question_count,
+                StudyPlanQuestionResultModel.unanswered_question_count: (
+                    result.unanswered_question_count
+                ),
+                StudyPlanQuestionResultModel.wrong_reason: result.wrong_reason,
+                StudyPlanQuestionResultModel.unanswered_reason: result.unanswered_reason,
+                StudyPlanQuestionResultModel.wrong_reason_other_note: (
+                    result.wrong_reason_other_note
+                ),
+                StudyPlanQuestionResultModel.unanswered_reason_other_note: (
+                    result.unanswered_reason_other_note
+                ),
+                StudyPlanQuestionResultModel.note: result.note,
+                StudyPlanQuestionResultModel.created_at: result.updated_at,
+                StudyPlanQuestionResultModel.updated_at: result.updated_at,
+            }
+        )
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[StudyPlanQuestionResultModel.report_block_id],
+                set_={
+                    StudyPlanQuestionResultModel.actual_question_count: statement.excluded.actual_question_count,
+                    StudyPlanQuestionResultModel.wrong_question_count: statement.excluded.wrong_question_count,
+                    StudyPlanQuestionResultModel.unanswered_question_count: statement.excluded.unanswered_question_count,
+                    StudyPlanQuestionResultModel.wrong_reason: statement.excluded.wrong_reason,
+                    StudyPlanQuestionResultModel.unanswered_reason: statement.excluded.unanswered_reason,
+                    StudyPlanQuestionResultModel.wrong_reason_other_note: statement.excluded.wrong_reason_other_note,
+                    StudyPlanQuestionResultModel.unanswered_reason_other_note: statement.excluded.unanswered_reason_other_note,
+                    StudyPlanQuestionResultModel.note: statement.excluded.note,
+                    StudyPlanQuestionResultModel.updated_at: statement.excluded.updated_at,
+                },
+            )
         )

@@ -1,3 +1,19 @@
-from .repository import PlanSummaryBlockRecord, PlanSummaryRecord, StudyPlanRepo
+from .repository import (
+    PlanDetailBlockRecord,
+    PlanDetailRecord,
+    PlanDetailRootRecord,
+    PlanSummaryBlockRecord,
+    PlanSummaryRecord,
+    StudyPlanRepo,
+    StudyPlanReportRepo,
+)
 
-__all__ = ["PlanSummaryBlockRecord", "PlanSummaryRecord", "StudyPlanRepo"]
+__all__ = [
+    "PlanDetailBlockRecord",
+    "PlanDetailRecord",
+    "PlanDetailRootRecord",
+    "PlanSummaryBlockRecord",
+    "PlanSummaryRecord",
+    "StudyPlanRepo",
+    "StudyPlanReportRepo",
+]

@@ -15,3 +15,15 @@ class StudyPlanModificationNotAllowed(StudyPlanningDomainError):
 
 class StudyPlanRevisionConflict(StudyPlanningDomainError):
     default_message = "study plan revision does not match"
+
+
+class InvalidStudyPlanReport(StudyPlanningDomainError):
+    default_message = "study plan report content is invalid"
+
+
+class StudyPlanReportWindowClosed(StudyPlanningDomainError):
+    default_message = "the study plan report write window is closed"
+
+
+class StudyPlanReportStateConflict(StudyPlanningDomainError):
+    default_message = "the study plan block is not eligible for this report"

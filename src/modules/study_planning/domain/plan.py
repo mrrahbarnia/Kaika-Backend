@@ -254,7 +254,7 @@ class QuestionsBlock:
     question_type: QuestionType
     question_mode: QuestionMode
     question_origin: QuestionOrigin
-    question_count: int | None = None
+    suggested_question_count: int | None = None
     resource_ids: tuple[types.ResourceId, ...] = ()
     note: str | None = None
 
@@ -262,8 +262,10 @@ class QuestionsBlock:
         _validate_block_interval(self.starts_at, self.ends_at)
         _validate_note(self.note)
 
-        if (self.question_count is not None) and (self.question_count <= 0):
-            raise errors.InvalidStudyPlan("question count must be positive")
+        if (self.suggested_question_count is not None) and (
+            self.suggested_question_count <= 0
+        ):
+            raise errors.InvalidStudyPlan("suggested question count must be positive")
 
         _validate_unique_ids(self.resource_ids, "question resources must be unique")
         if (self.question_origin is not QuestionOrigin.SUPPLEMENTARY_BOOK_LESSON) and (
@@ -283,6 +285,7 @@ class QuestionReportBlock:
     block_id: types.PlanBlockId
     starts_at: datetime
     ends_at: datetime
+    questions_block_id: types.PlanBlockId
     note: str | None = None
 
     def __post_init__(self) -> None:
@@ -522,6 +525,30 @@ class StudyPlan(AggregateRoot):
         ):
             raise errors.InvalidStudyPlan(
                 "blocks must be within the Tehran target date"
+            )
+
+        questions = {
+            block.block_id: block
+            for block in blocks
+            if isinstance(block, QuestionsBlock)
+        }
+        report_targets: list[types.PlanBlockId] = []
+        for block in blocks:
+            if not isinstance(block, QuestionReportBlock):
+                continue
+            target = questions.get(block.questions_block_id)
+            if target is None:
+                raise errors.InvalidStudyPlan(
+                    "question report must reference a questions block in the plan"
+                )
+            if block.starts_at < target.ends_at:
+                raise errors.InvalidStudyPlan(
+                    "question report must start after its questions block ends"
+                )
+            report_targets.append(block.questions_block_id)
+        if len(report_targets) != len(set(report_targets)):
+            raise errors.InvalidStudyPlan(
+                "a questions block may have at most one question report"
             )
 
         for previous, following in pairwise(blocks):

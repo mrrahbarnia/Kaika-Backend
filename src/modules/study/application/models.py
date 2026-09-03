@@ -3,6 +3,8 @@ from datetime import datetime
 from enum import StrEnum, auto
 from typing import Generic, TypeVar
 
+from src.modules.study_planning import application as study_planning_application
+
 from .. import domain
 
 
@@ -10,6 +12,8 @@ from .. import domain
 class ActorContext:
     user_id: domain.UserId
     is_platform_admin: bool
+    is_student: bool = True
+    is_counselor: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -97,6 +101,25 @@ class StartSessionCommand:
     room_id: domain.RoomId
     catalog_id: domain.CatalogId | None = None
     plan_block_id: domain.PlanBlockId | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class LearningBlockReportCommand:
+    note: str | None = None
+    incomplete_reason: study_planning_application.LearningIncompleteReason | None = None
+    incomplete_reason_other_note: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class PlannedBlockProgressView:
+    plan_block_id: domain.PlanBlockId
+    completed_seconds: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class PlannedBlockProgressResult:
+    items: tuple[PlannedBlockProgressView, ...]
+    calculated_at: datetime
 
 
 @dataclass(frozen=True, kw_only=True)

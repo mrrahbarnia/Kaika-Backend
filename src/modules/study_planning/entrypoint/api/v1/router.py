@@ -16,7 +16,9 @@ router = APIRouter(prefix="/v1/study-planning", tags=["study-planning"])
 
 
 def _raise_http(error: Exception) -> NoReturn:
-    if isinstance(error, (domain.InvalidStudyPlan, ValueError)):
+    if isinstance(
+        error, (domain.InvalidStudyPlan, domain.InvalidStudyPlanReport, ValueError)
+    ):
         code = status.HTTP_400_BAD_REQUEST
     elif isinstance(error, application.StudyPlanningAccessDenied):
         code = status.HTTP_403_FORBIDDEN
@@ -26,6 +28,7 @@ def _raise_http(error: Exception) -> NoReturn:
             application.StudyPlanNotFound,
             application.StudyPlanCatalogNotFound,
             application.StudyPlanDirectoryReferenceNotFound,
+            application.StudyPlanReportTargetNotFound,
         ),
     ):
         code = status.HTTP_404_NOT_FOUND
@@ -100,7 +103,8 @@ def _blocks(payload: list[dtos.PlanBlockIn]) -> tuple[application.BlockInput, ..
                     question_type=item.question_type,
                     question_mode=item.question_mode,
                     question_origin=item.question_origin,
-                    question_count=item.question_count,
+                    suggested_question_count=item.suggested_question_count,
+                    client_reference_id=item.client_reference_id,
                     resource_ids=tuple(item.resource_ids),
                     note=item.note,
                 )
@@ -110,6 +114,7 @@ def _blocks(payload: list[dtos.PlanBlockIn]) -> tuple[application.BlockInput, ..
                 application.QuestionReportBlockInput(
                     start_time=item.start_time,
                     end_time=item.end_time,
+                    questions_client_reference_id=(item.questions_client_reference_id),
                     note=item.note,
                 )
             )
@@ -136,6 +141,104 @@ def _out(view: application.PlanView) -> dtos.PlanOut:
 
 def _summary_out(view: application.PlanSummaryView) -> dtos.PlanSummaryOut:
     return dtos.PlanSummaryOut.model_validate(view, from_attributes=True)
+
+
+def _detail_out(view: application.PlanDetailView) -> dtos.PlanDetailOut:
+    plan = view.plan
+    todos: list[dtos.PlanTodoDetailOut] = []
+    for todo_item in plan.todos:
+        todo_report = view.reports.todo_reports.get(todo_item.todo_id)
+        values: dict[str, object] = {
+            **todo_item.__dict__,
+            "report": (
+                dtos.CompletionReportOut.model_validate(
+                    todo_report, from_attributes=True
+                )
+                if todo_report is not None
+                else None
+            ),
+        }
+        if isinstance(todo_item, application.WakeUpTodoView):
+            todos.append(dtos.WakeUpTodoDetailOut.model_validate(values))
+        elif isinstance(todo_item, application.SleepTodoView):
+            todos.append(dtos.SleepTodoDetailOut.model_validate(values))
+        else:
+            todos.append(dtos.OtherTodoDetailOut.model_validate(values))
+
+    blocks: list[dtos.PlanBlockDetailOut] = []
+    for block_item in plan.blocks:
+        values = {**block_item.__dict__}
+        if isinstance(block_item, application.ActivityBlockView):
+            activity_report = view.reports.activity_reports.get(block_item.block_id)
+            values["report"] = (
+                dtos.CompletionReportOut.model_validate(
+                    activity_report, from_attributes=True
+                )
+                if activity_report is not None
+                else None
+            )
+            blocks.append(dtos.ActivityBlockDetailOut.model_validate(values))
+        elif isinstance(block_item, application.StudyBlockView):
+            learning_report = view.reports.learning_reports.get(block_item.block_id)
+            values["report"] = (
+                dtos.LearningReportOut.model_validate(
+                    learning_report, from_attributes=True
+                )
+                if learning_report is not None
+                else None
+            )
+            blocks.append(dtos.StudyBlockDetailOut.model_validate(values))
+        elif isinstance(block_item, application.ReviewBlockView):
+            learning_report = view.reports.learning_reports.get(block_item.block_id)
+            values["report"] = (
+                dtos.LearningReportOut.model_validate(
+                    learning_report, from_attributes=True
+                )
+                if learning_report is not None
+                else None
+            )
+            blocks.append(dtos.ReviewBlockDetailOut.model_validate(values))
+        elif isinstance(block_item, application.VideoBlockView):
+            learning_report = view.reports.learning_reports.get(block_item.block_id)
+            values["report"] = (
+                dtos.LearningReportOut.model_validate(
+                    learning_report, from_attributes=True
+                )
+                if learning_report is not None
+                else None
+            )
+            blocks.append(dtos.VideoBlockDetailOut.model_validate(values))
+        elif isinstance(block_item, application.QuestionsBlockView):
+            learning_report = view.reports.learning_reports.get(block_item.block_id)
+            values["report"] = (
+                dtos.LearningReportOut.model_validate(
+                    learning_report, from_attributes=True
+                )
+                if learning_report is not None
+                else None
+            )
+            blocks.append(dtos.QuestionsBlockDetailOut.model_validate(values))
+        else:
+            result = view.reports.question_results.get(block_item.block_id)
+            values["result"] = (
+                dtos.QuestionResultOut.model_validate(result, from_attributes=True)
+                if result is not None
+                else None
+            )
+            blocks.append(dtos.QuestionReportBlockDetailOut.model_validate(values))
+
+    return dtos.PlanDetailOut(
+        plan_id=plan.plan_id,
+        student_id=plan.student_id,
+        source=plan.source,
+        creator_id=plan.creator_id,
+        plan_date=plan.plan_date,
+        revision=plan.revision,
+        created_at=plan.created_at,
+        updated_at=plan.updated_at,
+        todos=tuple(todos),
+        blocks=tuple(blocks),
+    )
 
 
 COMMON_WRITE_ERRORS = documented_errors(
@@ -297,7 +400,7 @@ async def list_student_plans(
 @router.get(
     "/plans/{plan_id}",
     status_code=status.HTTP_200_OK,
-    response_model=HTTPResponse[dtos.PlanOut],
+    response_model=HTTPResponse[dtos.PlanDetailOut],
     response_description="Study plan retrieved.",
     responses=documented_errors(
         {
@@ -313,13 +416,132 @@ async def get_plan(
     query: Annotated[
         application.StudyPlanQueryService, Depends(dependencies.get_query_service)
     ],
-) -> HTTPResponse[dtos.PlanOut]:
+) -> HTTPResponse[dtos.PlanDetailOut]:
     try:
         view = await query.get(_actor(identity), plan_id)
 
     except Exception as error:
         _raise_http(error)
-    return HTTPResponse(success=True, message="Study plan retrieved.", data=_out(view))
+    return HTTPResponse(
+        success=True, message="Study plan retrieved.", data=_detail_out(view)
+    )
+
+
+REPORT_WRITE_ERRORS = documented_errors(
+    {
+        status.HTTP_400_BAD_REQUEST: "The report content is invalid.",
+        status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+        status.HTTP_403_FORBIDDEN: "Only the student owning the plan may report.",
+        status.HTTP_404_NOT_FOUND: "The report target was not found.",
+        status.HTTP_409_CONFLICT: "The report window or current block state is invalid.",
+    }
+)
+
+
+@router.put(
+    "/todos/{todo_id}/report",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.CompletionReportOut],
+    response_description="Todo report created or replaced.",
+    responses=REPORT_WRITE_ERRORS,
+)
+async def report_todo(
+    todo_id: domain.PlanTodoId,
+    payload: dtos.CompletionReportIn,
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.StudyPlanReportService,
+        Depends(dependencies.get_report_service),
+    ],
+) -> HTTPResponse[dtos.CompletionReportOut]:
+    try:
+        view = await service.report_todo(
+            _actor(identity),
+            todo_id,
+            application.CompletionReportCommand(
+                completed=payload.completed, note=payload.note
+            ),
+        )
+    except Exception as error:
+        _raise_http(error)
+    return HTTPResponse(
+        success=True,
+        message="Todo report saved.",
+        data=dtos.CompletionReportOut.model_validate(view, from_attributes=True),
+    )
+
+
+@router.put(
+    "/activity-blocks/{block_id}/report",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.CompletionReportOut],
+    response_description="Activity report created or replaced.",
+    responses=REPORT_WRITE_ERRORS,
+)
+async def report_activity(
+    block_id: domain.PlanBlockId,
+    payload: dtos.CompletionReportIn,
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.StudyPlanReportService,
+        Depends(dependencies.get_report_service),
+    ],
+) -> HTTPResponse[dtos.CompletionReportOut]:
+    try:
+        view = await service.report_activity(
+            _actor(identity),
+            block_id,
+            application.CompletionReportCommand(
+                completed=payload.completed, note=payload.note
+            ),
+        )
+    except Exception as error:
+        _raise_http(error)
+    return HTTPResponse(
+        success=True,
+        message="Activity report saved.",
+        data=dtos.CompletionReportOut.model_validate(view, from_attributes=True),
+    )
+
+
+@router.put(
+    "/question-report-blocks/{block_id}/report",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.QuestionResultOut],
+    response_description="Question result created or replaced.",
+    responses=REPORT_WRITE_ERRORS,
+)
+async def report_question_result(
+    block_id: domain.PlanBlockId,
+    payload: dtos.QuestionResultIn,
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.StudyPlanReportService,
+        Depends(dependencies.get_report_service),
+    ],
+) -> HTTPResponse[dtos.QuestionResultOut]:
+    try:
+        view = await service.report_question_result(
+            _actor(identity),
+            block_id,
+            application.QuestionResultCommand(
+                actual_question_count=payload.actual_question_count,
+                wrong_question_count=payload.wrong_question_count,
+                unanswered_question_count=payload.unanswered_question_count,
+                wrong_reason=payload.wrong_reason,
+                unanswered_reason=payload.unanswered_reason,
+                wrong_reason_other_note=payload.wrong_reason_other_note,
+                unanswered_reason_other_note=payload.unanswered_reason_other_note,
+                note=payload.note,
+            ),
+        )
+    except Exception as error:
+        _raise_http(error)
+    return HTTPResponse(
+        success=True,
+        message="Question result saved.",
+        data=dtos.QuestionResultOut.model_validate(view, from_attributes=True),
+    )
 
 
 @router.put(

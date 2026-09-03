@@ -1,5 +1,6 @@
 from datetime import date, datetime, time
 from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -96,7 +97,11 @@ class QuestionsBlockIn(BaseModel):
     question_type: domain.QuestionType
     question_mode: domain.QuestionMode
     question_origin: domain.QuestionOrigin
-    question_count: Annotated[int | None, Field(gt=0)] = None
+    suggested_question_count: Annotated[int | None, Field(gt=0)] = None
+    client_reference_id: UUID | None = Field(
+        default=None,
+        description="Request-only identifier used to link a QUESTION_REPORT block.",
+    )
     resource_ids: list[domain.ResourceId] = Field(
         default_factory=list[domain.ResourceId]
     )
@@ -109,6 +114,9 @@ class QuestionReportBlockIn(BaseModel):
     start_time: TehranClock
     end_time: TehranClock
     kind: Literal[domain.BlockKind.QUESTION_REPORT]
+    questions_client_reference_id: UUID = Field(
+        description="References a QUESTIONS block's client_reference_id in this request."
+    )
     note: str | None = None
 
 
@@ -217,7 +225,7 @@ class QuestionsBlockOut(BaseModel):
     question_type: domain.QuestionType
     question_mode: domain.QuestionMode
     question_origin: domain.QuestionOrigin
-    question_count: int | None
+    suggested_question_count: int | None
     resource_ids: tuple[domain.ResourceId, ...]
     note: str | None
 
@@ -227,6 +235,7 @@ class QuestionReportBlockOut(BaseModel):
     starts_at: ResolvedUtcInstant
     ends_at: ResolvedUtcInstant
     kind: Literal[domain.BlockKind.QUESTION_REPORT]
+    questions_block_id: domain.PlanBlockId
     note: str | None
 
 
@@ -277,6 +286,119 @@ class PlanOut(BaseModel):
     updated_at: UtcTimestamp
     todos: tuple[PlanTodoOut, ...]
     blocks: tuple[PlanBlockOut, ...]
+
+
+class CompletionReportIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    completed: bool
+    note: str | None = None
+
+
+class QuestionResultIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actual_question_count: Annotated[int, Field(ge=0)]
+    wrong_question_count: Annotated[int, Field(ge=0)]
+    unanswered_question_count: Annotated[int, Field(ge=0)]
+    wrong_reason: domain.QuestionOutcomeReason | None = None
+    unanswered_reason: domain.QuestionOutcomeReason | None = None
+    wrong_reason_other_note: str | None = None
+    unanswered_reason_other_note: str | None = None
+    note: str | None = None
+
+
+class CompletionReportOut(BaseModel):
+    completed: bool
+    note: str | None
+    updated_at: UtcTimestamp
+
+
+class LearningReportOut(BaseModel):
+    note: str | None
+    incomplete_reason: domain.LearningIncompleteReason | None
+    incomplete_reason_other_note: str | None
+    updated_at: UtcTimestamp
+
+
+class QuestionResultOut(BaseModel):
+    actual_question_count: int
+    wrong_question_count: int
+    unanswered_question_count: int
+    correct_question_count: int
+    wrong_reason: domain.QuestionOutcomeReason | None
+    unanswered_reason: domain.QuestionOutcomeReason | None
+    wrong_reason_other_note: str | None
+    unanswered_reason_other_note: str | None
+    note: str | None
+    completed: Literal[True]
+    updated_at: UtcTimestamp
+
+
+class ActivityBlockDetailOut(ActivityBlockOut):
+    report: CompletionReportOut | None
+
+
+class StudyBlockDetailOut(StudyBlockOut):
+    report: LearningReportOut | None
+
+
+class ReviewBlockDetailOut(ReviewBlockOut):
+    report: LearningReportOut | None
+
+
+class VideoBlockDetailOut(VideoBlockOut):
+    report: LearningReportOut | None
+
+
+class QuestionsBlockDetailOut(QuestionsBlockOut):
+    report: LearningReportOut | None
+
+
+class QuestionReportBlockDetailOut(QuestionReportBlockOut):
+    result: QuestionResultOut | None
+
+
+type PlanBlockDetailOut = Annotated[
+    ActivityBlockDetailOut
+    | StudyBlockDetailOut
+    | ReviewBlockDetailOut
+    | VideoBlockDetailOut
+    | QuestionsBlockDetailOut
+    | QuestionReportBlockDetailOut,
+    Field(discriminator="kind"),
+]
+
+
+class WakeUpTodoDetailOut(WakeUpTodoOut):
+    report: CompletionReportOut | None
+
+
+class SleepTodoDetailOut(SleepTodoOut):
+    report: CompletionReportOut | None
+
+
+class OtherTodoDetailOut(OtherTodoOut):
+    report: CompletionReportOut | None
+
+
+type PlanTodoDetailOut = Annotated[
+    WakeUpTodoDetailOut | SleepTodoDetailOut | OtherTodoDetailOut,
+    Field(discriminator="kind"),
+]
+
+
+class PlanDetailOut(BaseModel):
+    plan_id: domain.PlanId
+    student_id: domain.StudentId
+    source: domain.PlanSource
+    creator_id: domain.CreatorId
+    plan_date: TehranPlanDate
+    revision: int
+    created_at: UtcTimestamp
+    updated_at: UtcTimestamp
+    todos: tuple[PlanTodoDetailOut, ...]
+    blocks: tuple[PlanBlockDetailOut, ...]
 
 
 class ActivityBlockSummaryOut(BaseModel):

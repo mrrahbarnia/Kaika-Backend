@@ -3,6 +3,7 @@ from typing import Annotated, Self
 
 from pydantic import BaseModel, Field, model_validator
 
+from src.modules.study_planning import application as study_planning_application
 from src.shared.utils import StrippedStr
 
 from .... import application, domain
@@ -86,6 +87,44 @@ class StartSessionIn(BaseModel):
 
 class SessionCompletedOut(BaseModel):
     session_id: domain.SessionId
+
+
+class PlannedBlockProgressQueryIn(BaseModel):
+    block_ids: Annotated[list[domain.PlanBlockId], Field(min_length=1, max_length=100)]
+
+    @model_validator(mode="after")
+    def validate_unique_ids(self) -> Self:
+        if len(self.block_ids) != len(set(self.block_ids)):
+            raise ValueError("block_ids must be unique")
+        return self
+
+
+class PlannedBlockProgressOut(BaseModel):
+    plan_block_id: domain.PlanBlockId
+    completed_seconds: Annotated[int, Field(ge=0)]
+
+
+class PlannedBlockProgressQueryOut(BaseModel):
+    items: tuple[PlannedBlockProgressOut, ...]
+    calculated_at: Annotated[
+        datetime, Field(description="Timezone-aware UTC calculation timestamp.")
+    ]
+
+
+class LearningBlockReportIn(BaseModel):
+    note: str | None = None
+    incomplete_reason: study_planning_application.LearningIncompleteReason | None = None
+    incomplete_reason_other_note: str | None = Field(
+        default=None,
+        description="Optional only when incomplete_reason is OTHER.",
+    )
+
+
+class LearningBlockReportOut(BaseModel):
+    note: str | None
+    incomplete_reason: study_planning_application.LearningIncompleteReason | None
+    incomplete_reason_other_note: str | None
+    updated_at: Annotated[datetime, Field(description="Timezone-aware UTC timestamp.")]
 
 
 class SubmitSessionReflectionIn(BaseModel):
