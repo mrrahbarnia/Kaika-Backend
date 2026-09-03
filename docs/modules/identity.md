@@ -158,19 +158,25 @@ expanded into a second public surface.
 
 ## Account Model
 
-`User` is the aggregate root even though its state is persisted across two
-Identity-owned tables. `identity_accounts` stores credentials and lifecycle state;
-`identity_profiles` stores names, the user's invitation code, and the immutable
-inviter relationship. A user has a stable `UserId`, canonical Iranian mobile
-number, first and last name, password hash, fixed platform role, account status,
-and timezone-aware UTC timestamps.
+`User` is the aggregate root for completed identities, and `Registration` owns the
+incomplete onboarding lifecycle. Both use Identity-owned tables.
+`identity_accounts` stores credentials and lifecycle state;
+`identity_profiles` stores names, avatar selection, optional student education
+data, the user's invitation code, and the immutable inviter relationship. A
+completed user has a stable `UserId`, canonical Iranian mobile number, first and
+last name, password hash, fixed platform role, account status, and timezone-aware
+UTC timestamps. Before completion, the account row also acts as the unique phone
+reservation for the registration aggregate; it has no role or profile row.
 
-Platform roles are `USER`, `COUNSELOR`, and `ADMIN`. Public registration accepts
-only `USER` and `COUNSELOR`; `ADMIN` remains trusted-only. Counselors currently
+Platform roles are `USER`, `COUNSELOR`, and `ADMIN`. Stepper registration accepts
+`student` and `counselor`, mapping `student` to `USER`; the legacy endpoint accepts
+`user` and `counselor`. `ADMIN` remains trusted-only. Counselors currently
 follow the same lifecycle and non-admin authorization policy as users. Roles are
 fixed code values rather than database-managed records. Account statuses are
-`PENDING_ACTIVATION` and `ACTIVE`. New registrations are pending and cannot
-authenticate until OTP verification.
+`PENDING_ACTIVATION`, `PROFILE_COMPLETION_PENDING`, and `ACTIVE`. New stepper
+registrations are pending phone verification, advance to profile completion after
+OTP verification, and become active only when the profile is valid and persisted.
+Incomplete registrations cannot authenticate as users.
 
 Identity persists the first activation time as a timezone-aware UTC `activated_at`
 value. Pending accounts have no activation time and active accounts always have one.
@@ -194,7 +200,8 @@ pending accounts cannot invite. The resulting inviter relationship is immutable.
 Accounts registered without a referral have no inviter. Historical accounts receive
 codes during migration without fabricated inviter relationships.
 
-An invitation counts only when the invited account completes OTP activation.
+An invitation counts only when the invited account becomes active. For the stepper
+this occurs at profile completion; for the legacy flow it occurs at OTP verification.
 Activation records `InvitedUserActivated` in addition to `UserActivated`. The new
 fact contains inviter and invitee identifiers so consumers never query Identity
 tables. Authenticated users may retrieve their code and activated-invite count from
@@ -217,10 +224,24 @@ data and does not permit the consumer to access Identity persistence directly.
 
 ## Registration and OTP Activation
 
-Registration creates the pending user and `UserRegistered` Outbox record in one
-PostgreSQL transaction. The event contains the user ID and an opaque challenge ID,
-but no password, phone number, or OTP. An asynchronous Identity-owned handler loads
-the user and issues the OTP through the configured notifier.
+The stepper registration start accepts a phone number and password. It creates the
+pending registration account and `RegistrationStarted` Outbox record in one
+PostgreSQL transaction. The event contains the reserved user ID and an opaque
+challenge ID, but no password, phone number, or OTP. An asynchronous Identity-owned
+handler loads the registration and issues the OTP through the configured notifier.
+
+Registration progress is a server-derived `next_action`, never a stored frontend
+step number. `PENDING_ACTIVATION` maps to `verify_phone`, while
+`PROFILE_COMPLETION_PENDING` maps to `complete_profile`. Exact progress is returned
+only after a matching password, successful OTP verification, or a valid scoped
+registration-session cookie. A phone number by itself does not authorize progress
+disclosure.
+
+Submitting a different password for an incomplete registration rotates the OTP and
+stores only a candidate password hash. Successful verification atomically promotes
+that hash; an unverified request never changes the credential. The registration
+session is a signed, HTTP-only, registration-scoped cookie. It uses the refresh-token
+expiry window but is rejected by access and refresh token decoders.
 
 The OTP is a numeric code derived with HMAC-SHA256 from a dedicated secret and the
 opaque challenge ID. Redis stores only temporary challenge ownership, a code
@@ -228,15 +249,30 @@ digest, attempt state, delivery event identity, and expiry. PostgreSQL remains t
 system of record.
 
 The browser carries the challenge ID in an HTTP-only cookie. Verification accepts
-only the code. It validates the challenge atomically in Redis, activates the user
-in PostgreSQL, and invalidates the challenge after the database transaction
-commits. A database failure leaves the challenge retryable. Re-verifying an
-already-active user is idempotent.
+only the code. It validates the challenge atomically in Redis, marks the phone as
+verified in PostgreSQL, issues the scoped registration session, and invalidates the
+challenge after the database transaction commits. A database failure leaves the
+challenge retryable.
 
-Resend accepts a phone number and returns a generic response whether or not a
-pending account exists. For an eligible pending user it rotates the challenge and
-records `UserOTPResendRequested`. Verification attempts, resend cooldown, resend
-window, code length, and TTL are configuration-driven.
+Profile completion requires avatar, first name, last name, and a public role of
+`student` or `counselor`; `student` maps to the internal `USER` platform role.
+Students must provide education level and grade level. Counselors must not provide
+those student-only values. Avatar, education level, and grade level are bounded
+strings. Completion creates the profile, marks the account active, records
+`UserActivated` and, when applicable, `InvitedUserActivated`, and issues normal
+authentication tokens in the same application workflow. Consumers therefore never
+observe an activated user with an incomplete profile.
+
+The legacy all-fields `/auth/register` flow and its `UserRegistered` event remain a
+compatibility contract until clients have migrated. In that flow OTP verification
+continues to activate the already-complete pending user.
+
+The legacy resend endpoint accepts a phone number and returns a generic response
+whether or not a pending legacy account exists. For an eligible pending user it
+rotates the challenge and records `UserOTPResendRequested`. The stepper start
+endpoint performs its own authenticated or OTP-backed resume and rotation behavior.
+Verification attempts, resend cooldown, resend window, code length, and TTL are
+configuration-driven.
 
 ## Authentication
 
@@ -252,7 +288,11 @@ defined by this specification.
 ## Domain Events
 
 - `UserRegistered`: a pending account was created and its initial OTP challenge
-  was requested.
+  was requested by the legacy all-fields registration flow.
+- `RegistrationStarted`: a stepper registration reserved its phone number and
+  requested its initial OTP challenge.
+- `RegistrationOTPRequested`: an incomplete stepper registration requested a
+  replacement OTP challenge.
 - `UserOTPResendRequested`: a pending user requested a replacement challenge.
 - `UserActivated`: the account completed its first transition to active. This is
   the public fact Gamification consumes to initialize its profile.

@@ -21,6 +21,7 @@ from ....infra import (
     HMACOTPCodeCodec,
     PasswordEncryptor,
     PostgresNotificationRecipientDirectory,
+    PostgresRegistrationRepository,
     PostgresStudentEligibilityLookup,
     PostgresUserRepository,
     RedisOTPStore,
@@ -44,6 +45,10 @@ def get_repo() -> PostgresUserRepository:
     return PostgresUserRepository()
 
 
+def get_registration_repo() -> PostgresRegistrationRepository:
+    return PostgresRegistrationRepository()
+
+
 def get_identity_session_maker() -> async_sessionmaker[AsyncSession]:
     return SESSION_MAKER
 
@@ -53,6 +58,9 @@ def get_auth_service(
         async_sessionmaker[AsyncSession], Depends(get_identity_session_maker)
     ],
     repo: Annotated[PostgresUserRepository, Depends(get_repo)],
+    registration_repo: Annotated[
+        PostgresRegistrationRepository, Depends(get_registration_repo)
+    ],
     password_hasher: Annotated[PasswordEncryptor, Depends(get_password_encryptor)],
     token_codec: Annotated[JWT, Depends(get_jwt_service)],
     redis_client: Annotated[Redis, Depends(get_redis_client)],
@@ -71,6 +79,7 @@ def get_auth_service(
     )
     return AuthService(
         repo=repo,
+        registration_repo=registration_repo,
         session_maker=session_maker,
         password_hasher=password_hasher,
         token_codec=token_codec,

@@ -41,6 +41,7 @@ class PostgresUserRepository:
                     AccountModel.id: user.user_id,
                     AccountModel.phone_number: str(user.phone_number),
                     AccountModel.hashed_password: user.password_hash,
+                    AccountModel.pending_password_hash: None,
                     AccountModel.role: user.role,
                     AccountModel.status: user.status,
                     AccountModel.created_at: user.created_at,
@@ -55,6 +56,9 @@ class PostgresUserRepository:
                     ProfileModel.user_id: user.user_id,
                     ProfileModel.first_name: user.first_name,
                     ProfileModel.last_name: user.last_name,
+                    ProfileModel.avatar: user.avatar,
+                    ProfileModel.education_level: user.education_level,
+                    ProfileModel.grade_level: user.grade_level,
                     ProfileModel.invitation_code: str(user.invitation_code),
                     ProfileModel.invited_by_user_id: user.invited_by_user_id,
                 }
@@ -191,6 +195,7 @@ class PostgresUserRepository:
                 {
                     AccountModel.phone_number: str(user.phone_number),
                     AccountModel.hashed_password: user.password_hash,
+                    AccountModel.pending_password_hash: None,
                     AccountModel.role: user.role,
                     AccountModel.status: user.status,
                     AccountModel.updated_at: user.updated_at,
@@ -205,6 +210,9 @@ class PostgresUserRepository:
                 {
                     ProfileModel.first_name: user.first_name,
                     ProfileModel.last_name: user.last_name,
+                    ProfileModel.avatar: user.avatar,
+                    ProfileModel.education_level: user.education_level,
+                    ProfileModel.grade_level: user.grade_level,
                 }
             )
         )
@@ -220,6 +228,8 @@ class PostgresUserRepository:
     @staticmethod
     def _to_domain(row: tuple[AccountModel, ProfileModel]) -> domain.User:
         account, profile = row
+        if account.role is None:
+            raise ValueError("completed identity account has no role")
         return domain.User.rehydrate(
             user_id=domain.UserId(account.id),
             first_name=profile.first_name,
@@ -233,6 +243,9 @@ class PostgresUserRepository:
                 if profile.invited_by_user_id is not None
                 else None
             ),
+            avatar=profile.avatar,
+            education_level=profile.education_level,
+            grade_level=profile.grade_level,
             status=account.status,
             activated_at=(
                 account.activated_at
@@ -243,6 +256,133 @@ class PostgresUserRepository:
                     else None
                 )
             ),
+            created_at=account.created_at,
+            updated_at=account.updated_at,
+        )
+
+
+class PostgresRegistrationRepository:
+    async def add(self, session: AsyncSession, registration: domain.Registration) -> None:
+        await session.execute(
+            sa.insert(AccountModel).values(
+                {
+                    AccountModel.id: registration.user_id,
+                    AccountModel.phone_number: str(registration.phone_number),
+                    AccountModel.hashed_password: registration.password_hash,
+                    AccountModel.pending_password_hash: registration.pending_password_hash,
+                    AccountModel.role: None,
+                    AccountModel.status: registration.status,
+                    AccountModel.created_at: registration.created_at,
+                    AccountModel.updated_at: registration.updated_at,
+                    AccountModel.activated_at: None,
+                }
+            )
+        )
+
+    async def get_by_phone(
+        self, session: AsyncSession, phone_number: domain.PhoneNumber
+    ) -> domain.Registration | None:
+        account = await session.scalar(
+            sa.select(AccountModel)
+            .where(
+                AccountModel.phone_number == str(phone_number),
+                AccountModel.role.is_(None),
+                AccountModel.status.in_(
+                    (
+                        domain.AccountStatus.PENDING_ACTIVATION,
+                        domain.AccountStatus.PROFILE_COMPLETION_PENDING,
+                    )
+                ),
+            )
+            .limit(1)
+        )
+        return self._to_domain(account) if account is not None else None
+
+    async def get_by_id(
+        self, session: AsyncSession, user_id: domain.UserId
+    ) -> domain.Registration | None:
+        account = await session.scalar(
+            sa.select(AccountModel)
+            .where(
+                AccountModel.id == user_id,
+                AccountModel.role.is_(None),
+                AccountModel.status.in_(
+                    (
+                        domain.AccountStatus.PENDING_ACTIVATION,
+                        domain.AccountStatus.PROFILE_COMPLETION_PENDING,
+                    )
+                ),
+            )
+            .limit(1)
+        )
+        return self._to_domain(account) if account is not None else None
+
+    async def update(
+        self, session: AsyncSession, registration: domain.Registration
+    ) -> None:
+        await session.execute(
+            sa.update(AccountModel)
+            .where(
+                AccountModel.id == registration.user_id,
+                AccountModel.role.is_(None),
+                AccountModel.status != domain.AccountStatus.ACTIVE,
+            )
+            .values(
+                {
+                    AccountModel.hashed_password: registration.password_hash,
+                    AccountModel.pending_password_hash: registration.pending_password_hash,
+                    AccountModel.status: registration.status,
+                    AccountModel.updated_at: registration.updated_at,
+                }
+            )
+        )
+
+    async def complete(self, session: AsyncSession, user: domain.User) -> bool:
+        completed_id = await session.scalar(
+            sa.update(AccountModel)
+            .where(
+                AccountModel.id == user.user_id,
+                AccountModel.status
+                == domain.AccountStatus.PROFILE_COMPLETION_PENDING,
+            )
+            .values(
+                {
+                    AccountModel.hashed_password: user.password_hash,
+                    AccountModel.pending_password_hash: None,
+                    AccountModel.role: user.role,
+                    AccountModel.status: user.status,
+                    AccountModel.updated_at: user.updated_at,
+                    AccountModel.activated_at: user.activated_at,
+                }
+            )
+            .returning(AccountModel.id)
+        )
+        if completed_id is None:
+            return False
+        await session.execute(
+            sa.insert(ProfileModel).values(
+                {
+                    ProfileModel.user_id: user.user_id,
+                    ProfileModel.first_name: user.first_name,
+                    ProfileModel.last_name: user.last_name,
+                    ProfileModel.avatar: user.avatar,
+                    ProfileModel.education_level: user.education_level,
+                    ProfileModel.grade_level: user.grade_level,
+                    ProfileModel.invitation_code: str(user.invitation_code),
+                    ProfileModel.invited_by_user_id: user.invited_by_user_id,
+                }
+            )
+        )
+        return True
+
+    @staticmethod
+    def _to_domain(account: AccountModel) -> domain.Registration:
+        return domain.Registration.rehydrate(
+            user_id=domain.UserId(account.id),
+            phone_number=domain.PhoneNumber(account.phone_number),
+            password_hash=account.hashed_password,
+            pending_password_hash=account.pending_password_hash,
+            status=account.status,
             created_at=account.created_at,
             updated_at=account.updated_at,
         )
@@ -290,6 +430,8 @@ class PostgresNotificationRecipientDirectory:
         if row is None:
             return None
         recipient_id, role, phone_number, activated_at = row
+        if role is None:
+            raise ValueError("active identity account has no role")
         return NotificationRecipientRecord(
             user_id=domain.UserId(recipient_id),
             role=role,
@@ -327,9 +469,15 @@ class PostgresNotificationRecipientDirectory:
         return tuple(
             NotificationRecipientRecord(
                 user_id=domain.UserId(user_id),
-                role=role,
+                role=self._active_role(role),
                 phone_number=phone_number,
                 activated_at=activated_at,
             )
             for user_id, role, phone_number, activated_at in rows
         )
+
+    @staticmethod
+    def _active_role(role: domain.PlatformRole | None) -> domain.PlatformRole:
+        if role is None:
+            raise ValueError("active identity account has no role")
+        return role

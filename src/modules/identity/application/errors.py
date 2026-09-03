@@ -39,3 +39,11 @@ class OTPRateLimited(IdentityApplicationError):
 
 class OTPUnavailable(IdentityApplicationError):
     default_message = "OTP service is temporarily unavailable"
+
+
+class RegistrationAuthenticationRequired(IdentityApplicationError):
+    default_message = "registration authentication is required"
+
+
+class RegistrationStateConflict(IdentityApplicationError):
+    default_message = "registration cannot continue from its current state"

@@ -26,3 +26,15 @@ class InvitedUserActivated(DomainEvent):
 class UserOTPResendRequested(DomainEvent):
     user_id: UserId
     challenge_id: OtpChallengeId
+
+
+@dataclass(frozen=True, kw_only=True)
+class RegistrationStarted(DomainEvent):
+    user_id: UserId
+    challenge_id: OtpChallengeId
+
+
+@dataclass(frozen=True, kw_only=True)
+class RegistrationOTPRequested(DomainEvent):
+    user_id: UserId
+    challenge_id: OtpChallengeId

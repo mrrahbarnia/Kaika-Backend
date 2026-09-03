@@ -18,6 +18,9 @@ class InvalidRefreshToken(Exception): ...
 class InvalidAccessToken(Exception): ...
 
 
+class InvalidRegistrationToken(Exception): ...
+
+
 class JWT:
     def __init__(
         self,
@@ -64,6 +67,29 @@ class JWT:
             key=self._secret_key,
             algorithm=self._algorithm,
         )
+
+    def create_registration(self, user_id: domain.UserId) -> str:
+        now = datetime.now(tz=UTC)
+        payload: dict[str, object] = {
+            "sub": str(user_id),
+            "iat": now,
+            "exp": now + timedelta(days=self._refresh_expires_days),
+            "type": "registration",
+        }
+        return jwt.encode(  # # type: ignore[attr-defined]
+            payload=payload,
+            key=self._secret_key,
+            algorithm=self._algorithm,
+        )
+
+    def decode_registration(self, token: str) -> domain.UserId:
+        try:
+            decoded = self._decode(token)
+            if decoded.get("type") != "registration":
+                raise ValueError
+            return domain.UserId(UUID(str(decoded["sub"])))
+        except (KeyError, TypeError, ValueError, jwt.PyJWTError) as error:
+            raise InvalidRegistrationToken from error
 
     def decode_refresh(self, token: str) -> domain.UserId:
         try:

@@ -30,6 +30,45 @@ class RegisterOut(BaseModel):
     user_id: UserId
 
 
+class StartRegistrationIn(BaseModel):
+    phone_number: Annotated[StrippedStr, Field(max_length=13)]
+    password: Annotated[StrippedStr, Field(min_length=8, max_length=72)]
+
+
+class RegistrationProgressOut(BaseModel):
+    next_action: Literal["verify_phone", "complete_profile"]
+    password_updated: bool = False
+
+
+class CompleteRegistrationIn(BaseModel):
+    avatar: Annotated[StrippedStr, Field(max_length=100)]
+    first_name: Annotated[StrippedStr, Field(max_length=255)]
+    last_name: Annotated[StrippedStr, Field(max_length=255)]
+    role: Literal["student", "counselor"]
+    education_level: Annotated[StrippedStr, Field(max_length=100)] | None = None
+    grade_level: Annotated[StrippedStr, Field(max_length=100)] | None = None
+    referral_code: (
+        Annotated[
+            StrippedStr,
+            Field(
+                min_length=ENVS.VALIDATION.USER_INVITATION_CODE_LENGTH,
+                max_length=ENVS.VALIDATION.USER_INVITATION_CODE_LENGTH,
+            ),
+        ]
+        | None
+    ) = None
+
+
+class CompleteRegistrationOut(BaseModel):
+    user_id: UserId
+    access_token: Annotated[
+        str,
+        Field(
+            description="Bearer access token; the refresh token is set as an HTTP-only cookie."
+        ),
+    ]
+
+
 class LoginIn(BaseModel):
     phone_number: Annotated[StrippedStr, Field(max_length=13)]
     password: Annotated[str, Field(max_length=72)]
