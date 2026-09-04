@@ -285,6 +285,22 @@ to view hidden or archived rooms and a platform administrator to view all room
 states. All mutations, membership/request lists, and session reads require
 authentication.
 
+Room discovery accepts one optional text input for both room-name search and exact
+invitation-code lookup. A case-sensitive exact code match takes precedence over name
+search and may reveal its single active, not-yet-closed room regardless of visibility;
+the optional join-policy filter still applies. Otherwise, text performs a
+case-insensitive substring search over discoverable room names. The authenticated
+member-room list searches names only, includes hidden, archived, and closed rooms for
+which the caller has an active membership, and excludes soft-deleted rooms.
+
+Both room lists sort by newest creation by default and may instead sort descending by
+active-member count or online-member count, with creation time and room ID as stable
+tie-breakers. An online member is a user who has both an active room membership and
+an active Study session in that room. List responses are read projections: newest
+items contain room ID, name, and join policy; member-count items additionally contain
+capacity and active-member count; online-member-count items additionally contain the
+online-member count.
+
 The `/v1/study` API exposes room discovery/creation/detail/editing, unified
 admission, membership listing/leaving/owner removal/role changes, pending-request
 decisions, archive/soft-delete transitions, and session start/list/active/complete

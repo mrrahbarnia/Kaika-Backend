@@ -97,7 +97,10 @@ def _room_detail(view: application.RoomDetail) -> dtos.RoomDetailOut:
     response_model=HTTPResponse[dtos.RoomPageOut],
     response_description="Discoverable study rooms retrieved.",
     responses=documented_errors(
-        {status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid."}
+        {
+            status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid.",
+            status.HTTP_422_UNPROCESSABLE_CONTENT: "The query parameters are invalid.",
+        }
     ),
 )
 async def discover_rooms(
@@ -105,8 +108,9 @@ async def discover_rooms(
         application.StudyQueryService,
         Depends(dependencies.get_study_query_service),
     ],
-    text: str | None = None,
+    text: Annotated[str | None, Query(max_length=255)] = None,
     join_policy: domain.RoomJoinPolicy | None = None,
+    sort: application.RoomSort = application.RoomSort.NEWEST,
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> HTTPResponse[dtos.RoomPageOut]:
@@ -114,11 +118,13 @@ async def discover_rooms(
         page = await query.discover_rooms(
             text=text,
             join_policy=join_policy,
+            sort=sort,
             cursor=cursor,
             limit=limit,
         )
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(
         success=True,
         message="Study rooms retrieved.",
@@ -135,6 +141,7 @@ async def discover_rooms(
         {
             status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid.",
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_422_UNPROCESSABLE_CONTENT: "The query parameters are invalid.",
         }
     ),
 )
@@ -144,11 +151,15 @@ async def list_my_rooms(
         application.StudyQueryService,
         Depends(dependencies.get_study_query_service),
     ],
+    text: Annotated[str | None, Query(max_length=255)] = None,
+    sort: application.RoomSort = application.RoomSort.NEWEST,
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> HTTPResponse[dtos.MyRoomPageOut]:
     try:
-        page = await query.list_my_rooms(_actor(identity), cursor=cursor, limit=limit)
+        page = await query.list_my_rooms(
+            _actor(identity), text=text, sort=sort, cursor=cursor, limit=limit
+        )
     except Exception as error:
         _raise_http(error)
 

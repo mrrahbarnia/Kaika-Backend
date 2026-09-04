@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Annotated, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.modules.study_planning import application as study_planning_application
 from src.shared.utils import StrippedStr
@@ -158,6 +158,28 @@ class RoomSummaryOut(BaseModel):
     closes_at: datetime | None
 
 
+class NewestRoomSummaryOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    room_id: domain.RoomId
+    name: str
+    join_policy: domain.RoomJoinPolicy
+
+
+class MemberCountRoomSummaryOut(NewestRoomSummaryOut):
+    capacity: int | None
+    member_count: Annotated[int, Field(ge=0)]
+
+
+class OnlineMemberCountRoomSummaryOut(NewestRoomSummaryOut):
+    online_member_count: Annotated[int, Field(ge=0)]
+
+
+type RoomListItemOut = (
+    NewestRoomSummaryOut | MemberCountRoomSummaryOut | OnlineMemberCountRoomSummaryOut
+)
+
+
 class RoomDetailOut(RoomSummaryOut):
     owner_id: domain.UserId
     status: domain.RoomStatus
@@ -192,27 +214,18 @@ class SessionOut(BaseModel):
     plan_block_id: domain.PlanBlockId | None
 
 
-class MyRoomSummaryOut(RoomSummaryOut):
-    status: domain.RoomStatus
-    session_start_allowed: bool
-
-
-class MyRoomPageOut(BaseModel):
-    items: tuple[MyRoomSummaryOut, ...]
-    next_cursor: Annotated[
-        str | None,
-        Field(description="Opaque cursor for the next page; null on the last page."),
-    ]
-
-
 class RoomPageOut(BaseModel):
-    items: tuple[RoomSummaryOut, ...]
+    items: tuple[RoomListItemOut, ...]
     next_cursor: Annotated[
         str | None,
         Field(
-            description="Opaque cursor for the next page; null when this is the last page."
+            description="Opaque sort-specific cursor for the next page; null on the last page."
         ),
     ]
+
+
+class MyRoomPageOut(RoomPageOut):
+    pass
 
 
 class MembershipPageOut(BaseModel):

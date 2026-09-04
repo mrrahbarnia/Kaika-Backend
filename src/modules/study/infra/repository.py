@@ -1,8 +1,10 @@
+from dataclasses import dataclass
 from datetime import datetime
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
 from src.shared.const import DBLock
 
@@ -16,6 +18,25 @@ from .db_models import (
     StudySessionReflectionModel,
     StudySessionReflectionSubjectModel,
 )
+
+
+@dataclass(frozen=True)
+class NewestRoomProjection:
+    id: domain.RoomId
+    name: str
+    join_policy: domain.RoomJoinPolicy
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class MemberCountRoomProjection(NewestRoomProjection):
+    capacity: int | None
+    member_count: int
+
+
+@dataclass(frozen=True)
+class OnlineMemberCountRoomProjection(NewestRoomProjection):
+    online_member_count: int
 
 
 class StudyRoomRepo:
@@ -579,67 +600,103 @@ class StudyReflectionRepo:
 
 
 class StudyReadRepo:
-    async def my_rooms(
-        self,
-        session: AsyncSession,
-        *,
-        user_id: domain.UserId,
-        cursor: tuple[datetime, domain.RoomId] | None,
-        limit: int,
-    ) -> list[StudyRoomModel]:
-        statement = (
-            sa.select(StudyRoomModel)
-            .select_from(StudyRoomModel)
-            .join(
-                RoomMembershipModel,
-                RoomMembershipModel.room_id == StudyRoomModel.id,
-            )
-            .where(
-                RoomMembershipModel.user_id == user_id,
-                RoomMembershipModel.status == domain.MembershipStatus.ACTIVE,
-            )
-        )
-
-        if cursor is not None:
-            statement = statement.where(
-                sa.tuple_(StudyRoomModel.created_at, StudyRoomModel.id) < cursor
-            )
-
-        return list(
-            (
-                await session.scalars(
-                    statement.order_by(
-                        StudyRoomModel.created_at.desc(), StudyRoomModel.id.desc()
-                    ).limit(limit + 1)
-                )
-            ).all()
-        )
-
-    async def discover_rooms(
+    async def invitation_room_id(
         self,
         session: AsyncSession,
         *,
         now: datetime,
-        text: str | None,
-        join_policy: domain.RoomJoinPolicy | None,
-        cursor: tuple[datetime, domain.RoomId] | None,
-        limit: int,
-    ) -> list[StudyRoomModel]:
-        statement = sa.select(StudyRoomModel).where(
+        invitation_code: str,
+    ) -> domain.RoomId | None:
+        statement = sa.select(StudyRoomModel.id).where(
+            StudyRoomModel.invitation_code == invitation_code,
             StudyRoomModel.status == domain.RoomStatus.ACTIVE,
-            StudyRoomModel.visibility == domain.RoomVisibility.VISIBLE,
-            sa.or_(StudyRoomModel.closes_at.is_(None), StudyRoomModel.closes_at > now),
+            sa.or_(
+                StudyRoomModel.closes_at.is_(None),
+                StudyRoomModel.closes_at > now,
+            ),
         )
 
-        normalized_text = text.strip() if text is not None else ""
-        if normalized_text:
-            statement = statement.where(
-                StudyRoomModel.name.ilike(f"%{normalized_text}%")
+        room_id = await session.scalar(statement)
+        return room_id
+
+    @staticmethod
+    def _room_scope_conditions(
+        *,
+        now: datetime,
+        text: str,
+        join_policy: domain.RoomJoinPolicy | None,
+        user_id: domain.UserId | None,
+        exact_room_id: domain.RoomId | None,
+    ) -> tuple[ColumnElement[bool], ...]:
+        conditions: list[ColumnElement[bool]] = []
+        if exact_room_id is not None:
+            conditions.extend(
+                (
+                    StudyRoomModel.id == exact_room_id,
+                    StudyRoomModel.status == domain.RoomStatus.ACTIVE,
+                    sa.or_(
+                        StudyRoomModel.closes_at.is_(None),
+                        StudyRoomModel.closes_at > now,
+                    ),
+                )
             )
-
+        elif user_id is not None:
+            conditions.extend(
+                (
+                    StudyRoomModel.status != domain.RoomStatus.SOFT_DELETED,
+                    sa.exists(
+                        sa.select(1).where(
+                            RoomMembershipModel.room_id == StudyRoomModel.id,
+                            RoomMembershipModel.user_id == user_id,
+                            RoomMembershipModel.status
+                            == domain.MembershipStatus.ACTIVE,
+                        )
+                    ),
+                )
+            )
+        else:
+            conditions.extend(
+                (
+                    StudyRoomModel.status == domain.RoomStatus.ACTIVE,
+                    StudyRoomModel.visibility == domain.RoomVisibility.VISIBLE,
+                    sa.or_(
+                        StudyRoomModel.closes_at.is_(None),
+                        StudyRoomModel.closes_at > now,
+                    ),
+                )
+            )
+        if text:
+            conditions.append(StudyRoomModel.name.ilike(f"%{text}%"))
         if join_policy is not None:
-            statement = statement.where(StudyRoomModel.join_policy == join_policy)
+            conditions.append(StudyRoomModel.join_policy == join_policy)
+        return tuple(conditions)
 
+    async def newest_rooms(
+        self,
+        session: AsyncSession,
+        *,
+        now: datetime,
+        text: str,
+        join_policy: domain.RoomJoinPolicy | None,
+        user_id: domain.UserId | None,
+        exact_room_id: domain.RoomId | None,
+        cursor: tuple[datetime, domain.RoomId] | None,
+        limit: int,
+    ) -> list[NewestRoomProjection]:
+        statement = sa.select(
+            StudyRoomModel.id,
+            StudyRoomModel.name,
+            StudyRoomModel.join_policy,
+            StudyRoomModel.created_at,
+        ).where(
+            *self._room_scope_conditions(
+                now=now,
+                text=text,
+                join_policy=join_policy,
+                user_id=user_id,
+                exact_room_id=exact_room_id,
+            )
+        )
         if cursor is not None:
             cursor_created_at, cursor_id = cursor
             statement = statement.where(
@@ -655,8 +712,180 @@ class StudyReadRepo:
         statement = statement.order_by(
             StudyRoomModel.created_at.desc(), StudyRoomModel.id.desc()
         ).limit(limit + 1)
+        rows = (await session.execute(statement)).tuples().all()
+        return [
+            NewestRoomProjection(
+                id=domain.RoomId(room_id),
+                name=name,
+                join_policy=join_policy_value,
+                created_at=created_at,
+            )
+            for room_id, name, join_policy_value, created_at in rows
+        ]
 
-        return list((await session.scalars(statement)).all())
+    async def rooms_by_member_count(
+        self,
+        session: AsyncSession,
+        *,
+        now: datetime,
+        text: str,
+        join_policy: domain.RoomJoinPolicy | None,
+        user_id: domain.UserId | None,
+        exact_room_id: domain.RoomId | None,
+        cursor: tuple[int, datetime, domain.RoomId] | None,
+        limit: int,
+    ) -> list[MemberCountRoomProjection]:
+        member_count = (
+            sa.select(sa.func.count())
+            .where(
+                RoomMembershipModel.room_id == StudyRoomModel.id,
+                RoomMembershipModel.status == domain.MembershipStatus.ACTIVE,
+            )
+            .correlate(StudyRoomModel)
+            .scalar_subquery()
+        )
+        statement = sa.select(
+            StudyRoomModel.id,
+            StudyRoomModel.name,
+            StudyRoomModel.join_policy,
+            StudyRoomModel.created_at,
+            StudyRoomModel.capacity,
+            member_count,
+        ).where(
+            *self._room_scope_conditions(
+                now=now,
+                text=text,
+                join_policy=join_policy,
+                user_id=user_id,
+                exact_room_id=exact_room_id,
+            )
+        )
+        if cursor is not None:
+            cursor_count, cursor_created_at, cursor_id = cursor
+            statement = statement.where(
+                sa.or_(
+                    member_count < cursor_count,
+                    sa.and_(
+                        member_count == cursor_count,
+                        sa.or_(
+                            StudyRoomModel.created_at < cursor_created_at,
+                            sa.and_(
+                                StudyRoomModel.created_at == cursor_created_at,
+                                StudyRoomModel.id < cursor_id,
+                            ),
+                        ),
+                    ),
+                )
+            )
+        statement = statement.order_by(
+            member_count.desc(),
+            StudyRoomModel.created_at.desc(),
+            StudyRoomModel.id.desc(),
+        ).limit(limit + 1)
+        rows = (await session.execute(statement)).tuples().all()
+        return [
+            MemberCountRoomProjection(
+                id=domain.RoomId(room_id),
+                name=name,
+                join_policy=join_policy_value,
+                created_at=created_at,
+                capacity=capacity,
+                member_count=member_count_value,
+            )
+            for (
+                room_id,
+                name,
+                join_policy_value,
+                created_at,
+                capacity,
+                member_count_value,
+            ) in rows
+        ]
+
+    async def rooms_by_online_member_count(
+        self,
+        session: AsyncSession,
+        *,
+        now: datetime,
+        text: str,
+        join_policy: domain.RoomJoinPolicy | None,
+        user_id: domain.UserId | None,
+        exact_room_id: domain.RoomId | None,
+        cursor: tuple[int, datetime, domain.RoomId] | None,
+        limit: int,
+    ) -> list[OnlineMemberCountRoomProjection]:
+        online_member_count = (
+            sa.select(sa.func.count(sa.distinct(StudySessionModel.user_id)))
+            .select_from(StudySessionModel)
+            .join(
+                RoomMembershipModel,
+                sa.and_(
+                    RoomMembershipModel.room_id == StudySessionModel.room_id,
+                    RoomMembershipModel.user_id == StudySessionModel.user_id,
+                    RoomMembershipModel.status == domain.MembershipStatus.ACTIVE,
+                ),
+            )
+            .where(
+                StudySessionModel.room_id == StudyRoomModel.id,
+                StudySessionModel.status == domain.StudySessionStatus.ACTIVE,
+            )
+            .correlate(StudyRoomModel)
+            .scalar_subquery()
+        )
+        statement = sa.select(
+            StudyRoomModel.id,
+            StudyRoomModel.name,
+            StudyRoomModel.join_policy,
+            StudyRoomModel.created_at,
+            online_member_count,
+        ).where(
+            *self._room_scope_conditions(
+                now=now,
+                text=text,
+                join_policy=join_policy,
+                user_id=user_id,
+                exact_room_id=exact_room_id,
+            )
+        )
+        if cursor is not None:
+            cursor_count, cursor_created_at, cursor_id = cursor
+            statement = statement.where(
+                sa.or_(
+                    online_member_count < cursor_count,
+                    sa.and_(
+                        online_member_count == cursor_count,
+                        sa.or_(
+                            StudyRoomModel.created_at < cursor_created_at,
+                            sa.and_(
+                                StudyRoomModel.created_at == cursor_created_at,
+                                StudyRoomModel.id < cursor_id,
+                            ),
+                        ),
+                    ),
+                )
+            )
+        statement = statement.order_by(
+            online_member_count.desc(),
+            StudyRoomModel.created_at.desc(),
+            StudyRoomModel.id.desc(),
+        ).limit(limit + 1)
+        rows = (await session.execute(statement)).tuples().all()
+        return [
+            OnlineMemberCountRoomProjection(
+                id=domain.RoomId(room_id),
+                name=name,
+                join_policy=join_policy_value,
+                created_at=created_at,
+                online_member_count=online_member_count_value,
+            )
+            for (
+                room_id,
+                name,
+                join_policy_value,
+                created_at,
+                online_member_count_value,
+            ) in rows
+        ]
 
     async def memberships(
         self,

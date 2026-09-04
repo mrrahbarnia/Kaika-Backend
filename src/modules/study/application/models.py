@@ -147,6 +147,12 @@ class AdmissionStatus(StrEnum):
     PENDING = auto()
 
 
+class RoomSort(StrEnum):
+    NEWEST = auto()
+    MEMBERS = auto()
+    ONLINE_MEMBERS = auto()
+
+
 @dataclass(frozen=True)
 class AdmissionResult:
     status: AdmissionStatus
@@ -163,6 +169,29 @@ class RoomSummary:
     capacity: int | None
     created_at: datetime
     closes_at: datetime | None
+
+
+@dataclass(frozen=True)
+class NewestRoomSummary:
+    room_id: domain.RoomId
+    name: str
+    join_policy: domain.RoomJoinPolicy
+
+
+@dataclass(frozen=True)
+class MemberCountRoomSummary(NewestRoomSummary):
+    capacity: int | None
+    member_count: int
+
+
+@dataclass(frozen=True)
+class OnlineMemberCountRoomSummary(NewestRoomSummary):
+    online_member_count: int
+
+
+type RoomListSummary = (
+    NewestRoomSummary | MemberCountRoomSummary | OnlineMemberCountRoomSummary
+)
 
 
 @dataclass(frozen=True)
@@ -196,12 +225,6 @@ class SessionView:
     completed_at: datetime | None
     catalog_id: domain.CatalogId | None
     plan_block_id: domain.PlanBlockId | None
-
-
-@dataclass(frozen=True)
-class MyRoomSummary(RoomSummary):
-    status: domain.RoomStatus
-    session_start_allowed: bool
 
 
 T = TypeVar("T")

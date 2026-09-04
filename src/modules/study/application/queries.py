@@ -1,6 +1,9 @@
 import base64
 import binascii
+import json
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import TypedDict, cast
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -13,12 +16,31 @@ from .models import (
     ActorContext,
     CursorPage,
     JoinRequestView,
+    MemberCountRoomSummary,
     MembershipView,
-    MyRoomSummary,
+    NewestRoomSummary,
+    OnlineMemberCountRoomSummary,
     RoomDetail,
-    RoomSummary,
+    RoomListSummary,
+    RoomSort,
     SessionView,
 )
+
+
+class _RoomCursorPayload(TypedDict):
+    version: int
+    sort: str
+    created_at: str
+    room_id: str
+    count: int | None
+
+
+@dataclass(frozen=True)
+class _RoomPageCursor:
+    sort: RoomSort
+    created_at: datetime
+    room_id: domain.RoomId
+    count: int | None
 
 
 def _encode_cursor(timestamp: datetime, identifier: UUID) -> str:
@@ -45,6 +67,63 @@ def _decode_cursor(value: str | None) -> tuple[datetime, UUID] | None:
     return timestamp, identifier
 
 
+def _encode_room_cursor(
+    *,
+    sort: RoomSort,
+    created_at: datetime,
+    room_id: domain.RoomId,
+    count: int | None = None,
+) -> str:
+    payload: _RoomCursorPayload = {
+        "version": 1,
+        "sort": sort.value,
+        "created_at": created_at.isoformat(),
+        "room_id": str(room_id),
+        "count": count,
+    }
+    raw = json.dumps(payload, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).decode()
+
+
+def _decode_room_cursor(value: str | None, sort: RoomSort) -> _RoomPageCursor | None:
+    if value is None:
+        return None
+    try:
+        raw = base64.urlsafe_b64decode(value.encode()).decode()
+        payload = cast(_RoomCursorPayload, json.loads(raw))
+        if set(payload) != {"version", "sort", "created_at", "room_id", "count"}:
+            raise ValueError
+        if payload["version"] != 1 or payload["sort"] != sort.value:
+            raise ValueError
+        created_at = datetime.fromisoformat(payload["created_at"])
+        room_id = domain.RoomId(UUID(payload["room_id"]))
+        count = payload["count"]
+        if sort is RoomSort.NEWEST:
+            if count is not None:
+                raise ValueError
+        elif not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            raise ValueError
+    except (
+        binascii.Error,
+        json.JSONDecodeError,
+        KeyError,
+        TypeError,
+        UnicodeDecodeError,
+        ValueError,
+    ) as error:
+        raise ValueError("invalid Study room cursor") from error
+
+    offset = created_at.utcoffset()
+    if offset is None or offset.total_seconds() != 0:
+        raise ValueError("invalid Study room cursor timestamp")
+    return _RoomPageCursor(
+        sort=sort,
+        created_at=created_at,
+        room_id=room_id,
+        count=count,
+    )
+
+
 def _validate_limit(limit: int) -> None:
     if not 1 <= limit <= 100:
         raise ValueError("limit must be between 1 and 100")
@@ -68,99 +147,185 @@ class StudyQueryService:
         *,
         text: str | None = None,
         join_policy: domain.RoomJoinPolicy | None = None,
+        sort: RoomSort = RoomSort.NEWEST,
         cursor: str | None = None,
         limit: int = 20,
-    ) -> CursorPage[RoomSummary]:
+    ) -> CursorPage[RoomListSummary]:
         _validate_limit(limit)
-        decoded_cursor = _decode_cursor(cursor)
-        typed_cursor = (
-            (decoded_cursor[0], domain.RoomId(decoded_cursor[1]))
-            if decoded_cursor is not None
-            else None
-        )
+        decoded_cursor = _decode_room_cursor(cursor, sort)
+        normalized_text = text.strip() if text is not None else ""
+        now = datetime.now(UTC)
         async with self._session_maker.begin() as session:
-            rows = await self._read_repo.discover_rooms(
+            exact_room_id = (
+                await self._read_repo.invitation_room_id(
+                    session,
+                    now=now,
+                    invitation_code=normalized_text,
+                )
+                if normalized_text
+                else None
+            )
+            if exact_room_id is not None and decoded_cursor is not None:
+                raise ValueError("invitation-code results do not accept a cursor")
+            return await self._room_page(
                 session,
-                now=datetime.now(UTC),
-                text=text,
+                now=now,
+                text="" if exact_room_id is not None else normalized_text,
                 join_policy=join_policy,
-                cursor=typed_cursor,
+                user_id=None,
+                exact_room_id=exact_room_id,
+                sort=sort,
+                cursor=decoded_cursor,
                 limit=limit,
             )
-        page_rows = rows[:limit]
-        next_cursor = (
-            _encode_cursor(page_rows[-1].created_at, page_rows[-1].id)
-            if len(rows) > limit
-            else None
-        )
-        return CursorPage(
-            items=tuple(
-                RoomSummary(
-                    room_id=domain.RoomId(row.id),
-                    name=row.name,
-                    description=row.description,
-                    visibility=domain.RoomVisibility(row.visibility),
-                    join_policy=domain.RoomJoinPolicy(row.join_policy),
-                    capacity=row.capacity,
-                    created_at=row.created_at,
-                    closes_at=row.closes_at,
-                )
-                for row in page_rows
-            ),
-            next_cursor=next_cursor,
-        )
 
     async def list_my_rooms(
         self,
         actor: ActorContext,
         *,
+        text: str | None = None,
+        sort: RoomSort = RoomSort.NEWEST,
         cursor: str | None = None,
         limit: int = 20,
-    ) -> CursorPage[MyRoomSummary]:
+    ) -> CursorPage[RoomListSummary]:
         _validate_limit(limit)
-
-        decoded_cursor = _decode_cursor(cursor)
-        typed_cursor = (
-            (decoded_cursor[0], domain.RoomId(decoded_cursor[1]))
-            if decoded_cursor is not None
-            else None
-        )
+        decoded_cursor = _decode_room_cursor(cursor, sort)
         now = datetime.now(UTC)
         async with self._session_maker.begin() as session:
-            rows = await self._read_repo.my_rooms(
+            return await self._room_page(
                 session,
+                now=now,
+                text=text.strip() if text is not None else "",
+                join_policy=None,
                 user_id=actor.user_id,
-                cursor=typed_cursor,
+                exact_room_id=None,
+                sort=sort,
+                cursor=decoded_cursor,
                 limit=limit,
             )
 
-        page_rows = rows[:limit]
-        next_cursor = (
-            _encode_cursor(page_rows[-1].created_at, page_rows[-1].id)
-            if len(rows) > limit
+    async def _room_page(
+        self,
+        session: AsyncSession,
+        *,
+        now: datetime,
+        text: str,
+        join_policy: domain.RoomJoinPolicy | None,
+        user_id: domain.UserId | None,
+        exact_room_id: domain.RoomId | None,
+        sort: RoomSort,
+        cursor: _RoomPageCursor | None,
+        limit: int,
+    ) -> CursorPage[RoomListSummary]:
+        if sort is RoomSort.NEWEST:
+            newest_cursor = (
+                (cursor.created_at, cursor.room_id) if cursor is not None else None
+            )
+            rows = await self._read_repo.newest_rooms(
+                session,
+                now=now,
+                text=text,
+                join_policy=join_policy,
+                user_id=user_id,
+                exact_room_id=exact_room_id,
+                cursor=newest_cursor,
+                limit=limit,
+            )
+            page_rows = rows[:limit]
+            next_cursor = (
+                _encode_room_cursor(
+                    sort=sort,
+                    created_at=page_rows[-1].created_at,
+                    room_id=page_rows[-1].id,
+                )
+                if len(rows) > limit and exact_room_id is None
+                else None
+            )
+            return CursorPage(
+                items=tuple(
+                    NewestRoomSummary(
+                        room_id=row.id,
+                        name=row.name,
+                        join_policy=row.join_policy,
+                    )
+                    for row in page_rows
+                ),
+                next_cursor=next_cursor,
+            )
+
+        count_cursor = (
+            (cursor.count, cursor.created_at, cursor.room_id)
+            if cursor is not None and cursor.count is not None
             else None
         )
+        if sort is RoomSort.MEMBERS:
+            member_rows = await self._read_repo.rooms_by_member_count(
+                session,
+                now=now,
+                text=text,
+                join_policy=join_policy,
+                user_id=user_id,
+                exact_room_id=exact_room_id,
+                cursor=count_cursor,
+                limit=limit,
+            )
+            page_member_rows = member_rows[:limit]
+            member_next_cursor = (
+                _encode_room_cursor(
+                    sort=sort,
+                    created_at=page_member_rows[-1].created_at,
+                    room_id=page_member_rows[-1].id,
+                    count=page_member_rows[-1].member_count,
+                )
+                if len(member_rows) > limit and exact_room_id is None
+                else None
+            )
+            return CursorPage(
+                items=tuple(
+                    MemberCountRoomSummary(
+                        room_id=row.id,
+                        name=row.name,
+                        join_policy=row.join_policy,
+                        capacity=row.capacity,
+                        member_count=row.member_count,
+                    )
+                    for row in page_member_rows
+                ),
+                next_cursor=member_next_cursor,
+            )
 
+        online_rows = await self._read_repo.rooms_by_online_member_count(
+            session,
+            now=now,
+            text=text,
+            join_policy=join_policy,
+            user_id=user_id,
+            exact_room_id=exact_room_id,
+            cursor=count_cursor,
+            limit=limit,
+        )
+        page_online_rows = online_rows[:limit]
+        online_next_cursor = (
+            _encode_room_cursor(
+                sort=sort,
+                created_at=page_online_rows[-1].created_at,
+                room_id=page_online_rows[-1].id,
+                count=page_online_rows[-1].online_member_count,
+            )
+            if len(online_rows) > limit and exact_room_id is None
+            else None
+        )
         return CursorPage(
             items=tuple(
-                MyRoomSummary(
-                    room_id=domain.RoomId(row.id),
+                OnlineMemberCountRoomSummary(
+                    room_id=row.id,
                     name=row.name,
-                    description=row.description,
-                    visibility=row.visibility,
                     join_policy=row.join_policy,
-                    capacity=row.capacity,
-                    created_at=row.created_at,
-                    closes_at=row.closes_at,
-                    status=row.status,
-                    session_start_allowed=(
-                        (row.status is domain.RoomStatus.ACTIVE)
-                        and ((row.closes_at is None) or (row.closes_at > now))
-                    ),
+                    online_member_count=row.online_member_count,
                 )
-                for row in page_rows
+                for row in page_online_rows
             ),
-            next_cursor=next_cursor,
+            next_cursor=online_next_cursor,
         )
 
     async def get_room(

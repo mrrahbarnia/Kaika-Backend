@@ -130,6 +130,12 @@ class RoomMembershipModel(BaseModel):
             "user_id",
             postgresql_where=sa.text("status = 'ACTIVE'"),
         ),
+        sa.Index(
+            "ix_study_active_membership_user_room",
+            "user_id",
+            "room_id",
+            postgresql_where=sa.text("status = 'ACTIVE'"),
+        ),
     )
 
     room_id: so.Mapped[domain.RoomId] = so.mapped_column(
@@ -227,6 +233,12 @@ class StudySessionModel(BaseModel):
             postgresql_where=sa.text(
                 "status = 'COMPLETED' AND plan_block_id IS NOT NULL"
             ),
+        ),
+        sa.Index(
+            "ix_study_active_session_room_user",
+            "room_id",
+            "user_id",
+            postgresql_where=sa.text("status = 'ACTIVE'"),
         ),
     )
 

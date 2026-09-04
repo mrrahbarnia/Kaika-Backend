@@ -1,4 +1,5 @@
 import asyncio
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
@@ -509,6 +510,458 @@ def test_study_api_history_membership_sessions_and_outbox(
                     )
                     == 1
                 )
+        finally:
+            app.dependency_overrides.clear()
+            await redis_client.aclose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.e2e
+def test_study_room_search_sort_projections_and_cursors(
+    study_containers: ContainerEndpoints,
+) -> None:
+    session_maker = _configure(study_containers)
+
+    async def scenario() -> None:
+        viewer_id = uuid7()
+        beta_owner_id = uuid7()
+        collision_owner_id = uuid7()
+        beta_member_one_id = uuid7()
+        beta_member_two_id = uuid7()
+        removed_member_id = uuid7()
+        admin_id = uuid7()
+        alpha_id = uuid7()
+        beta_id = uuid7()
+        hidden_id = uuid7()
+        archived_id = uuid7()
+        closed_id = uuid7()
+        deleted_id = uuid7()
+        collision_id = uuid7()
+        now = datetime.now(UTC)
+        room_rows: list[dict[str, object]] = [
+            {
+                "id": alpha_id,
+                "owner_id": viewer_id,
+                "name": "Alpha Focus",
+                "description": None,
+                "visibility": "VISIBLE",
+                "join_policy": "OPEN",
+                "capacity": 5,
+                "invitation_code": "AlphaCode",
+                "status": "ACTIVE",
+                "created_at": now - timedelta(hours=7),
+                "closes_at": None,
+                "archived_at": None,
+                "deleted_at": None,
+                "deleted_by": None,
+                "configuration_version": 1,
+            },
+            {
+                "id": beta_id,
+                "owner_id": beta_owner_id,
+                "name": "Beta Focus",
+                "description": None,
+                "visibility": "VISIBLE",
+                "join_policy": "APPROVAL_REQUIRED",
+                "capacity": 10,
+                "invitation_code": "BetaCode",
+                "status": "ACTIVE",
+                "created_at": now - timedelta(hours=6),
+                "closes_at": None,
+                "archived_at": None,
+                "deleted_at": None,
+                "deleted_by": None,
+                "configuration_version": 1,
+            },
+            {
+                "id": hidden_id,
+                "owner_id": viewer_id,
+                "name": "Hidden Focus",
+                "description": None,
+                "visibility": "HIDDEN",
+                "join_policy": "OPEN",
+                "capacity": None,
+                "invitation_code": "SecretCode",
+                "status": "ACTIVE",
+                "created_at": now - timedelta(hours=5),
+                "closes_at": None,
+                "archived_at": None,
+                "deleted_at": None,
+                "deleted_by": None,
+                "configuration_version": 1,
+            },
+            {
+                "id": archived_id,
+                "owner_id": viewer_id,
+                "name": "Archived Focus",
+                "description": None,
+                "visibility": "HIDDEN",
+                "join_policy": "OPEN",
+                "capacity": None,
+                "invitation_code": "ArchivedCode",
+                "status": "ARCHIVED",
+                "created_at": now - timedelta(hours=4),
+                "closes_at": None,
+                "archived_at": now - timedelta(hours=1),
+                "deleted_at": None,
+                "deleted_by": None,
+                "configuration_version": 1,
+            },
+            {
+                "id": closed_id,
+                "owner_id": viewer_id,
+                "name": "Closed Focus",
+                "description": None,
+                "visibility": "HIDDEN",
+                "join_policy": "OPEN",
+                "capacity": None,
+                "invitation_code": "ClosedCode",
+                "status": "ACTIVE",
+                "created_at": now - timedelta(hours=9),
+                "closes_at": now - timedelta(hours=1),
+                "archived_at": None,
+                "deleted_at": None,
+                "deleted_by": None,
+                "configuration_version": 1,
+            },
+            {
+                "id": deleted_id,
+                "owner_id": viewer_id,
+                "name": "Deleted Focus",
+                "description": None,
+                "visibility": "VISIBLE",
+                "join_policy": "OPEN",
+                "capacity": None,
+                "invitation_code": "DeletedCode",
+                "status": "SOFT_DELETED",
+                "created_at": now - timedelta(hours=3),
+                "closes_at": None,
+                "archived_at": None,
+                "deleted_at": now - timedelta(minutes=30),
+                "deleted_by": admin_id,
+                "configuration_version": 1,
+            },
+            {
+                "id": collision_id,
+                "owner_id": collision_owner_id,
+                "name": "SecretCode",
+                "description": None,
+                "visibility": "VISIBLE",
+                "join_policy": "OPEN",
+                "capacity": None,
+                "invitation_code": "CollisionCode",
+                "status": "ACTIVE",
+                "created_at": now - timedelta(hours=8),
+                "closes_at": None,
+                "archived_at": None,
+                "deleted_at": None,
+                "deleted_by": None,
+                "configuration_version": 1,
+            },
+        ]
+        membership_rows: list[dict[str, object]] = [
+            {
+                "room_id": room_id,
+                "user_id": viewer_id,
+                "joined_at": now - timedelta(hours=10),
+                "role": "OWNER",
+                "status": "ACTIVE",
+                "left_at": None,
+            }
+            for room_id in (
+                alpha_id,
+                hidden_id,
+                archived_id,
+                closed_id,
+                deleted_id,
+            )
+        ]
+        membership_rows.extend(
+            [
+                {
+                    "room_id": beta_id,
+                    "user_id": beta_owner_id,
+                    "joined_at": now - timedelta(hours=10),
+                    "role": "OWNER",
+                    "status": "ACTIVE",
+                    "left_at": None,
+                },
+                {
+                    "room_id": beta_id,
+                    "user_id": beta_member_one_id,
+                    "joined_at": now - timedelta(hours=5),
+                    "role": "MEMBER",
+                    "status": "ACTIVE",
+                    "left_at": None,
+                },
+                {
+                    "room_id": beta_id,
+                    "user_id": beta_member_two_id,
+                    "joined_at": now - timedelta(hours=4),
+                    "role": "MEMBER",
+                    "status": "ACTIVE",
+                    "left_at": None,
+                },
+                {
+                    "room_id": alpha_id,
+                    "user_id": removed_member_id,
+                    "joined_at": now - timedelta(hours=5),
+                    "role": "MEMBER",
+                    "status": "LEFT",
+                    "left_at": now - timedelta(minutes=5),
+                },
+                {
+                    "room_id": collision_id,
+                    "user_id": collision_owner_id,
+                    "joined_at": now - timedelta(hours=10),
+                    "role": "OWNER",
+                    "status": "ACTIVE",
+                    "left_at": None,
+                },
+            ]
+        )
+        session_rows: list[dict[str, object]] = [
+            {
+                "id": uuid7(),
+                "room_id": alpha_id,
+                "user_id": viewer_id,
+                "catalog_id": None,
+                "plan_block_id": None,
+                "started_at": now - timedelta(minutes=20),
+                "status": "ACTIVE",
+                "completed_at": None,
+            },
+            {
+                "id": uuid7(),
+                "room_id": alpha_id,
+                "user_id": removed_member_id,
+                "catalog_id": None,
+                "plan_block_id": None,
+                "started_at": now - timedelta(minutes=15),
+                "status": "ACTIVE",
+                "completed_at": None,
+            },
+            {
+                "id": uuid7(),
+                "room_id": beta_id,
+                "user_id": beta_member_one_id,
+                "catalog_id": None,
+                "plan_block_id": None,
+                "started_at": now - timedelta(minutes=10),
+                "status": "ACTIVE",
+                "completed_at": None,
+            },
+            {
+                "id": uuid7(),
+                "room_id": beta_id,
+                "user_id": beta_member_two_id,
+                "catalog_id": None,
+                "plan_block_id": None,
+                "started_at": now - timedelta(minutes=5),
+                "status": "ACTIVE",
+                "completed_at": None,
+            },
+        ]
+        async with session_maker.begin() as session:
+            await session.execute(
+                text(
+                    "INSERT INTO study_rooms (id, owner_id, name, description, "
+                    "visibility, join_policy, capacity, invitation_code, status, "
+                    "created_at, closes_at, archived_at, deleted_at, deleted_by, "
+                    "configuration_version) VALUES (:id, :owner_id, :name, "
+                    ":description, :visibility, :join_policy, :capacity, "
+                    ":invitation_code, :status, :created_at, :closes_at, "
+                    ":archived_at, :deleted_at, :deleted_by, :configuration_version)"
+                ),
+                room_rows,
+            )
+            await session.execute(
+                text(
+                    "INSERT INTO study_room_memberships (room_id, user_id, joined_at, "
+                    "role, status, left_at) VALUES (:room_id, :user_id, :joined_at, "
+                    ":role, :status, :left_at)"
+                ),
+                membership_rows,
+            )
+            await session.execute(
+                text(
+                    "INSERT INTO study_sessions_v2 (id, room_id, user_id, catalog_id, "
+                    "plan_block_id, started_at, status, completed_at) VALUES "
+                    "(:id, :room_id, :user_id, :catalog_id, :plan_block_id, "
+                    ":started_at, :status, :completed_at)"
+                ),
+                session_rows,
+            )
+            await session.execute(text("SET LOCAL enable_seqscan = off"))
+            await session.execute(text("SET LOCAL enable_sort = off"))
+            membership_plan = "\n".join(
+                (
+                    await session.scalars(
+                        text(
+                            "EXPLAIN (ANALYZE, BUFFERS) SELECT user_id, room_id "
+                            "FROM study_room_memberships WHERE status = 'ACTIVE' "
+                            "ORDER BY user_id, room_id"
+                        )
+                    )
+                ).all()
+            )
+            active_session_plan = "\n".join(
+                (
+                    await session.scalars(
+                        text(
+                            "EXPLAIN (ANALYZE, BUFFERS) SELECT room_id, user_id "
+                            "FROM study_sessions_v2 WHERE status = 'ACTIVE' "
+                            "ORDER BY room_id, user_id"
+                        )
+                    )
+                ).all()
+            )
+            assert "ix_study_active_membership_user_room" in membership_plan
+            assert "ix_study_active_session_room_user" in active_session_plan
+
+        viewer_headers: dict[str, str] = {
+            "Authorization": f"Bearer {_token(viewer_id, identity_domain.PlatformRole.USER)}"
+        }
+        redis_client = Redis.from_url(  # # type: ignore
+            ENVS.REDIS.get_url, decode_responses=False
+        )
+        app.dependency_overrides[get_session_maker] = lambda: session_maker
+        app.dependency_overrides[get_redis_client] = lambda: redis_client
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://testserver"
+            ) as client:
+                newest = await client.get("/v1/study/rooms")
+                assert newest.status_code == 200
+                newest_items = newest.json()["data"]["items"]
+                assert [item["room_id"] for item in newest_items] == [
+                    str(beta_id),
+                    str(alpha_id),
+                    str(collision_id),
+                ]
+                assert set(newest_items[0]) == {"room_id", "name", "join_policy"}
+
+                members = await client.get("/v1/study/rooms", params={"sort": "members"})
+                assert members.status_code == 200
+                member_items = members.json()["data"]["items"]
+                assert member_items[0]["room_id"] == str(beta_id)
+                assert member_items[0]["member_count"] == 3
+                assert set(member_items[0]) == {
+                    "room_id",
+                    "name",
+                    "join_policy",
+                    "capacity",
+                    "member_count",
+                }
+
+                online = await client.get(
+                    "/v1/study/rooms", params={"sort": "online_members"}
+                )
+                assert online.status_code == 200
+                online_items = online.json()["data"]["items"]
+                assert online_items[0]["room_id"] == str(beta_id)
+                assert online_items[0]["online_member_count"] == 2
+                alpha_online = next(
+                    item for item in online_items if item["room_id"] == str(alpha_id)
+                )
+                assert alpha_online["online_member_count"] == 1
+                assert set(alpha_online) == {
+                    "room_id",
+                    "name",
+                    "join_policy",
+                    "online_member_count",
+                }
+
+                name_search = await client.get(
+                    "/v1/study/rooms", params={"text": "  alpha  "}
+                )
+                assert [
+                    item["room_id"] for item in name_search.json()["data"]["items"]
+                ] == [str(alpha_id)]
+                code_search = await client.get(
+                    "/v1/study/rooms", params={"text": "SecretCode"}
+                )
+                assert [
+                    item["room_id"] for item in code_search.json()["data"]["items"]
+                ] == [str(hidden_id)]
+                mismatched_policy = await client.get(
+                    "/v1/study/rooms",
+                    params={
+                        "text": "SecretCode",
+                        "join_policy": "approval_required",
+                    },
+                )
+                assert mismatched_policy.json()["data"]["items"] == []
+
+                for sort in ("newest", "members", "online_members"):
+                    first_page = await client.get(
+                        "/v1/study/rooms", params={"sort": sort, "limit": 1}
+                    )
+                    cursor = first_page.json()["data"]["next_cursor"]
+                    assert cursor is not None
+                    second_page = await client.get(
+                        "/v1/study/rooms",
+                        params={"sort": sort, "limit": 1, "cursor": cursor},
+                    )
+                    assert second_page.status_code == 200
+                    assert len(second_page.json()["data"]["items"]) == 1
+                mismatched_cursor = await client.get(
+                    "/v1/study/rooms",
+                    params={"sort": "members", "cursor": cursor},
+                )
+                assert mismatched_cursor.status_code == 400
+                malformed_cursor = await client.get(
+                    "/v1/study/rooms", params={"cursor": "not-a-cursor"}
+                )
+                assert malformed_cursor.status_code == 400
+
+                mine = await client.get(
+                    "/v1/study/rooms/mine", headers=viewer_headers
+                )
+                mine_ids = {
+                    item["room_id"] for item in mine.json()["data"]["items"]
+                }
+                assert mine_ids == {
+                    str(alpha_id),
+                    str(hidden_id),
+                    str(archived_id),
+                    str(closed_id),
+                }
+                mine_name_search = await client.get(
+                    "/v1/study/rooms/mine",
+                    params={"text": "archived"},
+                    headers=viewer_headers,
+                )
+                assert [
+                    item["room_id"]
+                    for item in mine_name_search.json()["data"]["items"]
+                ] == [str(archived_id)]
+                mine_code_search = await client.get(
+                    "/v1/study/rooms/mine",
+                    params={"text": "SecretCode"},
+                    headers=viewer_headers,
+                )
+                assert mine_code_search.json()["data"]["items"] == []
+
+                schema = (await client.get("/openapi.json")).json()
+                for path in ("/v1/study/rooms", "/v1/study/rooms/mine"):
+                    operation = schema["paths"][path]["get"]
+                    parameter_names = {
+                        parameter["name"] for parameter in operation["parameters"]
+                    }
+                    assert {"text", "sort", "cursor", "limit"} <= parameter_names
+                    expected_responses: set[str] = (
+                        {"200", "400", "401", "422"}
+                        if path.endswith("/mine")
+                        else {"200", "400", "422"}
+                    )
+                    assert set(operation["responses"]) == expected_responses
+                assert schema["components"]["schemas"]["RoomSort"]["enum"] == [
+                    "newest",
+                    "members",
+                    "online_members",
+                ]
         finally:
             app.dependency_overrides.clear()
             await redis_client.aclose()
