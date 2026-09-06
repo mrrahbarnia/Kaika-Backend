@@ -32,11 +32,18 @@ async def lifespan(application: FastAPI) -> T.AsyncGenerator[None, None]:
         extra={"inserted_gamification_achievement_definitions": inserted_definitions},
     )
 
-    directory_result = await LearningDirectoryBootstrapService(
+    directory_bootstrap = LearningDirectoryBootstrapService(
         repo=LearningDirectoryRepository(),
         session_maker=SESSION_MAKER,
         outbox_writer=OutboxWriter(PostgresEventRepo()),
-    ).reconcile()
+    )
+    inserted_directory_state = await directory_bootstrap.seed_required_data()
+    logger.info(
+        "Required learning directory data is available.",
+        extra={"inserted_learning_directory_state": inserted_directory_state},
+    )
+
+    directory_result = await directory_bootstrap.reconcile()
     logger.info(
         "Learning directory is reconciled.",
         extra={

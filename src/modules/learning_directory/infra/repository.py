@@ -49,6 +49,27 @@ class ResourceRecord:
 
 
 class LearningDirectoryRepository:
+    async def add_state_if_missing(
+        self, session: AsyncSession, *, at: datetime
+    ) -> bool:
+        statement = (
+            postgresql_insert(LearningDirectoryStateModel)
+            .values(
+                {
+                    LearningDirectoryStateModel.singleton_id: 1,
+                    LearningDirectoryStateModel.catalog_version: 0,
+                    LearningDirectoryStateModel.instructor_version: 0,
+                    LearningDirectoryStateModel.resource_version: 0,
+                    LearningDirectoryStateModel.updated_at: at,
+                }
+            )
+            .on_conflict_do_nothing(
+                index_elements=[LearningDirectoryStateModel.singleton_id]
+            )
+            .returning(LearningDirectoryStateModel.singleton_id)
+        )
+        return (await session.scalar(statement)) is not None
+
     async def lock_versions(
         self, session: AsyncSession, *, db_lock: DBLock
     ) -> DirectoryVersions:

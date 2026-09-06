@@ -10,22 +10,6 @@ class RegistrationNextAction(StrEnum):
 
 
 @dataclass(frozen=True, kw_only=True)
-class RegisterCommand:
-    first_name: str
-    last_name: str
-    phone_number: str
-    password: str
-    role: domain.PlatformRole
-    referral_code: str | None
-
-
-@dataclass(frozen=True)
-class RegisterResult:
-    user_id: domain.UserId
-    challenge_id: domain.OtpChallengeId
-
-
-@dataclass(frozen=True, kw_only=True)
 class StartRegistrationCommand:
     phone_number: str
     password: str

@@ -33,38 +33,55 @@ class NotificationRecipientRecord:
     activated_at: datetime
 
 
-class PostgresUserRepository:
-    async def add(self, session: AsyncSession, user: domain.User) -> None:
-        await session.execute(
-            sa.insert(AccountModel).values(
-                {
-                    AccountModel.id: user.user_id,
-                    AccountModel.phone_number: str(user.phone_number),
-                    AccountModel.hashed_password: user.password_hash,
-                    AccountModel.pending_password_hash: None,
-                    AccountModel.role: user.role,
-                    AccountModel.status: user.status,
-                    AccountModel.created_at: user.created_at,
-                    AccountModel.updated_at: user.updated_at,
-                    AccountModel.activated_at: user.activated_at,
-                }
-            )
-        )
-        await session.execute(
-            sa.insert(ProfileModel).values(
-                {
-                    ProfileModel.user_id: user.user_id,
-                    ProfileModel.first_name: user.first_name,
-                    ProfileModel.last_name: user.last_name,
-                    ProfileModel.avatar: user.avatar,
-                    ProfileModel.education_level: user.education_level,
-                    ProfileModel.grade_level: user.grade_level,
-                    ProfileModel.invitation_code: str(user.invitation_code),
-                    ProfileModel.invited_by_user_id: user.invited_by_user_id,
-                }
-            )
-        )
+def _user_from_row(row: tuple[AccountModel, ProfileModel]) -> domain.User:
+    account, profile = row
+    if account.role is None:
+        raise ValueError("completed identity account has no role")
 
+    return domain.User.rehydrate(
+        user_id=domain.UserId(account.id),
+        first_name=profile.first_name,
+        last_name=profile.last_name,
+        phone_number=domain.PhoneNumber(account.phone_number),
+        password_hash=account.hashed_password,
+        role=account.role,
+        invitation_code=domain.InvitationCode(profile.invitation_code),
+        invited_by_user_id=(
+            domain.UserId(profile.invited_by_user_id)
+            if profile.invited_by_user_id is not None
+            else None
+        ),
+        avatar=profile.avatar,
+        education_level=profile.education_level,
+        grade_level=profile.grade_level,
+        status=account.status,
+        activated_at=(
+            account.activated_at
+            if account.activated_at is not None
+            else (
+                account.updated_at
+                if account.status is domain.AccountStatus.ACTIVE
+                else None
+            )
+        ),
+        created_at=account.created_at,
+        updated_at=account.updated_at,
+    )
+
+
+def _registration_from_account(account: AccountModel) -> domain.Registration:
+    return domain.Registration.rehydrate(
+        user_id=domain.UserId(account.id),
+        phone_number=domain.PhoneNumber(account.phone_number),
+        password_hash=account.hashed_password,
+        pending_password_hash=account.pending_password_hash,
+        status=account.status,
+        created_at=account.created_at,
+        updated_at=account.updated_at,
+    )
+
+
+class PostgresUserRepository:
     async def get_by_phone(
         self, session: AsyncSession, phone_number: domain.PhoneNumber
     ) -> domain.User | None:
@@ -187,36 +204,6 @@ class PostgresUserRepository:
             activated_invite_count=activated_invite_count,
         )
 
-    async def update(self, session: AsyncSession, user: domain.User) -> None:
-        await session.execute(
-            sa.update(AccountModel)
-            .where(AccountModel.id == user.user_id)
-            .values(
-                {
-                    AccountModel.phone_number: str(user.phone_number),
-                    AccountModel.hashed_password: user.password_hash,
-                    AccountModel.pending_password_hash: None,
-                    AccountModel.role: user.role,
-                    AccountModel.status: user.status,
-                    AccountModel.updated_at: user.updated_at,
-                    AccountModel.activated_at: user.activated_at,
-                }
-            )
-        )
-        await session.execute(
-            sa.update(ProfileModel)
-            .where(ProfileModel.user_id == user.user_id)
-            .values(
-                {
-                    ProfileModel.first_name: user.first_name,
-                    ProfileModel.last_name: user.last_name,
-                    ProfileModel.avatar: user.avatar,
-                    ProfileModel.education_level: user.education_level,
-                    ProfileModel.grade_level: user.grade_level,
-                }
-            )
-        )
-
     @staticmethod
     def _user_statement() -> sa.Select[tuple[AccountModel, ProfileModel]]:
         return (
@@ -227,42 +214,13 @@ class PostgresUserRepository:
 
     @staticmethod
     def _to_domain(row: tuple[AccountModel, ProfileModel]) -> domain.User:
-        account, profile = row
-        if account.role is None:
-            raise ValueError("completed identity account has no role")
-        return domain.User.rehydrate(
-            user_id=domain.UserId(account.id),
-            first_name=profile.first_name,
-            last_name=profile.last_name,
-            phone_number=domain.PhoneNumber(account.phone_number),
-            password_hash=account.hashed_password,
-            role=account.role,
-            invitation_code=domain.InvitationCode(profile.invitation_code),
-            invited_by_user_id=(
-                domain.UserId(profile.invited_by_user_id)
-                if profile.invited_by_user_id is not None
-                else None
-            ),
-            avatar=profile.avatar,
-            education_level=profile.education_level,
-            grade_level=profile.grade_level,
-            status=account.status,
-            activated_at=(
-                account.activated_at
-                if account.activated_at is not None
-                else (
-                    account.updated_at
-                    if account.status is domain.AccountStatus.ACTIVE
-                    else None
-                )
-            ),
-            created_at=account.created_at,
-            updated_at=account.updated_at,
-        )
+        return _user_from_row(row)
 
 
 class PostgresRegistrationRepository:
-    async def add(self, session: AsyncSession, registration: domain.Registration) -> None:
+    async def add(
+        self, session: AsyncSession, registration: domain.Registration
+    ) -> None:
         await session.execute(
             sa.insert(AccountModel).values(
                 {
@@ -285,18 +243,48 @@ class PostgresRegistrationRepository:
         account = await session.scalar(
             sa.select(AccountModel)
             .where(
-                AccountModel.phone_number == str(phone_number),
-                AccountModel.role.is_(None),
-                AccountModel.status.in_(
-                    (
-                        domain.AccountStatus.PENDING_ACTIVATION,
-                        domain.AccountStatus.PROFILE_COMPLETION_PENDING,
-                    )
-                ),
+                sa.and_(
+                    AccountModel.phone_number == str(phone_number),
+                    AccountModel.role.is_(None),
+                    AccountModel.status.in_(
+                        (
+                            domain.AccountStatus.PENDING_ACTIVATION,
+                            domain.AccountStatus.PROFILE_COMPLETION_PENDING,
+                        )
+                    ),
+                )
             )
             .limit(1)
         )
         return self._to_domain(account) if account is not None else None
+
+    async def get_state_by_phone(
+        self, session: AsyncSession, phone_number: domain.PhoneNumber
+    ) -> domain.Registration | domain.User | None:
+        row = (
+            (
+                await session.execute(
+                    sa.select(AccountModel, sa.Nullable(ProfileModel))
+                    .select_from(AccountModel)
+                    .outerjoin(ProfileModel, AccountModel.id == ProfileModel.user_id)
+                    .where(AccountModel.phone_number == str(phone_number))
+                    .limit(1)
+                )
+            )
+            .tuples()
+            .one_or_none()
+        )
+        if row is None:
+            return None
+
+        account, profile = row
+        if account.role is None:
+            return _registration_from_account(account)
+
+        if profile is None:
+            raise ValueError("completed identity account has no profile")
+
+        return _user_from_row((account, profile))
 
     async def get_by_id(
         self, session: AsyncSession, user_id: domain.UserId
@@ -323,9 +311,11 @@ class PostgresRegistrationRepository:
         await session.execute(
             sa.update(AccountModel)
             .where(
-                AccountModel.id == registration.user_id,
-                AccountModel.role.is_(None),
-                AccountModel.status != domain.AccountStatus.ACTIVE,
+                sa.and_(
+                    AccountModel.id == registration.user_id,
+                    AccountModel.role.is_(None),
+                    AccountModel.status != domain.AccountStatus.ACTIVE,
+                )
             )
             .values(
                 {
@@ -342,8 +332,7 @@ class PostgresRegistrationRepository:
             sa.update(AccountModel)
             .where(
                 AccountModel.id == user.user_id,
-                AccountModel.status
-                == domain.AccountStatus.PROFILE_COMPLETION_PENDING,
+                AccountModel.status == domain.AccountStatus.PROFILE_COMPLETION_PENDING,
             )
             .values(
                 {
@@ -377,15 +366,7 @@ class PostgresRegistrationRepository:
 
     @staticmethod
     def _to_domain(account: AccountModel) -> domain.Registration:
-        return domain.Registration.rehydrate(
-            user_id=domain.UserId(account.id),
-            phone_number=domain.PhoneNumber(account.phone_number),
-            password_hash=account.hashed_password,
-            pending_password_hash=account.pending_password_hash,
-            status=account.status,
-            created_at=account.created_at,
-            updated_at=account.updated_at,
-        )
+        return _registration_from_account(account)
 
 
 class PostgresStudentEligibilityLookup:

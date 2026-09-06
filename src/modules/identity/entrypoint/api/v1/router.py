@@ -3,7 +3,6 @@ from uuid import UUID
 
 from fastapi import APIRouter, Cookie, Depends, Response, status
 from redis.exceptions import RedisError
-from uuid6 import uuid7
 
 from src.core.config import ENVS
 from src.shared.entrypoint import AppBaseException, HTTPResponse, documented_errors
@@ -15,7 +14,6 @@ from . import dependencies, dtos
 auth_router = APIRouter(prefix="/auth", tags=["auth"])
 user_router = APIRouter(prefix="/users", tags=["users"])
 
-_CHALLENGE_COOKIE = "otp_challenge"
 _REGISTRATION_CHALLENGE_COOKIE = "registration_otp_challenge"
 _REGISTRATION_COOKIE = "registration_session"
 _REFRESH_COOKIE = "refresh_token"
@@ -31,21 +29,8 @@ def _registration_next_action(
 ) -> Literal["verify_phone", "complete_profile"]:
     if value is application.RegistrationNextAction.VERIFY_PHONE:
         return "verify_phone"
+
     return "complete_profile"
-
-
-def _set_challenge_cookie(
-    response: Response, challenge_id: domain.OtpChallengeId
-) -> None:
-    response.set_cookie(
-        key=_CHALLENGE_COOKIE,
-        value=str(challenge_id),
-        httponly=True,
-        secure=ENVS.OTP.CHALLENGE_COOKIE_SECURE,
-        samesite=ENVS.OTP.CHALLENGE_COOKIE_SAME_SITE,
-        max_age=ENVS.OTP.TTL_SECONDS,
-        path=_cookie_path("/auth/otp"),
-    )
 
 
 def _set_refresh_cookie(response: Response, token: str) -> None:
@@ -151,10 +136,13 @@ async def start_registration(
         )
     except Exception as error:
         _raise_http(error)
+
     if progress.challenge_id is not None:
         _set_registration_challenge_cookie(response, progress.challenge_id)
+
     if progress.registration_token is not None:
         _set_registration_cookie(response, progress.registration_token)
+
     return HTTPResponse(
         success=True,
         message="Registration request accepted.",
@@ -188,6 +176,7 @@ async def verify_registration_otp(
 ) -> HTTPResponse[dtos.RegistrationProgressOut]:
     if challenge_cookie is None:
         _raise_http(application.InvalidOTP())
+
     try:
         progress = await service.verify_registration_otp(
             challenge_id=domain.OtpChallengeId(UUID(challenge_cookie)),
@@ -197,9 +186,12 @@ async def verify_registration_otp(
         if isinstance(error, ValueError):
             _raise_http(application.InvalidOTP())
         _raise_http(error)
+
     if progress.registration_token is None:
         raise RuntimeError("verified registration did not produce a session")
+
     _set_registration_cookie(response, progress.registration_token)
+
     response.delete_cookie(
         key=_REGISTRATION_CHALLENGE_COOKIE,
         path=_cookie_path("/auth/registration"),
@@ -207,6 +199,7 @@ async def verify_registration_otp(
         secure=ENVS.OTP.CHALLENGE_COOKIE_SECURE,
         samesite=ENVS.OTP.CHALLENGE_COOKIE_SAME_SITE,
     )
+
     return HTTPResponse(
         success=True,
         message="Phone verified successfully.",
@@ -234,10 +227,12 @@ async def current_registration(
 ) -> HTTPResponse[dtos.RegistrationProgressOut]:
     if registration_cookie is None:
         _raise_http(application.RegistrationAuthenticationRequired())
+
     try:
         progress = await service.get_registration_progress(registration_cookie)
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(
         success=True,
         message="Registration progress retrieved.",
@@ -271,6 +266,7 @@ async def complete_registration(
 ) -> HTTPResponse[dtos.CompleteRegistrationOut]:
     if registration_cookie is None:
         _raise_http(application.RegistrationAuthenticationRequired())
+
     role = (
         domain.PlatformRole.USER
         if payload.role == "student"
@@ -291,7 +287,9 @@ async def complete_registration(
         )
     except Exception as error:
         _raise_http(error)
+
     _set_refresh_cookie(response, result.tokens.refresh_token)
+
     response.delete_cookie(
         key=_REGISTRATION_COOKIE,
         path=_cookie_path("/auth/registration"),
@@ -299,6 +297,7 @@ async def complete_registration(
         secure=ENVS.JWT.REFRESH_TOKEN_SECURE,
         samesite=ENVS.JWT.REFRESH_TOKEN_SAME_SITE,
     )
+
     return HTTPResponse(
         success=True,
         message="Registration completed successfully.",
@@ -306,136 +305,6 @@ async def complete_registration(
             user_id=result.user_id,
             access_token=result.tokens.access_token,
         ),
-    )
-
-
-@auth_router.post(
-    "/register",
-    status_code=status.HTTP_201_CREATED,
-    response_model=HTTPResponse[dtos.RegisterOut],
-    response_description="Account registered and OTP challenge created.",
-    responses=documented_errors(
-        {
-            status.HTTP_400_BAD_REQUEST: "Registration data or referral code is invalid.",
-            status.HTTP_409_CONFLICT: "An account with this phone number already exists.",
-        }
-    ),
-)
-async def register(
-    payload: dtos.RegisterIn,
-    response: Response,
-    service: Annotated[application.AuthService, Depends(dependencies.get_auth_service)],
-) -> HTTPResponse[dtos.RegisterOut]:
-    try:
-        result = await service.register(
-            application.RegisterCommand(
-                first_name=payload.first_name,
-                last_name=payload.last_name,
-                phone_number=payload.phone_number,
-                password=payload.password,
-                role=domain.PlatformRole(payload.role),
-                referral_code=payload.referral_code,
-            )
-        )
-    except Exception as error:
-        _raise_http(error)
-
-    _set_challenge_cookie(response, result.challenge_id)
-
-    return HTTPResponse(
-        success=True,
-        message="Registered successfully. OTP delivery is pending.",
-        data=dtos.RegisterOut(user_id=result.user_id),
-    )
-
-
-@auth_router.post(
-    "/otp/verify",
-    status_code=status.HTTP_200_OK,
-    response_model=HTTPResponse[dtos.VerifyOTPOut],
-    response_description="OTP verified and account activated.",
-    responses=documented_errors(
-        {
-            status.HTTP_400_BAD_REQUEST: "The OTP challenge or code is invalid or expired.",
-            status.HTTP_429_TOO_MANY_REQUESTS: "OTP verification attempts are exhausted.",
-            status.HTTP_503_SERVICE_UNAVAILABLE: "The OTP service is unavailable.",
-        }
-    ),
-)
-async def verify_otp(
-    payload: dtos.VerifyOTPIn,
-    response: Response,
-    service: Annotated[application.AuthService, Depends(dependencies.get_auth_service)],
-    challenge_cookie: Annotated[str | None, Cookie(alias=_CHALLENGE_COOKIE)] = None,
-) -> HTTPResponse[dtos.VerifyOTPOut]:
-    # curl --request POST \
-    # --url http://localhost:8000/auth/otp/verify \
-    # --header 'Content-Type: application/json' \
-    # --header 'Cookie: otp_challenge=YOUR_CHALLENGE_UUID' \
-    # --data '{"code":"YOUR_OTP_CODE"}'
-    if challenge_cookie is None:
-        _raise_http(application.InvalidOTP("invalid or expired OTP"))
-
-    try:
-        challenge_id = domain.OtpChallengeId(UUID(challenge_cookie))
-        user_id = await service.verify_otp(
-            challenge_id=challenge_id,
-            code=payload.code,
-        )
-    except Exception as error:
-        if isinstance(error, ValueError):
-            _raise_http(application.InvalidOTP("invalid or expired OTP"))
-        _raise_http(error)
-
-    response.delete_cookie(
-        key=_CHALLENGE_COOKIE,
-        path=_cookie_path("/auth/otp"),
-        httponly=True,
-        secure=ENVS.OTP.CHALLENGE_COOKIE_SECURE,
-        samesite=ENVS.OTP.CHALLENGE_COOKIE_SAME_SITE,
-    )
-
-    return HTTPResponse(
-        success=True,
-        message="Account activated successfully.",
-        data=dtos.VerifyOTPOut(user_id=user_id),
-    )
-
-
-@auth_router.post(
-    "/otp/resend",
-    status_code=status.HTTP_202_ACCEPTED,
-    response_model=HTTPResponse[None],
-    response_description="OTP resend request accepted without revealing account state.",
-    responses=documented_errors(
-        {
-            status.HTTP_400_BAD_REQUEST: "The phone number is invalid.",
-            status.HTTP_429_TOO_MANY_REQUESTS: "The OTP resend limit was reached.",
-            status.HTTP_503_SERVICE_UNAVAILABLE: "The OTP service is unavailable.",
-        }
-    ),
-)
-async def resend_otp(
-    payload: dtos.ResendOTPIn,
-    response: Response,
-    service: Annotated[application.AuthService, Depends(dependencies.get_auth_service)],
-) -> HTTPResponse[None]:
-    try:
-        challenge_id = await service.resend_otp(payload.phone_number)
-    except Exception as error:
-        _raise_http(error)
-
-    # A decoy challenge preserves the same response/cookie shape for unknown or
-    # already-active accounts and expires naturally without Redis state.
-    _set_challenge_cookie(
-        response,
-        challenge_id or domain.OtpChallengeId(uuid7()),
-    )
-
-    return HTTPResponse(
-        success=True,
-        message="If an eligible account exists, a new OTP will be delivered.",
-        data=None,
     )
 
 

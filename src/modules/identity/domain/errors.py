@@ -11,7 +11,3 @@ class InvalidPhoneNumber(DomainError):
 
 class InvalidPassword(DomainError):
     default_message = "invalid password"
-
-
-class OTPNotAllowed(DomainError):
-    default_message = "OTP action is not allowed"

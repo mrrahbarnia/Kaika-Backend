@@ -88,8 +88,10 @@ class Registration(AggregateRoot):
         replacement_password_hash: str | None = None,
     ) -> None:
         _validate_utc(at)
+
         if at < self.created_at:
             raise errors.InvalidUserData("OTP request cannot precede registration")
+
         self.pending_password_hash = replacement_password_hash
         self.updated_at = at
         self._record(
@@ -102,12 +104,16 @@ class Registration(AggregateRoot):
 
     def verify_phone(self, *, at: datetime) -> bool:
         _validate_utc(at)
+
         if at < self.created_at:
             raise errors.InvalidUserData("verification cannot precede registration")
+
         password_updated = self.pending_password_hash is not None
         if self.pending_password_hash is not None:
             self.password_hash = self.pending_password_hash
             self.pending_password_hash = None
+
         self.status = AccountStatus.PROFILE_COMPLETION_PENDING
         self.updated_at = at
+
         return password_updated

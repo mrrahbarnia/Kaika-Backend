@@ -168,12 +168,11 @@ last name, password hash, fixed platform role, account status, and timezone-awar
 UTC timestamps. Before completion, the account row also acts as the unique phone
 reservation for the registration aggregate; it has no role or profile row.
 
-Platform roles are `USER`, `COUNSELOR`, and `ADMIN`. Stepper registration accepts
-`student` and `counselor`, mapping `student` to `USER`; the legacy endpoint accepts
-`user` and `counselor`. `ADMIN` remains trusted-only. Counselors currently
-follow the same lifecycle and non-admin authorization policy as users. Roles are
-fixed code values rather than database-managed records. Account statuses are
-`PENDING_ACTIVATION`, `PROFILE_COMPLETION_PENDING`, and `ACTIVE`. New stepper
+Platform roles are `USER`, `COUNSELOR`, and `ADMIN`. Registration accepts `student`
+and `counselor`, mapping `student` to `USER`. `ADMIN` remains trusted-only.
+Counselors currently follow the same lifecycle and non-admin authorization policy
+as users. Roles are fixed code values rather than database-managed records. Account
+statuses are `PENDING_ACTIVATION`, `PROFILE_COMPLETION_PENDING`, and `ACTIVE`. New
 registrations are pending phone verification, advance to profile completion after
 OTP verification, and become active only when the profile is valid and persisted.
 Incomplete registrations cannot authenticate as users.
@@ -200,14 +199,13 @@ pending accounts cannot invite. The resulting inviter relationship is immutable.
 Accounts registered without a referral have no inviter. Historical accounts receive
 codes during migration without fabricated inviter relationships.
 
-An invitation counts only when the invited account becomes active. For the stepper
-this occurs at profile completion; for the legacy flow it occurs at OTP verification.
-Activation records `InvitedUserActivated` in addition to `UserActivated`. The new
-fact contains inviter and invitee identifiers so consumers never query Identity
-tables. Authenticated users may retrieve their code and activated-invite count from
-the `/users/me/invitation` read endpoint. These invitations are registration
-referrals only. Counselor-to-student invitations and assignments belong to
-CounselorRelations.
+An invitation counts only when the invited account becomes active at profile
+completion. Activation records `InvitedUserActivated` in addition to
+`UserActivated`. The new fact contains inviter and invitee identifiers so consumers
+never query Identity tables. Authenticated users may retrieve their code and
+activated-invite count from the `/users/me/invitation` read endpoint. These
+invitations are registration referrals only. Counselor-to-student invitations and
+assignments belong to CounselorRelations.
 
 ## Student Lookup Contract
 
@@ -224,7 +222,7 @@ data and does not permit the consumer to access Identity persistence directly.
 
 ## Registration and OTP Activation
 
-The stepper registration start accepts a phone number and password. It creates the
+Registration start accepts a phone number and password. It creates the
 pending registration account and `RegistrationStarted` Outbox record in one
 PostgreSQL transaction. The event contains the reserved user ID and an opaque
 challenge ID, but no password, phone number, or OTP. An asynchronous Identity-owned
@@ -263,16 +261,17 @@ strings. Completion creates the profile, marks the account active, records
 authentication tokens in the same application workflow. Consumers therefore never
 observe an activated user with an incomplete profile.
 
-The legacy all-fields `/auth/register` flow and its `UserRegistered` event remain a
-compatibility contract until clients have migrated. In that flow OTP verification
-continues to activate the already-complete pending user.
-
-The legacy resend endpoint accepts a phone number and returns a generic response
-whether or not a pending legacy account exists. For an eligible pending user it
-rotates the challenge and records `UserOTPResendRequested`. The stepper start
-endpoint performs its own authenticated or OTP-backed resume and rotation behavior.
+`POST /auth/registration/start`, `POST /auth/registration/otp/verify`,
+`GET /auth/registration/current`, and `PUT /auth/registration/profile` are the sole
+registration HTTP flow. Repeating registration start performs the authenticated or
+OTP-backed resume and resend behavior; there is no separate resend endpoint.
 Verification attempts, resend cooldown, resend window, code length, and TTL are
 configuration-driven.
+
+The former `/auth/register`, `/auth/otp/verify`, and `/auth/otp/resend` endpoints are
+retired and must not be exposed. Deployments must migrate or otherwise resolve any
+legacy pending accounts before removing the old HTTP flow so those accounts are not
+left unable to complete activation.
 
 ## Authentication
 
@@ -287,13 +286,10 @@ defined by this specification.
 
 ## Domain Events
 
-- `UserRegistered`: a pending account was created and its initial OTP challenge
-  was requested by the legacy all-fields registration flow.
-- `RegistrationStarted`: a stepper registration reserved its phone number and
+- `RegistrationStarted`: a registration reserved its phone number and
   requested its initial OTP challenge.
-- `RegistrationOTPRequested`: an incomplete stepper registration requested a
+- `RegistrationOTPRequested`: an incomplete registration requested a
   replacement OTP challenge.
-- `UserOTPResendRequested`: a pending user requested a replacement challenge.
 - `UserActivated`: the account completed its first transition to active. This is
   the public fact Gamification consumes to initialize its profile.
 - `InvitedUserActivated`: an invited account completed its first activation and
@@ -301,6 +297,14 @@ defined by this specification.
 
 These are immutable public event contracts and use schema version 1. Their handlers
 are idempotent and tolerate at-least-once and out-of-order delivery.
+
+`UserRegistered` and `UserOTPResendRequested` are retired legacy facts and are no
+longer produced. Their schema-version-1 dataclasses and registered handlers remain
+temporarily available only to deserialize and finish pending or replayed Outbox
+records whose persisted event and handler identities cannot safely disappear in the
+same deployment as the HTTP producers. Remove this compatibility code only after
+the relevant Outbox events and deliveries are terminal and replay is no longer
+required.
 
 ## Transaction and Boundary Rules
 

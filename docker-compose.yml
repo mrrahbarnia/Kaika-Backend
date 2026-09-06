@@ -78,6 +78,7 @@ services:
       - "${POSTGRESQL__PORT}:${POSTGRESQL__PORT}"
     volumes:
       - db_volume:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
 
   redis:
     image: redis:8.8.1-alpine

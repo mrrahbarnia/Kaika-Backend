@@ -8,28 +8,6 @@ from src.shared.utils import StrippedStr
 from ....domain import UserId
 
 
-class RegisterIn(BaseModel):
-    first_name: Annotated[StrippedStr, Field(max_length=255)]
-    last_name: Annotated[StrippedStr, Field(max_length=255)]
-    password: Annotated[StrippedStr, Field(min_length=8, max_length=72)]
-    phone_number: Annotated[StrippedStr, Field(max_length=13)]
-    role: Literal["user", "counselor"]
-    referral_code: (
-        Annotated[
-            StrippedStr,
-            Field(
-                min_length=ENVS.VALIDATION.USER_INVITATION_CODE_LENGTH,
-                max_length=ENVS.VALIDATION.USER_INVITATION_CODE_LENGTH,
-            ),
-        ]
-        | None
-    ) = None
-
-
-class RegisterOut(BaseModel):
-    user_id: UserId
-
-
 class StartRegistrationIn(BaseModel):
     phone_number: Annotated[StrippedStr, Field(max_length=13)]
     password: Annotated[StrippedStr, Field(min_length=8, max_length=72)]
@@ -94,14 +72,6 @@ class RefreshOut(BaseModel):
 
 class VerifyOTPIn(BaseModel):
     code: Annotated[str, Field(pattern=r"^\d{4,10}$")]
-
-
-class VerifyOTPOut(BaseModel):
-    user_id: UserId
-
-
-class ResendOTPIn(BaseModel):
-    phone_number: Annotated[StrippedStr, Field(max_length=13)]
 
 
 class InvitationSummaryOut(BaseModel):

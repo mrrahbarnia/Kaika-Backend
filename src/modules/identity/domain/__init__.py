@@ -1,4 +1,4 @@
-from .errors import InvalidPassword, InvalidPhoneNumber, InvalidUserData, OTPNotAllowed
+from .errors import InvalidPassword, InvalidPhoneNumber, InvalidUserData
 from .events import (
     InvitedUserActivated,
     RegistrationOTPRequested,
@@ -19,7 +19,6 @@ __all__ = [
     "InvalidUserData",
     "InvitationCode",
     "InvitedUserActivated",
-    "OTPNotAllowed",
     "OtpChallengeId",
     "PhoneNumber",
     "PlatformRole",

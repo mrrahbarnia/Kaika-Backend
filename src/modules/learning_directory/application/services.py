@@ -22,6 +22,12 @@ class LearningDirectoryBootstrapService:
         self._session_maker = session_maker
         self._outbox_writer = outbox_writer
 
+    async def seed_required_data(self) -> bool:
+        async with self._session_maker.begin() as session:
+            return await self._repo.add_state_if_missing(
+                session, at=datetime.now(UTC)
+            )
+
     async def reconcile(
         self,
         *,

@@ -24,8 +24,6 @@ from .models import (
     CompleteRegistrationCommand,
     InvitationSummary,
     LoginCommand,
-    RegisterCommand,
-    RegisterResult,
     RegistrationCompletionResult,
     RegistrationNextAction,
     RegistrationProgress,
@@ -83,16 +81,26 @@ class AuthService:
         phone_number = domain.PhoneNumber(command.phone_number)
 
         async with self._session_maker.begin() as session:
-            registration = await self._registration_repo.get_by_phone(
+            registration_state = await self._registration_repo.get_state_by_phone(
                 session, phone_number
             )
+            existing_user = (
+                registration_state
+                if isinstance(registration_state, domain.User)
+                else None
+            )
+            registration = (
+                registration_state
+                if isinstance(registration_state, domain.Registration)
+                else None
+            )
             if registration is None:
-                existing_user = await self._repo.get_by_phone(session, phone_number)
                 if existing_user is not None:
                     if self._password_hasher.verify(
                         command.password, existing_user.password_hash
                     ):
                         raise errors.UserAlreadyExists()
+
                     return RegistrationProgress(
                         next_action=RegistrationNextAction.VERIFY_PHONE,
                         user_id=existing_user.user_id,
@@ -122,6 +130,7 @@ class AuthService:
                     ):
                         raise errors.UserAlreadyExists() from error
                     raise
+
                 return RegistrationProgress(
                     next_action=RegistrationNextAction.VERIFY_PHONE,
                     user_id=registration.user_id,
@@ -131,7 +140,7 @@ class AuthService:
             password_matches = self._password_hasher.verify(
                 command.password, registration.password_hash
             )
-            if registration.phone_is_verified and password_matches:
+            if (registration.phone_is_verified) and (password_matches):
                 return RegistrationProgress(
                     next_action=RegistrationNextAction.COMPLETE_PROFILE,
                     user_id=registration.user_id,
@@ -142,6 +151,7 @@ class AuthService:
 
             if not await self._otp_store.reserve_resend(user_id=registration.user_id):
                 raise errors.OTPRateLimited("OTP resend limit reached")
+
             challenge_id = domain.OtpChallengeId(uuid7())
             replacement_hash = (
                 None
@@ -159,6 +169,7 @@ class AuthService:
                 events=registration.collect_events(),
                 schema_version=1,
             )
+
             return RegistrationProgress(
                 next_action=RegistrationNextAction.VERIFY_PHONE,
                 user_id=registration.user_id,
@@ -173,8 +184,9 @@ class AuthService:
             code_digest=self._otp_code_codec.digest(code),
         )
         if (verification is None) or (not verification.valid):
-            if (verification is not None) and verification.exhausted:
+            if (verification is not None) and (verification.exhausted):
                 raise errors.OTPRateLimited("OTP verification attempts exhausted")
+
             raise errors.InvalidOTP()
 
         async with self._session_maker.begin() as session:
@@ -183,6 +195,7 @@ class AuthService:
             )
             if registration is None:
                 raise errors.InvalidOTP()
+
             password_updated = registration.verify_phone(at=_now())
             await self._registration_repo.update(session, registration)
 
@@ -193,6 +206,7 @@ class AuthService:
             )
         except Exception:
             logger.exception("Failed to invalidate a verified registration OTP")
+
         return RegistrationProgress(
             next_action=RegistrationNextAction.COMPLETE_PROFILE,
             user_id=registration.user_id,
@@ -209,10 +223,12 @@ class AuthService:
             user_id = self._token_codec.decode_registration(registration_token)
         except Exception as error:
             raise errors.RegistrationAuthenticationRequired() from error
+
         async with self._session_maker() as session:
             registration = await self._registration_repo.get_by_id(session, user_id)
-        if registration is None or not registration.phone_is_verified:
+        if (registration is None) or (not registration.phone_is_verified):
             raise errors.RegistrationAuthenticationRequired()
+
         return RegistrationProgress(
             next_action=RegistrationNextAction.COMPLETE_PROFILE,
             user_id=user_id,
@@ -227,6 +243,7 @@ class AuthService:
             )
         except Exception as error:
             raise errors.RegistrationAuthenticationRequired() from error
+
         supplied_referral_code = (
             domain.InvitationCode(command.referral_code)
             if command.referral_code is not None
@@ -244,15 +261,19 @@ class AuthService:
                     registration = await self._registration_repo.get_by_id(
                         session, registration_user_id
                     )
-                    if registration is None or not registration.phone_is_verified:
+                    if (registration is None) or (not registration.phone_is_verified):
                         raise errors.RegistrationStateConflict()
+
                     inviter_user_id: domain.UserId | None = None
                     if supplied_referral_code is not None:
-                        inviter_user_id = await self._repo.get_active_by_invitation_code(
-                            session, supplied_referral_code
+                        inviter_user_id = (
+                            await self._repo.get_active_by_invitation_code(
+                                session, supplied_referral_code
+                            )
                         )
                         if inviter_user_id is None:
                             raise errors.InvalidInvitationCode()
+
                     completed_at = _now()
                     user = domain.User.from_verified_registration(
                         user_id=registration.user_id,
@@ -271,11 +292,13 @@ class AuthService:
                     )
                     if not await self._registration_repo.complete(session, user):
                         raise errors.RegistrationStateConflict()
+
                     await self._outbox_writer.write(
                         session=session,
                         events=user.collect_events(),
                         schema_version=1,
                     )
+
             except IntegrityError as error:
                 if (
                     _integrity_constraint_name(error)
@@ -283,9 +306,11 @@ class AuthService:
                     and attempt + 1 < _INVITATION_CODE_ATTEMPTS
                 ):
                     continue
+
                 raise
 
             identity = TokenIdentity(user_id=user.user_id, role=user.role)
+
             return RegistrationCompletionResult(
                 user_id=user.user_id,
                 tokens=TokenPair(
@@ -293,73 +318,6 @@ class AuthService:
                     refresh_token=self._token_codec.create_refresh(user.user_id),
                 ),
             )
-        raise errors.IdentityApplicationError("could not allocate an invitation code")
-
-    async def register(self, command: RegisterCommand) -> RegisterResult:
-        domain.validate_password(command.password)
-        phone_number = domain.PhoneNumber(command.phone_number)
-        supplied_referral_code = (
-            domain.InvitationCode(command.referral_code)
-            if command.referral_code is not None
-            else None
-        )
-        registered_at = _now()
-        user_id = domain.UserId(uuid7())
-        challenge_id = domain.OtpChallengeId(uuid7())
-        password_hash = self._password_hasher.hash(command.password)
-
-        for attempt in range(_INVITATION_CODE_ATTEMPTS):
-            invitation_code = domain.InvitationCode(
-                "".join(
-                    secrets.choice(_INVITATION_ALPHABET)
-                    for _ in range(ENVS.VALIDATION.USER_INVITATION_CODE_LENGTH)
-                )
-            )
-            try:
-                async with self._session_maker.begin() as session:
-                    inviter_user_id: domain.UserId | None = None
-                    if supplied_referral_code is not None:
-                        inviter_user_id = (
-                            await self._repo.get_active_by_invitation_code(
-                                session, supplied_referral_code
-                            )
-                        )
-                        if inviter_user_id is None:
-                            raise errors.InvalidInvitationCode()
-
-                    user = domain.User(
-                        user_id=user_id,
-                        challenge_id=challenge_id,
-                        first_name=command.first_name,
-                        last_name=command.last_name,
-                        phone_number=phone_number,
-                        password_hash=password_hash,
-                        role=command.role,
-                        invitation_code=invitation_code,
-                        invited_by_user_id=inviter_user_id,
-                        registered_at=registered_at,
-                    )
-                    await self._repo.add(session, user)
-                    await self._outbox_writer.write(
-                        session=session,
-                        events=user.collect_events(),
-                        schema_version=1,
-                    )
-
-            except IntegrityError as error:
-                constraint_name = _integrity_constraint_name(error)
-                if (
-                    constraint_name == "uq_identity_profiles_invitation_code"
-                    and attempt + 1 < _INVITATION_CODE_ATTEMPTS
-                ):
-                    continue
-                if constraint_name == "uq_identity_accounts_phone_number":
-                    raise errors.UserAlreadyExists(
-                        "phone number is already registered"
-                    ) from error
-                raise
-
-            return RegisterResult(user_id=user_id, challenge_id=challenge_id)
 
         raise errors.IdentityApplicationError("could not allocate an invitation code")
 
@@ -403,69 +361,6 @@ class AuthService:
             access_token=self._token_codec.create_access(identity),
             refresh_token=self._token_codec.create_refresh(user.user_id),
         )
-
-    async def verify_otp(
-        self, *, challenge_id: domain.OtpChallengeId, code: str
-    ) -> domain.UserId:
-        verification = await self._otp_store.verify(
-            challenge_id=challenge_id,
-            code_digest=self._otp_code_codec.digest(code),
-        )
-
-        if (verification is None) or (not verification.valid):
-            if (verification is not None) and (verification.exhausted):
-                raise errors.OTPRateLimited("OTP verification attempts exhausted")
-            raise errors.InvalidOTP("invalid or expired OTP")
-
-        async with self._session_maker.begin() as session:
-            user = await self._repo.get_by_id(
-                session, verification.user_id, DBLock(is_active=True)
-            )
-            if user is None:
-                raise errors.InvalidOTP("invalid or expired OTP")
-
-            user.activate(at=_now())
-            await self._repo.update(session, user)
-            await self._outbox_writer.write(
-                session=session,
-                events=user.collect_events(),
-                schema_version=1,
-            )
-
-        try:
-            await self._otp_store.invalidate(
-                challenge_id=challenge_id,
-                user_id=verification.user_id,
-            )
-        except Exception:
-            # PostgreSQL is authoritative and the challenge expires naturally.
-            # Returning an error here would misreport a successful activation.
-            logger.exception(
-                "Failed to invalidate an OTP after successful account activation"
-            )
-        return verification.user_id
-
-    async def resend_otp(self, phone_number_value: str) -> domain.OtpChallengeId | None:
-        phone_number = domain.PhoneNumber(phone_number_value)
-
-        async with self._session_maker.begin() as session:
-            user = await self._repo.get_by_phone(session, phone_number)
-            if (user is None) or (user.is_active):
-                return None
-
-            if not await self._otp_store.reserve_resend(user_id=user.user_id):
-                raise errors.OTPRateLimited("OTP resend limit reached")
-
-            challenge_id = domain.OtpChallengeId(uuid7())
-            user.request_otp_resend(challenge_id=challenge_id, at=_now())
-
-            await self._outbox_writer.write(
-                session=session,
-                events=user.collect_events(),
-                schema_version=1,
-            )
-
-        return challenge_id
 
 
 class IdentityQueryService:
