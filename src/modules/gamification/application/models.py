@@ -57,3 +57,9 @@ class ProfileView:
     rest: RestView | None
     recovery: RecoveryView | None
     achievements: tuple[AchievementFamilyView, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class XPProgressView:
+    current_xp: int
+    required_xp_for_next_level: int | None

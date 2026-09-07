@@ -409,6 +409,35 @@ async def logout(
 
 
 @user_router.get(
+    "/me/avatar",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[str],
+    response_description="Avatar string retrieved.",
+    responses=documented_errors(
+        {status.HTTP_401_UNAUTHORIZED: "The access token or account is invalid."},
+        validation=False,
+    ),
+)
+async def get_my_avatar(
+    identity: Annotated[application.TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.IdentityQueryService,
+        Depends(dependencies.get_identity_query_service),
+    ],
+) -> HTTPResponse[str]:
+    try:
+        avatar = await service.get_avatar(user_id=identity.user_id)
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse(
+        success=True,
+        message="Avatar retrieved.",
+        data=avatar,
+    )
+
+
+@user_router.get(
     "/me/invitation",
     status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.InvitationSummaryOut],

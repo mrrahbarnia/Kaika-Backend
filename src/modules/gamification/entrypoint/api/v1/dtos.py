@@ -64,6 +64,19 @@ class ProfileOut(BaseModel):
     achievements: tuple[AchievementFamilyOut, ...]
 
 
+class XPProgressOut(BaseModel):
+    current_xp: int
+    required_xp_for_next_level: Annotated[
+        int | None,
+        Field(
+            description=(
+                "Cumulative XP threshold for the next level; null at the highest "
+                "defined level."
+            )
+        ),
+    ]
+
+
 class BookRestIn(BaseModel):
     start_date: TehranCalendarDate
     end_date: TehranCalendarDate

@@ -52,8 +52,8 @@ def _profile_out(view: application.ProfileView) -> dtos.ProfileOut:
 async def get_my_profile(
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
     service: Annotated[
-        application.GamificationService,
-        Depends(dependencies.get_gamification_service),
+        application.GamificationQueryService,
+        Depends(dependencies.get_gamification_query_service),
     ],
 ) -> HTTPResponse[dtos.ProfileOut]:
     try:
@@ -66,6 +66,40 @@ async def get_my_profile(
         success=True,
         message="Gamification profile retrieved.",
         data=_profile_out(view),
+    )
+
+
+@router.get(
+    "/me/xp",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.XPProgressOut],
+    response_description="Current XP progress retrieved.",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_409_CONFLICT: "The gamification profile is unavailable or invalid.",
+        },
+        validation=False,
+    ),
+)
+async def get_my_xp_progress(
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.GamificationQueryService,
+        Depends(dependencies.get_gamification_query_service),
+    ],
+) -> HTTPResponse[dtos.XPProgressOut]:
+    try:
+        progress = await service.get_xp_progress(
+            user_id=domain.UserId(identity.user_id)
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse(
+        success=True,
+        message="XP progress retrieved.",
+        data=dtos.XPProgressOut.model_validate(progress, from_attributes=True),
     )
 
 

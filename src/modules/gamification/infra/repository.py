@@ -109,6 +109,22 @@ class PostgresGamificationRepository:
 
         return await self._to_domain(session, model)
 
+    async def get_xp_progress(
+        self, session: AsyncSession, user_id: domain.UserId
+    ) -> tuple[int, int] | None:
+        return (
+            (
+                await session.execute(
+                    sa.select(
+                        GamificationProfileModel.total_xp_half_units,
+                        GamificationProfileModel.level,
+                    ).where(GamificationProfileModel.user_id == user_id)
+                )
+            )
+            .tuples()
+            .one_or_none()
+        )
+
     async def update_profile(
         self, session: AsyncSession, profile: domain.UserGamification
     ) -> None:

@@ -280,6 +280,9 @@ Pending users cannot log in. Refresh-token claims identify the user but do not
 remain authoritative for status or role: refresh reloads the current account and
 issues claims from current state.
 
+Authenticated users may retrieve their avatar string from the
+`GET /users/me/avatar` read endpoint.
+
 Refresh tokens are stateless for this version. Logout removes the browser cookie;
 server-side token revocation, session persistence, and reuse detection are not
 defined by this specification.

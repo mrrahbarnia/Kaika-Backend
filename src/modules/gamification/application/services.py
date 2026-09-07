@@ -1,4 +1,3 @@
-from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 
@@ -10,14 +9,6 @@ from src.shared.const import DBLock
 
 from .. import domain
 from ..infra import PostgresGamificationRepository
-from .models import (
-    AchievementFamilyView,
-    AchievementLevelView,
-    LevelView,
-    ProfileView,
-    RecoveryView,
-    RestView,
-)
 
 
 def utc_now() -> datetime:
@@ -329,26 +320,6 @@ class GamificationService:
             )
             await self._save_with_events(session, profile)
 
-    async def get_profile(self, *, user_id: domain.UserId) -> ProfileView:
-        now = utc_now()
-
-        async with self._session_maker.begin() as session:
-            # ensure_profile act as a self healing layer
-            await self._repo.ensure_profile(
-                session,
-                user_id=user_id,
-                max_frozen_days=self._max_frozen_days,
-                at=now,
-            )
-
-            profile = await self._required_profile(session, user_id)
-            profile.expire_recovery(at=now)
-            profile.refresh_rest_status(day=domain.streak_date(now), at=now)
-            await self._save_with_events(session, profile)
-
-            definitions = await self._repo.achievement_definitions(session)
-            return self._view(profile, definitions)
-
     async def schedule_rest(
         self, *, user_id: domain.UserId, start_date: date, end_date: date
     ) -> domain.RestId:
@@ -600,125 +571,4 @@ class GamificationService:
         await self._repo.update_profile(session, profile)
         await self._outbox_writer.write(
             session=session, events=profile.collect_events(), schema_version=1
-        )
-
-    @staticmethod
-    def _view(
-        profile: domain.UserGamification,
-        definitions: tuple[domain.AchievementDefinition, ...],
-    ) -> ProfileView:
-        next_level_definition = next(
-            (item for item in domain.LEVELS if item.level > profile.level), None
-        )
-
-        def achievement_level(
-            item: domain.AchievementDefinition | None,
-        ) -> AchievementLevelView | None:
-            if item is None:
-                return None
-
-            return AchievementLevelView(
-                level=item.level,
-                required_progress=item.required_progress,
-                reward_xp=item.reward_xp,
-                reward_frozen_days=item.reward_frozen_days,
-            )
-
-        rest = profile.open_rest
-        recovery = profile.open_recovery
-
-        return ProfileView(
-            user_id=profile.user_id,
-            xp=profile.public_xp,
-            level=profile.level,
-            next_level=(
-                LevelView(
-                    level=next_level_definition.level,
-                    required_xp=next_level_definition.required_xp,
-                )
-                if next_level_definition is not None
-                else None
-            ),
-            streak_days=profile.streak_days,
-            frozen_days=profile.frozen_days,
-            rest=(
-                RestView(
-                    rest_id=rest.rest_id,
-                    start_date=rest.start_date,
-                    end_date=rest.end_date,
-                    status=rest.status,
-                )
-                if rest is not None and rest.status is not domain.RestStatus.COMPLETED
-                else None
-            ),
-            recovery=(
-                RecoveryView(
-                    challenge_id=recovery.challenge_id,
-                    code=recovery.code,
-                    status=recovery.status,
-                    recoverable_streak=recovery.recoverable_streak,
-                    progress=recovery.progress,
-                    required_sessions=3,
-                    acceptance_deadline=recovery.acceptance_deadline,
-                    completion_deadline=recovery.completion_deadline,
-                )
-                if recovery is not None
-                and recovery.status
-                in (domain.RecoveryStatus.OFFERED, domain.RecoveryStatus.ACTIVE)
-                else None
-            ),
-            achievements=tuple(
-                GamificationService._achievement_family_view(
-                    profile=profile,
-                    code=code,
-                    definitions=definitions,
-                    achievement_level=achievement_level,
-                )
-                for code in domain.AchievementCode
-            ),
-        )
-
-    @staticmethod
-    def _achievement_family_view(
-        *,
-        profile: domain.UserGamification,
-        code: domain.AchievementCode,
-        definitions: tuple[domain.AchievementDefinition, ...],
-        achievement_level: Callable[
-            [domain.AchievementDefinition | None], AchievementLevelView | None
-        ],
-    ) -> AchievementFamilyView:
-        family_definitions = tuple(item for item in definitions if item.code is code)
-        earned_levels = {
-            level
-            for (earned_code, level) in profile.earned_achievements
-            if earned_code is code
-        }
-        current_definition = next(
-            (
-                item
-                for item in reversed(family_definitions)
-                if item.level in earned_levels
-            ),
-            None,
-        )
-        next_definition = next(
-            (
-                item
-                for item in family_definitions
-                if (item.enabled) and (item.level not in earned_levels)
-            ),
-            None,
-        )
-        # TODO - Change this based on AchievementCode, maybe I use switch case later.
-        progress = (
-            profile.streak_days
-            if code is domain.AchievementCode.CONSISTENCY
-            else profile.activated_invite_count
-        )
-        return AchievementFamilyView(
-            code=code,
-            progress=progress,
-            current=achievement_level(current_definition),
-            next=achievement_level(next_definition),
         )

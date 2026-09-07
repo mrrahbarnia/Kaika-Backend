@@ -141,6 +141,13 @@ streak and frozen balance, open rest and recovery state, and for every achieveme
 family its current progress, highest earned level, and exactly the next enabled
 locked level. Planned-rest `start_date` and `end_date` are Gregorian calendar dates
 interpreted in `Asia/Tehran`; recovery deadline timestamps are timezone-aware UTC.
+Authenticated users may also retrieve only their rounded current XP and the
+cumulative XP required for the next level from `GET /v1/gamification/me/xp`. The
+next-level requirement is null when the user has reached the highest defined level.
+
+HTTP reads are handled by `GamificationQueryService` in `application/queries.py`.
+State-changing use cases, event consumers, and maintenance remain in
+`GamificationService` in `application/services.py`.
 
 ## Concurrency and Persistence
 

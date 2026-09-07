@@ -387,6 +387,15 @@ class IdentityQueryService:
             activated_invite_count=record.activated_invite_count,
         )
 
+    async def get_avatar(self, *, user_id: domain.UserId) -> str:
+        async with self._session_maker() as session:
+            avatar = await self._repo.get_avatar(session, user_id)
+
+        if avatar is None:
+            raise errors.AuthenticationFailed()
+
+        return avatar
+
     async def lookup_student_by_phone(
         self, *, requester: TokenIdentity, phone_number: str
     ) -> StudentProfile:

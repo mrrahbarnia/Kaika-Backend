@@ -204,6 +204,15 @@ class PostgresUserRepository:
             activated_invite_count=activated_invite_count,
         )
 
+    async def get_avatar(
+        self, session: AsyncSession, user_id: domain.UserId
+    ) -> str | None:
+        return await session.scalar(
+            sa.select(ProfileModel.avatar)
+            .where(ProfileModel.user_id == user_id)
+            .limit(1)
+        )
+
     @staticmethod
     def _user_statement() -> sa.Select[tuple[AccountModel, ProfileModel]]:
         return (
