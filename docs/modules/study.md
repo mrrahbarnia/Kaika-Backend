@@ -25,7 +25,7 @@ Study owns:
   Study stores it without a cross-context foreign key.
 - Post-session reflections linking one lesson, its selected subjects, and one
   frontend-rendered follow-up answer to a completed session.
-- Immutable room-configuration history used for internal audit.
+- Immutable room-configuration history used for internal audit, including room image metadata.
 
 Study does not own:
 
@@ -131,8 +131,9 @@ For MVP, each room's invitation code is constant and does not expire or rotate a
 - A room owner may not leave while other members remain unless ownership is transferred first.
 - If the owner is the room's only member, leaving soft-deletes the room.
 - User departure never erases membership history.
-- An owner may edit an `ACTIVE` room's name, description, visibility, join policy,
-  capacity, and closing time. Invitation codes are immutable.
+- An owner may edit an `ACTIVE` room's name, image, description, visibility, join policy,
+  capacity, and closing time. Image values are opaque, trimmed, nonblank strings up to
+  255 characters and cannot be cleared. Invitation codes are immutable.
 - A passed closing time does not change stored lifecycle status; the owner may extend
   or clear it to reopen the room. Archived and soft-deleted rooms are immutable.
 

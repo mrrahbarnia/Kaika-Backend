@@ -40,6 +40,15 @@ class JoinRequestStatus(StrEnum):
     REJECTED = auto()
 
 
+def _normalize_image(value: str) -> str:
+    normalized = value.strip()
+    if not normalized:
+        raise errors.InvalidRoomConfiguration("room image is required")
+    if len(normalized) > 255:
+        raise errors.InvalidRoomConfiguration("room image must not exceed 255 characters")
+    return normalized
+
+
 def _validate_utc(value: datetime) -> None:
     offset = value.utcoffset()
     if offset is None or offset.total_seconds() != 0:
@@ -110,6 +119,7 @@ class StudyRoom(AggregateRoot):
         room_id: types.RoomId,
         owner_id: types.UserId,
         name: str,
+        image: str,
         visibility: RoomVisibility,
         join_policy: RoomJoinPolicy,
         capacity: int | None,
@@ -137,6 +147,7 @@ class StudyRoom(AggregateRoot):
         self.room_id = room_id
         self._owner_id = owner_id
         self.name = name.strip()
+        self.image = _normalize_image(image)
         self.description = description
         self.visibility = visibility
         self.join_policy = join_policy
@@ -166,6 +177,7 @@ class StudyRoom(AggregateRoot):
         room_id: types.RoomId,
         owner_id: types.UserId,
         name: str,
+        image: str,
         visibility: RoomVisibility,
         join_policy: RoomJoinPolicy,
         capacity: int | None,
@@ -242,6 +254,7 @@ class StudyRoom(AggregateRoot):
         instance.room_id = room_id
         instance._owner_id = owner_id
         instance.name = name.strip()
+        instance.image = _normalize_image(image)
         instance.description = description
         instance.visibility = visibility
         instance.join_policy = join_policy
@@ -541,6 +554,7 @@ class StudyRoom(AggregateRoot):
         *,
         updated_by: types.UserId,
         name: str,
+        image: str,
         description: str | None,
         visibility: RoomVisibility,
         join_policy: RoomJoinPolicy,
@@ -561,6 +575,7 @@ class StudyRoom(AggregateRoot):
         normalized_name = name.strip()
         if not normalized_name:
             raise errors.InvalidRoomConfiguration("room name is required")
+        normalized_image = _normalize_image(image)
         if capacity is not None and capacity < 1:
             raise errors.InvalidRoomConfiguration("capacity must be positive")
         if capacity is not None and capacity < self.active_member_count:
@@ -574,6 +589,7 @@ class StudyRoom(AggregateRoot):
 
         values_changed = (
             normalized_name != self.name
+            or normalized_image != self.image
             or description != self.description
             or visibility is not self.visibility
             or join_policy is not self.join_policy
@@ -584,6 +600,7 @@ class StudyRoom(AggregateRoot):
             return False
 
         self.name = normalized_name
+        self.image = normalized_image
         self.description = description
         self.visibility = visibility
         self.join_policy = join_policy

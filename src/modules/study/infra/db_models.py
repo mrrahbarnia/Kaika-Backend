@@ -50,6 +50,7 @@ class StudyRoomModel(BaseModel):
         index=True,
     )
     name: so.Mapped[str] = so.mapped_column(sa.String(255))
+    image: so.Mapped[str] = so.mapped_column(sa.String(255))
     description: so.Mapped[str | None] = so.mapped_column(sa.Text())
     visibility: so.Mapped[domain.RoomVisibility] = so.mapped_column(
         sa.Enum(domain.RoomVisibility),
@@ -95,6 +96,7 @@ class StudyRoomConfigurationHistoryModel(BaseModel):
     )
     revision: so.Mapped[int] = so.mapped_column(primary_key=True)
     name: so.Mapped[str] = so.mapped_column(sa.String(255))
+    image: so.Mapped[str] = so.mapped_column(sa.String(255))
     description: so.Mapped[str | None] = so.mapped_column(sa.Text())
     visibility: so.Mapped[domain.RoomVisibility] = so.mapped_column(
         sa.Enum(domain.RoomVisibility)

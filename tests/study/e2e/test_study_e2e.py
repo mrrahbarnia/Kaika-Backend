@@ -90,10 +90,21 @@ def test_study_api_history_membership_sessions_and_outbox(
             async with AsyncClient(
                 transport=ASGITransport(app=app), base_url="http://testserver"
             ) as client:
+                invalid_create = await client.post(
+                    "/v1/study/rooms",
+                    json={
+                        "name": "Missing image",
+                        "visibility": "visible",
+                        "join_policy": "open",
+                    },
+                    headers=owner_headers,
+                )
+                assert invalid_create.status_code == 422
                 created = await client.post(
                     "/v1/study/rooms",
                     json={
                         "name": "Original unethical name",
+                        "image": "original-image",
                         "description": "Original description",
                         "visibility": "visible",
                         "join_policy": "open",
@@ -107,15 +118,28 @@ def test_study_api_history_membership_sessions_and_outbox(
                 public_detail = await client.get(f"/v1/study/rooms/{room_id}")
                 assert public_detail.status_code == 200
                 assert public_detail.json()["data"]["name"] == "Original unethical name"
+                assert public_detail.json()["data"]["image"] == "original-image"
 
                 edited = await client.patch(
                     f"/v1/study/rooms/{room_id}",
-                    json={"name": "Ethical room", "description": None},
+                    json={
+                        "name": "Ethical room",
+                        "image": "edited-image",
+                        "description": None,
+                    },
                     headers=owner_headers,
                 )
                 assert edited.status_code == 200, edited.text
                 assert edited.json()["data"]["name"] == "Ethical room"
+                assert edited.json()["data"]["image"] == "edited-image"
                 assert edited.json()["data"]["description"] is None
+
+                invalid_image_edit = await client.patch(
+                    f"/v1/study/rooms/{room_id}",
+                    json={"image": None},
+                    headers=owner_headers,
+                )
+                assert invalid_image_edit.status_code == 422
 
                 forbidden_edit = await client.patch(
                     f"/v1/study/rooms/{room_id}",
@@ -361,7 +385,7 @@ def test_study_api_history_membership_sessions_and_outbox(
                 history = (
                     await session.execute(
                         text(
-                            "SELECT revision, name, description, capacity "
+                    "SELECT revision, name, image, description, capacity "
                             "FROM study_room_configuration_history "
                             "WHERE room_id = :room_id ORDER BY revision"
                         ),
@@ -370,7 +394,9 @@ def test_study_api_history_membership_sessions_and_outbox(
                 ).all()
                 assert [row.revision for row in history] == [1, 2, 3, 4, 5]
                 assert history[0].name == "Original unethical name"
+                assert history[0].image == "original-image"
                 assert history[1].name == "Ethical room"
+                assert history[1].image == "edited-image"
                 assert history[-1].capacity == 1
                 assert (
                     await session.scalar(
@@ -544,6 +570,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 "id": alpha_id,
                 "owner_id": viewer_id,
                 "name": "Alpha Focus",
+                "image": "alpha-image",
                 "description": None,
                 "visibility": "VISIBLE",
                 "join_policy": "OPEN",
@@ -561,6 +588,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 "id": beta_id,
                 "owner_id": beta_owner_id,
                 "name": "Beta Focus",
+                "image": "beta-image",
                 "description": None,
                 "visibility": "VISIBLE",
                 "join_policy": "APPROVAL_REQUIRED",
@@ -578,6 +606,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 "id": hidden_id,
                 "owner_id": viewer_id,
                 "name": "Hidden Focus",
+                "image": "hidden-image",
                 "description": None,
                 "visibility": "HIDDEN",
                 "join_policy": "OPEN",
@@ -595,6 +624,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 "id": archived_id,
                 "owner_id": viewer_id,
                 "name": "Archived Focus",
+                "image": "archived-image",
                 "description": None,
                 "visibility": "HIDDEN",
                 "join_policy": "OPEN",
@@ -612,6 +642,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 "id": closed_id,
                 "owner_id": viewer_id,
                 "name": "Closed Focus",
+                "image": "closed-image",
                 "description": None,
                 "visibility": "HIDDEN",
                 "join_policy": "OPEN",
@@ -629,6 +660,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 "id": deleted_id,
                 "owner_id": viewer_id,
                 "name": "Deleted Focus",
+                "image": "deleted-image",
                 "description": None,
                 "visibility": "VISIBLE",
                 "join_policy": "OPEN",
@@ -646,6 +678,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 "id": collision_id,
                 "owner_id": collision_owner_id,
                 "name": "SecretCode",
+                "image": "collision-image",
                 "description": None,
                 "visibility": "VISIBLE",
                 "join_policy": "OPEN",
@@ -766,11 +799,11 @@ def test_study_room_search_sort_projections_and_cursors(
         async with session_maker.begin() as session:
             await session.execute(
                 text(
-                    "INSERT INTO study_rooms (id, owner_id, name, description, "
+                    "INSERT INTO study_rooms (id, owner_id, name, image, description, "
                     "visibility, join_policy, capacity, invitation_code, status, "
                     "created_at, closes_at, archived_at, deleted_at, deleted_by, "
                     "configuration_version) VALUES (:id, :owner_id, :name, "
-                    ":description, :visibility, :join_policy, :capacity, "
+                    ":image, :description, :visibility, :join_policy, :capacity, "
                     ":invitation_code, :status, :created_at, :closes_at, "
                     ":archived_at, :deleted_at, :deleted_by, :configuration_version)"
                 ),
@@ -840,16 +873,21 @@ def test_study_room_search_sort_projections_and_cursors(
                     str(alpha_id),
                     str(collision_id),
                 ]
-                assert set(newest_items[0]) == {"room_id", "name", "join_policy"}
+                assert newest_items[0]["image"] == "beta-image"
+                assert set(newest_items[0]) == {
+                    "room_id", "name", "image", "join_policy"
+                }
 
                 members = await client.get("/v1/study/rooms", params={"sort": "members"})
                 assert members.status_code == 200
                 member_items = members.json()["data"]["items"]
                 assert member_items[0]["room_id"] == str(beta_id)
+                assert member_items[0]["image"] == "beta-image"
                 assert member_items[0]["member_count"] == 3
                 assert set(member_items[0]) == {
                     "room_id",
                     "name",
+                    "image",
                     "join_policy",
                     "capacity",
                     "member_count",
@@ -861,6 +899,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 assert online.status_code == 200
                 online_items = online.json()["data"]["items"]
                 assert online_items[0]["room_id"] == str(beta_id)
+                assert online_items[0]["image"] == "beta-image"
                 assert online_items[0]["online_member_count"] == 2
                 alpha_online = next(
                     item for item in online_items if item["room_id"] == str(alpha_id)
@@ -869,6 +908,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 assert set(alpha_online) == {
                     "room_id",
                     "name",
+                    "image",
                     "join_policy",
                     "online_member_count",
                 }

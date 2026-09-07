@@ -28,6 +28,7 @@ def room(
         room_id=rid(),
         owner_id=owner or uid(),
         name="Any name",
+        image="room-image",
         visibility=visibility,
         join_policy=policy,
         capacity=capacity,
@@ -46,6 +47,23 @@ def test_room_creation_makes_owner_and_records_events() -> None:
     assert aggregate.active_member_count == 1
     assert aggregate.memberships[0].role is domain.MembershipRole.OWNER
     assert [type(event).__name__ for event in aggregate.events] == ["StudyRoomCreated"]
+
+
+@pytest.mark.parametrize("image", ["", "   ", "x" * 256])
+def test_room_image_must_be_nonblank_and_at_most_255_characters(image: str) -> None:
+    with pytest.raises(domain.InvalidRoomConfiguration, match="room image"):
+        domain.StudyRoom(
+            room_id=rid(),
+            owner_id=uid(),
+            name="Any name",
+            image=image,
+            visibility=domain.RoomVisibility.VISIBLE,
+            join_policy=domain.RoomJoinPolicy.OPEN,
+            capacity=3,
+            invitation_code="constant-code",
+            created_at=NOW,
+            description=None,
+        )
 
 
 def test_hidden_open_room_requires_code_and_admits_immediately() -> None:
@@ -283,6 +301,7 @@ def test_rehydrated_room_does_not_record_creation_events() -> None:
         room_id=aggregate.room_id,
         owner_id=owner,
         name=aggregate.name,
+        image=aggregate.image,
         description=aggregate.description,
         visibility=aggregate.visibility,
         join_policy=aggregate.join_policy,
@@ -376,6 +395,7 @@ def test_owner_updates_configuration_and_records_versioned_fact() -> None:
     changed = aggregate.update_configuration(
         updated_by=owner,
         name="  Better room  ",
+        image="  better-image  ",
         description="A safe description",
         visibility=domain.RoomVisibility.HIDDEN,
         join_policy=domain.RoomJoinPolicy.APPROVAL_REQUIRED,
@@ -386,6 +406,7 @@ def test_owner_updates_configuration_and_records_versioned_fact() -> None:
 
     assert changed is True
     assert aggregate.name == "Better room"
+    assert aggregate.image == "better-image"
     assert aggregate.description == "A safe description"
     assert aggregate.configuration_version == 2
     event = aggregate.events[-1]
@@ -400,6 +421,7 @@ def test_configuration_noop_does_not_increment_revision_or_record_event() -> Non
     changed = aggregate.update_configuration(
         updated_by=aggregate.owner_id,
         name=aggregate.name,
+        image=aggregate.image,
         description=aggregate.description,
         visibility=aggregate.visibility,
         join_policy=aggregate.join_policy,
@@ -421,6 +443,7 @@ def test_capacity_cannot_be_lowered_below_active_membership() -> None:
         aggregate.update_configuration(
             updated_by=aggregate.owner_id,
             name=aggregate.name,
+            image=aggregate.image,
             description=aggregate.description,
             visibility=aggregate.visibility,
             join_policy=aggregate.join_policy,
@@ -436,6 +459,7 @@ def test_closed_active_room_can_be_reopened_by_owner() -> None:
     aggregate.update_configuration(
         updated_by=aggregate.owner_id,
         name=aggregate.name,
+        image=aggregate.image,
         description=aggregate.description,
         visibility=aggregate.visibility,
         join_policy=aggregate.join_policy,
@@ -456,6 +480,7 @@ def test_non_owner_cannot_edit_or_remove_members() -> None:
         aggregate.update_configuration(
             updated_by=member,
             name="Changed",
+            image=aggregate.image,
             description=None,
             visibility=aggregate.visibility,
             join_policy=aggregate.join_policy,
@@ -494,6 +519,7 @@ def test_archived_room_configuration_is_immutable() -> None:
         aggregate.update_configuration(
             updated_by=aggregate.owner_id,
             name="Changed",
+            image=aggregate.image,
             description=None,
             visibility=aggregate.visibility,
             join_policy=aggregate.join_policy,

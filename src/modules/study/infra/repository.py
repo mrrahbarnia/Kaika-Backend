@@ -24,6 +24,7 @@ from .db_models import (
 class NewestRoomProjection:
     id: domain.RoomId
     name: str
+    image: str
     join_policy: domain.RoomJoinPolicy
     created_at: datetime
 
@@ -47,6 +48,7 @@ class StudyRoomRepo:
                     StudyRoomModel.id: room.room_id,
                     StudyRoomModel.owner_id: room.owner_id,
                     StudyRoomModel.name: room.name,
+                    StudyRoomModel.image: room.image,
                     StudyRoomModel.description: room.description,
                     StudyRoomModel.visibility: room.visibility,
                     StudyRoomModel.join_policy: room.join_policy,
@@ -68,6 +70,7 @@ class StudyRoomRepo:
                     StudyRoomConfigurationHistoryModel.room_id: room.room_id,
                     StudyRoomConfigurationHistoryModel.revision: room.configuration_version,
                     StudyRoomConfigurationHistoryModel.name: room.name,
+                    StudyRoomConfigurationHistoryModel.image: room.image,
                     StudyRoomConfigurationHistoryModel.description: room.description,
                     StudyRoomConfigurationHistoryModel.visibility: room.visibility,
                     StudyRoomConfigurationHistoryModel.join_policy: room.join_policy,
@@ -146,6 +149,7 @@ class StudyRoomRepo:
                 {
                     StudyRoomModel.owner_id: room.owner_id,
                     StudyRoomModel.name: room.name,
+                    StudyRoomModel.image: room.image,
                     StudyRoomModel.description: room.description,
                     StudyRoomModel.visibility: room.visibility,
                     StudyRoomModel.join_policy: room.join_policy,
@@ -168,6 +172,7 @@ class StudyRoomRepo:
                     StudyRoomConfigurationHistoryModel.room_id: room.room_id,
                     StudyRoomConfigurationHistoryModel.revision: room.configuration_version,
                     StudyRoomConfigurationHistoryModel.name: room.name,
+                    StudyRoomConfigurationHistoryModel.image: room.image,
                     StudyRoomConfigurationHistoryModel.description: room.description,
                     StudyRoomConfigurationHistoryModel.visibility: room.visibility,
                     StudyRoomConfigurationHistoryModel.join_policy: room.join_policy,
@@ -264,6 +269,7 @@ class StudyRoomRepo:
             room_id=domain.RoomId(model.id),
             owner_id=domain.UserId(model.owner_id),
             name=model.name,
+            image=model.image,
             description=model.description,
             visibility=model.visibility,
             join_policy=model.join_policy,
@@ -686,6 +692,7 @@ class StudyReadRepo:
         statement = sa.select(
             StudyRoomModel.id,
             StudyRoomModel.name,
+            StudyRoomModel.image,
             StudyRoomModel.join_policy,
             StudyRoomModel.created_at,
         ).where(
@@ -717,10 +724,11 @@ class StudyReadRepo:
             NewestRoomProjection(
                 id=domain.RoomId(room_id),
                 name=name,
+                image=image,
                 join_policy=join_policy_value,
                 created_at=created_at,
             )
-            for room_id, name, join_policy_value, created_at in rows
+            for room_id, name, image, join_policy_value, created_at in rows
         ]
 
     async def rooms_by_member_count(
@@ -747,6 +755,7 @@ class StudyReadRepo:
         statement = sa.select(
             StudyRoomModel.id,
             StudyRoomModel.name,
+            StudyRoomModel.image,
             StudyRoomModel.join_policy,
             StudyRoomModel.created_at,
             StudyRoomModel.capacity,
@@ -787,6 +796,7 @@ class StudyReadRepo:
             MemberCountRoomProjection(
                 id=domain.RoomId(room_id),
                 name=name,
+                image=image,
                 join_policy=join_policy_value,
                 created_at=created_at,
                 capacity=capacity,
@@ -795,6 +805,7 @@ class StudyReadRepo:
             for (
                 room_id,
                 name,
+                image,
                 join_policy_value,
                 created_at,
                 capacity,
@@ -835,6 +846,7 @@ class StudyReadRepo:
         statement = sa.select(
             StudyRoomModel.id,
             StudyRoomModel.name,
+            StudyRoomModel.image,
             StudyRoomModel.join_policy,
             StudyRoomModel.created_at,
             online_member_count,
@@ -874,6 +886,7 @@ class StudyReadRepo:
             OnlineMemberCountRoomProjection(
                 id=domain.RoomId(room_id),
                 name=name,
+                image=image,
                 join_policy=join_policy_value,
                 created_at=created_at,
                 online_member_count=online_member_count_value,
@@ -881,6 +894,7 @@ class StudyReadRepo:
             for (
                 room_id,
                 name,
+                image,
                 join_policy_value,
                 created_at,
                 online_member_count_value,

@@ -179,6 +179,7 @@ async def list_my_rooms(
         {
             status.HTTP_400_BAD_REQUEST: "The room configuration is invalid.",
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_422_UNPROCESSABLE_CONTENT: "The room payload is invalid.",
         }
     ),
 )
@@ -192,6 +193,7 @@ async def create_room(
             _actor(identity),
             application.CreateRoomCommand(
                 name=payload.name,
+                image=payload.image,
                 description=payload.description,
                 visibility=payload.visibility,
                 join_policy=payload.join_policy,
@@ -247,6 +249,7 @@ async def get_room(
         {
             status.HTTP_400_BAD_REQUEST: "The room configuration is invalid.",
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_422_UNPROCESSABLE_CONTENT: "The room payload is invalid.",
             status.HTTP_403_FORBIDDEN: "Room-owner permission is required.",
             status.HTTP_404_NOT_FOUND: "The study room was not found.",
             status.HTTP_409_CONFLICT: "The room state prevents this update.",
@@ -265,6 +268,7 @@ async def edit_room(
 ) -> HTTPResponse[dtos.RoomDetailOut]:
     field_map = {
         "name": application.EditableRoomField.NAME,
+        "image": application.EditableRoomField.IMAGE,
         "description": application.EditableRoomField.DESCRIPTION,
         "visibility": application.EditableRoomField.VISIBILITY,
         "join_policy": application.EditableRoomField.JOIN_POLICY,
@@ -279,6 +283,7 @@ async def edit_room(
                 room_id=room_id,
                 fields=frozenset(field_map[name] for name in payload.model_fields_set),
                 name=payload.name,
+                image=payload.image,
                 description=payload.description,
                 visibility=payload.visibility,
                 join_policy=payload.join_policy,

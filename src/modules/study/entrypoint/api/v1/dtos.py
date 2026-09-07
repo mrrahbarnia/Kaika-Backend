@@ -11,6 +11,7 @@ from .... import application, domain
 
 class CreateRoomIn(BaseModel):
     name: Annotated[StrippedStr, Field(max_length=255)]
+    image: Annotated[StrippedStr, Field(max_length=255)]
     description: str | None = None
     visibility: domain.RoomVisibility
     join_policy: domain.RoomJoinPolicy
@@ -20,6 +21,7 @@ class CreateRoomIn(BaseModel):
 
 class EditRoomIn(BaseModel):
     name: Annotated[StrippedStr, Field(max_length=255)] | None = None
+    image: Annotated[StrippedStr, Field(max_length=255)] | None = None
     description: str | None = None
     visibility: domain.RoomVisibility | None = None
     join_policy: domain.RoomJoinPolicy | None = None
@@ -30,12 +32,12 @@ class EditRoomIn(BaseModel):
     def validate_patch(self) -> Self:
         if not self.model_fields_set:
             raise ValueError("at least one room field is required")
-        required_values = ("name", "visibility", "join_policy")
+        required_values = ("name", "image", "visibility", "join_policy")
         if any(
             field in self.model_fields_set and getattr(self, field) is None
             for field in required_values
         ):
-            raise ValueError("name, visibility, and join_policy cannot be null")
+            raise ValueError("name, image, visibility, and join_policy cannot be null")
         return self
 
 
@@ -150,6 +152,7 @@ class AnswerSessionReflectionIn(BaseModel):
 class RoomSummaryOut(BaseModel):
     room_id: domain.RoomId
     name: str
+    image: str
     description: str | None
     visibility: domain.RoomVisibility
     join_policy: domain.RoomJoinPolicy
@@ -163,6 +166,7 @@ class NewestRoomSummaryOut(BaseModel):
 
     room_id: domain.RoomId
     name: str
+    image: str
     join_policy: domain.RoomJoinPolicy
 
 

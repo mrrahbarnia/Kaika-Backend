@@ -162,7 +162,9 @@ def test_api_startup_seeds_missing_achievement_definitions_idempotently(
     async def scenario() -> None:
         bootstrap = _bootstrap_service(session_maker)
         async with session_maker.begin() as session:
-            await session.execute(text("DELETE FROM gamification_achievement_definitions"))
+            await session.execute(
+                text("DELETE FROM gamification_achievement_definitions")
+            )
 
         assert await bootstrap.seed_required_data() == 6
 
@@ -189,20 +191,22 @@ def test_api_startup_seeds_missing_achievement_definitions_idempotently(
         assert await bootstrap.seed_required_data() == 0
         async with session_maker() as session:
             rows = (
-                await session.execute(
-                    text(
-                        "SELECT achievement_code::text AS code, level, "
-                        "required_progress, reward_xp, reward_frozen_days, enabled "
-                        "FROM gamification_achievement_definitions "
-                        "ORDER BY achievement_code, level"
+                (
+                    await session.execute(
+                        text(
+                            "SELECT achievement_code::text AS code, level, "
+                            "required_progress, reward_xp, reward_frozen_days, enabled "
+                            "FROM gamification_achievement_definitions "
+                            "ORDER BY achievement_code, level"
+                        )
                     )
                 )
-            ).mappings().all()
+                .mappings()
+                .all()
+            )
         assert len(rows) == 6
         preserved = next(
-            row
-            for row in rows
-            if row["code"] == "CONSISTENCY" and row["level"] == 1
+            row for row in rows if row["code"] == "CONSISTENCY" and row["level"] == 1
         )
         assert preserved["required_progress"] == 8
         assert preserved["reward_xp"] == 125
@@ -226,9 +230,7 @@ def test_api_startup_seeds_missing_achievement_definitions_idempotently(
                 unavailable_engine, expire_on_commit=False
             )
             with pytest.raises(OSError):
-                await _bootstrap_service(
-                    unavailable_session_maker
-                ).seed_required_data()
+                await _bootstrap_service(unavailable_session_maker).seed_required_data()
         finally:
             await unavailable_engine.dispose()
 

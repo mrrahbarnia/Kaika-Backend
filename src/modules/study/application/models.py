@@ -19,6 +19,7 @@ class ActorContext:
 @dataclass(frozen=True, kw_only=True)
 class CreateRoomCommand:
     name: str
+    image: str
     visibility: domain.RoomVisibility
     join_policy: domain.RoomJoinPolicy
     capacity: int | None
@@ -77,6 +78,7 @@ class ResolveJoinRequestCommand:
 
 class EditableRoomField(StrEnum):
     NAME = auto()
+    IMAGE = auto()
     DESCRIPTION = auto()
     VISIBILITY = auto()
     JOIN_POLICY = auto()
@@ -89,6 +91,7 @@ class EditRoomCommand:
     room_id: domain.RoomId
     fields: frozenset[EditableRoomField]
     name: str | None = None
+    image: str | None = None
     description: str | None = None
     visibility: domain.RoomVisibility | None = None
     join_policy: domain.RoomJoinPolicy | None = None
@@ -163,6 +166,7 @@ class AdmissionResult:
 class RoomSummary:
     room_id: domain.RoomId
     name: str
+    image: str
     description: str | None
     visibility: domain.RoomVisibility
     join_policy: domain.RoomJoinPolicy
@@ -175,6 +179,7 @@ class RoomSummary:
 class NewestRoomSummary:
     room_id: domain.RoomId
     name: str
+    image: str
     join_policy: domain.RoomJoinPolicy
 
 

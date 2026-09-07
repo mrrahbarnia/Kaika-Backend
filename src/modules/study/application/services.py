@@ -78,6 +78,7 @@ class RoomService:
             room_id=room_id,
             owner_id=actor.user_id,
             name=command.name,
+            image=command.image,
             description=command.description,
             visibility=command.visibility,
             join_policy=command.join_policy,
@@ -242,6 +243,11 @@ class RoomService:
                     else room.name
                 )
                 or "",
+                image=(
+                    (command.image or "")
+                    if EditableRoomField.IMAGE in command.fields
+                    else room.image
+                ),
                 description=(
                     command.description
                     if EditableRoomField.DESCRIPTION in command.fields

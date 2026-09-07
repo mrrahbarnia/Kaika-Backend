@@ -246,6 +246,7 @@ class StudyQueryService:
                     NewestRoomSummary(
                         room_id=row.id,
                         name=row.name,
+                        image=row.image,
                         join_policy=row.join_policy,
                     )
                     for row in page_rows
@@ -285,6 +286,7 @@ class StudyQueryService:
                     MemberCountRoomSummary(
                         room_id=row.id,
                         name=row.name,
+                        image=row.image,
                         join_policy=row.join_policy,
                         capacity=row.capacity,
                         member_count=row.member_count,
@@ -320,6 +322,7 @@ class StudyQueryService:
                 OnlineMemberCountRoomSummary(
                     room_id=row.id,
                     name=row.name,
+                    image=row.image,
                     join_policy=row.join_policy,
                     online_member_count=row.online_member_count,
                 )
@@ -341,6 +344,7 @@ class StudyQueryService:
                 room_id=room.room_id,
                 owner_id=room.owner_id,
                 name=room.name,
+                image=room.image,
                 description=room.description,
                 visibility=room.visibility,
                 join_policy=room.join_policy,

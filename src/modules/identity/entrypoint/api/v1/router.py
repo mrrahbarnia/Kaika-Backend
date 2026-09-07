@@ -11,8 +11,8 @@ from src.shared.entrypoint.dependencies import get_token_payload
 from .... import application, domain
 from . import dependencies, dtos
 
-auth_router = APIRouter(prefix="/auth", tags=["auth"])
-user_router = APIRouter(prefix="/users", tags=["users"])
+auth_router = APIRouter(prefix="/v1/auth", tags=["auth"])
+user_router = APIRouter(prefix="/v1/users", tags=["users"])
 
 _REGISTRATION_CHALLENGE_COOKIE = "registration_otp_challenge"
 _REGISTRATION_COOKIE = "registration_session"
