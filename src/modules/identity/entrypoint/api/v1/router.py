@@ -85,7 +85,9 @@ def _raise_http(error: Exception) -> NoReturn:
         code = status.HTTP_401_UNAUTHORIZED
     elif isinstance(error, application.IdentityAccessDenied):
         code = status.HTTP_403_FORBIDDEN
-    elif isinstance(error, application.StudentNotFound):
+    elif isinstance(
+        error, (application.StudentNotFound, application.UserProfilesNotFound)
+    ):
         code = status.HTTP_404_NOT_FOUND
     elif isinstance(error, application.ActivationRequired):
         code = status.HTTP_403_FORBIDDEN
@@ -464,6 +466,41 @@ async def get_my_invitation(
         data=dtos.InvitationSummaryOut(
             invitation_code=str(summary.invitation_code),
             activated_invite_count=summary.activated_invite_count,
+        ),
+    )
+
+
+@user_router.post(
+    "/profiles/resolve",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.UserProfilesResolveOut],
+    response_description="Active user profiles resolved.",
+    responses=documented_errors(
+        {
+            status.HTTP_404_NOT_FOUND: "One or more active user profiles were not found.",
+        }
+    ),
+)
+async def resolve_user_profiles(
+    payload: dtos.UserProfilesResolveIn,
+    service: Annotated[
+        application.IdentityQueryService,
+        Depends(dependencies.get_identity_query_service),
+    ],
+) -> HTTPResponse[dtos.UserProfilesResolveOut]:
+    try:
+        profiles = await service.resolve_profiles(user_ids=tuple(payload.user_ids))
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse(
+        success=True,
+        message="User profiles retrieved.",
+        data=dtos.UserProfilesResolveOut(
+            items=[
+                dtos.UserProfileOut.model_validate(profile, from_attributes=True)
+                for profile in profiles
+            ]
         ),
     )
 

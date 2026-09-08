@@ -220,6 +220,14 @@ CounselorRelations is explicitly approved to call this contract in the caller's
 transaction when creating an invitation. The contract returns no phone or profile
 data and does not permit the consumer to access Identity persistence directly.
 
+Identity exposes the public `POST /v1/users/profiles/resolve` endpoint for resolving
+active completed user profiles for display. The request accepts 1–100 user IDs and
+the response contains each resolved ID, avatar, and composed full name. Duplicate
+IDs are returned once in first-seen request order. If any submitted ID is unknown,
+inactive, incomplete, or has no avatar, the whole request returns not found rather
+than a partial result. The endpoint has no authentication requirement and does not
+expose phone numbers, roles, or other account data.
+
 ## Registration and OTP Activation
 
 Registration start accepts a phone number and password. It creates the

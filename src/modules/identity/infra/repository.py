@@ -26,6 +26,14 @@ class StudentProfileRecord:
 
 
 @dataclass(frozen=True, kw_only=True)
+class UserProfileRecord:
+    user_id: domain.UserId
+    avatar: str
+    first_name: str
+    last_name: str
+
+
+@dataclass(frozen=True, kw_only=True)
 class NotificationRecipientRecord:
     user_id: domain.UserId
     role: domain.PlatformRole
@@ -125,6 +133,45 @@ class PostgresUserRepository:
             first_name=first_name,
             last_name=last_name,
         )
+
+    async def get_active_profiles_by_ids(
+        self,
+        session: AsyncSession,
+        user_ids: tuple[domain.UserId, ...],
+    ) -> tuple[UserProfileRecord, ...]:
+        rows = (
+            (
+                await session.execute(
+                    sa.select(
+                        AccountModel.id,
+                        ProfileModel.avatar,
+                        ProfileModel.first_name,
+                        ProfileModel.last_name,
+                    )
+                    .select_from(AccountModel)
+                    .join(ProfileModel, AccountModel.id == ProfileModel.user_id)
+                    .where(
+                        AccountModel.id.in_(user_ids),
+                        AccountModel.status == domain.AccountStatus.ACTIVE,
+                        ProfileModel.avatar.is_not(None),
+                    )
+                )
+            )
+            .tuples()
+            .all()
+        )
+        records: list[UserProfileRecord] = []
+        for user_id, avatar, first_name, last_name in rows:
+            if avatar is not None:
+                records.append(
+                    UserProfileRecord(
+                        user_id=domain.UserId(user_id),
+                        avatar=avatar,
+                        first_name=first_name,
+                        last_name=last_name,
+                    )
+                )
+        return tuple(records)
 
     async def get_by_id(
         self,

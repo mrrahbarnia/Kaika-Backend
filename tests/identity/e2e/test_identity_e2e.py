@@ -33,6 +33,11 @@ from .support import ContainerEndpoints
 OTP_PATTERN = re.compile(r"Identity OTP for \+989121234567: (\d+)")
 INVITER_ID = UUID("0198d36d-11d0-7000-8000-000000000001")
 INVITATION_CODE = "ABCDEFGH2345"
+PROFILE_RESOLVE_FIRST_ID = UUID("0198d36d-11d0-7000-8000-000000000011")
+PROFILE_RESOLVE_SECOND_ID = UUID("0198d36d-11d0-7000-8000-000000000012")
+PROFILE_RESOLVE_INACTIVE_ID = UUID("0198d36d-11d0-7000-8000-000000000013")
+PROFILE_RESOLVE_NO_AVATAR_ID = UUID("0198d36d-11d0-7000-8000-000000000014")
+PROFILE_RESOLVE_INCOMPLETE_ID = UUID("0198d36d-11d0-7000-8000-000000000015")
 
 
 def _url(path: str) -> str:
@@ -95,6 +100,87 @@ async def _seed_inviter(
                 "ON CONFLICT (user_id) DO NOTHING"
             ),
             {"id": INVITER_ID, "day": now.date() - timedelta(days=1), "now": now},
+        )
+
+
+async def _seed_profile_resolve_users(
+    session_maker: async_sessionmaker[AsyncSession],
+) -> None:
+    now = datetime.now(UTC)
+    users: tuple[tuple[UUID, str, str, str, str, str], ...] = (
+        (
+            PROFILE_RESOLVE_FIRST_ID,
+            "First",
+            "User",
+            "avatar-first",
+            "ACTIVE",
+            "PROFILERES001",
+        ),
+        (
+            PROFILE_RESOLVE_SECOND_ID,
+            "Second",
+            "User",
+            "avatar-second",
+            "ACTIVE",
+            "PROFILERES002",
+        ),
+        (
+            PROFILE_RESOLVE_INACTIVE_ID,
+            "Inactive",
+            "User",
+            "avatar-inactive",
+            "PENDING_ACTIVATION",
+            "PROFILERES003",
+        ),
+        (
+            PROFILE_RESOLVE_NO_AVATAR_ID,
+            "No",
+            "Avatar",
+            "",
+            "ACTIVE",
+            "PROFILERES004",
+        ),
+    )
+    async with session_maker.begin() as session:
+        for user_id, first_name, last_name, avatar, status, invitation_code in users:
+            await session.execute(
+                text(
+                    "INSERT INTO identity_accounts "
+                    "(id, hashed_password, phone_number, role, status, created_at, updated_at) "
+                    "VALUES (:id, 'seed-hash', :phone, 'USER', :status, :now, :now)"
+                ),
+                {
+                    "id": user_id,
+                    "phone": f"+989{user_id.int % 10**9:09d}",
+                    "status": status,
+                    "now": now,
+                },
+            )
+            await session.execute(
+                text(
+                    "INSERT INTO identity_profiles "
+                    "(user_id, first_name, last_name, avatar, invitation_code, invited_by_user_id) "
+                    "VALUES (:id, :first_name, :last_name, :avatar, :invitation_code, NULL)"
+                ),
+                {
+                    "id": user_id,
+                    "first_name": first_name,
+                    "last_name": last_name,
+                    "avatar": avatar or None,
+                    "invitation_code": invitation_code,
+                },
+            )
+        await session.execute(
+            text(
+                "INSERT INTO identity_accounts "
+                "(id, hashed_password, phone_number, role, status, created_at, updated_at) "
+                "VALUES (:id, 'seed-hash', :phone, 'USER', 'ACTIVE', :now, :now)"
+            ),
+            {
+                "id": PROFILE_RESOLVE_INCOMPLETE_ID,
+                "phone": "+989000000015",
+                "now": now,
+            },
         )
 
 
@@ -386,6 +472,78 @@ def test_redis_unavailability_returns_service_unavailable(
                 await unavailable_redis.aclose()
 
             assert response.status_code == 503
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.e2e
+def test_public_batch_identity_profile_resolution(
+    identity_containers: ContainerEndpoints,
+) -> None:
+    session_maker = _configure(identity_containers)
+
+    async def scenario() -> None:
+        await _seed_profile_resolve_users(session_maker)
+        async for client, _consumer in _client_and_consumer(session_maker):
+            resolved = await client.post(
+                _url("/users/profiles/resolve"),
+                json={
+                    "user_ids": [
+                        str(PROFILE_RESOLVE_SECOND_ID),
+                        str(PROFILE_RESOLVE_FIRST_ID),
+                        str(PROFILE_RESOLVE_SECOND_ID),
+                    ]
+                },
+            )
+            assert resolved.status_code == 200
+            assert resolved.json()["data"]["items"] == [
+                {
+                    "user_id": str(PROFILE_RESOLVE_SECOND_ID),
+                    "avatar": "avatar-second",
+                    "full_name": "Second User",
+                },
+                {
+                    "user_id": str(PROFILE_RESOLVE_FIRST_ID),
+                    "avatar": "avatar-first",
+                    "full_name": "First User",
+                },
+            ]
+
+            unresolved = await client.post(
+                _url("/users/profiles/resolve"),
+                json={
+                    "user_ids": [
+                        str(PROFILE_RESOLVE_FIRST_ID),
+                        str(PROFILE_RESOLVE_INACTIVE_ID),
+                        str(PROFILE_RESOLVE_INCOMPLETE_ID),
+                    ]
+                },
+            )
+            assert unresolved.status_code == 404
+            assert unresolved.json()["data"] is None
+
+            no_avatar = await client.post(
+                _url("/users/profiles/resolve"),
+                json={"user_ids": [str(PROFILE_RESOLVE_NO_AVATAR_ID)]},
+            )
+            assert no_avatar.status_code == 404
+
+            invalid = await client.post(
+                _url("/users/profiles/resolve"),
+                json={"user_ids": ["not-a-uuid"]},
+            )
+            assert invalid.status_code == 422
+
+            empty = await client.post(
+                _url("/users/profiles/resolve"), json={"user_ids": []}
+            )
+            assert empty.status_code == 422
+
+            oversized = await client.post(
+                _url("/users/profiles/resolve"),
+                json={"user_ids": [str(PROFILE_RESOLVE_FIRST_ID)] * 101},
+            )
+            assert oversized.status_code == 422
 
     asyncio.run(scenario())
 

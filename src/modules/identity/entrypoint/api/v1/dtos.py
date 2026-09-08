@@ -93,3 +93,17 @@ class StudentLookupOut(BaseModel):
     user_id: UserId
     first_name: str
     last_name: str
+
+
+class UserProfilesResolveIn(BaseModel):
+    user_ids: Annotated[list[UserId], Field(min_length=1, max_length=100)]
+
+
+class UserProfileOut(BaseModel):
+    user_id: UserId
+    avatar: str
+    full_name: str
+
+
+class UserProfilesResolveOut(BaseModel):
+    items: list[UserProfileOut]

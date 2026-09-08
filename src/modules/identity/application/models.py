@@ -71,3 +71,10 @@ class StudentProfile:
     user_id: domain.UserId
     first_name: str
     last_name: str
+
+
+@dataclass(frozen=True)
+class UserProfile:
+    user_id: domain.UserId
+    avatar: str
+    full_name: str

@@ -11,6 +11,7 @@ from .errors import (
     RegistrationStateConflict,
     StudentNotFound,
     UserAlreadyExists,
+    UserProfilesNotFound,
 )
 from .interfaces import (
     NotificationRecipient,
@@ -28,6 +29,7 @@ from .models import (
     StudentProfile,
     TokenIdentity,
     TokenPair,
+    UserProfile,
 )
 from .services import AuthService, IdentityQueryService
 
@@ -59,4 +61,6 @@ __all__ = [
     "TokenIdentity",
     "TokenPair",
     "UserAlreadyExists",
+    "UserProfile",
+    "UserProfilesNotFound",
 ]

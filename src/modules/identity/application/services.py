@@ -31,6 +31,7 @@ from .models import (
     StudentProfile,
     TokenIdentity,
     TokenPair,
+    UserProfile,
 )
 
 logger = logging.getLogger(__name__)
@@ -418,3 +419,26 @@ class IdentityQueryService:
             first_name=record.first_name,
             last_name=record.last_name,
         )
+
+    async def resolve_profiles(
+        self, *, user_ids: tuple[domain.UserId, ...]
+    ) -> tuple[UserProfile, ...]:
+        unique_ids: tuple[domain.UserId, ...] = tuple(dict.fromkeys(user_ids))
+        async with self._session_maker() as session:
+            records = await self._repo.get_active_profiles_by_ids(session, unique_ids)
+
+        record_ids: set[domain.UserId] = {record.user_id for record in records}
+        if len(record_ids) != len(unique_ids):
+            raise errors.UserProfilesNotFound()
+
+        resolved: list[UserProfile] = []
+        for user_id in unique_ids:
+            record = next(record for record in records if record.user_id == user_id)
+            resolved.append(
+                UserProfile(
+                    user_id=record.user_id,
+                    avatar=record.avatar,
+                    full_name=f"{record.first_name.strip()} {record.last_name.strip()}",
+                )
+            )
+        return tuple(resolved)
