@@ -198,7 +198,6 @@ async def create_room(
                 visibility=payload.visibility,
                 join_policy=payload.join_policy,
                 capacity=payload.capacity,
-                closes_at=payload.closes_at,
             ),
         )
     except Exception as error:
@@ -273,7 +272,6 @@ async def edit_room(
         "visibility": application.EditableRoomField.VISIBILITY,
         "join_policy": application.EditableRoomField.JOIN_POLICY,
         "capacity": application.EditableRoomField.CAPACITY,
-        "closes_at": application.EditableRoomField.CLOSES_AT,
     }
     actor = _actor(identity)
     try:
@@ -288,7 +286,6 @@ async def edit_room(
                 visibility=payload.visibility,
                 join_policy=payload.join_policy,
                 capacity=payload.capacity,
-                closes_at=payload.closes_at,
             ),
         )
         view = await query.get_room(room_id, actor)

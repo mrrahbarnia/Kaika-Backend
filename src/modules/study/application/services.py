@@ -85,7 +85,6 @@ class RoomService:
             capacity=command.capacity,
             invitation_code=invitation_code,
             created_at=created_at,
-            closes_at=command.closes_at,
         )
         async with self._session_maker.begin() as session:
             await self._room_repo.add(session, room)
@@ -269,11 +268,6 @@ class RoomService:
                     command.capacity
                     if EditableRoomField.CAPACITY in command.fields
                     else room.capacity
-                ),
-                closes_at=(
-                    command.closes_at
-                    if EditableRoomField.CLOSES_AT in command.fields
-                    else room.closes_at
                 ),
                 at=_now(),
             )

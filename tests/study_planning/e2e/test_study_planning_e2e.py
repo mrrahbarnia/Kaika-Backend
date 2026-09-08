@@ -81,10 +81,10 @@ async def _seed_pre_redesign_state() -> tuple[UUID, UUID]:
             sa.text(
                 "INSERT INTO study_rooms "
                 "(id, owner_id, name, description, visibility, join_policy, capacity, "
-                "invitation_code, status, created_at, closes_at, archived_at, deleted_at, "
+                "invitation_code, status, created_at, archived_at, deleted_at, "
                 "deleted_by, configuration_version) VALUES "
                 "(:id, :owner_id, 'migration seed', NULL, 'HIDDEN', 'OPEN', NULL, "
-                ":invitation_code, 'ACTIVE', :now, NULL, NULL, NULL, NULL, 1)"
+                ":invitation_code, 'ACTIVE', :now, NULL, NULL, NULL, 1)"
             ),
             {
                 "id": room_id,

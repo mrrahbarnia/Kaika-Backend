@@ -56,7 +56,6 @@ class StudyRoomRepo:
                     StudyRoomModel.invitation_code: room.invitation_code,
                     StudyRoomModel.status: room.status,
                     StudyRoomModel.created_at: room.created_at,
-                    StudyRoomModel.closes_at: room.closes_at,
                     StudyRoomModel.archived_at: room.archived_at,
                     StudyRoomModel.deleted_at: room.deleted_at,
                     StudyRoomModel.deleted_by: room.deleted_by,
@@ -75,7 +74,6 @@ class StudyRoomRepo:
                     StudyRoomConfigurationHistoryModel.visibility: room.visibility,
                     StudyRoomConfigurationHistoryModel.join_policy: room.join_policy,
                     StudyRoomConfigurationHistoryModel.capacity: room.capacity,
-                    StudyRoomConfigurationHistoryModel.closes_at: room.closes_at,
                     StudyRoomConfigurationHistoryModel.changed_by: room.owner_id,
                     StudyRoomConfigurationHistoryModel.changed_at: room.created_at,
                 }
@@ -154,7 +152,6 @@ class StudyRoomRepo:
                     StudyRoomModel.visibility: room.visibility,
                     StudyRoomModel.join_policy: room.join_policy,
                     StudyRoomModel.capacity: room.capacity,
-                    StudyRoomModel.closes_at: room.closes_at,
                     StudyRoomModel.status: room.status,
                     StudyRoomModel.archived_at: room.archived_at,
                     StudyRoomModel.deleted_at: room.deleted_at,
@@ -177,7 +174,6 @@ class StudyRoomRepo:
                     StudyRoomConfigurationHistoryModel.visibility: room.visibility,
                     StudyRoomConfigurationHistoryModel.join_policy: room.join_policy,
                     StudyRoomConfigurationHistoryModel.capacity: room.capacity,
-                    StudyRoomConfigurationHistoryModel.closes_at: room.closes_at,
                     StudyRoomConfigurationHistoryModel.changed_by: room.owner_id,
                     StudyRoomConfigurationHistoryModel.changed_at: configuration_event.occurred_at,
                 }
@@ -276,7 +272,6 @@ class StudyRoomRepo:
             capacity=model.capacity,
             invitation_code=model.invitation_code,
             created_at=model.created_at,
-            closes_at=model.closes_at,
             status=model.status,
             archived_at=model.archived_at,
             deleted_at=model.deleted_at,
@@ -610,16 +605,11 @@ class StudyReadRepo:
         self,
         session: AsyncSession,
         *,
-        now: datetime,
         invitation_code: str,
     ) -> domain.RoomId | None:
         statement = sa.select(StudyRoomModel.id).where(
             StudyRoomModel.invitation_code == invitation_code,
             StudyRoomModel.status == domain.RoomStatus.ACTIVE,
-            sa.or_(
-                StudyRoomModel.closes_at.is_(None),
-                StudyRoomModel.closes_at > now,
-            ),
         )
 
         room_id = await session.scalar(statement)
@@ -628,7 +618,6 @@ class StudyReadRepo:
     @staticmethod
     def _room_scope_conditions(
         *,
-        now: datetime,
         text: str,
         join_policy: domain.RoomJoinPolicy | None,
         user_id: domain.UserId | None,
@@ -640,10 +629,6 @@ class StudyReadRepo:
                 (
                     StudyRoomModel.id == exact_room_id,
                     StudyRoomModel.status == domain.RoomStatus.ACTIVE,
-                    sa.or_(
-                        StudyRoomModel.closes_at.is_(None),
-                        StudyRoomModel.closes_at > now,
-                    ),
                 )
             )
         elif user_id is not None:
@@ -665,10 +650,6 @@ class StudyReadRepo:
                 (
                     StudyRoomModel.status == domain.RoomStatus.ACTIVE,
                     StudyRoomModel.visibility == domain.RoomVisibility.VISIBLE,
-                    sa.or_(
-                        StudyRoomModel.closes_at.is_(None),
-                        StudyRoomModel.closes_at > now,
-                    ),
                 )
             )
         if text:
@@ -681,7 +662,6 @@ class StudyReadRepo:
         self,
         session: AsyncSession,
         *,
-        now: datetime,
         text: str,
         join_policy: domain.RoomJoinPolicy | None,
         user_id: domain.UserId | None,
@@ -697,7 +677,6 @@ class StudyReadRepo:
             StudyRoomModel.created_at,
         ).where(
             *self._room_scope_conditions(
-                now=now,
                 text=text,
                 join_policy=join_policy,
                 user_id=user_id,
@@ -735,7 +714,6 @@ class StudyReadRepo:
         self,
         session: AsyncSession,
         *,
-        now: datetime,
         text: str,
         join_policy: domain.RoomJoinPolicy | None,
         user_id: domain.UserId | None,
@@ -762,7 +740,6 @@ class StudyReadRepo:
             member_count,
         ).where(
             *self._room_scope_conditions(
-                now=now,
                 text=text,
                 join_policy=join_policy,
                 user_id=user_id,
@@ -817,7 +794,6 @@ class StudyReadRepo:
         self,
         session: AsyncSession,
         *,
-        now: datetime,
         text: str,
         join_policy: domain.RoomJoinPolicy | None,
         user_id: domain.UserId | None,
@@ -852,7 +828,6 @@ class StudyReadRepo:
             online_member_count,
         ).where(
             *self._room_scope_conditions(
-                now=now,
                 text=text,
                 join_policy=join_policy,
                 user_id=user_id,

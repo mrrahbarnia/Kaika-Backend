@@ -16,7 +16,6 @@ class CreateRoomIn(BaseModel):
     visibility: domain.RoomVisibility
     join_policy: domain.RoomJoinPolicy
     capacity: Annotated[int | None, Field(gt=0)] = None
-    closes_at: datetime | None = None
 
 
 class EditRoomIn(BaseModel):
@@ -26,7 +25,6 @@ class EditRoomIn(BaseModel):
     visibility: domain.RoomVisibility | None = None
     join_policy: domain.RoomJoinPolicy | None = None
     capacity: Annotated[int | None, Field(gt=0)] = None
-    closes_at: datetime | None = None
 
     @model_validator(mode="after")
     def validate_patch(self) -> Self:
@@ -158,7 +156,6 @@ class RoomSummaryOut(BaseModel):
     join_policy: domain.RoomJoinPolicy
     capacity: int | None
     created_at: datetime
-    closes_at: datetime | None
 
 
 class NewestRoomSummaryOut(BaseModel):

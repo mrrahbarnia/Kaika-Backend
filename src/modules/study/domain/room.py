@@ -126,23 +126,16 @@ class StudyRoom(AggregateRoot):
         invitation_code: str,
         created_at: datetime,
         description: str | None,
-        closes_at: datetime | None = None,
     ) -> None:
         super().__init__()
 
         _validate_utc(created_at)
-
-        if closes_at is not None:
-            _validate_utc(closes_at)
 
         if (not name.strip()) or (not invitation_code):
             raise errors.InvalidRoomConfiguration()
 
         if (capacity is not None) and (capacity < 1):
             raise errors.InvalidRoomConfiguration("capacity must be positive")
-
-        if (closes_at is not None) and (closes_at <= created_at):
-            raise errors.InvalidRoomConfiguration("closing time must follow creation")
 
         self.room_id = room_id
         self._owner_id = owner_id
@@ -154,7 +147,6 @@ class StudyRoom(AggregateRoot):
         self.capacity = capacity
         self.invitation_code = invitation_code
         self.created_at = created_at
-        self.closes_at = closes_at
         self.status = RoomStatus.ACTIVE
         self.archived_at: datetime | None = None
         self.deleted_at: datetime | None = None
@@ -184,7 +176,6 @@ class StudyRoom(AggregateRoot):
         invitation_code: str,
         created_at: datetime,
         description: str | None,
-        closes_at: datetime | None,
         status: RoomStatus,
         archived_at: datetime | None,
         deleted_at: datetime | None,
@@ -195,7 +186,7 @@ class StudyRoom(AggregateRoot):
     ) -> "StudyRoom":
         _validate_utc(created_at)
 
-        for optional_timestamp in (closes_at, archived_at, deleted_at):
+        for optional_timestamp in (archived_at, deleted_at):
             if optional_timestamp is not None:
                 _validate_utc(optional_timestamp)
 
@@ -205,9 +196,6 @@ class StudyRoom(AggregateRoot):
             or ((capacity is not None) and (capacity < 1))
         ):
             raise errors.InvalidRoomConfiguration()
-
-        if (closes_at is not None) and (closes_at <= created_at):
-            raise errors.InvalidRoomConfiguration("closing time must follow creation")
 
         if (status is RoomStatus.ACTIVE) and (
             (archived_at is not None)
@@ -261,7 +249,6 @@ class StudyRoom(AggregateRoot):
         instance.capacity = capacity
         instance.invitation_code = invitation_code
         instance.created_at = created_at
-        instance.closes_at = closes_at
         instance.status = status
         instance.archived_at = archived_at
         instance.deleted_at = deleted_at
@@ -559,12 +546,9 @@ class StudyRoom(AggregateRoot):
         visibility: RoomVisibility,
         join_policy: RoomJoinPolicy,
         capacity: int | None,
-        closes_at: datetime | None,
         at: datetime,
     ) -> bool:
         _validate_utc(at)
-        if closes_at is not None:
-            _validate_utc(closes_at)
         self._assert_not_before_creation(at)
 
         if updated_by != self.owner_id:
@@ -581,12 +565,6 @@ class StudyRoom(AggregateRoot):
         if capacity is not None and capacity < self.active_member_count:
             raise errors.RoomCapacityBelowMembership()
 
-        closes_at_changed = closes_at != self.closes_at
-        if closes_at_changed and closes_at is not None and closes_at <= at:
-            raise errors.InvalidRoomConfiguration(
-                "closing time must follow the configuration change"
-            )
-
         values_changed = (
             normalized_name != self.name
             or normalized_image != self.image
@@ -594,7 +572,6 @@ class StudyRoom(AggregateRoot):
             or visibility is not self.visibility
             or join_policy is not self.join_policy
             or capacity != self.capacity
-            or closes_at_changed
         )
         if not values_changed:
             return False
@@ -605,7 +582,6 @@ class StudyRoom(AggregateRoot):
         self.visibility = visibility
         self.join_policy = join_policy
         self.capacity = capacity
-        self.closes_at = closes_at
         self.configuration_version += 1
         self._record(
             events.StudyRoomConfigurationUpdated(
@@ -677,9 +653,7 @@ class StudyRoom(AggregateRoot):
             raise errors.SessionNotAllowed("active membership required")
 
     def _assert_active(self, at: datetime) -> None:
-        if (self.status is not RoomStatus.ACTIVE) or (
-            (self.closes_at is not None) and (at >= self.closes_at)
-        ):
+        if self.status is not RoomStatus.ACTIVE:
             raise errors.RoomNotActive()
 
     def _assert_admission_open(self, at: datetime) -> None:

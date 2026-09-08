@@ -2,7 +2,7 @@ import base64
 import binascii
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import TypedDict, cast
 from uuid import UUID
 
@@ -154,12 +154,10 @@ class StudyQueryService:
         _validate_limit(limit)
         decoded_cursor = _decode_room_cursor(cursor, sort)
         normalized_text = text.strip() if text is not None else ""
-        now = datetime.now(UTC)
         async with self._session_maker.begin() as session:
             exact_room_id = (
                 await self._read_repo.invitation_room_id(
                     session,
-                    now=now,
                     invitation_code=normalized_text,
                 )
                 if normalized_text
@@ -169,7 +167,6 @@ class StudyQueryService:
                 raise ValueError("invitation-code results do not accept a cursor")
             return await self._room_page(
                 session,
-                now=now,
                 text="" if exact_room_id is not None else normalized_text,
                 join_policy=join_policy,
                 user_id=None,
@@ -190,11 +187,9 @@ class StudyQueryService:
     ) -> CursorPage[RoomListSummary]:
         _validate_limit(limit)
         decoded_cursor = _decode_room_cursor(cursor, sort)
-        now = datetime.now(UTC)
         async with self._session_maker.begin() as session:
             return await self._room_page(
                 session,
-                now=now,
                 text=text.strip() if text is not None else "",
                 join_policy=None,
                 user_id=actor.user_id,
@@ -208,7 +203,6 @@ class StudyQueryService:
         self,
         session: AsyncSession,
         *,
-        now: datetime,
         text: str,
         join_policy: domain.RoomJoinPolicy | None,
         user_id: domain.UserId | None,
@@ -223,7 +217,6 @@ class StudyQueryService:
             )
             rows = await self._read_repo.newest_rooms(
                 session,
-                now=now,
                 text=text,
                 join_policy=join_policy,
                 user_id=user_id,
@@ -262,7 +255,6 @@ class StudyQueryService:
         if sort is RoomSort.MEMBERS:
             member_rows = await self._read_repo.rooms_by_member_count(
                 session,
-                now=now,
                 text=text,
                 join_policy=join_policy,
                 user_id=user_id,
@@ -298,7 +290,6 @@ class StudyQueryService:
 
         online_rows = await self._read_repo.rooms_by_online_member_count(
             session,
-            now=now,
             text=text,
             join_policy=join_policy,
             user_id=user_id,
@@ -336,7 +327,7 @@ class StudyQueryService:
     ) -> RoomDetail:
         async with self._session_maker.begin() as session:
             room = await self._required_room(session, room_id)
-            self._assert_can_view_room(room, actor, datetime.now(UTC))
+            self._assert_can_view_room(room, actor)
             reveal_invitation = actor is not None and (
                 actor.is_platform_admin or self._is_room_moderator(room, actor.user_id)
             )
@@ -352,7 +343,6 @@ class StudyQueryService:
                 status=room.status,
                 invitation_code=room.invitation_code if reveal_invitation else None,
                 created_at=room.created_at,
-                closes_at=room.closes_at,
             )
 
     async def list_memberships(
@@ -513,14 +503,12 @@ class StudyQueryService:
     def _assert_can_view_room(
         room: domain.StudyRoom,
         actor: ActorContext | None,
-        now: datetime,
     ) -> None:
         if actor is not None and actor.is_platform_admin:
             return
         is_public = (
             room.status is domain.RoomStatus.ACTIVE
             and room.visibility is domain.RoomVisibility.VISIBLE
-            and (room.closes_at is None or room.closes_at > now)
         )
         if is_public:
             return

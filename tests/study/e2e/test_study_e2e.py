@@ -561,7 +561,6 @@ def test_study_room_search_sort_projections_and_cursors(
         beta_id = uuid7()
         hidden_id = uuid7()
         archived_id = uuid7()
-        closed_id = uuid7()
         deleted_id = uuid7()
         collision_id = uuid7()
         now = datetime.now(UTC)
@@ -578,7 +577,6 @@ def test_study_room_search_sort_projections_and_cursors(
                 "invitation_code": "AlphaCode",
                 "status": "ACTIVE",
                 "created_at": now - timedelta(hours=7),
-                "closes_at": None,
                 "archived_at": None,
                 "deleted_at": None,
                 "deleted_by": None,
@@ -596,7 +594,6 @@ def test_study_room_search_sort_projections_and_cursors(
                 "invitation_code": "BetaCode",
                 "status": "ACTIVE",
                 "created_at": now - timedelta(hours=6),
-                "closes_at": None,
                 "archived_at": None,
                 "deleted_at": None,
                 "deleted_by": None,
@@ -614,7 +611,6 @@ def test_study_room_search_sort_projections_and_cursors(
                 "invitation_code": "SecretCode",
                 "status": "ACTIVE",
                 "created_at": now - timedelta(hours=5),
-                "closes_at": None,
                 "archived_at": None,
                 "deleted_at": None,
                 "deleted_by": None,
@@ -632,26 +628,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 "invitation_code": "ArchivedCode",
                 "status": "ARCHIVED",
                 "created_at": now - timedelta(hours=4),
-                "closes_at": None,
                 "archived_at": now - timedelta(hours=1),
-                "deleted_at": None,
-                "deleted_by": None,
-                "configuration_version": 1,
-            },
-            {
-                "id": closed_id,
-                "owner_id": viewer_id,
-                "name": "Closed Focus",
-                "image": "closed-image",
-                "description": None,
-                "visibility": "HIDDEN",
-                "join_policy": "OPEN",
-                "capacity": None,
-                "invitation_code": "ClosedCode",
-                "status": "ACTIVE",
-                "created_at": now - timedelta(hours=9),
-                "closes_at": now - timedelta(hours=1),
-                "archived_at": None,
                 "deleted_at": None,
                 "deleted_by": None,
                 "configuration_version": 1,
@@ -668,7 +645,6 @@ def test_study_room_search_sort_projections_and_cursors(
                 "invitation_code": "DeletedCode",
                 "status": "SOFT_DELETED",
                 "created_at": now - timedelta(hours=3),
-                "closes_at": None,
                 "archived_at": None,
                 "deleted_at": now - timedelta(minutes=30),
                 "deleted_by": admin_id,
@@ -686,7 +662,6 @@ def test_study_room_search_sort_projections_and_cursors(
                 "invitation_code": "CollisionCode",
                 "status": "ACTIVE",
                 "created_at": now - timedelta(hours=8),
-                "closes_at": None,
                 "archived_at": None,
                 "deleted_at": None,
                 "deleted_by": None,
@@ -706,7 +681,6 @@ def test_study_room_search_sort_projections_and_cursors(
                 alpha_id,
                 hidden_id,
                 archived_id,
-                closed_id,
                 deleted_id,
             )
         ]
@@ -801,10 +775,10 @@ def test_study_room_search_sort_projections_and_cursors(
                 text(
                     "INSERT INTO study_rooms (id, owner_id, name, image, description, "
                     "visibility, join_policy, capacity, invitation_code, status, "
-                    "created_at, closes_at, archived_at, deleted_at, deleted_by, "
+                    "created_at, archived_at, deleted_at, deleted_by, "
                     "configuration_version) VALUES (:id, :owner_id, :name, "
                     ":image, :description, :visibility, :join_policy, :capacity, "
-                    ":invitation_code, :status, :created_at, :closes_at, "
+                    ":invitation_code, :status, :created_at, "
                     ":archived_at, :deleted_at, :deleted_by, :configuration_version)"
                 ),
                 room_rows,
@@ -966,7 +940,6 @@ def test_study_room_search_sort_projections_and_cursors(
                     str(alpha_id),
                     str(hidden_id),
                     str(archived_id),
-                    str(closed_id),
                 }
                 mine_name_search = await client.get(
                     "/v1/study/rooms/mine",

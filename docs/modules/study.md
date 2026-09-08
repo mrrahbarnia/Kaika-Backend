@@ -124,7 +124,6 @@ For MVP, each room's invitation code is constant and does not expire or rotate a
 
 ### Room lifecycle
 
-- A room may have an optional closing time.
 - Archiving is a normal business lifecycle action. An archived room accepts no new members and no new study sessions, while preserving history.
 - Deletion is always soft deletion. Deleted rooms are hidden from ordinary users but remain visible to platform administrators.
 - Platform administrators may soft-delete rooms.
@@ -132,10 +131,9 @@ For MVP, each room's invitation code is constant and does not expire or rotate a
 - If the owner is the room's only member, leaving soft-deletes the room.
 - User departure never erases membership history.
 - An owner may edit an `ACTIVE` room's name, image, description, visibility, join policy,
-  capacity, and closing time. Image values are opaque, trimmed, nonblank strings up to
+  and capacity. Image values are opaque, trimmed, nonblank strings up to
   255 characters and cannot be cleared. Invitation codes are immutable.
-- A passed closing time does not change stored lifecycle status; the owner may extend
-  or clear it to reopen the room. Archived and soft-deleted rooms are immutable.
+- Archived and soft-deleted rooms are immutable.
 
 ### Membership and capacity
 
@@ -280,18 +278,18 @@ contract; Study never queries the producer's tables.
 
 ## HTTP Access
 
-Public callers may discover active, visible, not-yet-closed rooms and fetch their
-current detail. A valid optional Identity token additionally permits an active member
+Public callers may discover active, visible rooms and fetch their current detail. A
+valid optional Identity token additionally permits an active member
 to view hidden or archived rooms and a platform administrator to view all room
 states. All mutations, membership/request lists, and session reads require
 authentication.
 
 Room discovery accepts one optional text input for both room-name search and exact
 invitation-code lookup. A case-sensitive exact code match takes precedence over name
-search and may reveal its single active, not-yet-closed room regardless of visibility;
+search and may reveal its single active room regardless of visibility;
 the optional join-policy filter still applies. Otherwise, text performs a
 case-insensitive substring search over discoverable room names. The authenticated
-member-room list searches names only, includes hidden, archived, and closed rooms for
+member-room list searches names only, includes hidden and archived rooms for
 which the caller has an active membership, and excludes soft-deleted rooms.
 
 Both room lists sort by newest creation by default and may instead sort descending by

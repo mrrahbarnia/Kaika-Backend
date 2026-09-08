@@ -67,7 +67,6 @@ class StudyRoomModel(BaseModel):
         index=True,
     )
     created_at: so.Mapped[datetime]
-    closes_at: so.Mapped[datetime | None]
     archived_at: so.Mapped[datetime | None]
     deleted_at: so.Mapped[datetime | None]
     deleted_by: so.Mapped[domain.UserId | None] = so.mapped_column(
@@ -105,7 +104,6 @@ class StudyRoomConfigurationHistoryModel(BaseModel):
         sa.Enum(domain.RoomJoinPolicy)
     )
     capacity: so.Mapped[int | None]
-    closes_at: so.Mapped[datetime | None]
     changed_by: so.Mapped[domain.UserId] = so.mapped_column(sa.Uuid(as_uuid=True))
     changed_at: so.Mapped[datetime]
 

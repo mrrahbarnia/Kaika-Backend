@@ -22,7 +22,6 @@ def room(
     capacity: int | None = 3,
     visibility: domain.RoomVisibility = domain.RoomVisibility.VISIBLE,
     policy: domain.RoomJoinPolicy = domain.RoomJoinPolicy.OPEN,
-    closes_at: datetime | None = None,
 ) -> domain.StudyRoom:
     return domain.StudyRoom(
         room_id=rid(),
@@ -35,7 +34,6 @@ def room(
         invitation_code="constant-code",
         created_at=NOW,
         description=None,
-        closes_at=closes_at,
     )
 
 
@@ -251,19 +249,6 @@ def test_member_can_leave_and_rejoin_without_erasing_history() -> None:
     assert histories[1].status is domain.MembershipStatus.ACTIVE
 
 
-def test_closed_room_blocks_admission_and_sessions_without_changing_status() -> None:
-    aggregate = room(closes_at=NOW + timedelta(hours=1))
-    later = NOW + timedelta(hours=2)
-
-    with pytest.raises(Exception):  # noqa
-        aggregate.join_open(user_id=uid(), at=later)
-
-    with pytest.raises(domain.SessionNotAllowed):
-        aggregate.assert_session_can_start(user_id=aggregate.owner_id, at=later)
-
-    assert aggregate.status is domain.RoomStatus.ACTIVE
-
-
 def test_session_is_terminal_and_global_policy_rejects_second_active_session() -> None:
     catalog_id = domain.CatalogId(uuid4())
     session = domain.StudySession(
@@ -308,7 +293,6 @@ def test_rehydrated_room_does_not_record_creation_events() -> None:
         capacity=aggregate.capacity,
         invitation_code=aggregate.invitation_code,
         created_at=aggregate.created_at,
-        closes_at=aggregate.closes_at,
         status=aggregate.status,
         archived_at=aggregate.archived_at,
         deleted_at=aggregate.deleted_at,
@@ -400,7 +384,6 @@ def test_owner_updates_configuration_and_records_versioned_fact() -> None:
         visibility=domain.RoomVisibility.HIDDEN,
         join_policy=domain.RoomJoinPolicy.APPROVAL_REQUIRED,
         capacity=2,
-        closes_at=NOW + timedelta(hours=2),
         at=NOW + timedelta(minutes=1),
     )
 
@@ -426,7 +409,6 @@ def test_configuration_noop_does_not_increment_revision_or_record_event() -> Non
         visibility=aggregate.visibility,
         join_policy=aggregate.join_policy,
         capacity=aggregate.capacity,
-        closes_at=aggregate.closes_at,
         at=NOW + timedelta(minutes=1),
     )
 
@@ -448,27 +430,8 @@ def test_capacity_cannot_be_lowered_below_active_membership() -> None:
             visibility=aggregate.visibility,
             join_policy=aggregate.join_policy,
             capacity=1,
-            closes_at=aggregate.closes_at,
             at=NOW + timedelta(minutes=2),
         )
-
-
-def test_closed_active_room_can_be_reopened_by_owner() -> None:
-    aggregate = room(closes_at=NOW + timedelta(minutes=1))
-
-    aggregate.update_configuration(
-        updated_by=aggregate.owner_id,
-        name=aggregate.name,
-        image=aggregate.image,
-        description=aggregate.description,
-        visibility=aggregate.visibility,
-        join_policy=aggregate.join_policy,
-        capacity=aggregate.capacity,
-        closes_at=None,
-        at=NOW + timedelta(minutes=2),
-    )
-
-    assert aggregate.closes_at is None
 
 
 def test_non_owner_cannot_edit_or_remove_members() -> None:
@@ -485,7 +448,6 @@ def test_non_owner_cannot_edit_or_remove_members() -> None:
             visibility=aggregate.visibility,
             join_policy=aggregate.join_policy,
             capacity=aggregate.capacity,
-            closes_at=None,
             at=NOW + timedelta(minutes=2),
         )
     with pytest.raises(domain.RoomOwnerRequired):
@@ -524,7 +486,6 @@ def test_archived_room_configuration_is_immutable() -> None:
             visibility=aggregate.visibility,
             join_policy=aggregate.join_policy,
             capacity=aggregate.capacity,
-            closes_at=None,
             at=NOW + timedelta(minutes=2),
         )
 

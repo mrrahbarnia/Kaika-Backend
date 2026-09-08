@@ -24,7 +24,6 @@ class CreateRoomCommand:
     join_policy: domain.RoomJoinPolicy
     capacity: int | None
     description: str | None = None
-    closes_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -83,7 +82,6 @@ class EditableRoomField(StrEnum):
     VISIBILITY = auto()
     JOIN_POLICY = auto()
     CAPACITY = auto()
-    CLOSES_AT = auto()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -96,7 +94,6 @@ class EditRoomCommand:
     visibility: domain.RoomVisibility | None = None
     join_policy: domain.RoomJoinPolicy | None = None
     capacity: int | None = None
-    closes_at: datetime | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -172,7 +169,6 @@ class RoomSummary:
     join_policy: domain.RoomJoinPolicy
     capacity: int | None
     created_at: datetime
-    closes_at: datetime | None
 
 
 @dataclass(frozen=True)
