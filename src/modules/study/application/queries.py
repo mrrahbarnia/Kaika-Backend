@@ -13,14 +13,17 @@ from ..infra import StudyReadRepo, StudyRoomRepo, StudySessionRepo
 from ..infra.db_models import StudySessionModel
 from . import errors
 from .models import (
+    ActiveRoomSessionSummary,
     ActorContext,
     CursorPage,
     JoinRequestView,
+    LongestActiveSessionView,
     MemberCountRoomSummary,
     MembershipView,
     NewestRoomSummary,
     OnlineMemberCountRoomSummary,
     RoomDetail,
+    RoomDetailView,
     RoomListSummary,
     RoomSort,
     SessionView,
@@ -345,6 +348,39 @@ class StudyQueryService:
                 created_at=room.created_at,
             )
 
+    async def get_room_view(
+        self, room_id: domain.RoomId, actor: ActorContext | None = None
+    ) -> RoomDetailView:
+        async with self._session_maker.begin() as session:
+            projection = await self._read_repo.room_detail(
+                session,
+                room_id=room_id,
+                user_id=actor.user_id if actor is not None else None,
+            )
+        if projection is None:
+            raise errors.StudyRoomNotFound(str(room_id))
+        if not (actor is not None and actor.is_platform_admin):
+            is_public = (
+                projection.status is domain.RoomStatus.ACTIVE
+                and projection.visibility is domain.RoomVisibility.VISIBLE
+            )
+            if not is_public and projection.role is None:
+                raise errors.StudyAccessDenied("room is not publicly visible")
+        return RoomDetailView(
+            room_id=projection.room_id,
+            name=projection.name,
+            image=projection.image,
+            description=projection.description,
+            join_policy=projection.join_policy,
+            capacity=projection.capacity,
+            member_count=projection.member_count,
+            invitation_code=(
+                projection.invitation_code if projection.role is not None else None
+            ),
+            role=projection.role,
+            pending_join_request_count=projection.pending_join_request_count,
+        )
+
     async def list_memberships(
         self,
         actor: ActorContext,
@@ -432,40 +468,24 @@ class StudyQueryService:
             next_cursor=next_cursor,
         )
 
-    async def list_sessions(
-        self,
-        actor: ActorContext,
-        *,
-        user_id: domain.UserId | None = None,
-        cursor: str | None = None,
-        limit: int = 20,
-    ) -> CursorPage[SessionView]:
-        _validate_limit(limit)
-        requested_user = user_id or actor.user_id
-        if requested_user != actor.user_id and not actor.is_platform_admin:
-            raise errors.StudyAccessDenied("users may only view their own sessions")
-        decoded_cursor = _decode_cursor(cursor)
-        typed_cursor = (
-            (decoded_cursor[0], domain.SessionId(decoded_cursor[1]))
-            if decoded_cursor is not None
-            else None
-        )
+    async def get_active_room_session_summary(
+        self, room_id: domain.RoomId
+    ) -> ActiveRoomSessionSummary:
         async with self._session_maker.begin() as session:
-            rows = await self._read_repo.sessions(
-                session,
-                user_id=requested_user,
-                cursor=typed_cursor,
-                limit=limit,
+            projection = await self._read_repo.active_room_session_summary(
+                session, room_id=room_id
             )
-        page_rows = rows[:limit]
-        next_cursor = (
-            _encode_cursor(page_rows[-1].started_at, page_rows[-1].id)
-            if len(rows) > limit
-            else None
-        )
-        return CursorPage(
-            items=tuple(self._session_view(row) for row in page_rows),
-            next_cursor=next_cursor,
+        if projection is None:
+            raise errors.StudyRoomNotFound(str(room_id))
+        return ActiveRoomSessionSummary(
+            active_members=projection.active_members,
+            longest_sessions=tuple(
+                LongestActiveSessionView(
+                    user_id=row.user_id,
+                    session_time_min=row.session_time_min,
+                )
+                for row in projection.longest_sessions
+            ),
         )
 
     async def get_active_session(
@@ -497,6 +517,7 @@ class StudyQueryService:
         room = await self._room_repo.get_by_id(session, room_id)
         if room is None:
             raise errors.StudyRoomNotFound(str(room_id))
+
         return room
 
     @staticmethod

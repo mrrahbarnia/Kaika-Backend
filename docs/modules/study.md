@@ -278,11 +278,16 @@ contract; Study never queries the producer's tables.
 
 ## HTTP Access
 
-Public callers may discover active, visible rooms and fetch their current detail. A
-valid optional Identity token additionally permits an active member
-to view hidden or archived rooms and a platform administrator to view all room
-states. All mutations, membership/request lists, and session reads require
-authentication.
+Public callers may discover active, visible rooms and fetch their current detail.
+The room-detail response is a read projection containing the room ID, image, name,
+description, join policy, capacity, active-member count, caller role, and an
+invitation code for active members. A pending join-request count is included only
+for owners and admins when the join policy is approval-required; it is omitted for
+all other callers. A valid optional Identity token additionally permits an active
+member to view hidden or archived rooms and a platform administrator to view all
+room states. All mutations, membership/request lists, and personal session reads
+require authentication; the room active-session summary is public for active
+rooms.
 
 Room discovery accepts one optional text input for both room-name search and exact
 invitation-code lookup. A case-sensitive exact code match takes precedence over name
@@ -302,16 +307,20 @@ online-member count.
 
 The `/v1/study` API exposes room discovery/creation/detail/editing, unified
 admission, membership listing/leaving/owner removal/role changes, pending-request
-decisions, archive/soft-delete transitions, and session start/list/active/complete
-operations. Completing a session returns its session ID. Submitting the lesson and
+decisions, archive/soft-delete transitions, and session start/active/complete
+operations. `GET /rooms/{room_id}/sessions/active` is publicly readable for every
+active room, including hidden rooms, and returns the active-member count plus the
+five longest current sessions in complete elapsed minutes. It requires both an
+active membership and an active session for a user to be counted. Archived,
+soft-deleted, or missing rooms return not found. Completing a session returns its session ID. Submitting the lesson and
 subjects at `POST /sessions/{session_id}/reflection` returns a reflection ID and
 frontend-owned question key. `POST /reflections/{reflection_id}/answer` records one
 validated answer key. There is no skip endpoint. User responses contain only the
 latest room configuration, never audit snapshots.
 
-Session start accepts an optional `catalog_id`; session list and active-session
-responses return it. Missing or inactive catalog identifiers are reported as not
-found.
+Session start accepts an optional `catalog_id`; active-session responses return it.
+There is no session-history listing endpoint. Missing or inactive catalog
+identifiers are reported as not found.
 
 Planned session start accepts a Study Planning block ID instead of a caller-supplied
 catalog ID. Study Planning resolves the authoritative catalog only for the owning

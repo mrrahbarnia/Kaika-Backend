@@ -192,6 +192,32 @@ class RoomDetailOut(RoomSummaryOut):
     ]
 
 
+class RoomDetailViewOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    room_id: domain.RoomId
+    image: str
+    name: str
+    description: str | None
+    join_policy: domain.RoomJoinPolicy
+    capacity: int | None
+    member_count: Annotated[int, Field(ge=0)]
+    invitation_code: str | None
+    role: domain.MembershipRole | None
+    pending_join_request_count: Annotated[
+        int | None,
+        Field(
+            default=None,
+            ge=0,
+            exclude_if=lambda value: value is None,
+            description=(
+                "Included only for room owners and admins when join approval is "
+                "required."
+            ),
+        ),
+    ]
+
+
 class MembershipOut(BaseModel):
     user_id: domain.UserId
     role: domain.MembershipRole
@@ -249,11 +275,11 @@ class JoinRequestPageOut(BaseModel):
     ]
 
 
-class SessionPageOut(BaseModel):
-    items: tuple[SessionOut, ...]
-    next_cursor: Annotated[
-        str | None,
-        Field(
-            description="Opaque cursor for the next page; null when this is the last page."
-        ),
-    ]
+class LongestActiveSessionOut(BaseModel):
+    user_id: domain.UserId
+    session_time_min: Annotated[int, Field(ge=0)]
+
+
+class ActiveRoomSessionSummaryOut(BaseModel):
+    active_members: Annotated[int, Field(ge=0)]
+    longest_sessions: tuple[LongestActiveSessionOut, ...]

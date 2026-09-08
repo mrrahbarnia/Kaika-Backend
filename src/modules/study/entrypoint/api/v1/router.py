@@ -91,6 +91,10 @@ def _room_detail(view: application.RoomDetail) -> dtos.RoomDetailOut:
     return dtos.RoomDetailOut.model_validate(view, from_attributes=True)
 
 
+def _room_detail_view(view: application.RoomDetailView) -> dtos.RoomDetailViewOut:
+    return dtos.RoomDetailViewOut.model_validate(view, from_attributes=True)
+
+
 @router.get(
     "/rooms",
     status_code=status.HTTP_200_OK,
@@ -212,7 +216,7 @@ async def create_room(
 @router.get(
     "/rooms/{room_id}",
     status_code=status.HTTP_200_OK,
-    response_model=HTTPResponse[dtos.RoomDetailOut],
+    response_model=HTTPResponse[dtos.RoomDetailViewOut],
     response_description="Study room detail retrieved.",
     responses=documented_errors(
         {
@@ -229,13 +233,14 @@ async def get_room(
         application.StudyQueryService,
         Depends(dependencies.get_study_query_service),
     ],
-) -> HTTPResponse[dtos.RoomDetailOut]:
+) -> HTTPResponse[dtos.RoomDetailViewOut]:
     try:
-        view = await query.get_room(room_id, _optional_actor(identity))
+        view = await query.get_room_view(room_id, _optional_actor(identity))
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(
-        success=True, message="Study room retrieved.", data=_room_detail(view)
+        success=True, message="Study room retrieved.", data=_room_detail_view(view)
     )
 
 
@@ -735,38 +740,33 @@ async def report_planned_learning_block(
 
 
 @router.get(
-    "/sessions",
+    "/rooms/{room_id}/sessions/active",
     status_code=status.HTTP_200_OK,
-    response_model=HTTPResponse[dtos.SessionPageOut],
-    response_description="Study session history page retrieved.",
+    response_model=HTTPResponse[dtos.ActiveRoomSessionSummaryOut],
+    response_description="Active room session summary retrieved.",
     responses=documented_errors(
         {
-            status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid.",
-            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_403_FORBIDDEN: "The caller cannot view the requested user's sessions.",
+            status.HTTP_404_NOT_FOUND: "The active study room was not found.",
         }
     ),
 )
-async def list_sessions(
-    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+async def get_active_room_session_summary(
+    room_id: domain.RoomId,
     query: Annotated[
         application.StudyQueryService,
         Depends(dependencies.get_study_query_service),
     ],
-    user_id: domain.UserId | None = None,
-    cursor: str | None = None,
-    limit: Annotated[int, Query(ge=1, le=100)] = 20,
-) -> HTTPResponse[dtos.SessionPageOut]:
+) -> HTTPResponse[dtos.ActiveRoomSessionSummaryOut]:
     try:
-        page = await query.list_sessions(
-            _actor(identity), user_id=user_id, cursor=cursor, limit=limit
-        )
+        summary = await query.get_active_room_session_summary(room_id)
     except Exception as error:
         _raise_http(error)
     return HTTPResponse(
         success=True,
-        message="Study sessions retrieved.",
-        data=dtos.SessionPageOut.model_validate(page, from_attributes=True),
+        message="Active room sessions retrieved.",
+        data=dtos.ActiveRoomSessionSummaryOut.model_validate(
+            summary, from_attributes=True
+        ),
     )
 
 

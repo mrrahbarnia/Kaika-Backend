@@ -203,6 +203,20 @@ class RoomDetail(RoomSummary):
 
 
 @dataclass(frozen=True)
+class RoomDetailView:
+    room_id: domain.RoomId
+    name: str
+    image: str
+    description: str | None
+    join_policy: domain.RoomJoinPolicy
+    capacity: int | None
+    member_count: int
+    invitation_code: str | None
+    role: domain.MembershipRole | None
+    pending_join_request_count: int | None
+
+
+@dataclass(frozen=True)
 class MembershipView:
     user_id: domain.UserId
     role: domain.MembershipRole
@@ -226,6 +240,18 @@ class SessionView:
     completed_at: datetime | None
     catalog_id: domain.CatalogId | None
     plan_block_id: domain.PlanBlockId | None
+
+
+@dataclass(frozen=True)
+class LongestActiveSessionView:
+    user_id: domain.UserId
+    session_time_min: int
+
+
+@dataclass(frozen=True)
+class ActiveRoomSessionSummary:
+    active_members: int
+    longest_sessions: tuple[LongestActiveSessionView, ...]
 
 
 T = TypeVar("T")

@@ -117,8 +117,23 @@ def test_study_api_history_membership_sessions_and_outbox(
 
                 public_detail = await client.get(f"/v1/study/rooms/{room_id}")
                 assert public_detail.status_code == 200
-                assert public_detail.json()["data"]["name"] == "Original unethical name"
-                assert public_detail.json()["data"]["image"] == "original-image"
+                public_data = public_detail.json()["data"]
+                assert public_data["name"] == "Original unethical name"
+                assert public_data["image"] == "original-image"
+                assert public_data["role"] is None
+                assert public_data["invitation_code"] is None
+                assert "pending_join_request_count" not in public_data
+                assert set(public_data) == {
+                    "room_id",
+                    "image",
+                    "name",
+                    "description",
+                    "join_policy",
+                    "capacity",
+                    "member_count",
+                    "invitation_code",
+                    "role",
+                }
 
                 edited = await client.patch(
                     f"/v1/study/rooms/{room_id}",
@@ -181,6 +196,25 @@ def test_study_api_history_membership_sessions_and_outbox(
                 assert joined.status_code == 201
                 assert joined.json()["data"]["status"] == "joined"
 
+                member_detail = await client.get(
+                    f"/v1/study/rooms/{room_id}", headers=member_headers
+                )
+                assert member_detail.status_code == 200
+                member_data = member_detail.json()["data"]
+                assert member_data["role"] == "member"
+                assert member_data["invitation_code"] is not None
+                assert member_data["member_count"] == 2
+                assert "pending_join_request_count" not in member_data
+
+                owner_detail = await client.get(
+                    f"/v1/study/rooms/{room_id}", headers=owner_headers
+                )
+                assert owner_detail.status_code == 200
+                owner_data = owner_detail.json()["data"]
+                assert owner_data["role"] == "owner"
+                assert owner_data["invitation_code"] is not None
+                assert "pending_join_request_count" not in owner_data
+
                 too_small = await client.patch(
                     f"/v1/study/rooms/{room_id}",
                     json={"capacity": 1},
@@ -223,6 +257,14 @@ def test_study_api_history_membership_sessions_and_outbox(
                 )
                 assert start.status_code == 201, start.text
                 session_id = start.json()["data"]["session_id"]
+                active_summary = await client.get(
+                    f"/v1/study/rooms/{room_id}/sessions/active"
+                )
+                assert active_summary.status_code == 200
+                assert active_summary.json()["data"]["active_members"] == 1
+                assert active_summary.json()["data"]["longest_sessions"][0][
+                    "user_id"
+                ] == str(owner_id)
                 active_session = await client.get(
                     "/v1/study/sessions/active", headers=owner_headers
                 )
@@ -240,6 +282,14 @@ def test_study_api_history_membership_sessions_and_outbox(
                 )
                 assert completed.status_code == 200
                 assert completed.json()["data"]["session_id"] == session_id
+                empty_summary = await client.get(
+                    f"/v1/study/rooms/{room_id}/sessions/active"
+                )
+                assert empty_summary.status_code == 200
+                assert empty_summary.json()["data"] == {
+                    "active_members": 0,
+                    "longest_sessions": [],
+                }
 
                 async with session_maker() as session:
                     completion_events = await session.scalar(
@@ -374,6 +424,10 @@ def test_study_api_history_membership_sessions_and_outbox(
                     f"/v1/study/rooms/{room_id}/archive", headers=owner_headers
                 )
                 assert archived.status_code == 200
+                archived_summary = await client.get(
+                    f"/v1/study/rooms/{room_id}/sessions/active"
+                )
+                assert archived_summary.status_code == 404
                 immutable = await client.patch(
                     f"/v1/study/rooms/{room_id}",
                     json={"name": "Too late"},
@@ -555,6 +609,7 @@ def test_study_room_search_sort_projections_and_cursors(
         collision_owner_id = uuid7()
         beta_member_one_id = uuid7()
         beta_member_two_id = uuid7()
+        beta_pending_id = uuid7()
         removed_member_id = uuid7()
         admin_id = uuid7()
         alpha_id = uuid7()
@@ -711,6 +766,14 @@ def test_study_room_search_sort_projections_and_cursors(
                     "left_at": None,
                 },
                 {
+                    "room_id": beta_id,
+                    "user_id": admin_id,
+                    "joined_at": now - timedelta(hours=3),
+                    "role": "ADMIN",
+                    "status": "ACTIVE",
+                    "left_at": None,
+                },
+                {
                     "room_id": alpha_id,
                     "user_id": removed_member_id,
                     "joined_at": now - timedelta(hours=5),
@@ -770,6 +833,17 @@ def test_study_room_search_sort_projections_and_cursors(
                 "completed_at": None,
             },
         ]
+        request_rows: list[dict[str, object]] = [
+            {
+                "id": uuid7(),
+                "room_id": beta_id,
+                "user_id": beta_pending_id,
+                "requested_at": now - timedelta(minutes=2),
+                "status": "PENDING",
+                "decided_at": None,
+                "decided_by": None,
+            }
+        ]
         async with session_maker.begin() as session:
             await session.execute(
                 text(
@@ -799,6 +873,15 @@ def test_study_room_search_sort_projections_and_cursors(
                     ":started_at, :status, :completed_at)"
                 ),
                 session_rows,
+            )
+            await session.execute(
+                text(
+                    "INSERT INTO study_room_join_requests "
+                    "(id, room_id, user_id, requested_at, status, decided_at, decided_by) "
+                    "VALUES (:id, :room_id, :user_id, :requested_at, :status, "
+                    ":decided_at, :decided_by)"
+                ),
+                request_rows,
             )
             await session.execute(text("SET LOCAL enable_seqscan = off"))
             await session.execute(text("SET LOCAL enable_sort = off"))
@@ -830,6 +913,15 @@ def test_study_room_search_sort_projections_and_cursors(
         viewer_headers: dict[str, str] = {
             "Authorization": f"Bearer {_token(viewer_id, identity_domain.PlatformRole.USER)}"
         }
+        beta_owner_headers: dict[str, str] = {
+            "Authorization": f"Bearer {_token(beta_owner_id, identity_domain.PlatformRole.USER)}"
+        }
+        beta_member_headers: dict[str, str] = {
+            "Authorization": f"Bearer {_token(beta_member_one_id, identity_domain.PlatformRole.USER)}"
+        }
+        beta_admin_headers: dict[str, str] = {
+            "Authorization": f"Bearer {_token(admin_id, identity_domain.PlatformRole.USER)}"
+        }
         redis_client = Redis.from_url(  # # type: ignore
             ENVS.REDIS.get_url, decode_responses=False
         )
@@ -852,12 +944,40 @@ def test_study_room_search_sort_projections_and_cursors(
                     "room_id", "name", "image", "join_policy"
                 }
 
+                beta_owner_detail = await client.get(
+                    f"/v1/study/rooms/{beta_id}", headers=beta_owner_headers
+                )
+                assert beta_owner_detail.status_code == 200
+                beta_owner_data = beta_owner_detail.json()["data"]
+                assert beta_owner_data["role"] == "owner"
+                assert beta_owner_data["invitation_code"] == "BetaCode"
+                assert beta_owner_data["member_count"] == 4
+                assert beta_owner_data["pending_join_request_count"] == 1
+
+                beta_admin_detail = await client.get(
+                    f"/v1/study/rooms/{beta_id}", headers=beta_admin_headers
+                )
+                assert beta_admin_detail.status_code == 200
+                beta_admin_data = beta_admin_detail.json()["data"]
+                assert beta_admin_data["role"] == "admin"
+                assert beta_admin_data["invitation_code"] == "BetaCode"
+                assert beta_admin_data["pending_join_request_count"] == 1
+
+                beta_member_detail = await client.get(
+                    f"/v1/study/rooms/{beta_id}", headers=beta_member_headers
+                )
+                assert beta_member_detail.status_code == 200
+                beta_member_data = beta_member_detail.json()["data"]
+                assert beta_member_data["role"] == "member"
+                assert beta_member_data["invitation_code"] == "BetaCode"
+                assert "pending_join_request_count" not in beta_member_data
+
                 members = await client.get("/v1/study/rooms", params={"sort": "members"})
                 assert members.status_code == 200
                 member_items = members.json()["data"]["items"]
                 assert member_items[0]["room_id"] == str(beta_id)
                 assert member_items[0]["image"] == "beta-image"
-                assert member_items[0]["member_count"] == 3
+                assert member_items[0]["member_count"] == 4
                 assert set(member_items[0]) == {
                     "room_id",
                     "name",
@@ -957,7 +1077,29 @@ def test_study_room_search_sort_projections_and_cursors(
                 )
                 assert mine_code_search.json()["data"]["items"] == []
 
+                hidden_summary = await client.get(
+                    f"/v1/study/rooms/{hidden_id}/sessions/active"
+                )
+                assert hidden_summary.status_code == 200
+                assert hidden_summary.json()["data"] == {
+                    "active_members": 0,
+                    "longest_sessions": [],
+                }
+                archived_summary = await client.get(
+                    f"/v1/study/rooms/{archived_id}/sessions/active"
+                )
+                assert archived_summary.status_code == 404
+                missing_summary = await client.get(
+                    f"/v1/study/rooms/{uuid7()}/sessions/active"
+                )
+                assert missing_summary.status_code == 404
+
                 schema = (await client.get("/openapi.json")).json()
+                assert "/v1/study/sessions" not in schema["paths"]
+                summary_operation = schema["paths"][
+                    "/v1/study/rooms/{room_id}/sessions/active"
+                ]["get"]
+                assert set(summary_operation["responses"]) == {"200", "404", "422"}
                 for path in ("/v1/study/rooms", "/v1/study/rooms/mine"):
                     operation = schema["paths"][path]["get"]
                     parameter_names = {

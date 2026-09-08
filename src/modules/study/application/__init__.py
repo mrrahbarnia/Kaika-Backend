@@ -8,6 +8,7 @@ from .errors import (
     StudySessionReflectionNotFound,
 )
 from .models import (
+    ActiveRoomSessionSummary,
     ActorContext,
     AdmissionResult,
     AdmissionStatus,
@@ -24,6 +25,7 @@ from .models import (
     JoinRequestView,
     JoinRoomCommand,
     LearningBlockReportCommand,
+    LongestActiveSessionView,
     MemberCountRoomSummary,
     MemberRoleChange,
     MembershipView,
@@ -33,6 +35,7 @@ from .models import (
     PlannedBlockProgressView,
     ResolveJoinRequestCommand,
     RoomDetail,
+    RoomDetailView,
     RoomListSummary,
     RoomSort,
     RoomSummary,
@@ -45,6 +48,7 @@ from .queries import StudyQueryService
 from .services import PlannedBlockReportingService, RoomService, SessionService
 
 __all__ = [
+    "ActiveRoomSessionSummary",
     "ActorContext",
     "AdmissionResult",
     "AdmissionStatus",
@@ -61,6 +65,7 @@ __all__ = [
     "JoinRequestView",
     "JoinRoomCommand",
     "LearningBlockReportCommand",
+    "LongestActiveSessionView",
     "MemberCountRoomSummary",
     "MemberRoleChange",
     "MembershipView",
@@ -71,6 +76,7 @@ __all__ = [
     "PlannedBlockReportingService",
     "ResolveJoinRequestCommand",
     "RoomDetail",
+    "RoomDetailView",
     "RoomListSummary",
     "RoomService",
     "RoomSort",
