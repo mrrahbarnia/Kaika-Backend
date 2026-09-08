@@ -6,6 +6,7 @@ from .errors import (
 )
 from .models import (
     ActorContext,
+    CurrentUserContextView,
     LeaderboardEntryView,
     LeaderboardPageView,
     PreviousPeriodTopView,
@@ -15,6 +16,7 @@ from .services import RankingProjectionService
 
 __all__ = [
     "ActorContext",
+    "CurrentUserContextView",
     "LeaderboardEntryView",
     "LeaderboardNotFound",
     "LeaderboardPageView",

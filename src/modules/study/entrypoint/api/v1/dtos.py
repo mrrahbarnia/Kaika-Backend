@@ -39,10 +39,6 @@ class EditRoomIn(BaseModel):
         return self
 
 
-class AdmissionIn(BaseModel):
-    invitation_code: str | None = None
-
-
 class MemberRoleIn(BaseModel):
     role: application.MemberRoleChange
 
@@ -54,7 +50,7 @@ class JoinRequestDecisionIn(BaseModel):
 class CreateRoomOut(BaseModel):
     room_id: domain.RoomId
     invitation_code: Annotated[
-        str, Field(description="Secret code used to enter invitation-only rooms.")
+        str, Field(description="Code used to find this room through exact discovery.")
     ]
 
 

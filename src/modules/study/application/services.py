@@ -103,7 +103,6 @@ class RoomService:
             if room.join_policy is domain.RoomJoinPolicy.OPEN:
                 room.join_open(
                     user_id=actor.user_id,
-                    invitation_code=command.invitation_code,
                     at=_now(),
                 )
                 result = AdmissionResult(status=AdmissionStatus.JOINED)
@@ -112,7 +111,6 @@ class RoomService:
                 room.request_join(
                     request_id=request_id,
                     user_id=actor.user_id,
-                    invitation_code=command.invitation_code,
                     at=_now(),
                 )
                 result = AdmissionResult(

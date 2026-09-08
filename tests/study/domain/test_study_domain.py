@@ -64,22 +64,17 @@ def test_room_image_must_be_nonblank_and_at_most_255_characters(image: str) -> N
         )
 
 
-def test_hidden_open_room_requires_code_and_admits_immediately() -> None:
+def test_hidden_open_room_admits_immediately_without_code() -> None:
     aggregate = room(visibility=domain.RoomVisibility.HIDDEN)
     aggregate.collect_events()
     member = uid()
 
-    with pytest.raises(domain.InvitationCodeRequired):
-        aggregate.join_open(user_id=member, at=NOW + timedelta(minutes=1))
-
-    aggregate.join_open(
-        user_id=member, at=NOW + timedelta(minutes=1), invitation_code="constant-code"
-    )
+    aggregate.join_open(user_id=member, at=NOW + timedelta(minutes=1))
     assert aggregate.active_membership(member)
     assert isinstance(aggregate.events[-1], domain.UserJoinedStudyRoom)
 
 
-def test_hidden_approval_room_requires_code_and_creates_request() -> None:
+def test_hidden_approval_room_creates_request_without_code() -> None:
     aggregate = room(
         visibility=domain.RoomVisibility.HIDDEN,
         policy=domain.RoomJoinPolicy.APPROVAL_REQUIRED,
@@ -87,19 +82,25 @@ def test_hidden_approval_room_requires_code_and_creates_request() -> None:
     applicant = uid()
     request_id = domain.JoinRequestId(uuid4())
 
-    with pytest.raises(domain.InvitationCodeRequired):
-        aggregate.request_join(
-            request_id=request_id,
-            user_id=applicant,
-            at=NOW + timedelta(minutes=1),
-        )
-
     aggregate.request_join(
         request_id=request_id,
         user_id=applicant,
-        invitation_code="constant-code",
         at=NOW + timedelta(minutes=1),
     )
+    assert aggregate.active_membership(applicant) is None
+    assert aggregate.join_requests[-1].status is domain.JoinRequestStatus.PENDING
+
+
+def test_visible_approval_room_creates_request_without_code() -> None:
+    aggregate = room(policy=domain.RoomJoinPolicy.APPROVAL_REQUIRED)
+    applicant = uid()
+
+    aggregate.request_join(
+        request_id=domain.JoinRequestId(uuid4()),
+        user_id=applicant,
+        at=NOW + timedelta(minutes=1),
+    )
+
     assert aggregate.active_membership(applicant) is None
     assert aggregate.join_requests[-1].status is domain.JoinRequestStatus.PENDING
 

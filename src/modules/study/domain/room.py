@@ -290,14 +290,12 @@ class StudyRoom(AggregateRoot):
         request_id: types.JoinRequestId,
         user_id: types.UserId,
         at: datetime,
-        invitation_code: str | None = None,
     ) -> None:
         _validate_utc(at)
 
         self._assert_not_before_creation(at)
         self._assert_admission_open(at)
         self._assert_not_member(user_id)
-        self._verify_hidden_access(invitation_code)
 
         if self.join_policy is not RoomJoinPolicy.APPROVAL_REQUIRED:
             raise errors.JoinApprovalNotAllowed("room uses open admission")
@@ -320,15 +318,12 @@ class StudyRoom(AggregateRoot):
             )
         )
 
-    def join_open(
-        self, *, user_id: types.UserId, at: datetime, invitation_code: str | None = None
-    ) -> None:
+    def join_open(self, *, user_id: types.UserId, at: datetime) -> None:
         _validate_utc(at)
 
         self._assert_not_before_creation(at)
         self._assert_admission_open(at)
         self._assert_not_member(user_id)
-        self._verify_hidden_access(invitation_code)
 
         if self.join_policy is not RoomJoinPolicy.OPEN:
             raise errors.JoinApprovalNotAllowed("approval is required")
@@ -671,16 +666,6 @@ class StudyRoom(AggregateRoot):
     def _assert_not_member(self, user_id: types.UserId) -> None:
         if self.active_membership(user_id):
             raise errors.AlreadyRoomMember()
-
-    def _verify_hidden_access(self, code: str | None) -> None:
-        if self.visibility is RoomVisibility.VISIBLE:
-            return
-
-        if code is None:
-            raise errors.InvitationCodeRequired()
-
-        if code != self.invitation_code:
-            raise errors.InvalidInvitationCode()
 
     def _assert_moderator(self, user_id: types.UserId) -> None:
         member = self.active_membership(user_id)

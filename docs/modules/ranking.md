@@ -103,12 +103,14 @@ mapping.
 ## API
 
 `GET /v1/ranking/rooms/{room_id}/leaderboards/overall-study-time` and
-`GET /v1/ranking/rooms/{room_id}/leaderboards/consistency` accept the period, an
-opaque cursor, and a bounded page size. Both return Tehran-offset current and
-previous period boundaries, calculation time, score unit, generic ranked
-`(rank, user_id, score)` rows, the next cursor, and the previous period's podium.
-Opaque cursors are versioned and bound to the room, leaderboard, period,
-calculation time, score, and user identifier.
+`GET /v1/ranking/rooms/{room_id}/leaderboards/consistency` accept the period and
+a bounded page size. The limit returns the first N deterministically ordered
+users. When the authenticated user is outside that set, the response also
+returns their current entry and the immediately adjacent entries above and
+below them. Both return Tehran-offset current and previous period boundaries,
+calculation time, score unit, generic ranked `(rank, user_id, score)` rows, and
+the previous period's podium. The response does not repeat the leaderboard kind
+or period, which are implied by the endpoint and request.
 
 ## Persistence and Concurrency
 

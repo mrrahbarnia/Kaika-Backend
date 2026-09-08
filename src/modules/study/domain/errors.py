@@ -17,14 +17,6 @@ class RoomCapacityBelowMembership(DomainError):
     default_message = "room capacity cannot be lower than active membership"
 
 
-class InvitationCodeRequired(DomainError):
-    default_message = "invitation code is required"
-
-
-class InvalidInvitationCode(DomainError):
-    default_message = "invalid invitation code"
-
-
 class AlreadyRoomMember(DomainError):
     default_message = "user is already a room member"
 

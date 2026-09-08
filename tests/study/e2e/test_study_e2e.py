@@ -189,8 +189,7 @@ def test_study_api_history_membership_sessions_and_outbox(
                 assert noop.status_code == 200
 
                 joined = await client.post(
-                    f"/v1/study/rooms/{room_id}/admissions",
-                    json={},
+                    f"/v1/study/rooms/{room_id}/join",
                     headers=member_headers,
                 )
                 assert joined.status_code == 201
@@ -1096,6 +1095,18 @@ def test_study_room_search_sort_projections_and_cursors(
 
                 schema = (await client.get("/openapi.json")).json()
                 assert "/v1/study/sessions" not in schema["paths"]
+                assert "/v1/study/rooms/{room_id}/admissions" not in schema["paths"]
+                join_operation = schema["paths"][
+                    "/v1/study/rooms/{room_id}/join"
+                ]["post"]
+                assert set(join_operation["responses"]) == {
+                    "201",
+                    "401",
+                    "404",
+                    "409",
+                    "422",
+                }
+                assert "requestBody" not in join_operation
                 summary_operation = schema["paths"][
                     "/v1/study/rooms/{room_id}/sessions/active"
                 ]["get"]

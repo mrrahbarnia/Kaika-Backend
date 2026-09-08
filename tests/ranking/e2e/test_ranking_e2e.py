@@ -279,29 +279,25 @@ def test_out_of_order_projection_ranking_access_and_api(
                     7200,
                 ], first_data
                 assert [item["rank"] for item in first_data["items"]] == [1, 1]
-                assert first_data["next_cursor"] is not None
+                assert "leaderboard" not in first_data
+                assert "period" not in first_data
+                assert "next_cursor" not in first_data
+                assert first_data["current_user_context"] is None
                 assert len(first_data["previous_period_top"]["items"]) == 3
                 assert first_data["previous_period_top"]["items"][0]["score"] == 1800
 
-                clock_value[0] = calculated_at + timedelta(days=7)
-                second = await client.get(
+                zero_member = await client.get(
                     path,
-                    params={
-                        "period": "weekly",
-                        "limit": 2,
-                        "cursor": first_data["next_cursor"],
+                    params={"period": "weekly", "limit": 2},
+                    headers={
+                        "Authorization": f"Bearer {_token(UUID(str(zero_user)), identity_domain.PlatformRole.USER)}"
                     },
-                    headers={"Authorization": f"Bearer {member_token}"},
                 )
-                assert second.status_code == 200
-                second_items = second.json()["data"]["items"]
-                assert [item["rank"] for item in second_items] == [3, 4]
-                assert [item["score"] for item in second_items] == [3600, 0]
-                assert (
-                    second.json()["data"]["calculated_at"]
-                    == first_data["calculated_at"]
-                )
-                clock_value[0] = calculated_at
+                assert zero_member.status_code == 200
+                zero_context = zero_member.json()["data"]["current_user_context"]
+                assert zero_context["upper"]["rank"] == 3
+                assert zero_context["current"]["rank"] == 4
+                assert zero_context["lower"] is None
 
                 consistency = await client.get(
                     consistency_path,
@@ -319,14 +315,9 @@ def test_out_of_order_projection_ranking_access_and_api(
                     1,
                     1,
                 ]
+                assert consistency_data["current_user_context"] is None
                 assert len(consistency_data["previous_period_top"]["items"]) == 3
                 assert consistency_data["previous_period_top"]["items"][0]["score"] == 1
-                mismatched_cursor = await client.get(
-                    consistency_path,
-                    params={"cursor": first_data["next_cursor"]},
-                    headers={"Authorization": f"Bearer {member_token}"},
-                )
-                assert mismatched_cursor.status_code == 400
                 unsupported_period = await client.get(
                     consistency_path,
                     params={"period": "yearly"},

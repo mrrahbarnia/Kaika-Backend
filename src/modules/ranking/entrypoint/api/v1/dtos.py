@@ -31,9 +31,13 @@ class PreviousPeriodTopOut(BaseModel):
     items: tuple[LeaderboardEntryOut, ...]
 
 
+class CurrentUserContextOut(BaseModel):
+    upper: LeaderboardEntryOut | None
+    current: LeaderboardEntryOut
+    lower: LeaderboardEntryOut | None
+
+
 class LeaderboardPageOut(BaseModel):
-    leaderboard: domain.LeaderboardKind
-    period: domain.LeaderboardPeriod
     timezone: Annotated[
         str,
         Field(
@@ -48,10 +52,5 @@ class LeaderboardPageOut(BaseModel):
     period_end: TehranOffsetTimestamp
     calculated_at: TehranOffsetTimestamp
     items: tuple[LeaderboardEntryOut, ...]
-    next_cursor: Annotated[
-        str | None,
-        Field(
-            description="Opaque cursor for the next page; null when this is the last page."
-        ),
-    ]
+    current_user_context: CurrentUserContextOut | None
     previous_period_top: PreviousPeriodTopOut

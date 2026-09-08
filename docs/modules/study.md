@@ -111,14 +111,14 @@ This permits all four combinations:
 
 | Visibility | Join policy | Discovery/admission behavior |
 | --- | --- | --- |
-| Visible | Open | Discoverable; eligible users join immediately. |
-| Visible | Approval required | Discoverable; users request admission. |
-| Hidden | Open | Not discoverable; an invitation code allows immediate admission. |
-| Hidden | Approval required | Not discoverable; an invitation code creates a pending request. |
+| Visible | Open | Discoverable; eligible users join immediately by room ID. |
+| Visible | Approval required | Discoverable; users request admission by room ID. |
+| Hidden | Open | Not discoverable; a user with the room ID joins immediately. |
+| Hidden | Approval required | Not discoverable; a user with the room ID creates a pending request. |
 
 `PUBLIC` and `PRIVATE` are user-facing descriptions of join policy, not alternatives to `HIDDEN`.
 
-For MVP, each room's invitation code is constant and does not expire or rotate automatically. Code lifecycle changes require a later explicit decision.
+For MVP, each room's invitation code is constant and does not expire or rotate automatically. It is used only for exact room discovery, not admission. Code lifecycle changes require a later explicit decision.
 
 ## Invariants
 
@@ -305,10 +305,12 @@ items contain room ID, name, and join policy; member-count items additionally co
 capacity and active-member count; online-member-count items additionally contain the
 online-member count.
 
-The `/v1/study` API exposes room discovery/creation/detail/editing, unified
-admission, membership listing/leaving/owner removal/role changes, pending-request
+The `/v1/study` API exposes room discovery/creation/detail/editing, room joining by
+room ID, membership listing/leaving/owner removal/role changes, pending-request
 decisions, archive/soft-delete transitions, and session start/active/complete
-operations. `GET /rooms/{room_id}/sessions/active` is publicly readable for every
+operations. `POST /rooms/{room_id}/join` creates membership immediately for an
+`OPEN` room or a pending request for an `APPROVAL_REQUIRED` room; visibility does
+not change that behavior. `GET /rooms/{room_id}/sessions/active` is publicly readable for every
 active room, including hidden rooms, and returns the active-member count plus the
 five longest current sessions in complete elapsed minutes. It requires both an
 active membership and an active session for a user to be counted. Archived,

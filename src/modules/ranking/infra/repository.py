@@ -26,6 +26,7 @@ class RankingRoomRecord:
 @dataclass(frozen=True)
 class RankedScoreRecord:
     rank: int
+    position: int
     user_id: domain.UserId
     score: int
 
@@ -269,13 +270,17 @@ class PostgresRankingRepository:
         self, session: AsyncSession, room_id: domain.RoomId
     ) -> RankingRoomRecord | None:
         row = (
-            await session.execute(
-                sa.select(RankingRoomModel.status).where(
-                    RankingRoomModel.room_id == room_id,
-                    RankingRoomModel.created_at.is_not(None),
+            (
+                await session.execute(
+                    sa.select(RankingRoomModel.status).where(
+                        RankingRoomModel.room_id == room_id,
+                        RankingRoomModel.created_at.is_not(None),
+                    )
                 )
             )
-        ).tuples().one_or_none()
+            .tuples()
+            .one_or_none()
+        )
 
         if row is None:
             return None
@@ -330,8 +335,8 @@ class PostgresRankingRepository:
         starts_at: datetime,
         ends_at: datetime,
         calculated_at: datetime,
-        cursor: tuple[int, domain.UserId] | None,
         limit: int,
+        focus_user_id: domain.UserId | None,
     ) -> list[RankedScoreRecord]:
         effective_end = sa.func.least(
             RankingStudyContributionModel.completed_at,
@@ -381,7 +386,7 @@ class PostgresRankingRepository:
             .cte("ranking_study_time_scores")
         )
         return await self._ranked_scores(
-            session, scores=scores, cursor=cursor, limit=limit
+            session, scores=scores, limit=limit, focus_user_id=focus_user_id
         )
 
     async def ranked_consistency_scores(
@@ -392,8 +397,8 @@ class PostgresRankingRepository:
         starts_on: date,
         ends_on: date,
         calculated_on: date,
-        cursor: tuple[int, domain.UserId] | None,
         limit: int,
+        focus_user_id: domain.UserId | None,
     ) -> list[RankedScoreRecord]:
         joined_on = sa.cast(
             sa.func.timezone(
@@ -430,7 +435,7 @@ class PostgresRankingRepository:
             .cte("ranking_consistency_scores")
         )
         return await self._ranked_scores(
-            session, scores=scores, cursor=cursor, limit=limit
+            session, scores=scores, limit=limit, focus_user_id=focus_user_id
         )
 
     async def _ranked_scores(
@@ -438,38 +443,43 @@ class PostgresRankingRepository:
         session: AsyncSession,
         *,
         scores: CTE,
-        cursor: tuple[int, domain.UserId] | None,
         limit: int,
+        focus_user_id: domain.UserId | None,
     ) -> list[RankedScoreRecord]:
         ranked = sa.select(
             scores.c.user_id,
             scores.c.score,
             sa.func.rank().over(order_by=scores.c.score.desc()).label("rank"),
+            sa.func.row_number()
+            .over(order_by=(scores.c.score.desc(), scores.c.user_id))
+            .label("position"),
         ).cte("ranked_scores")
-        statement = sa.select(ranked)
-        if cursor is not None:
-            cursor_score, cursor_user_id = cursor
-            statement = statement.where(
-                sa.or_(
-                    ranked.c.score < cursor_score,
-                    sa.and_(
-                        ranked.c.score == cursor_score,
-                        ranked.c.user_id > cursor_user_id,
-                    ),
-                )
+        selected = ranked.c.position <= limit
+        if focus_user_id is not None:
+            focus_position = (
+                sa.select(ranked.c.position)
+                .where(ranked.c.user_id == focus_user_id)
+                .scalar_subquery()
+            )
+            selected = sa.or_(
+                selected,
+                ranked.c.position.between(focus_position - 1, focus_position + 1),
             )
         rows = (
-            await session.execute(
-                statement.order_by(ranked.c.score.desc(), ranked.c.user_id).limit(
-                    limit + 1
+            (
+                await session.execute(
+                    sa.select(ranked).where(selected).order_by(ranked.c.position)
                 )
             )
-        ).tuples().all()
+            .tuples()
+            .all()
+        )
         return [
             RankedScoreRecord(
                 rank=int(rank),
+                position=int(position),
                 user_id=domain.UserId(user_id),
                 score=int(score),
             )
-            for user_id, score, rank in rows
+            for user_id, score, rank, position in rows
         ]

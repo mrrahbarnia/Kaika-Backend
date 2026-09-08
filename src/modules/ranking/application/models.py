@@ -18,6 +18,13 @@ class LeaderboardEntryView:
 
 
 @dataclass(frozen=True)
+class CurrentUserContextView:
+    upper: LeaderboardEntryView | None
+    current: LeaderboardEntryView
+    lower: LeaderboardEntryView | None
+
+
+@dataclass(frozen=True)
 class PreviousPeriodTopView:
     period_start: datetime
     period_end: datetime
@@ -26,13 +33,11 @@ class PreviousPeriodTopView:
 
 @dataclass(frozen=True)
 class LeaderboardPageView:
-    leaderboard: domain.LeaderboardKind
-    period: domain.LeaderboardPeriod
     timezone: str
     score_unit: domain.LeaderboardScoreUnit
     period_start: datetime
     period_end: datetime
     calculated_at: datetime
     items: tuple[LeaderboardEntryView, ...]
-    next_cursor: str | None
+    current_user_context: CurrentUserContextView | None
     previous_period_top: PreviousPeriodTopView

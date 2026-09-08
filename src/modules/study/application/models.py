@@ -35,7 +35,6 @@ class CreateRoomResult:
 @dataclass(frozen=True, kw_only=True)
 class JoinRoomCommand:
     room_id: domain.RoomId
-    invitation_code: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

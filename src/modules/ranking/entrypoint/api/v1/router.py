@@ -42,7 +42,6 @@ def _actor(identity: TokenIdentity) -> application.ActorContext:
     response_description="Overall study-time leaderboard page retrieved.",
     responses=documented_errors(
         {
-            status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid.",
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
             status.HTTP_403_FORBIDDEN: "The caller cannot view this leaderboard.",
             status.HTTP_404_NOT_FOUND: "The room or leaderboard was not found.",
@@ -57,7 +56,6 @@ async def overall_study_time(
         Depends(dependencies.get_ranking_query_service),
     ],
     period: domain.LeaderboardPeriod = domain.LeaderboardPeriod.WEEKLY,
-    cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> HTTPResponse[dtos.LeaderboardPageOut]:
     try:
@@ -65,7 +63,6 @@ async def overall_study_time(
             _actor(identity),
             room_id=room_id,
             period=period,
-            cursor=cursor,
             limit=limit,
         )
     except Exception as error:
@@ -85,7 +82,6 @@ async def overall_study_time(
     response_description="Consistency leaderboard page retrieved.",
     responses=documented_errors(
         {
-            status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid.",
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
             status.HTTP_403_FORBIDDEN: "The caller cannot view this leaderboard.",
             status.HTTP_404_NOT_FOUND: "The room or leaderboard was not found.",
@@ -100,7 +96,6 @@ async def consistency(
         Depends(dependencies.get_ranking_query_service),
     ],
     period: domain.LeaderboardPeriod = domain.LeaderboardPeriod.WEEKLY,
-    cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> HTTPResponse[dtos.LeaderboardPageOut]:
     try:
@@ -108,7 +103,6 @@ async def consistency(
             _actor(identity),
             room_id=room_id,
             period=period,
-            cursor=cursor,
             limit=limit,
         )
     except Exception as error:

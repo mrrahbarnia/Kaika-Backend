@@ -24,7 +24,6 @@ def _raise_http(error: Exception) -> NoReturn:
         (
             domain.InvalidRoomConfiguration,
             domain.InvalidSessionReflection,
-            domain.InvitationCodeRequired,
             study_planning_application.StudyPlanReportContentInvalid,
             ValueError,
         ),
@@ -35,7 +34,6 @@ def _raise_http(error: Exception) -> NoReturn:
         error,
         (
             application.StudyAccessDenied,
-            domain.InvalidInvitationCode,
             domain.RoomModeratorRequired,
             domain.RoomOwnerRequired,
         ),
@@ -302,38 +300,37 @@ async def edit_room(
 
 
 @router.post(
-    "/rooms/{room_id}/admissions",
+    "/rooms/{room_id}/join",
     status_code=status.HTTP_201_CREATED,
     response_model=HTTPResponse[dtos.AdmissionOut],
-    response_description="Admission completed or a join request created.",
+    response_description="Room membership created or a join request created.",
     responses=documented_errors(
         {
-            status.HTTP_400_BAD_REQUEST: "An invitation code is required or input is invalid.",
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_403_FORBIDDEN: "The invitation code is invalid.",
             status.HTTP_404_NOT_FOUND: "The study room was not found.",
-            status.HTTP_409_CONFLICT: "The room state, capacity, or existing membership prevents admission.",
+            status.HTTP_409_CONFLICT: (
+                "The room state, capacity, or existing membership or request "
+                "prevents joining."
+            ),
+            status.HTTP_422_UNPROCESSABLE_CONTENT: "The room ID is invalid.",
         }
     ),
 )
-async def admit_to_room(
+async def join_room(
     room_id: domain.RoomId,
-    payload: dtos.AdmissionIn,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
     service: Annotated[application.RoomService, Depends(dependencies.get_room_service)],
 ) -> HTTPResponse[dtos.AdmissionOut]:
     try:
         result = await service.admit(
             _actor(identity),
-            application.JoinRoomCommand(
-                room_id=room_id, invitation_code=payload.invitation_code
-            ),
+            application.JoinRoomCommand(room_id=room_id),
         )
     except Exception as error:
         _raise_http(error)
     return HTTPResponse(
         success=True,
-        message="Study room admission processed.",
+        message="Study room join processed.",
         data=dtos.AdmissionOut.model_validate(result, from_attributes=True),
     )
 

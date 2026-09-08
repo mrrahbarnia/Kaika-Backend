@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime
+from typing import cast
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -687,7 +688,10 @@ class StudyReadRepo:
             .order_by(active_sessions.c.started_at, active_sessions.c.user_id)
             .limit(5)
         )
-        rows = (await session.execute(statement)).tuples().all()
+        rows = cast(
+            list[tuple[int, domain.UserId | None, int | None]],
+            (await session.execute(statement)).tuples().all(),
+        )
         if not rows:
             return None
         active_members, _, _ = rows[0]
@@ -712,12 +716,15 @@ class StudyReadRepo:
         room_id: domain.RoomId,
         user_id: domain.UserId | None,
     ) -> RoomDetailProjection | None:
+        membership_role: ColumnElement[domain.MembershipRole | None]
         if user_id is None:
-            membership_role: ColumnElement[domain.MembershipRole | None] = (
-                sa.literal(None, type_=sa.Enum(domain.MembershipRole))
+            membership_role = cast(
+                ColumnElement[domain.MembershipRole | None],
+                sa.literal(None, type_=sa.Enum(domain.MembershipRole)),
             )
         else:
-            membership_role = (
+            membership_role = cast(
+                ColumnElement[domain.MembershipRole | None],
                 sa.select(RoomMembershipModel.role)
                 .where(
                     RoomMembershipModel.room_id == StudyRoomModel.id,
@@ -725,7 +732,7 @@ class StudyReadRepo:
                     RoomMembershipModel.status == domain.MembershipStatus.ACTIVE,
                 )
                 .limit(1)
-                .scalar_subquery()
+                .scalar_subquery(),
             )
 
         member_count = (
