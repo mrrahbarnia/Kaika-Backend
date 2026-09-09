@@ -43,6 +43,13 @@ class OnlineMemberCountRoomProjection(NewestRoomProjection):
 
 
 @dataclass(frozen=True)
+class CallerRoomStateProjection:
+    room_id: domain.RoomId
+    is_member: bool
+    has_pending_request: bool
+
+
+@dataclass(frozen=True)
 class RoomDetailProjection:
     room_id: domain.RoomId
     name: str
@@ -845,6 +852,38 @@ class StudyReadRepo:
 
         room_id = await session.scalar(statement)
         return room_id
+
+    async def caller_room_states(
+        self,
+        session: AsyncSession,
+        *,
+        room_ids: tuple[domain.RoomId, ...],
+        user_id: domain.UserId,
+    ) -> list[CallerRoomStateProjection]:
+        active_membership = sa.exists().where(
+            RoomMembershipModel.room_id == StudyRoomModel.id,
+            RoomMembershipModel.user_id == user_id,
+            RoomMembershipModel.status == domain.MembershipStatus.ACTIVE,
+        )
+        pending_request = sa.exists().where(
+            RoomJoinRequestModel.room_id == StudyRoomModel.id,
+            RoomJoinRequestModel.user_id == user_id,
+            RoomJoinRequestModel.status == domain.JoinRequestStatus.PENDING,
+        )
+        statement = sa.select(
+            StudyRoomModel.id,
+            active_membership,
+            pending_request,
+        ).where(StudyRoomModel.id.in_(room_ids))
+        rows = (await session.execute(statement)).tuples().all()
+        return [
+            CallerRoomStateProjection(
+                room_id=domain.RoomId(room_id),
+                is_member=is_member,
+                has_pending_request=has_pending_request,
+            )
+            for room_id, is_member, has_pending_request in rows
+        ]
 
     @staticmethod
     def _room_scope_conditions(

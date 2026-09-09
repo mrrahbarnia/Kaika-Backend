@@ -312,6 +312,13 @@ rooms matching the active filters before cursor and limit pagination is applied.
 items additionally include the room visibility (`VISIBLE` or `HIDDEN`) so clients can
 distinguish rooms that are not publicly discoverable.
 
+The public discovery list accepts an optional Identity token. When a valid token is
+supplied, each discovery item includes `caller_status`: `member` for an active room
+membership, `pending` for an active pending request to an approval-required room, and
+`not_member` otherwise. Active membership takes precedence over request history.
+Anonymous discovery responses omit `caller_status`; the authenticated my-room list
+does not expose this field.
+
 The `/v1/study` API exposes room discovery/creation/detail/editing, room joining by
 room ID, membership listing/leaving/owner removal/role changes, pending-request
 decisions, archive/soft-delete transitions, and session start/active/complete

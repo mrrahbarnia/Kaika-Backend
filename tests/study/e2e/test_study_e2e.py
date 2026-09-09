@@ -946,6 +946,51 @@ def test_study_room_search_sort_projections_and_cursors(
                 assert set(newest_items[0]) == {
                     "room_id", "name", "image", "join_policy"
                 }
+                assert all("caller_status" not in item for item in newest_items)
+
+                authenticated_newest = await client.get(
+                    "/v1/study/rooms", headers=beta_pending_headers
+                )
+                assert authenticated_newest.status_code == 200
+                authenticated_items = {
+                    item["room_id"]: item["caller_status"]
+                    for item in authenticated_newest.json()["data"]["items"]
+                }
+                assert authenticated_items[str(beta_id)] == "pending"
+                assert authenticated_items[str(alpha_id)] == "not_member"
+                assert authenticated_items[str(collision_id)] == "not_member"
+                for member_headers in (
+                    beta_owner_headers,
+                    beta_admin_headers,
+                    beta_member_headers,
+                ):
+                    member_discovery = await client.get(
+                        "/v1/study/rooms",
+                        params={"text": "BetaCode"},
+                        headers=member_headers,
+                    )
+                    assert member_discovery.json()["data"]["items"][0][
+                        "caller_status"
+                    ] == "member"
+
+                viewer_discovery = await client.get(
+                    "/v1/study/rooms", headers=viewer_headers
+                )
+                viewer_items = {
+                    item["room_id"]: item["caller_status"]
+                    for item in viewer_discovery.json()["data"]["items"]
+                }
+                assert viewer_items[str(alpha_id)] == "member"
+                assert viewer_items[str(beta_id)] == "not_member"
+
+                exact_pending = await client.get(
+                    "/v1/study/rooms",
+                    params={"text": "BetaCode"},
+                    headers=beta_pending_headers,
+                )
+                assert exact_pending.json()["data"]["items"][0]["caller_status"] == (
+                    "pending"
+                )
 
                 beta_owner_detail = await client.get(
                     f"/v1/study/rooms/{beta_id}", headers=beta_owner_headers
@@ -993,7 +1038,11 @@ def test_study_room_search_sort_projections_and_cursors(
                     not in alpha_member_detail.json()["data"]
                 )
 
-                members = await client.get("/v1/study/rooms", params={"sort": "members"})
+                members = await client.get(
+                    "/v1/study/rooms",
+                    params={"sort": "members"},
+                    headers=viewer_headers,
+                )
                 assert members.status_code == 200
                 assert members.json()["data"]["total_count"] == 3
                 member_items = members.json()["data"]["items"]
@@ -1005,12 +1054,15 @@ def test_study_room_search_sort_projections_and_cursors(
                     "name",
                     "image",
                     "join_policy",
+                    "caller_status",
                     "capacity",
                     "member_count",
                 }
 
                 online = await client.get(
-                    "/v1/study/rooms", params={"sort": "online_members"}
+                    "/v1/study/rooms",
+                    params={"sort": "online_members"},
+                    headers=viewer_headers,
                 )
                 assert online.status_code == 200
                 assert online.json()["data"]["total_count"] == 3
@@ -1027,6 +1079,7 @@ def test_study_room_search_sort_projections_and_cursors(
                     "name",
                     "image",
                     "join_policy",
+                    "caller_status",
                     "online_member_count",
                 }
 
@@ -1075,6 +1128,11 @@ def test_study_room_search_sort_projections_and_cursors(
                     "/v1/study/rooms", params={"cursor": "not-a-cursor"}
                 )
                 assert malformed_cursor.status_code == 400
+                invalid_optional_token = await client.get(
+                    "/v1/study/rooms",
+                    headers={"Authorization": "Bearer invalid-token"},
+                )
+                assert invalid_optional_token.status_code == 401
 
                 mine = await client.get(
                     "/v1/study/rooms/mine", headers=viewer_headers
@@ -1088,6 +1146,10 @@ def test_study_room_search_sort_projections_and_cursors(
                     str(hidden_id),
                     str(archived_id),
                 }
+                assert all(
+                    "caller_status" not in item
+                    for item in mine.json()["data"]["items"]
+                )
                 mine_visibility = {
                     item["room_id"]: item["visibility"]
                     for item in mine.json()["data"]["items"]
@@ -1175,16 +1237,17 @@ def test_study_room_search_sort_projections_and_cursors(
                         parameter["name"] for parameter in operation["parameters"]
                     }
                     assert {"text", "sort", "cursor", "limit"} <= parameter_names
-                    expected_responses: set[str] = (
-                        {"200", "400", "401", "422"}
-                        if path.endswith("/mine")
-                        else {"200", "400", "422"}
-                    )
+                    expected_responses: set[str] = {"200", "400", "401", "422"}
                     assert set(operation["responses"]) == expected_responses
                 assert schema["components"]["schemas"]["RoomSort"]["enum"] == [
                     "newest",
                     "members",
                     "online_members",
+                ]
+                assert schema["components"]["schemas"]["RoomCallerStatus"]["enum"] == [
+                    "member",
+                    "not_member",
+                    "pending",
                 ]
         finally:
             app.dependency_overrides.clear()

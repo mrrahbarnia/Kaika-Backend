@@ -152,6 +152,12 @@ class RoomSort(StrEnum):
     ONLINE_MEMBERS = auto()
 
 
+class RoomCallerStatus(StrEnum):
+    MEMBER = auto()
+    NOT_MEMBER = auto()
+    PENDING = auto()
+
+
 @dataclass(frozen=True)
 class AdmissionResult:
     status: AdmissionStatus
@@ -177,6 +183,7 @@ class NewestRoomSummary:
     image: str
     visibility: domain.RoomVisibility
     join_policy: domain.RoomJoinPolicy
+    caller_status: RoomCallerStatus | None
 
 
 @dataclass(frozen=True)

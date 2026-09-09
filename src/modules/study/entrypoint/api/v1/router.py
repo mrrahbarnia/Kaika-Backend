@@ -120,11 +120,13 @@ def _room_detail_view(
     responses=documented_errors(
         {
             status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The optional access token is invalid.",
             status.HTTP_422_UNPROCESSABLE_CONTENT: "The query parameters are invalid.",
         }
     ),
 )
 async def discover_rooms(
+    identity: Annotated[TokenIdentity | None, Depends(get_optional_token_payload)],
     query: Annotated[
         application.StudyQueryService,
         Depends(dependencies.get_study_query_service),
@@ -137,6 +139,7 @@ async def discover_rooms(
 ) -> HTTPResponse[dtos.RoomPageOut]:
     try:
         page = await query.discover_rooms(
+            _optional_actor(identity),
             text=text,
             join_policy=join_policy,
             sort=sort,

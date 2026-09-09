@@ -22,6 +22,7 @@ from .models import (
     MembershipView,
     NewestRoomSummary,
     OnlineMemberCountRoomSummary,
+    RoomCallerStatus,
     RoomDetail,
     RoomDetailView,
     RoomPage,
@@ -147,6 +148,7 @@ class StudyQueryService:
 
     async def discover_rooms(
         self,
+        actor: ActorContext | None = None,
         *,
         text: str | None = None,
         join_policy: domain.RoomJoinPolicy | None = None,
@@ -181,6 +183,7 @@ class StudyQueryService:
                 join_policy=join_policy,
                 user_id=None,
                 exact_room_id=exact_room_id,
+                caller_user_id=actor.user_id if actor is not None else None,
                 sort=sort,
                 cursor=decoded_cursor,
                 limit=limit,
@@ -213,6 +216,7 @@ class StudyQueryService:
                 join_policy=None,
                 user_id=actor.user_id,
                 exact_room_id=None,
+                caller_user_id=None,
                 sort=sort,
                 cursor=decoded_cursor,
                 limit=limit,
@@ -227,6 +231,7 @@ class StudyQueryService:
         join_policy: domain.RoomJoinPolicy | None,
         user_id: domain.UserId | None,
         exact_room_id: domain.RoomId | None,
+        caller_user_id: domain.UserId | None,
         sort: RoomSort,
         cursor: _RoomPageCursor | None,
         limit: int,
@@ -246,6 +251,11 @@ class StudyQueryService:
                 limit=limit,
             )
             page_rows = rows[:limit]
+            caller_statuses = await self._caller_statuses(
+                session,
+                tuple((row.id, row.join_policy) for row in page_rows),
+                caller_user_id,
+            )
             next_cursor = (
                 _encode_room_cursor(
                     sort=sort,
@@ -263,6 +273,7 @@ class StudyQueryService:
                         image=row.image,
                         visibility=row.visibility,
                         join_policy=row.join_policy,
+                        caller_status=caller_statuses[row.id],
                     )
                     for row in page_rows
                 ),
@@ -286,6 +297,11 @@ class StudyQueryService:
                 limit=limit,
             )
             page_member_rows = member_rows[:limit]
+            caller_statuses = await self._caller_statuses(
+                session,
+                tuple((row.id, row.join_policy) for row in page_member_rows),
+                caller_user_id,
+            )
             member_next_cursor = (
                 _encode_room_cursor(
                     sort=sort,
@@ -304,6 +320,7 @@ class StudyQueryService:
                         image=row.image,
                         visibility=row.visibility,
                         join_policy=row.join_policy,
+                        caller_status=caller_statuses[row.id],
                         capacity=row.capacity,
                         member_count=row.member_count,
                     )
@@ -323,6 +340,11 @@ class StudyQueryService:
             limit=limit,
         )
         page_online_rows = online_rows[:limit]
+        caller_statuses = await self._caller_statuses(
+            session,
+            tuple((row.id, row.join_policy) for row in page_online_rows),
+            caller_user_id,
+        )
         online_next_cursor = (
             _encode_room_cursor(
                 sort=sort,
@@ -341,6 +363,7 @@ class StudyQueryService:
                     image=row.image,
                     visibility=row.visibility,
                     join_policy=row.join_policy,
+                    caller_status=caller_statuses[row.id],
                     online_member_count=row.online_member_count,
                 )
                 for row in page_online_rows
@@ -348,6 +371,40 @@ class StudyQueryService:
             next_cursor=online_next_cursor,
             total_count=total_count,
         )
+
+    async def _caller_statuses(
+        self,
+        session: AsyncSession,
+        rooms: tuple[tuple[domain.RoomId, domain.RoomJoinPolicy], ...],
+        user_id: domain.UserId | None,
+    ) -> dict[domain.RoomId, RoomCallerStatus | None]:
+        statuses: dict[domain.RoomId, RoomCallerStatus | None] = {
+            room_id: None for room_id, _ in rooms
+        }
+        if user_id is None or not rooms:
+            return statuses
+
+        states = await self._read_repo.caller_room_states(
+            session,
+            room_ids=tuple(room_id for room_id, _ in rooms),
+            user_id=user_id,
+        )
+        state_by_room: dict[domain.RoomId, tuple[bool, bool]] = {
+            state.room_id: (state.is_member, state.has_pending_request)
+            for state in states
+        }
+        for room_id, join_policy in rooms:
+            is_member, has_pending_request = state_by_room[room_id]
+            if is_member:
+                statuses[room_id] = RoomCallerStatus.MEMBER
+            elif (
+                join_policy is domain.RoomJoinPolicy.APPROVAL_REQUIRED
+                and has_pending_request
+            ):
+                statuses[room_id] = RoomCallerStatus.PENDING
+            else:
+                statuses[room_id] = RoomCallerStatus.NOT_MEMBER
+        return statuses
 
     async def get_room(
         self, room_id: domain.RoomId, actor: ActorContext | None = None

@@ -154,13 +154,27 @@ class RoomSummaryOut(BaseModel):
     created_at: datetime
 
 
-class NewestRoomSummaryOut(BaseModel):
+class _RoomListSummaryBaseOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     room_id: domain.RoomId
     name: str
     image: str
     join_policy: domain.RoomJoinPolicy
+
+
+class NewestRoomSummaryOut(_RoomListSummaryBaseOut):
+    caller_status: Annotated[
+        application.RoomCallerStatus | None,
+        Field(
+            default=None,
+            exclude_if=lambda value: value is None,
+            description=(
+                "Authenticated caller's relationship to the room: member, "
+                "not_member, or pending. Omitted for anonymous callers."
+            ),
+        ),
+    ]
 
 
 class MemberCountRoomSummaryOut(NewestRoomSummaryOut):
@@ -177,7 +191,7 @@ type RoomListItemOut = (
 )
 
 
-class MyNewestRoomSummaryOut(NewestRoomSummaryOut):
+class MyNewestRoomSummaryOut(_RoomListSummaryBaseOut):
     visibility: Annotated[
         domain.RoomVisibility,
         Field(description="Whether this room is publicly discoverable."),
