@@ -175,6 +175,7 @@ class NewestRoomSummary:
     room_id: domain.RoomId
     name: str
     image: str
+    visibility: domain.RoomVisibility
     join_policy: domain.RoomJoinPolicy
 
 
@@ -260,3 +261,10 @@ T = TypeVar("T")
 class CursorPage(Generic[T]):
     items: tuple[T, ...]
     next_cursor: str | None
+
+
+@dataclass(frozen=True)
+class RoomPage:
+    items: tuple[RoomListSummary, ...]
+    next_cursor: str | None
+    total_count: int

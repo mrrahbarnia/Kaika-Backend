@@ -303,7 +303,10 @@ tie-breakers. An online member is a user who has both an active room membership 
 an active Study session in that room. List responses are read projections: newest
 items contain room ID, name, and join policy; member-count items additionally contain
 capacity and active-member count; online-member-count items additionally contain the
-online-member count.
+online-member count. Both list responses also include `total_count`, the number of
+rooms matching the active filters before cursor and limit pagination is applied. My-room
+items additionally include the room visibility (`VISIBLE` or `HIDDEN`) so clients can
+distinguish rooms that are not publicly discoverable.
 
 The `/v1/study` API exposes room discovery/creation/detail/editing, room joining by
 room ID, membership listing/leaving/owner removal/role changes, pending-request

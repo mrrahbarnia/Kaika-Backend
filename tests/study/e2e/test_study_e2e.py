@@ -932,6 +932,7 @@ def test_study_room_search_sort_projections_and_cursors(
             ) as client:
                 newest = await client.get("/v1/study/rooms")
                 assert newest.status_code == 200
+                assert newest.json()["data"]["total_count"] == 3
                 newest_items = newest.json()["data"]["items"]
                 assert [item["room_id"] for item in newest_items] == [
                     str(beta_id),
@@ -973,6 +974,7 @@ def test_study_room_search_sort_projections_and_cursors(
 
                 members = await client.get("/v1/study/rooms", params={"sort": "members"})
                 assert members.status_code == 200
+                assert members.json()["data"]["total_count"] == 3
                 member_items = members.json()["data"]["items"]
                 assert member_items[0]["room_id"] == str(beta_id)
                 assert member_items[0]["image"] == "beta-image"
@@ -990,6 +992,7 @@ def test_study_room_search_sort_projections_and_cursors(
                     "/v1/study/rooms", params={"sort": "online_members"}
                 )
                 assert online.status_code == 200
+                assert online.json()["data"]["total_count"] == 3
                 online_items = online.json()["data"]["items"]
                 assert online_items[0]["room_id"] == str(beta_id)
                 assert online_items[0]["image"] == "beta-image"
@@ -1009,12 +1012,14 @@ def test_study_room_search_sort_projections_and_cursors(
                 name_search = await client.get(
                     "/v1/study/rooms", params={"text": "  alpha  "}
                 )
+                assert name_search.json()["data"]["total_count"] == 1
                 assert [
                     item["room_id"] for item in name_search.json()["data"]["items"]
                 ] == [str(alpha_id)]
                 code_search = await client.get(
                     "/v1/study/rooms", params={"text": "SecretCode"}
                 )
+                assert code_search.json()["data"]["total_count"] == 1
                 assert [
                     item["room_id"] for item in code_search.json()["data"]["items"]
                 ] == [str(hidden_id)]
@@ -1025,6 +1030,7 @@ def test_study_room_search_sort_projections_and_cursors(
                         "join_policy": "approval_required",
                     },
                 )
+                assert mismatched_policy.json()["data"]["total_count"] == 0
                 assert mismatched_policy.json()["data"]["items"] == []
 
                 for sort in ("newest", "members", "online_members"):
@@ -1052,6 +1058,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 mine = await client.get(
                     "/v1/study/rooms/mine", headers=viewer_headers
                 )
+                assert mine.json()["data"]["total_count"] == 3
                 mine_ids = {
                     item["room_id"] for item in mine.json()["data"]["items"]
                 }
@@ -1059,6 +1066,15 @@ def test_study_room_search_sort_projections_and_cursors(
                     str(alpha_id),
                     str(hidden_id),
                     str(archived_id),
+                }
+                mine_visibility = {
+                    item["room_id"]: item["visibility"]
+                    for item in mine.json()["data"]["items"]
+                }
+                assert mine_visibility == {
+                    str(alpha_id): "VISIBLE",
+                    str(hidden_id): "HIDDEN",
+                    str(archived_id): "HIDDEN",
                 }
                 mine_name_search = await client.get(
                     "/v1/study/rooms/mine",
@@ -1069,6 +1085,17 @@ def test_study_room_search_sort_projections_and_cursors(
                     item["room_id"]
                     for item in mine_name_search.json()["data"]["items"]
                 ] == [str(archived_id)]
+                assert mine_name_search.json()["data"]["total_count"] == 1
+
+                for sort in ("newest", "members", "online_members"):
+                    mine_sorted = await client.get(
+                        "/v1/study/rooms/mine",
+                        params={"sort": sort, "limit": 1},
+                        headers=viewer_headers,
+                    )
+                    assert mine_sorted.status_code == 200
+                    assert mine_sorted.json()["data"]["total_count"] == 3
+                    assert "visibility" in mine_sorted.json()["data"]["items"][0]
                 mine_code_search = await client.get(
                     "/v1/study/rooms/mine",
                     params={"text": "SecretCode"},
@@ -1094,6 +1121,12 @@ def test_study_room_search_sort_projections_and_cursors(
                 assert missing_summary.status_code == 404
 
                 schema = (await client.get("/openapi.json")).json()
+                schemas = schema["components"]["schemas"]
+                assert "total_count" in schemas["RoomPageOut"]["properties"]
+                assert (
+                    "visibility"
+                    in schemas["MyNewestRoomSummaryOut"]["properties"]
+                )
                 assert "/v1/study/sessions" not in schema["paths"]
                 assert "/v1/study/rooms/{room_id}/admissions" not in schema["paths"]
                 join_operation = schema["paths"][

@@ -24,7 +24,7 @@ from .models import (
     OnlineMemberCountRoomSummary,
     RoomDetail,
     RoomDetailView,
-    RoomListSummary,
+    RoomPage,
     RoomSort,
     SessionView,
 )
@@ -153,7 +153,7 @@ class StudyQueryService:
         sort: RoomSort = RoomSort.NEWEST,
         cursor: str | None = None,
         limit: int = 20,
-    ) -> CursorPage[RoomListSummary]:
+    ) -> RoomPage:
         _validate_limit(limit)
         decoded_cursor = _decode_room_cursor(cursor, sort)
         normalized_text = text.strip() if text is not None else ""
@@ -168,6 +168,13 @@ class StudyQueryService:
             )
             if exact_room_id is not None and decoded_cursor is not None:
                 raise ValueError("invitation-code results do not accept a cursor")
+            total_count = await self._read_repo.room_count(
+                session,
+                text="" if exact_room_id is not None else normalized_text,
+                join_policy=join_policy,
+                user_id=None,
+                exact_room_id=exact_room_id,
+            )
             return await self._room_page(
                 session,
                 text="" if exact_room_id is not None else normalized_text,
@@ -177,6 +184,7 @@ class StudyQueryService:
                 sort=sort,
                 cursor=decoded_cursor,
                 limit=limit,
+                total_count=total_count,
             )
 
     async def list_my_rooms(
@@ -187,19 +195,28 @@ class StudyQueryService:
         sort: RoomSort = RoomSort.NEWEST,
         cursor: str | None = None,
         limit: int = 20,
-    ) -> CursorPage[RoomListSummary]:
+    ) -> RoomPage:
         _validate_limit(limit)
         decoded_cursor = _decode_room_cursor(cursor, sort)
         async with self._session_maker.begin() as session:
+            normalized_text = text.strip() if text is not None else ""
+            total_count = await self._read_repo.room_count(
+                session,
+                text=normalized_text,
+                join_policy=None,
+                user_id=actor.user_id,
+                exact_room_id=None,
+            )
             return await self._room_page(
                 session,
-                text=text.strip() if text is not None else "",
+                text=normalized_text,
                 join_policy=None,
                 user_id=actor.user_id,
                 exact_room_id=None,
                 sort=sort,
                 cursor=decoded_cursor,
                 limit=limit,
+                total_count=total_count,
             )
 
     async def _room_page(
@@ -213,7 +230,8 @@ class StudyQueryService:
         sort: RoomSort,
         cursor: _RoomPageCursor | None,
         limit: int,
-    ) -> CursorPage[RoomListSummary]:
+        total_count: int,
+    ) -> RoomPage:
         if sort is RoomSort.NEWEST:
             newest_cursor = (
                 (cursor.created_at, cursor.room_id) if cursor is not None else None
@@ -237,17 +255,19 @@ class StudyQueryService:
                 if len(rows) > limit and exact_room_id is None
                 else None
             )
-            return CursorPage(
+            return RoomPage(
                 items=tuple(
                     NewestRoomSummary(
                         room_id=row.id,
                         name=row.name,
                         image=row.image,
+                        visibility=row.visibility,
                         join_policy=row.join_policy,
                     )
                     for row in page_rows
                 ),
                 next_cursor=next_cursor,
+                total_count=total_count,
             )
 
         count_cursor = (
@@ -276,12 +296,13 @@ class StudyQueryService:
                 if len(member_rows) > limit and exact_room_id is None
                 else None
             )
-            return CursorPage(
+            return RoomPage(
                 items=tuple(
                     MemberCountRoomSummary(
                         room_id=row.id,
                         name=row.name,
                         image=row.image,
+                        visibility=row.visibility,
                         join_policy=row.join_policy,
                         capacity=row.capacity,
                         member_count=row.member_count,
@@ -289,6 +310,7 @@ class StudyQueryService:
                     for row in page_member_rows
                 ),
                 next_cursor=member_next_cursor,
+                total_count=total_count,
             )
 
         online_rows = await self._read_repo.rooms_by_online_member_count(
@@ -311,18 +333,20 @@ class StudyQueryService:
             if len(online_rows) > limit and exact_room_id is None
             else None
         )
-        return CursorPage(
+        return RoomPage(
             items=tuple(
                 OnlineMemberCountRoomSummary(
                     room_id=row.id,
                     name=row.name,
                     image=row.image,
+                    visibility=row.visibility,
                     join_policy=row.join_policy,
                     online_member_count=row.online_member_count,
                 )
                 for row in page_online_rows
             ),
             next_cursor=online_next_cursor,
+            total_count=total_count,
         )
 
     async def get_room(
@@ -359,13 +383,15 @@ class StudyQueryService:
             )
         if projection is None:
             raise errors.StudyRoomNotFound(str(room_id))
-        if not (actor is not None and actor.is_platform_admin):
+
+        if not ((actor is not None) and (actor.is_platform_admin)):
             is_public = (
                 projection.status is domain.RoomStatus.ACTIVE
                 and projection.visibility is domain.RoomVisibility.VISIBLE
             )
             if not is_public and projection.role is None:
                 raise errors.StudyAccessDenied("room is not publicly visible")
+
         return RoomDetailView(
             room_id=projection.room_id,
             name=projection.name,

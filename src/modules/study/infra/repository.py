@@ -26,6 +26,7 @@ class NewestRoomProjection:
     id: domain.RoomId
     name: str
     image: str
+    visibility: domain.RoomVisibility
     join_policy: domain.RoomJoinPolicy
     created_at: datetime
 
@@ -885,6 +886,7 @@ class StudyReadRepo:
             StudyRoomModel.id,
             StudyRoomModel.name,
             StudyRoomModel.image,
+            StudyRoomModel.visibility,
             StudyRoomModel.join_policy,
             StudyRoomModel.created_at,
         ).where(
@@ -916,11 +918,31 @@ class StudyReadRepo:
                 id=domain.RoomId(room_id),
                 name=name,
                 image=image,
+                visibility=visibility,
                 join_policy=join_policy_value,
                 created_at=created_at,
             )
-            for room_id, name, image, join_policy_value, created_at in rows
+            for room_id, name, image, visibility, join_policy_value, created_at in rows
         ]
+
+    async def room_count(
+        self,
+        session: AsyncSession,
+        *,
+        text: str,
+        join_policy: domain.RoomJoinPolicy | None,
+        user_id: domain.UserId | None,
+        exact_room_id: domain.RoomId | None,
+    ) -> int:
+        statement = sa.select(sa.func.count(StudyRoomModel.id)).where(
+            *self._room_scope_conditions(
+                text=text,
+                join_policy=join_policy,
+                user_id=user_id,
+                exact_room_id=exact_room_id,
+            )
+        )
+        return int(await session.scalar(statement) or 0)
 
     async def rooms_by_member_count(
         self,
@@ -946,6 +968,7 @@ class StudyReadRepo:
             StudyRoomModel.id,
             StudyRoomModel.name,
             StudyRoomModel.image,
+            StudyRoomModel.visibility,
             StudyRoomModel.join_policy,
             StudyRoomModel.created_at,
             StudyRoomModel.capacity,
@@ -986,6 +1009,7 @@ class StudyReadRepo:
                 id=domain.RoomId(room_id),
                 name=name,
                 image=image,
+                visibility=visibility,
                 join_policy=join_policy_value,
                 created_at=created_at,
                 capacity=capacity,
@@ -995,6 +1019,7 @@ class StudyReadRepo:
                 room_id,
                 name,
                 image,
+                visibility,
                 join_policy_value,
                 created_at,
                 capacity,
@@ -1035,6 +1060,7 @@ class StudyReadRepo:
             StudyRoomModel.id,
             StudyRoomModel.name,
             StudyRoomModel.image,
+            StudyRoomModel.visibility,
             StudyRoomModel.join_policy,
             StudyRoomModel.created_at,
             online_member_count,
@@ -1074,6 +1100,7 @@ class StudyReadRepo:
                 id=domain.RoomId(room_id),
                 name=name,
                 image=image,
+                visibility=visibility,
                 join_policy=join_policy_value,
                 created_at=created_at,
                 online_member_count=online_member_count_value,
@@ -1082,6 +1109,7 @@ class StudyReadRepo:
                 room_id,
                 name,
                 image,
+                visibility,
                 join_policy_value,
                 created_at,
                 online_member_count_value,

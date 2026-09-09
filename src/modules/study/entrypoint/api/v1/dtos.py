@@ -177,6 +177,29 @@ type RoomListItemOut = (
 )
 
 
+class MyNewestRoomSummaryOut(NewestRoomSummaryOut):
+    visibility: Annotated[
+        domain.RoomVisibility,
+        Field(description="Whether this room is publicly discoverable."),
+    ]
+
+
+class MyMemberCountRoomSummaryOut(MyNewestRoomSummaryOut):
+    capacity: int | None
+    member_count: Annotated[int, Field(ge=0)]
+
+
+class MyOnlineMemberCountRoomSummaryOut(MyNewestRoomSummaryOut):
+    online_member_count: Annotated[int, Field(ge=0)]
+
+
+type MyRoomListItemOut = (
+    MyNewestRoomSummaryOut
+    | MyMemberCountRoomSummaryOut
+    | MyOnlineMemberCountRoomSummaryOut
+)
+
+
 class RoomDetailOut(RoomSummaryOut):
     owner_id: domain.UserId
     status: domain.RoomStatus
@@ -239,6 +262,10 @@ class SessionOut(BaseModel):
 
 class RoomPageOut(BaseModel):
     items: tuple[RoomListItemOut, ...]
+    total_count: Annotated[
+        int,
+        Field(ge=0, description="Total rooms matching the filters before pagination."),
+    ]
     next_cursor: Annotated[
         str | None,
         Field(
@@ -247,8 +274,18 @@ class RoomPageOut(BaseModel):
     ]
 
 
-class MyRoomPageOut(RoomPageOut):
-    pass
+class MyRoomPageOut(BaseModel):
+    items: tuple[MyRoomListItemOut, ...]
+    total_count: Annotated[
+        int,
+        Field(ge=0, description="Total rooms matching the filters before pagination."),
+    ]
+    next_cursor: Annotated[
+        str | None,
+        Field(
+            description="Opaque sort-specific cursor for the next page; null on the last page."
+        ),
+    ]
 
 
 class MembershipPageOut(BaseModel):
