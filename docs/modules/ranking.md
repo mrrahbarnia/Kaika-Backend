@@ -29,10 +29,11 @@ copy names from Identity without a separately approved public event contract.
 
 ## Membership and Access
 
-- Only active room members and platform administrators may read a leaderboard.
-- Active members may read active or archived room leaderboards.
+- Active and archived room leaderboards are publicly readable. A valid optional
+  Identity token adds the caller's current ranking context when applicable.
 - Soft-deleted room leaderboards are visible only to platform administrators.
-- Former members do not appear.
+- Former members do not appear, and anonymous callers receive no current-user
+  context.
 - All active members appear, including members with a zero score.
 - Only the latest membership cycle counts across every leaderboard. Leaving removes
   the user from all rankings. A rejoin replaces the previous join boundary, resets

@@ -52,5 +52,5 @@ class LeaderboardPageOut(BaseModel):
     period_end: TehranOffsetTimestamp
     calculated_at: TehranOffsetTimestamp
     items: tuple[LeaderboardEntryOut, ...]
-    current_user_context: CurrentUserContextOut | None
+    current_user_context: CurrentUserContextOut | None = None
     previous_period_top: PreviousPeriodTopOut

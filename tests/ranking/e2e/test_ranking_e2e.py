@@ -264,12 +264,18 @@ def test_out_of_order_projection_ranking_access_and_api(
                     params={"period": "weekly", "limit": 2},
                     headers={"Authorization": f"Bearer {member_token}"},
                 )
-                forbidden = await client.get(
+                anonymous = await client.get(
+                    path,
+                    params={"period": "weekly", "limit": 2},
+                )
+                outsider = await client.get(
                     path,
                     headers={"Authorization": f"Bearer {outsider_token}"},
                 )
                 assert first.status_code == 200
-                assert forbidden.status_code == 403
+                assert anonymous.status_code == 200
+                assert outsider.status_code == 200
+                assert "current_user_context" not in anonymous.json()["data"]
                 first_data = first.json()["data"]
                 assert first_data["timezone"] == "Asia/Tehran"
                 assert first_data["score_unit"] == "seconds"
@@ -304,7 +310,16 @@ def test_out_of_order_projection_ranking_access_and_api(
                     params={"period": "weekly", "limit": 2},
                     headers={"Authorization": f"Bearer {member_token}"},
                 )
+                anonymous_consistency = await client.get(
+                    consistency_path,
+                    params={"period": "weekly", "limit": 2},
+                )
                 assert consistency.status_code == 200
+                assert anonymous_consistency.status_code == 200
+                assert (
+                    "current_user_context"
+                    not in anonymous_consistency.json()["data"]
+                )
                 consistency_data = consistency.json()["data"]
                 assert consistency_data["score_unit"] == "days"
                 assert [item["score"] for item in consistency_data["items"]] == [
@@ -324,6 +339,20 @@ def test_out_of_order_projection_ranking_access_and_api(
                     headers={"Authorization": f"Bearer {member_token}"},
                 )
                 assert unsupported_period.status_code == 422
+                invalid_optional_token = await client.get(
+                    path,
+                    headers={"Authorization": "Bearer invalid-token"},
+                )
+                assert invalid_optional_token.status_code == 401
+
+                openapi = await client.get("/openapi.json")
+                assert openapi.status_code == 200
+                overall_operation = openapi.json()["paths"][
+                    "/v1/ranking/rooms/{room_id}/leaderboards/overall-study-time"
+                ]["get"]
+                assert {"200", "401", "403", "404"}.issubset(
+                    overall_operation["responses"]
+                )
 
                 archived = study_domain.StudyRoomArchived(
                     room_id=room_id,
@@ -341,6 +370,12 @@ def test_out_of_order_projection_ranking_access_and_api(
                         headers={"Authorization": f"Bearer {member_token}"},
                     )
                 ).status_code == 200
+                archived_anonymous = await client.get(path)
+                assert archived_anonymous.status_code == 200
+                assert (
+                    "current_user_context"
+                    not in archived_anonymous.json()["data"]
+                )
 
                 deleted = study_domain.StudyRoomSoftDeleted(
                     room_id=room_id,
@@ -358,6 +393,7 @@ def test_out_of_order_projection_ranking_access_and_api(
                         headers={"Authorization": f"Bearer {member_token}"},
                     )
                 ).status_code == 403
+                assert (await client.get(path)).status_code == 403
                 assert (
                     await client.get(
                         path,

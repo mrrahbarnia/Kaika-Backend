@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query, status
 
 from src.modules.identity.application import TokenIdentity
 from src.shared.entrypoint import AppBaseException, HTTPResponse, documented_errors
-from src.shared.entrypoint.dependencies import get_token_payload
+from src.shared.entrypoint.dependencies import get_optional_token_payload
 
 from .... import application, domain
 from . import dependencies, dtos
@@ -35,14 +35,40 @@ def _actor(identity: TokenIdentity) -> application.ActorContext:
     )
 
 
+def _optional_actor(
+    identity: TokenIdentity | None,
+) -> application.ActorContext | None:
+    return _actor(identity) if identity is not None else None
+
+
+def _page_out(
+    page: application.LeaderboardPageView,
+    *,
+    include_context: bool,
+) -> dtos.LeaderboardPageOut:
+    payload: dict[str, object] = {
+        "timezone": page.timezone,
+        "score_unit": page.score_unit,
+        "period_start": page.period_start,
+        "period_end": page.period_end,
+        "calculated_at": page.calculated_at,
+        "items": page.items,
+        "previous_period_top": page.previous_period_top,
+    }
+    if include_context:
+        payload["current_user_context"] = page.current_user_context
+    return dtos.LeaderboardPageOut.model_validate(payload, from_attributes=True)
+
+
 @router.get(
     "/rooms/{room_id}/leaderboards/overall-study-time",
     status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.LeaderboardPageOut],
+    response_model_exclude_unset=True,
     response_description="Overall study-time leaderboard page retrieved.",
     responses=documented_errors(
         {
-            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The optional access token is invalid.",
             status.HTTP_403_FORBIDDEN: "The caller cannot view this leaderboard.",
             status.HTTP_404_NOT_FOUND: "The room or leaderboard was not found.",
         }
@@ -50,7 +76,7 @@ def _actor(identity: TokenIdentity) -> application.ActorContext:
 )
 async def overall_study_time(
     room_id: domain.RoomId,
-    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    identity: Annotated[TokenIdentity | None, Depends(get_optional_token_payload)],
     query: Annotated[
         application.RankingQueryService,
         Depends(dependencies.get_ranking_query_service),
@@ -60,7 +86,7 @@ async def overall_study_time(
 ) -> HTTPResponse[dtos.LeaderboardPageOut]:
     try:
         page = await query.overall_study_time(
-            _actor(identity),
+            _optional_actor(identity),
             room_id=room_id,
             period=period,
             limit=limit,
@@ -71,7 +97,7 @@ async def overall_study_time(
     return HTTPResponse(
         success=True,
         message="Overall study-time leaderboard retrieved.",
-        data=dtos.LeaderboardPageOut.model_validate(page, from_attributes=True),
+        data=_page_out(page, include_context=identity is not None),
     )
 
 
@@ -79,10 +105,11 @@ async def overall_study_time(
     "/rooms/{room_id}/leaderboards/consistency",
     status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.LeaderboardPageOut],
+    response_model_exclude_unset=True,
     response_description="Consistency leaderboard page retrieved.",
     responses=documented_errors(
         {
-            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The optional access token is invalid.",
             status.HTTP_403_FORBIDDEN: "The caller cannot view this leaderboard.",
             status.HTTP_404_NOT_FOUND: "The room or leaderboard was not found.",
         }
@@ -90,7 +117,7 @@ async def overall_study_time(
 )
 async def consistency(
     room_id: domain.RoomId,
-    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    identity: Annotated[TokenIdentity | None, Depends(get_optional_token_payload)],
     query: Annotated[
         application.RankingQueryService,
         Depends(dependencies.get_ranking_query_service),
@@ -100,7 +127,7 @@ async def consistency(
 ) -> HTTPResponse[dtos.LeaderboardPageOut]:
     try:
         page = await query.consistency(
-            _actor(identity),
+            _optional_actor(identity),
             room_id=room_id,
             period=period,
             limit=limit,
@@ -111,5 +138,5 @@ async def consistency(
     return HTTPResponse(
         success=True,
         message="Consistency leaderboard retrieved.",
-        data=dtos.LeaderboardPageOut.model_validate(page, from_attributes=True),
+        data=_page_out(page, include_context=identity is not None),
     )

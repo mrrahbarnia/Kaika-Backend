@@ -36,7 +36,7 @@ class RankingQueryService:
 
     async def overall_study_time(
         self,
-        actor: ActorContext,
+        actor: ActorContext | None,
         *,
         room_id: domain.RoomId,
         period: domain.LeaderboardPeriod,
@@ -52,7 +52,7 @@ class RankingQueryService:
 
     async def consistency(
         self,
-        actor: ActorContext,
+        actor: ActorContext | None,
         *,
         room_id: domain.RoomId,
         period: domain.LeaderboardPeriod,
@@ -68,7 +68,7 @@ class RankingQueryService:
 
     async def _leaderboard(
         self,
-        actor: ActorContext,
+        actor: ActorContext | None,
         *,
         room_id: domain.RoomId,
         leaderboard: domain.LeaderboardKind,
@@ -95,7 +95,7 @@ class RankingQueryService:
                 window=window,
                 calculated_at=calculated_at,
                 limit=limit,
-                focus_user_id=actor.user_id,
+                focus_user_id=actor.user_id if actor is not None else None,
             )
 
             previous_rows = await self._ranked_scores(
@@ -111,7 +111,11 @@ class RankingQueryService:
 
         page_rows = [row for row in rows if row.position <= limit]
         context: CurrentUserContextView | None = None
-        focused = next((row for row in rows if row.user_id == actor.user_id), None)
+        focused = (
+            next((row for row in rows if row.user_id == actor.user_id), None)
+            if actor is not None
+            else None
+        )
         if (focused is not None) and (focused.position > limit):
             upper = next(
                 (row for row in rows if row.position == focused.position - 1), None
@@ -151,7 +155,7 @@ class RankingQueryService:
         self,
         session: AsyncSession,
         *,
-        actor: ActorContext,
+        actor: ActorContext | None,
         room_id: domain.RoomId,
     ) -> None:
         room = await self._repo.get_room(session, room_id)
@@ -160,17 +164,10 @@ class RankingQueryService:
             raise errors.RankingRoomNotFound(str(room_id))
 
         if room.status is domain.RankingRoomStatus.SOFT_DELETED:
-            if not actor.is_platform_admin:
+            if (actor is None) or (not actor.is_platform_admin):
                 raise errors.RankingAccessDenied(
                     "soft-deleted room requires a platform administrator"
                 )
-
-        elif (not actor.is_platform_admin) and (
-            not await self._repo.is_active_member(
-                session, room_id=room_id, user_id=actor.user_id
-            )
-        ):
-            raise errors.RankingAccessDenied("active room membership required")
 
     async def _ranked_scores(
         self,
