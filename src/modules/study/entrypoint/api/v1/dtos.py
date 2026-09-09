@@ -222,7 +222,20 @@ class RoomDetailViewOut(BaseModel):
     capacity: int | None
     member_count: Annotated[int, Field(ge=0)]
     invitation_code: str | None
-    role: domain.MembershipRole | None
+    role: Annotated[
+        domain.MembershipRole | None,
+        Field(description="The authenticated caller's active membership role."),
+    ] = None
+    has_pending_join_request: Annotated[
+        bool | None,
+        Field(
+            default=None,
+            description=(
+                "Whether the authenticated caller has a pending join request; "
+                "included only for approval-required rooms."
+            ),
+        ),
+    ]
     pending_join_request_count: Annotated[
         int | None,
         Field(

@@ -404,6 +404,7 @@ class StudyQueryService:
                 projection.invitation_code if projection.role is not None else None
             ),
             role=projection.role,
+            has_pending_join_request=projection.has_pending_join_request,
             pending_join_request_count=projection.pending_join_request_count,
         )
 

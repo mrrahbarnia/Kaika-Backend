@@ -213,6 +213,7 @@ class RoomDetailView:
     member_count: int
     invitation_code: str | None
     role: domain.MembershipRole | None
+    has_pending_join_request: bool | None
     pending_join_request_count: int | None
 
 

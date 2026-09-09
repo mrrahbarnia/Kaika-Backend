@@ -89,8 +89,27 @@ def _room_detail(view: application.RoomDetail) -> dtos.RoomDetailOut:
     return dtos.RoomDetailOut.model_validate(view, from_attributes=True)
 
 
-def _room_detail_view(view: application.RoomDetailView) -> dtos.RoomDetailViewOut:
-    return dtos.RoomDetailViewOut.model_validate(view, from_attributes=True)
+def _room_detail_view(
+    view: application.RoomDetailView,
+    *,
+    include_caller_context: bool,
+) -> dtos.RoomDetailViewOut:
+    payload: dict[str, object] = {
+        "room_id": view.room_id,
+        "name": view.name,
+        "image": view.image,
+        "description": view.description,
+        "join_policy": view.join_policy,
+        "capacity": view.capacity,
+        "member_count": view.member_count,
+        "invitation_code": view.invitation_code,
+        "pending_join_request_count": view.pending_join_request_count,
+    }
+    if include_caller_context:
+        payload["role"] = view.role
+        if view.join_policy is domain.RoomJoinPolicy.APPROVAL_REQUIRED:
+            payload["has_pending_join_request"] = view.has_pending_join_request
+    return dtos.RoomDetailViewOut.model_validate(payload)
 
 
 @router.get(
@@ -215,6 +234,7 @@ async def create_room(
     "/rooms/{room_id}",
     status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.RoomDetailViewOut],
+    response_model_exclude_unset=True,
     response_description="Study room detail retrieved.",
     responses=documented_errors(
         {
@@ -238,7 +258,9 @@ async def get_room(
         _raise_http(error)
 
     return HTTPResponse(
-        success=True, message="Study room retrieved.", data=_room_detail_view(view)
+        success=True,
+        message="Study room retrieved.",
+        data=_room_detail_view(view, include_caller_context=identity is not None),
     )
 
 

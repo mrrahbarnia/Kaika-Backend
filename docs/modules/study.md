@@ -281,9 +281,13 @@ contract; Study never queries the producer's tables.
 Public callers may discover active, visible rooms and fetch their current detail.
 The room-detail response is a read projection containing the room ID, image, name,
 description, join policy, capacity, active-member count, caller role, and an
-invitation code for active members. A pending join-request count is included only
-for owners and admins when the join policy is approval-required; it is omitted for
-all other callers. A valid optional Identity token additionally permits an active
+invitation code for active members. Anonymous responses omit the caller role.
+Authenticated responses include the caller role (or `null` when the caller is not
+an active member). For approval-required rooms, authenticated responses also include
+whether that caller has a pending join request; this field is omitted for anonymous
+callers and for open rooms. A pending join-request count is included only for owners
+and admins when the join policy is approval-required; it is omitted for all other
+callers. A valid optional Identity token additionally permits an active
 member to view hidden or archived rooms and a platform administrator to view all
 room states. All mutations, membership/request lists, and personal session reads
 require authentication; the room active-session summary is public for active

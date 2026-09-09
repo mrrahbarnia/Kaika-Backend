@@ -120,7 +120,8 @@ def test_study_api_history_membership_sessions_and_outbox(
                 public_data = public_detail.json()["data"]
                 assert public_data["name"] == "Original unethical name"
                 assert public_data["image"] == "original-image"
-                assert public_data["role"] is None
+                assert "role" not in public_data
+                assert "has_pending_join_request" not in public_data
                 assert public_data["invitation_code"] is None
                 assert "pending_join_request_count" not in public_data
                 assert set(public_data) == {
@@ -132,7 +133,6 @@ def test_study_api_history_membership_sessions_and_outbox(
                     "capacity",
                     "member_count",
                     "invitation_code",
-                    "role",
                 }
 
                 edited = await client.patch(
@@ -918,6 +918,9 @@ def test_study_room_search_sort_projections_and_cursors(
         beta_member_headers: dict[str, str] = {
             "Authorization": f"Bearer {_token(beta_member_one_id, identity_domain.PlatformRole.USER)}"
         }
+        beta_pending_headers: dict[str, str] = {
+            "Authorization": f"Bearer {_token(beta_pending_id, identity_domain.PlatformRole.USER)}"
+        }
         beta_admin_headers: dict[str, str] = {
             "Authorization": f"Bearer {_token(admin_id, identity_domain.PlatformRole.USER)}"
         }
@@ -970,7 +973,25 @@ def test_study_room_search_sort_projections_and_cursors(
                 beta_member_data = beta_member_detail.json()["data"]
                 assert beta_member_data["role"] == "member"
                 assert beta_member_data["invitation_code"] == "BetaCode"
+                assert beta_member_data["has_pending_join_request"] is False
                 assert "pending_join_request_count" not in beta_member_data
+
+                beta_pending_detail = await client.get(
+                    f"/v1/study/rooms/{beta_id}", headers=beta_pending_headers
+                )
+                assert beta_pending_detail.status_code == 200
+                beta_pending_data = beta_pending_detail.json()["data"]
+                assert beta_pending_data["role"] is None
+                assert beta_pending_data["has_pending_join_request"] is True
+
+                alpha_member_detail = await client.get(
+                    f"/v1/study/rooms/{alpha_id}", headers=viewer_headers
+                )
+                assert alpha_member_detail.status_code == 200
+                assert (
+                    "has_pending_join_request"
+                    not in alpha_member_detail.json()["data"]
+                )
 
                 members = await client.get("/v1/study/rooms", params={"sort": "members"})
                 assert members.status_code == 200
@@ -1122,6 +1143,10 @@ def test_study_room_search_sort_projections_and_cursors(
 
                 schema = (await client.get("/openapi.json")).json()
                 schemas = schema["components"]["schemas"]
+                assert (
+                    "has_pending_join_request"
+                    in schemas["RoomDetailViewOut"]["properties"]
+                )
                 assert "total_count" in schemas["RoomPageOut"]["properties"]
                 assert (
                     "visibility"

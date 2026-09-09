@@ -54,6 +54,7 @@ class RoomDetailProjection:
     invitation_code: str
     status: domain.RoomStatus
     role: domain.MembershipRole | None
+    has_pending_join_request: bool | None
     member_count: int
     pending_join_request_count: int | None
 
@@ -754,6 +755,20 @@ class StudyReadRepo:
             .correlate(StudyRoomModel)
             .scalar_subquery()
         )
+        pending_request_for_user: ColumnElement[bool | None]
+        if user_id is None:
+            pending_request_for_user = cast(
+                ColumnElement[bool | None], sa.literal(None, type_=sa.Boolean())
+            )
+        else:
+            pending_request_for_user = cast(
+                ColumnElement[bool | None],
+                sa.exists().where(
+                    RoomJoinRequestModel.room_id == StudyRoomModel.id,
+                    RoomJoinRequestModel.user_id == user_id,
+                    RoomJoinRequestModel.status == domain.JoinRequestStatus.PENDING,
+                ),
+            )
         moderator = membership_role.in_(
             (domain.MembershipRole.OWNER, domain.MembershipRole.ADMIN)
         )
@@ -779,6 +794,7 @@ class StudyReadRepo:
             StudyRoomModel.invitation_code,
             StudyRoomModel.status,
             membership_role,
+            pending_request_for_user,
             member_count,
             visible_pending_count,
         ).where(StudyRoomModel.id == room_id)
@@ -796,6 +812,7 @@ class StudyReadRepo:
             invitation_code,
             status,
             role,
+            selected_has_pending_join_request,
             selected_member_count,
             selected_pending_count,
         ) = row
@@ -810,6 +827,7 @@ class StudyReadRepo:
             invitation_code=invitation_code,
             status=status,
             role=role,
+            has_pending_join_request=selected_has_pending_join_request,
             member_count=selected_member_count,
             pending_join_request_count=selected_pending_count,
         )
