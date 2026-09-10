@@ -261,12 +261,12 @@ def test_out_of_order_projection_ranking_access_and_api(
             ) as client:
                 first = await client.get(
                     path,
-                    params={"period": "weekly", "limit": 2},
+                    params={"limit": 2},
                     headers={"Authorization": f"Bearer {member_token}"},
                 )
                 anonymous = await client.get(
                     path,
-                    params={"period": "weekly", "limit": 2},
+                    params={"limit": 2},
                 )
                 outsider = await client.get(
                     path,
@@ -279,22 +279,24 @@ def test_out_of_order_projection_ranking_access_and_api(
                 first_data = first.json()["data"]
                 assert first_data["timezone"] == "Asia/Tehran"
                 assert first_data["score_unit"] == "seconds"
-                assert first_data["period_start"].endswith("+03:30")
+                assert first_data["week_start"].endswith("+03:30")
                 assert [item["score"] for item in first_data["items"]] == [
                     7200,
                     7200,
                 ], first_data
                 assert [item["rank"] for item in first_data["items"]] == [1, 1]
                 assert "leaderboard" not in first_data
-                assert "period" not in first_data
+                assert "period_start" not in first_data
+                assert "period_end" not in first_data
+                assert "previous_period_top" not in first_data
                 assert "next_cursor" not in first_data
                 assert first_data["current_user_context"] is None
-                assert len(first_data["previous_period_top"]["items"]) == 3
-                assert first_data["previous_period_top"]["items"][0]["score"] == 1800
+                assert len(first_data["previous_week_top"]["items"]) == 3
+                assert first_data["previous_week_top"]["items"][0]["score"] == 1800
 
                 zero_member = await client.get(
                     path,
-                    params={"period": "weekly", "limit": 2},
+                    params={"limit": 2},
                     headers={
                         "Authorization": f"Bearer {_token(UUID(str(zero_user)), identity_domain.PlatformRole.USER)}"
                     },
@@ -307,12 +309,12 @@ def test_out_of_order_projection_ranking_access_and_api(
 
                 consistency = await client.get(
                     consistency_path,
-                    params={"period": "weekly", "limit": 2},
+                    params={"limit": 2},
                     headers={"Authorization": f"Bearer {member_token}"},
                 )
                 anonymous_consistency = await client.get(
                     consistency_path,
-                    params={"period": "weekly", "limit": 2},
+                    params={"limit": 2},
                 )
                 assert consistency.status_code == 200
                 assert anonymous_consistency.status_code == 200
@@ -331,14 +333,16 @@ def test_out_of_order_projection_ranking_access_and_api(
                     1,
                 ]
                 assert consistency_data["current_user_context"] is None
-                assert len(consistency_data["previous_period_top"]["items"]) == 3
-                assert consistency_data["previous_period_top"]["items"][0]["score"] == 1
-                unsupported_period = await client.get(
-                    consistency_path,
-                    params={"period": "yearly"},
-                    headers={"Authorization": f"Bearer {member_token}"},
-                )
-                assert unsupported_period.status_code == 422
+                assert len(consistency_data["previous_week_top"]["items"]) == 3
+                assert consistency_data["previous_week_top"]["items"][0]["score"] == 1
+                for leaderboard_path in (path, consistency_path):
+                    for legacy_period in ("weekly", "monthly", "yearly"):
+                        unsupported_period = await client.get(
+                            leaderboard_path,
+                            params={"period": legacy_period},
+                            headers={"Authorization": f"Bearer {member_token}"},
+                        )
+                        assert unsupported_period.status_code == 422
                 invalid_optional_token = await client.get(
                     path,
                     headers={"Authorization": "Bearer invalid-token"},
@@ -347,12 +351,18 @@ def test_out_of_order_projection_ranking_access_and_api(
 
                 openapi = await client.get("/openapi.json")
                 assert openapi.status_code == 200
-                overall_operation = openapi.json()["paths"][
-                    "/v1/ranking/rooms/{room_id}/leaderboards/overall-study-time"
-                ]["get"]
-                assert {"200", "401", "403", "404"}.issubset(
-                    overall_operation["responses"]
+                ranking_paths = (
+                    "/v1/ranking/rooms/{room_id}/leaderboards/overall-study-time",
+                    "/v1/ranking/rooms/{room_id}/leaderboards/consistency",
                 )
+                for operation_path in ranking_paths:
+                    operation = openapi.json()["paths"][operation_path]["get"]
+                    assert {"200", "401", "403", "404", "422"}.issubset(
+                        operation["responses"]
+                    )
+                    assert "period" not in {
+                        parameter["name"] for parameter in operation["parameters"]
+                    }
 
                 archived = study_domain.StudyRoomArchived(
                     room_id=room_id,

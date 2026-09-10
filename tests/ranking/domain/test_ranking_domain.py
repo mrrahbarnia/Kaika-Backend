@@ -16,43 +16,27 @@ def _session(started_at: datetime, completed_at: datetime) -> domain.StudyContri
 
 @pytest.mark.domain
 def test_week_is_saturday_through_friday_in_tehran() -> None:
-    window = domain.current_period_window(
-        domain.LeaderboardPeriod.WEEKLY,
-        at=datetime(2026, 8, 17, 8, tzinfo=UTC),
-    )
+    window = domain.current_week_window(at=datetime(2026, 8, 17, 8, tzinfo=UTC))
 
     assert window.starts_at == datetime(2026, 8, 14, 20, 30, tzinfo=UTC)
     assert window.ends_at == datetime(2026, 8, 21, 20, 30, tzinfo=UTC)
 
 
 @pytest.mark.domain
-def test_month_and_previous_month_follow_solar_hijri_boundaries() -> None:
-    at = datetime(2026, 3, 21, 8, tzinfo=UTC)
-
-    month = domain.current_period_window(domain.LeaderboardPeriod.MONTHLY, at=at)
-    previous = domain.previous_period_window(month)
-
-    assert month.starts_at == datetime(2026, 3, 20, 20, 30, tzinfo=UTC)
-    assert month.ends_at == datetime(2026, 4, 20, 20, 30, tzinfo=UTC)
-    assert previous.starts_at == datetime(2026, 2, 19, 20, 30, tzinfo=UTC)
-    assert previous.ends_at == month.starts_at
-
-
-@pytest.mark.domain
-def test_leap_esfand_month_ends_at_nowruz() -> None:
-    window = domain.current_period_window(
-        domain.LeaderboardPeriod.MONTHLY,
-        at=datetime(2025, 3, 10, 8, tzinfo=UTC),
+def test_previous_week_precedes_current_week() -> None:
+    current = domain.current_week_window(
+        at=datetime(2026, 8, 15, 8, tzinfo=UTC)
     )
+    previous = domain.previous_week_window(current)
 
-    assert window.starts_at == datetime(2025, 2, 18, 20, 30, tzinfo=UTC)
-    assert window.ends_at == datetime(2025, 3, 20, 20, 30, tzinfo=UTC)
+    assert current.starts_at == datetime(2026, 8, 14, 20, 30, tzinfo=UTC)
+    assert previous.starts_at == datetime(2026, 8, 7, 20, 30, tzinfo=UTC)
+    assert previous.ends_at == current.starts_at
 
 
 @pytest.mark.domain
-def test_study_time_is_clipped_to_period_join_and_calculation_time() -> None:
-    window = domain.PeriodWindow(
-        period=domain.LeaderboardPeriod.WEEKLY,
+def test_study_time_is_clipped_to_week_join_and_calculation_time() -> None:
+    window = domain.WeekWindow(
         starts_at=datetime(2026, 8, 14, 20, 30, tzinfo=UTC),
         ends_at=datetime(2026, 8, 21, 20, 30, tzinfo=UTC),
     )
@@ -79,8 +63,7 @@ def test_study_time_is_clipped_to_period_join_and_calculation_time() -> None:
 
 @pytest.mark.domain
 def test_consistency_counts_distinct_dates_from_the_tehran_join_date() -> None:
-    window = domain.PeriodWindow(
-        period=domain.LeaderboardPeriod.WEEKLY,
+    window = domain.WeekWindow(
         starts_at=datetime(2026, 8, 14, 20, 30, tzinfo=UTC),
         ends_at=datetime(2026, 8, 21, 20, 30, tzinfo=UTC),
     )

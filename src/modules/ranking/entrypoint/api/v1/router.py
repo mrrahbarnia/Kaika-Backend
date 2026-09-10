@@ -1,6 +1,7 @@
 from typing import Annotated, NoReturn
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi.exceptions import RequestValidationError
 
 from src.modules.identity.application import TokenIdentity
 from src.shared.entrypoint import AppBaseException, HTTPResponse, documented_errors
@@ -41,6 +42,21 @@ def _optional_actor(
     return _actor(identity) if identity is not None else None
 
 
+def _reject_legacy_period(request: Request) -> None:
+    if "period" not in request.query_params:
+        return
+    raise RequestValidationError(
+        [
+            {
+                "type": "extra_forbidden",
+                "loc": ("query", "period"),
+                "msg": "Extra inputs are not permitted",
+                "input": request.query_params.getlist("period"),
+            }
+        ]
+    )
+
+
 def _page_out(
     page: application.LeaderboardPageView,
     *,
@@ -49,11 +65,11 @@ def _page_out(
     payload: dict[str, object] = {
         "timezone": page.timezone,
         "score_unit": page.score_unit,
-        "period_start": page.period_start,
-        "period_end": page.period_end,
+        "week_start": page.week_start,
+        "week_end": page.week_end,
         "calculated_at": page.calculated_at,
         "items": page.items,
-        "previous_period_top": page.previous_period_top,
+        "previous_week_top": page.previous_week_top,
     }
     if include_context:
         payload["current_user_context"] = page.current_user_context
@@ -76,19 +92,19 @@ def _page_out(
 )
 async def overall_study_time(
     room_id: domain.RoomId,
+    request: Request,
     identity: Annotated[TokenIdentity | None, Depends(get_optional_token_payload)],
     query: Annotated[
         application.RankingQueryService,
         Depends(dependencies.get_ranking_query_service),
     ],
-    period: domain.LeaderboardPeriod = domain.LeaderboardPeriod.WEEKLY,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> HTTPResponse[dtos.LeaderboardPageOut]:
+    _reject_legacy_period(request)
     try:
         page = await query.overall_study_time(
             _optional_actor(identity),
             room_id=room_id,
-            period=period,
             limit=limit,
         )
     except Exception as error:
@@ -117,19 +133,19 @@ async def overall_study_time(
 )
 async def consistency(
     room_id: domain.RoomId,
+    request: Request,
     identity: Annotated[TokenIdentity | None, Depends(get_optional_token_payload)],
     query: Annotated[
         application.RankingQueryService,
         Depends(dependencies.get_ranking_query_service),
     ],
-    period: domain.LeaderboardPeriod = domain.LeaderboardPeriod.WEEKLY,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> HTTPResponse[dtos.LeaderboardPageOut]:
+    _reject_legacy_period(request)
     try:
         page = await query.consistency(
             _optional_actor(identity),
             room_id=room_id,
-            period=period,
             limit=limit,
         )
     except Exception as error:

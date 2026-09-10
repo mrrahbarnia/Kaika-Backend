@@ -25,9 +25,9 @@ class CurrentUserContextView:
 
 
 @dataclass(frozen=True)
-class PreviousPeriodTopView:
-    period_start: datetime
-    period_end: datetime
+class PreviousWeekTopView:
+    week_start: datetime
+    week_end: datetime
     items: tuple[LeaderboardEntryView, ...]
 
 
@@ -35,9 +35,9 @@ class PreviousPeriodTopView:
 class LeaderboardPageView:
     timezone: str
     score_unit: domain.LeaderboardScoreUnit
-    period_start: datetime
-    period_end: datetime
+    week_start: datetime
+    week_end: datetime
     calculated_at: datetime
     items: tuple[LeaderboardEntryView, ...]
     current_user_context: CurrentUserContextView | None
-    previous_period_top: PreviousPeriodTopView
+    previous_week_top: PreviousWeekTopView

@@ -25,9 +25,9 @@ class LeaderboardEntryOut(BaseModel):
     ]
 
 
-class PreviousPeriodTopOut(BaseModel):
-    period_start: TehranOffsetTimestamp
-    period_end: TehranOffsetTimestamp
+class PreviousWeekTopOut(BaseModel):
+    week_start: TehranOffsetTimestamp
+    week_end: TehranOffsetTimestamp
     items: tuple[LeaderboardEntryOut, ...]
 
 
@@ -42,15 +42,15 @@ class LeaderboardPageOut(BaseModel):
         str,
         Field(
             description=(
-                "IANA timezone used by all period and calculation timestamps in "
+                "IANA timezone used by all week and calculation timestamps in "
                 "this response; currently Asia/Tehran."
             )
         ),
     ]
     score_unit: domain.LeaderboardScoreUnit
-    period_start: TehranOffsetTimestamp
-    period_end: TehranOffsetTimestamp
+    week_start: TehranOffsetTimestamp
+    week_end: TehranOffsetTimestamp
     calculated_at: TehranOffsetTimestamp
     items: tuple[LeaderboardEntryOut, ...]
     current_user_context: CurrentUserContextOut | None = None
-    previous_period_top: PreviousPeriodTopOut
+    previous_week_top: PreviousWeekTopOut

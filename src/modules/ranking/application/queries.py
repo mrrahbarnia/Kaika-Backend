@@ -12,7 +12,7 @@ from .models import (
     CurrentUserContextView,
     LeaderboardEntryView,
     LeaderboardPageView,
-    PreviousPeriodTopView,
+    PreviousWeekTopView,
 )
 
 _TEHRAN = ZoneInfo(domain.TEHRAN_TIMEZONE_NAME)
@@ -39,14 +39,12 @@ class RankingQueryService:
         actor: ActorContext | None,
         *,
         room_id: domain.RoomId,
-        period: domain.LeaderboardPeriod,
         limit: int = 20,
     ) -> LeaderboardPageView:
         return await self._leaderboard(
             actor,
             room_id=room_id,
             leaderboard=domain.LeaderboardKind.OVERALL_STUDY_TIME,
-            period=period,
             limit=limit,
         )
 
@@ -55,14 +53,12 @@ class RankingQueryService:
         actor: ActorContext | None,
         *,
         room_id: domain.RoomId,
-        period: domain.LeaderboardPeriod,
         limit: int = 20,
     ) -> LeaderboardPageView:
         return await self._leaderboard(
             actor,
             room_id=room_id,
             leaderboard=domain.LeaderboardKind.CONSISTENCY,
-            period=period,
             limit=limit,
         )
 
@@ -72,15 +68,14 @@ class RankingQueryService:
         *,
         room_id: domain.RoomId,
         leaderboard: domain.LeaderboardKind,
-        period: domain.LeaderboardPeriod,
         limit: int,
     ) -> LeaderboardPageView:
         if not 1 <= limit <= 100:
             raise ValueError("limit must be between 1 and 100")
 
         calculated_at = self._clock()
-        window = domain.current_period_window(period, at=calculated_at)
-        previous_window = domain.previous_period_window(window)
+        window = domain.current_week_window(at=calculated_at)
+        previous_window = domain.previous_week_window(window)
         async with self._session_maker.begin() as session:
             await self._authorize(session, actor=actor, room_id=room_id)
             if not await self._repo.has_leaderboard(
@@ -139,14 +134,14 @@ class RankingQueryService:
                 if leaderboard is domain.LeaderboardKind.OVERALL_STUDY_TIME
                 else domain.LeaderboardScoreUnit.DAYS
             ),
-            period_start=window.starts_at.astimezone(_TEHRAN),
-            period_end=window.ends_at.astimezone(_TEHRAN),
+            week_start=window.starts_at.astimezone(_TEHRAN),
+            week_end=window.ends_at.astimezone(_TEHRAN),
             calculated_at=calculated_at.astimezone(_TEHRAN),
             items=self._entry_views(page_rows),
             current_user_context=context,
-            previous_period_top=PreviousPeriodTopView(
-                period_start=previous_window.starts_at.astimezone(_TEHRAN),
-                period_end=previous_window.ends_at.astimezone(_TEHRAN),
+            previous_week_top=PreviousWeekTopView(
+                week_start=previous_window.starts_at.astimezone(_TEHRAN),
+                week_end=previous_window.ends_at.astimezone(_TEHRAN),
                 items=self._entry_views(previous_rows[:3]),
             ),
         )
@@ -163,11 +158,12 @@ class RankingQueryService:
         if (room is None) or (room.status is None):
             raise errors.RankingRoomNotFound(str(room_id))
 
-        if room.status is domain.RankingRoomStatus.SOFT_DELETED:
-            if (actor is None) or (not actor.is_platform_admin):
-                raise errors.RankingAccessDenied(
-                    "soft-deleted room requires a platform administrator"
-                )
+        if room.status is domain.RankingRoomStatus.SOFT_DELETED and (
+            (actor is None) or (not actor.is_platform_admin)
+        ):
+            raise errors.RankingAccessDenied(
+                "soft-deleted room requires a platform administrator"
+            )
 
     async def _ranked_scores(
         self,
@@ -175,7 +171,7 @@ class RankingQueryService:
         *,
         leaderboard: domain.LeaderboardKind,
         room_id: domain.RoomId,
-        window: domain.PeriodWindow,
+        window: domain.WeekWindow,
         calculated_at: datetime,
         limit: int,
         focus_user_id: domain.UserId | None,

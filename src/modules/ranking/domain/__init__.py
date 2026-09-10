@@ -2,22 +2,21 @@ from .errors import InvalidRankingTimestamp, RankingError
 from .models import (
     ConsistencyContribution,
     LeaderboardKind,
-    LeaderboardPeriod,
     LeaderboardScoreUnit,
-    PeriodWindow,
     RankedUserScore,
     RankingMembershipStatus,
     RankingRoomStatus,
     StudyContribution,
     UserScore,
+    WeekWindow,
 )
 from .policies import (
     TEHRAN_TIMEZONE_NAME,
     apply_competition_ranks,
     calculate_consistency_days,
     calculate_study_time_seconds,
-    current_period_window,
-    previous_period_window,
+    current_week_window,
+    previous_week_window,
 )
 from .types import LeaderboardId, RoomId, SessionId, UserId
 
@@ -27,9 +26,7 @@ __all__ = [
     "InvalidRankingTimestamp",
     "LeaderboardId",
     "LeaderboardKind",
-    "LeaderboardPeriod",
     "LeaderboardScoreUnit",
-    "PeriodWindow",
     "RankedUserScore",
     "RankingError",
     "RankingMembershipStatus",
@@ -39,9 +36,10 @@ __all__ = [
     "StudyContribution",
     "UserId",
     "UserScore",
+    "WeekWindow",
     "apply_competition_ranks",
     "calculate_consistency_days",
     "calculate_study_time_seconds",
-    "current_period_window",
-    "previous_period_window",
+    "current_week_window",
+    "previous_week_window",
 ]

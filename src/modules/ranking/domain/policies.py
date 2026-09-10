@@ -1,56 +1,41 @@
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from persiantools.jdatetime import JalaliDate
-
 from . import errors
 from .models import (
     ConsistencyContribution,
-    LeaderboardPeriod,
-    PeriodWindow,
     RankedUserScore,
     StudyContribution,
     UserScore,
+    WeekWindow,
 )
 
 TEHRAN_TIMEZONE_NAME = "Asia/Tehran"
 TEHRAN_TIMEZONE = ZoneInfo(TEHRAN_TIMEZONE_NAME)
 
 
-def current_period_window(period: LeaderboardPeriod, *, at: datetime) -> PeriodWindow:
+def current_week_window(*, at: datetime) -> WeekWindow:
     _validate_utc(at)
     local_date = at.astimezone(TEHRAN_TIMEZONE).date()
-    jalali_date = _jalali_from_gregorian(local_date)
+    days_since_saturday = (local_date.weekday() - 5) % 7
+    starts_on = local_date - timedelta(days=days_since_saturday)
+    ends_on = starts_on + timedelta(days=7)
 
-    if period is LeaderboardPeriod.WEEKLY:
-        starts_on = local_date - timedelta(days=jalali_date.weekday())
-        ends_on = starts_on + timedelta(days=7)
-
-    # Monthly period
-    else:
-        starts_on = _jalali_date(jalali_date.year, jalali_date.month, 1).to_gregorian()
-        next_year = jalali_date.year + int(jalali_date.month == 12)
-        next_month = 1 if jalali_date.month == 12 else jalali_date.month + 1
-        ends_on = _jalali_date(next_year, next_month, 1).to_gregorian()
-
-    return PeriodWindow(
-        period=period,
+    return WeekWindow(
         starts_at=_local_midnight_utc(starts_on),
         ends_at=_local_midnight_utc(ends_on),
     )
 
 
-def previous_period_window(window: PeriodWindow) -> PeriodWindow:
-    return current_period_window(
-        window.period, at=window.starts_at - timedelta(microseconds=1)
-    )
+def previous_week_window(window: WeekWindow) -> WeekWindow:
+    return current_week_window(at=window.starts_at - timedelta(microseconds=1))
 
 
 def calculate_study_time_seconds(
     contributions: tuple[StudyContribution, ...],
     *,
     joined_at: datetime,
-    window: PeriodWindow,
+    window: WeekWindow,
     calculated_at: datetime,
 ) -> int:
     _validate_utc(joined_at)
@@ -69,7 +54,7 @@ def calculate_consistency_days(
     contributions: tuple[ConsistencyContribution, ...],
     *,
     joined_at: datetime,
-    window: PeriodWindow,
+    window: WeekWindow,
     calculated_at: datetime,
 ) -> int:
     _validate_utc(joined_at)
@@ -112,14 +97,6 @@ def apply_competition_ranks(
 
 def _local_midnight_utc(value: date) -> datetime:
     return datetime.combine(value, time.min, tzinfo=TEHRAN_TIMEZONE).astimezone(UTC)
-
-
-def _jalali_from_gregorian(value: date) -> JalaliDate:
-    return JalaliDate(value)  # type: ignore[no-untyped-call]
-
-
-def _jalali_date(year: int, month: int, day: int) -> JalaliDate:
-    return JalaliDate(year, month, day)  # type: ignore[no-untyped-call]
 
 
 def _validate_utc(value: datetime) -> None:

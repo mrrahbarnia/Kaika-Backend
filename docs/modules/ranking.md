@@ -21,8 +21,8 @@ uses no Redis state.
 Every projected Study room has enabled `OVERALL_STUDY_TIME` and `CONSISTENCY`
 leaderboards. A leaderboard definition is separate from its metric contribution
 data so later progression and contribution leaderboards can reuse room access,
-membership projection, period calculation, pagination, and delivery idempotency
-while owning metric-specific policies and tables.
+membership projection, weekly-window calculation, pagination, and delivery
+idempotency while owning metric-specific policies and tables.
 
 The V1 leaderboard returns user identifiers only. It must not query Identity or
 copy names from Identity without a separately approved public event contract.
@@ -50,7 +50,7 @@ Ranking-owned receipt in the same transaction as its changes.
 Only completed Study sessions with both start and completion timestamps contribute.
 Legacy completion facts without `started_at` are acknowledged and ignored. Study
 time is uncapped. A contribution is the exact overlap of the half-open session
-interval with the selected period, the calculation time, and the member's latest
+interval with the current week, the calculation time, and the member's latest
 join boundary. Overlaps are summed before the result is truncated to whole seconds.
 
 Equal scores use competition ranking (`1, 2, 2, 4`). Rows are ordered by score
@@ -60,27 +60,24 @@ descending and then user ID ascending.
 
 Ranking consumes Gamification's public `StreakAdvanced` fact and stores one
 immutable contribution per user and Tehran activity date. A consistency score is
-the number of distinct advanced dates inside the selected period, no later than
+the number of distinct advanced dates inside the current week, no later than
 the calculation date, and on or after the Tehran calendar date of the member's
 latest join. An advancement on the join date counts regardless of join time.
 
 The event's cumulative `streak_days` value is retained for audit but does not
-replace the period score. Recovery restoration, frozen days, and planned rests do
+replace the weekly score. Recovery restoration, frozen days, and planned rests do
 not contribute unless Gamification emits `StreakAdvanced` for a date.
 
-## Calendar Periods
+## Weekly Window
 
-All tabs describe the current Solar Hijri period in `Asia/Tehran`:
-
-- `WEEKLY`: Saturday 00:00 through the following Saturday 00:00.
-- `MONTHLY`: the first instant of the current Persian month through the first
-  instant of the next Persian month.
+All leaderboards describe the current week in `Asia/Tehran`, from Saturday 00:00
+through the following Saturday 00:00. Leaderboard periods are not selectable.
 Local boundaries are converted to UTC instants for persistence queries. Active
 sessions do not contribute until their completion event is consumed.
 
-Every response also includes the immediately preceding period's top three current
+Every response also includes the immediately preceding week's top three current
 members. The podium uses the current active-membership projection and latest join
-boundary, excludes members whose score for that period is zero, returns at most
+boundary, excludes members whose score for that week is zero, returns at most
 three deterministically ordered rows even at a tie, and retains competition rank
 values. Former members are not historical winners.
 
@@ -104,14 +101,15 @@ mapping.
 ## API
 
 `GET /v1/ranking/rooms/{room_id}/leaderboards/overall-study-time` and
-`GET /v1/ranking/rooms/{room_id}/leaderboards/consistency` accept the period and
-a bounded page size. The limit returns the first N deterministically ordered
+`GET /v1/ranking/rooms/{room_id}/leaderboards/consistency` accept a bounded page
+size. The limit returns the first N deterministically ordered
 users. When the authenticated user is outside that set, the response also
 returns their current entry and the immediately adjacent entries above and
-below them. Both return Tehran-offset current and previous period boundaries,
+below them. Both return Tehran-offset current and previous week boundaries,
 calculation time, score unit, generic ranked `(rank, user_id, score)` rows, and
-the previous period's podium. The response does not repeat the leaderboard kind
-or period, which are implied by the endpoint and request.
+the previous week's podium. The response does not repeat the leaderboard kind,
+which is implied by the endpoint. Any legacy `period` query parameter is rejected
+as invalid input.
 
 ## Persistence and Concurrency
 

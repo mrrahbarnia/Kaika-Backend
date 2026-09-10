@@ -10,11 +10,6 @@ class LeaderboardKind(StrEnum):
     CONSISTENCY = auto()
 
 
-class LeaderboardPeriod(StrEnum):
-    WEEKLY = auto()
-    MONTHLY = auto()
-
-
 class LeaderboardScoreUnit(StrEnum):
     SECONDS = auto()
     DAYS = auto()
@@ -32,8 +27,7 @@ class RankingMembershipStatus(StrEnum):
 
 
 @dataclass(frozen=True, kw_only=True)
-class PeriodWindow:
-    period: LeaderboardPeriod
+class WeekWindow:
     starts_at: datetime
     ends_at: datetime
 
@@ -42,7 +36,7 @@ class PeriodWindow:
         _validate_utc(self.ends_at)
 
         if self.ends_at <= self.starts_at:
-            raise errors.InvalidRankingTimestamp("period end must follow its start")
+            raise errors.InvalidRankingTimestamp("week end must follow its start")
 
 
 @dataclass(frozen=True, kw_only=True)
