@@ -18,11 +18,11 @@ uses no Redis state.
 
 ## Leaderboards
 
-Every projected Study room has enabled `OVERALL_STUDY_TIME` and `CONSISTENCY`
-leaderboards. A leaderboard definition is separate from its metric contribution
-data so later progression and contribution leaderboards can reuse room access,
-membership projection, weekly-window calculation, pagination, and delivery
-idempotency while owning metric-specific policies and tables.
+Every projected Study room has enabled `OVERALL_STUDY_TIME`, `CONSISTENCY`, and
+`PROGRESSION` leaderboards. A leaderboard definition is separate from its metric
+contribution data so later leaderboard kinds can reuse room access, membership
+projection, weekly-window calculation, pagination, and delivery idempotency while
+owning metric-specific policies and tables.
 
 The V1 leaderboard returns user identifiers only. It must not query Identity or
 copy names from Identity without a separately approved public event contract.
@@ -68,6 +68,31 @@ The event's cumulative `streak_days` value is retained for audit but does not
 replace the weekly score. Recovery restoration, frozen days, and planned rests do
 not contribute unless Gamification emits `StreakAdvanced` for a date.
 
+## Progression Rules
+
+Progression compares the current partial week with the equivalent portion of the
+previous week. Study time uses the exact corresponding Tehran weekday and local
+time. Consistency uses all distinct activity dates through the corresponding
+Tehran weekday because its source fact has date granularity.
+
+Each metric uses bounded symmetric progression:
+
+```text
+metric_progress = 100 * (current - previous) / max(current, previous)
+```
+
+Both-zero values produce zero. Zero-to-positive produces `+100`, and
+positive-to-zero produces `-100`. The final score is 70% study-time progression
+and 30% consistency progression, rounded to a whole percent with halves away from
+zero. Scores therefore remain between `-100` and `+100`.
+
+A member is eligible when at least one enabled metric has a nonzero value in the
+previous comparison window. The latest membership-cycle boundary applies to both
+windows, so a new or recently rejoined member without an eligible baseline does
+not appear and receives no current-user context. Enabled metric weights are global
+Ranking configuration stored as positive basis points totaling 10,000. Adding a
+metric requires a calculator and a configuration row, not a table redesign.
+
 ## Weekly Window
 
 All leaderboards describe the current week in `Asia/Tehran`, from Saturday 00:00
@@ -80,6 +105,10 @@ members. The podium uses the current active-membership projection and latest joi
 boundary, excludes members whose score for that week is zero, returns at most
 three deterministically ordered rows even at a tie, and retains competition rank
 values. Former members are not historical winners.
+
+For progression, the previous-week podium compares the equivalent partial span of
+the previous week with the same span two weeks ago. It includes only eligible
+members with a positive progression score and may contain fewer than three rows.
 
 ## Incoming Events
 
@@ -100,8 +129,9 @@ mapping.
 
 ## API
 
-`GET /v1/ranking/rooms/{room_id}/leaderboards/overall-study-time` and
-`GET /v1/ranking/rooms/{room_id}/leaderboards/consistency` accept a bounded page
+`GET /v1/ranking/rooms/{room_id}/leaderboards/overall-study-time`,
+`GET /v1/ranking/rooms/{room_id}/leaderboards/consistency`, and
+`GET /v1/ranking/rooms/{room_id}/leaderboards/progression` accept a bounded page
 size. The limit returns the first N deterministically ordered
 users. When the authenticated user is outside that set, the response also
 returns their current entry and the immediately adjacent entries above and
@@ -117,3 +147,5 @@ PostgreSQL is authoritative. Ranking tables have no foreign keys into another
 bounded context. Unique constraints protect leaderboard kinds, session
 contributions, and event receipts. Conditional upserts protect current projections;
 immutable contribution inserts protect duplicate Study-session and streak facts.
+Progression scores are derived at query time; they are not persisted or copied into
+a separate contribution table.

@@ -8,11 +8,13 @@ from . import errors, types
 class LeaderboardKind(StrEnum):
     OVERALL_STUDY_TIME = auto()
     CONSISTENCY = auto()
+    PROGRESSION = auto()
 
 
 class LeaderboardScoreUnit(StrEnum):
     SECONDS = auto()
     DAYS = auto()
+    PERCENT = auto()
 
 
 class RankingRoomStatus(StrEnum):
@@ -66,13 +68,21 @@ class ConsistencyContribution:
 
 
 @dataclass(frozen=True, kw_only=True)
+class ProgressionMetricWeight:
+    kind: LeaderboardKind
+    weight_basis_points: int
+
+    def __post_init__(self) -> None:
+        if self.kind is LeaderboardKind.PROGRESSION:
+            raise ValueError("progression cannot include itself as a metric")
+        if not 1 <= self.weight_basis_points <= 10_000:
+            raise ValueError("progression metric weight must be between 1 and 10000")
+
+
+@dataclass(frozen=True, kw_only=True)
 class UserScore:
     user_id: types.UserId
     score: int
-
-    def __post_init__(self) -> None:
-        if self.score < 0:
-            raise ValueError("leaderboard score cannot be negative")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -80,7 +90,6 @@ class RankedUserScore(UserScore):
     rank: int
 
     def __post_init__(self) -> None:
-        super().__post_init__()
         if self.rank < 1:
             raise ValueError("rank must be positive")
 

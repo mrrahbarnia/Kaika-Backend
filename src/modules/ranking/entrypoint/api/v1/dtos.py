@@ -21,7 +21,12 @@ class LeaderboardEntryOut(BaseModel):
     user_id: domain.UserId
     score: Annotated[
         int,
-        Field(description="Value interpreted using the response's score_unit field."),
+        Field(
+            description=(
+                "Value interpreted using the response's score_unit field. Progression "
+                "scores are signed whole percentages from -100 through 100."
+            )
+        ),
     ]
 
 

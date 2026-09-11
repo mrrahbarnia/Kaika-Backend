@@ -1,9 +1,11 @@
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
 from . import errors
 from .models import (
     ConsistencyContribution,
+    ProgressionMetricWeight,
     RankedUserScore,
     StudyContribution,
     UserScore,
@@ -29,6 +31,61 @@ def current_week_window(*, at: datetime) -> WeekWindow:
 
 def previous_week_window(window: WeekWindow) -> WeekWindow:
     return current_week_window(at=window.starts_at - timedelta(microseconds=1))
+
+
+def corresponding_previous_week_at(*, at: datetime) -> datetime:
+    _validate_utc(at)
+    local_at = at.astimezone(TEHRAN_TIMEZONE)
+    return (local_at - timedelta(days=7)).astimezone(UTC)
+
+
+def calculate_metric_progression(
+    *, current_score: int, previous_score: int
+) -> Decimal:
+    if (current_score < 0) or (previous_score < 0):
+        raise ValueError("progression inputs cannot be negative")
+    denominator = max(current_score, previous_score)
+    if denominator == 0:
+        return Decimal(0)
+    return (
+        Decimal(100) * Decimal(current_score - previous_score) / Decimal(denominator)
+    )
+
+
+def has_progression_baseline(previous_scores: tuple[int, ...]) -> bool:
+    if any(score < 0 for score in previous_scores):
+        raise ValueError("progression baselines cannot be negative")
+    return any(score > 0 for score in previous_scores)
+
+
+def validate_progression_weights(
+    weights: tuple[ProgressionMetricWeight, ...],
+) -> None:
+    if not weights:
+        raise ValueError("progression requires at least one enabled metric")
+    if len({weight.kind for weight in weights}) != len(weights):
+        raise ValueError("progression metric kinds must be unique")
+    if sum(weight.weight_basis_points for weight in weights) != 10_000:
+        raise ValueError("progression metric weights must total 10000 basis points")
+
+
+def calculate_progression_score(
+    metrics: tuple[tuple[ProgressionMetricWeight, int, int], ...],
+) -> int:
+    weights = tuple(metric[0] for metric in metrics)
+    validate_progression_weights(weights)
+    weighted_score = sum(
+        (
+            calculate_metric_progression(
+                current_score=current_score,
+                previous_score=previous_score,
+            )
+            * weight.weight_basis_points
+            for weight, current_score, previous_score in metrics
+        ),
+        start=Decimal(0),
+    ) / Decimal(10_000)
+    return int(weighted_score.quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
 def calculate_study_time_seconds(

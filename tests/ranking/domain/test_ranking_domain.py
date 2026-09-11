@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -11,6 +12,15 @@ def _session(started_at: datetime, completed_at: datetime) -> domain.StudyContri
         session_id=domain.SessionId(uuid4()),
         started_at=started_at,
         completed_at=completed_at,
+    )
+
+
+def _weight(
+    kind: domain.LeaderboardKind, weight_basis_points: int
+) -> domain.ProgressionMetricWeight:
+    return domain.ProgressionMetricWeight(
+        kind=kind,
+        weight_basis_points=weight_basis_points,
     )
 
 
@@ -32,6 +42,88 @@ def test_previous_week_precedes_current_week() -> None:
     assert current.starts_at == datetime(2026, 8, 14, 20, 30, tzinfo=UTC)
     assert previous.starts_at == datetime(2026, 8, 7, 20, 30, tzinfo=UTC)
     assert previous.ends_at == current.starts_at
+
+
+@pytest.mark.domain
+def test_corresponding_previous_week_preserves_tehran_weekday_and_time() -> None:
+    previous = domain.corresponding_previous_week_at(
+        at=datetime(2026, 8, 17, 12, 15, tzinfo=UTC)
+    )
+
+    assert previous == datetime(2026, 8, 10, 12, 15, tzinfo=UTC)
+
+
+@pytest.mark.domain
+@pytest.mark.parametrize(
+    ("current_score", "previous_score", "expected"),
+    (
+        (10, 1, Decimal(90)),
+        (1, 10, Decimal(-90)),
+        (1, 0, Decimal(100)),
+        (0, 1, Decimal(-100)),
+        (0, 0, Decimal(0)),
+    ),
+)
+def test_metric_progression_is_bounded_and_symmetric(
+    current_score: int,
+    previous_score: int,
+    expected: Decimal,
+) -> None:
+    assert (
+        domain.calculate_metric_progression(
+            current_score=current_score,
+            previous_score=previous_score,
+        )
+        == expected
+    )
+
+
+@pytest.mark.domain
+def test_progression_combines_global_weights() -> None:
+    score = domain.calculate_progression_score(
+        (
+            (
+                _weight(domain.LeaderboardKind.OVERALL_STUDY_TIME, 7000),
+                10,
+                1,
+            ),
+            (_weight(domain.LeaderboardKind.CONSISTENCY, 3000), 1, 2),
+        )
+    )
+
+    assert score == 48
+
+
+@pytest.mark.domain
+def test_progression_rounds_halves_away_from_zero() -> None:
+    weight = _weight(domain.LeaderboardKind.OVERALL_STUDY_TIME, 10_000)
+
+    assert domain.calculate_progression_score(((weight, 200, 199),)) == 1
+    assert domain.calculate_progression_score(((weight, 199, 200),)) == -1
+
+
+@pytest.mark.domain
+def test_progression_requires_any_nonzero_previous_metric() -> None:
+    assert not domain.has_progression_baseline((0, 0))
+    assert domain.has_progression_baseline((3600, 0))
+    assert domain.has_progression_baseline((0, 1))
+
+
+@pytest.mark.domain
+def test_competition_ranking_supports_signed_progression_ties() -> None:
+    users = [domain.UserId(uuid4()) for _ in range(4)]
+
+    ranked = domain.apply_competition_ranks(
+        (
+            domain.UserScore(user_id=users[0], score=50),
+            domain.UserScore(user_id=users[1], score=0),
+            domain.UserScore(user_id=users[2], score=-50),
+            domain.UserScore(user_id=users[3], score=-50),
+        )
+    )
+
+    assert [row.rank for row in ranked] == [1, 2, 3, 3]
+    assert [row.score for row in ranked] == [50, 0, -50, -50]
 
 
 @pytest.mark.domain

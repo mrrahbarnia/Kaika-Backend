@@ -54,6 +54,9 @@ class RankingProjectionService:
                 consistency_id=domain.LeaderboardId(
                     uuid5(event_id, domain.LeaderboardKind.CONSISTENCY.value)
                 ),
+                progression_id=domain.LeaderboardId(
+                    uuid5(event_id, domain.LeaderboardKind.PROGRESSION.value)
+                ),
                 room_id=room_id,
                 created_at=occurred_at,
             )

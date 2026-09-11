@@ -3,6 +3,7 @@ from .models import (
     ConsistencyContribution,
     LeaderboardKind,
     LeaderboardScoreUnit,
+    ProgressionMetricWeight,
     RankedUserScore,
     RankingMembershipStatus,
     RankingRoomStatus,
@@ -14,9 +15,14 @@ from .policies import (
     TEHRAN_TIMEZONE_NAME,
     apply_competition_ranks,
     calculate_consistency_days,
+    calculate_metric_progression,
+    calculate_progression_score,
     calculate_study_time_seconds,
+    corresponding_previous_week_at,
     current_week_window,
+    has_progression_baseline,
     previous_week_window,
+    validate_progression_weights,
 )
 from .types import LeaderboardId, RoomId, SessionId, UserId
 
@@ -27,6 +33,7 @@ __all__ = [
     "LeaderboardId",
     "LeaderboardKind",
     "LeaderboardScoreUnit",
+    "ProgressionMetricWeight",
     "RankedUserScore",
     "RankingError",
     "RankingMembershipStatus",
@@ -39,7 +46,12 @@ __all__ = [
     "WeekWindow",
     "apply_competition_ranks",
     "calculate_consistency_days",
+    "calculate_metric_progression",
+    "calculate_progression_score",
     "calculate_study_time_seconds",
+    "corresponding_previous_week_at",
     "current_week_window",
+    "has_progression_baseline",
     "previous_week_window",
+    "validate_progression_weights",
 ]

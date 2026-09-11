@@ -1,5 +1,6 @@
 import asyncio
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -61,6 +62,7 @@ def test_out_of_order_projection_ranking_access_and_api(
     ranking_containers: ContainerEndpoints,
 ) -> None:
     session_maker = _configure(ranking_containers)
+    room_id = study_domain.RoomId(uuid4())
 
     async def scenario() -> None:
         calculated_at = datetime(2026, 8, 17, 12, tzinfo=UTC)
@@ -92,14 +94,13 @@ def test_out_of_order_projection_ranking_access_and_api(
                 jitter_ratio=0,
             ),
         )
-        room_id = study_domain.RoomId(uuid4())
         owner_id = study_domain.UserId(uuid4())
         tied_user_a = study_domain.UserId(uuid4())
         tied_user_b = study_domain.UserId(uuid4())
         zero_user = study_domain.UserId(uuid4())
         outsider_id = uuid4()
         admin_id = uuid4()
-        room_created_at = datetime(2026, 8, 14, 19, tzinfo=UTC)
+        room_created_at = datetime(2026, 7, 25, 19, tzinfo=UTC)
         initial_join = datetime(2026, 8, 15, 8, tzinfo=UTC)
         left_at = datetime(2026, 8, 16, 7, tzinfo=UTC)
         rejoined_at = datetime(2026, 8, 16, 8, tzinfo=UTC)
@@ -158,7 +159,83 @@ def test_out_of_order_projection_ranking_access_and_api(
             completed_at=datetime(2026, 8, 16, 11, tzinfo=UTC),
             occurred_at=datetime(2026, 8, 16, 11, tzinfo=UTC),
         )
+        owner_two_weeks_session = study_domain.StudySessionCompleted(
+            session_id=study_domain.SessionId(uuid4()),
+            room_id=room_id,
+            user_id=owner_id,
+            started_at=datetime(2026, 8, 2, 9, tzinfo=UTC),
+            completed_at=datetime(2026, 8, 2, 11, tzinfo=UTC),
+            occurred_at=datetime(2026, 8, 2, 11, tzinfo=UTC),
+        )
+        owner_previous_week_session = study_domain.StudySessionCompleted(
+            session_id=study_domain.SessionId(uuid4()),
+            room_id=room_id,
+            user_id=owner_id,
+            started_at=datetime(2026, 8, 9, 9, tzinfo=UTC),
+            completed_at=datetime(2026, 8, 9, 11, tzinfo=UTC),
+            occurred_at=datetime(2026, 8, 9, 11, tzinfo=UTC),
+        )
+        tied_b_two_weeks_session = study_domain.StudySessionCompleted(
+            session_id=study_domain.SessionId(uuid4()),
+            room_id=room_id,
+            user_id=tied_user_b,
+            started_at=datetime(2026, 8, 2, 9, tzinfo=UTC),
+            completed_at=datetime(2026, 8, 2, 9, 30, tzinfo=UTC),
+            occurred_at=datetime(2026, 8, 2, 9, 30, tzinfo=UTC),
+        )
+        tied_b_previous_week_session = study_domain.StudySessionCompleted(
+            session_id=study_domain.SessionId(uuid4()),
+            room_id=room_id,
+            user_id=tied_user_b,
+            started_at=datetime(2026, 8, 9, 9, tzinfo=UTC),
+            completed_at=datetime(2026, 8, 9, 10, tzinfo=UTC),
+            occurred_at=datetime(2026, 8, 9, 10, tzinfo=UTC),
+        )
+        tied_b_after_cutoff_session = study_domain.StudySessionCompleted(
+            session_id=study_domain.SessionId(uuid4()),
+            room_id=room_id,
+            user_id=tied_user_b,
+            started_at=datetime(2026, 8, 11, 9, tzinfo=UTC),
+            completed_at=datetime(2026, 8, 11, 19, tzinfo=UTC),
+            occurred_at=datetime(2026, 8, 11, 19, tzinfo=UTC),
+        )
         streak_events = (
+            gamification_domain.StreakAdvanced(
+                user_id=gamification_domain.UserId(owner_id),
+                day=date(2026, 8, 1),
+                streak_days=1,
+                occurred_at=datetime(2026, 8, 1, 10, tzinfo=UTC),
+            ),
+            gamification_domain.StreakAdvanced(
+                user_id=gamification_domain.UserId(owner_id),
+                day=date(2026, 8, 2),
+                streak_days=2,
+                occurred_at=datetime(2026, 8, 2, 10, tzinfo=UTC),
+            ),
+            gamification_domain.StreakAdvanced(
+                user_id=gamification_domain.UserId(owner_id),
+                day=date(2026, 8, 8),
+                streak_days=1,
+                occurred_at=datetime(2026, 8, 8, 10, tzinfo=UTC),
+            ),
+            gamification_domain.StreakAdvanced(
+                user_id=gamification_domain.UserId(owner_id),
+                day=date(2026, 8, 9),
+                streak_days=2,
+                occurred_at=datetime(2026, 8, 9, 10, tzinfo=UTC),
+            ),
+            gamification_domain.StreakAdvanced(
+                user_id=gamification_domain.UserId(tied_user_b),
+                day=date(2026, 8, 2),
+                streak_days=1,
+                occurred_at=datetime(2026, 8, 2, 10, tzinfo=UTC),
+            ),
+            gamification_domain.StreakAdvanced(
+                user_id=gamification_domain.UserId(tied_user_b),
+                day=date(2026, 8, 9),
+                streak_days=1,
+                occurred_at=datetime(2026, 8, 9, 10, tzinfo=UTC),
+            ),
             gamification_domain.StreakAdvanced(
                 user_id=gamification_domain.UserId(owner_id),
                 day=date(2026, 8, 14),
@@ -201,6 +278,12 @@ def test_out_of_order_projection_ranking_access_and_api(
                 streak_days=2,
                 occurred_at=datetime(2026, 8, 15, 10, tzinfo=UTC),
             ),
+            gamification_domain.StreakAdvanced(
+                user_id=gamification_domain.UserId(tied_user_b),
+                day=date(2026, 8, 11),
+                streak_days=2,
+                occurred_at=datetime(2026, 8, 11, 10, tzinfo=UTC),
+            ),
         )
         activations = tuple(
             identity_domain.UserActivated(
@@ -222,6 +305,11 @@ def test_out_of_order_projection_ranking_access_and_api(
             old_cycle_session,
             tied_a_session,
             tied_b_session,
+            owner_two_weeks_session,
+            owner_previous_week_session,
+            tied_b_two_weeks_session,
+            tied_b_previous_week_session,
+            tied_b_after_cutoff_session,
             room_created,
         )
         writer = OutboxWriter(PostgresEventRepo())
@@ -244,17 +332,19 @@ def test_out_of_order_projection_ranking_access_and_api(
         await ranking_application.RankingProjectionService(
             repo=PostgresRankingRepository(), session_maker=session_maker
         ).project_streak_advanced(
-            event_id=streak_events[2].event_id,
+            event_id=streak_events[8].event_id,
             user_id=ranking_domain.UserId(tied_user_a),
-            activity_date=streak_events[2].day,
-            streak_days=streak_events[2].streak_days,
+            activity_date=streak_events[8].day,
+            streak_days=streak_events[8].streak_days,
         )
 
         member_token = _token(UUID(str(tied_user_a)), identity_domain.PlatformRole.USER)
+        owner_token = _token(UUID(str(owner_id)), identity_domain.PlatformRole.USER)
         outsider_token = _token(outsider_id, identity_domain.PlatformRole.USER)
         admin_token = _token(admin_id, identity_domain.PlatformRole.ADMIN)
         path = f"/v1/ranking/rooms/{room_id}/leaderboards/overall-study-time"
         consistency_path = f"/v1/ranking/rooms/{room_id}/leaderboards/consistency"
+        progression_path = f"/v1/ranking/rooms/{room_id}/leaderboards/progression"
         try:
             async with AsyncClient(
                 transport=ASGITransport(app=app), base_url="http://testserver"
@@ -291,8 +381,8 @@ def test_out_of_order_projection_ranking_access_and_api(
                 assert "previous_period_top" not in first_data
                 assert "next_cursor" not in first_data
                 assert first_data["current_user_context"] is None
-                assert len(first_data["previous_week_top"]["items"]) == 3
-                assert first_data["previous_week_top"]["items"][0]["score"] == 1800
+                assert len(first_data["previous_week_top"]["items"]) == 2
+                assert first_data["previous_week_top"]["items"][0]["score"] == 39600
 
                 zero_member = await client.get(
                     path,
@@ -333,9 +423,59 @@ def test_out_of_order_projection_ranking_access_and_api(
                     1,
                 ]
                 assert consistency_data["current_user_context"] is None
-                assert len(consistency_data["previous_week_top"]["items"]) == 3
-                assert consistency_data["previous_week_top"]["items"][0]["score"] == 1
-                for leaderboard_path in (path, consistency_path):
+                assert len(consistency_data["previous_week_top"]["items"]) == 2
+                assert consistency_data["previous_week_top"]["items"][0]["score"] == 3
+
+                progression = await client.get(
+                    progression_path,
+                    headers={"Authorization": f"Bearer {member_token}"},
+                )
+                anonymous_progression = await client.get(progression_path)
+                assert progression.status_code == 200
+                assert anonymous_progression.status_code == 200
+                assert (
+                    "current_user_context"
+                    not in anonymous_progression.json()["data"]
+                )
+                progression_data: dict[str, Any] = progression.json()["data"]
+                assert progression_data["score_unit"] == "percent"
+                assert progression_data["items"] == [
+                    {
+                        "rank": 1,
+                        "user_id": str(tied_user_b),
+                        "score": 50,
+                    },
+                    {
+                        "rank": 2,
+                        "user_id": str(owner_id),
+                        "score": -50,
+                    },
+                ]
+                assert progression_data["current_user_context"] is None
+                assert progression_data["previous_week_top"]["items"] == [
+                    {
+                        "rank": 1,
+                        "user_id": str(tied_user_b),
+                        "score": 35,
+                    }
+                ]
+                owner_progression = await client.get(
+                    progression_path,
+                    params={"limit": 1},
+                    headers={"Authorization": f"Bearer {owner_token}"},
+                )
+                owner_context = owner_progression.json()["data"][
+                    "current_user_context"
+                ]
+                assert owner_context["upper"]["user_id"] == str(tied_user_b)
+                assert owner_context["current"] == {
+                    "rank": 2,
+                    "user_id": str(owner_id),
+                    "score": -50,
+                }
+                assert owner_context["lower"] is None
+
+                for leaderboard_path in (path, consistency_path, progression_path):
                     for legacy_period in ("weekly", "monthly", "yearly"):
                         unsupported_period = await client.get(
                             leaderboard_path,
@@ -354,6 +494,7 @@ def test_out_of_order_projection_ranking_access_and_api(
                 ranking_paths = (
                     "/v1/ranking/rooms/{room_id}/leaderboards/overall-study-time",
                     "/v1/ranking/rooms/{room_id}/leaderboards/consistency",
+                    "/v1/ranking/rooms/{room_id}/leaderboards/progression",
                 )
                 for operation_path in ranking_paths:
                     operation = openapi.json()["paths"][operation_path]["get"]
@@ -416,7 +557,7 @@ def test_out_of_order_projection_ranking_access_and_api(
                     await session.scalar(
                         text("SELECT count(*) FROM ranking_study_contributions")
                     )
-                    == 4
+                    == 9
                 )
                 assert await session.scalar(
                     text("SELECT count(*) FROM ranking_consistency_contributions")
@@ -425,8 +566,24 @@ def test_out_of_order_projection_ranking_access_and_api(
                     await session.scalar(
                         text("SELECT count(*) FROM ranking_leaderboards")
                     )
-                    == 2
+                    == 3
                 )
+                metric_weights: dict[str, int] = dict(
+                    (
+                        await session.execute(
+                            text(
+                                "SELECT kind::text, weight_basis_points "
+                                "FROM ranking_progression_metrics"
+                            )
+                        )
+                    )
+                    .tuples()
+                    .all()
+                )
+                assert metric_weights == {
+                    "OVERALL_STUDY_TIME": 7000,
+                    "CONSISTENCY": 3000,
+                }
                 index_names = set(
                     (
                         await session.scalars(
@@ -497,3 +654,25 @@ def test_out_of_order_projection_ranking_access_and_api(
             await redis_client.aclose()
 
     asyncio.run(scenario())
+
+    command.downgrade(Config("alembic.ini"), "c3a8f1d2e4b6")
+    command.upgrade(Config("alembic.ini"), "head")
+
+    async def verify_progression_backfill() -> None:
+        verification_engine = create_async_engine(ENVS.POSTGRESQL.get_url)
+        verification_session_maker = async_sessionmaker(
+            verification_engine, expire_on_commit=False
+        )
+        try:
+            async with verification_session_maker() as session:
+                assert await session.scalar(
+                    text(
+                        "SELECT count(*) FROM ranking_leaderboards "
+                        "WHERE room_id = :room_id AND kind = 'PROGRESSION'"
+                    ),
+                    {"room_id": room_id},
+                ) == 1
+        finally:
+            await verification_engine.dispose()
+
+    asyncio.run(verify_progression_backfill())

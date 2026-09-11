@@ -62,6 +62,20 @@ class RankingQueryService:
             limit=limit,
         )
 
+    async def progression(
+        self,
+        actor: ActorContext | None,
+        *,
+        room_id: domain.RoomId,
+        limit: int = 20,
+    ) -> LeaderboardPageView:
+        return await self._leaderboard(
+            actor,
+            room_id=room_id,
+            leaderboard=domain.LeaderboardKind.PROGRESSION,
+            limit=limit,
+        )
+
     async def _leaderboard(
         self,
         actor: ActorContext | None,
@@ -76,12 +90,29 @@ class RankingQueryService:
         calculated_at = self._clock()
         window = domain.current_week_window(at=calculated_at)
         previous_window = domain.previous_week_window(window)
+        previous_calculated_at = (
+            domain.corresponding_previous_week_at(at=calculated_at)
+            if leaderboard is domain.LeaderboardKind.PROGRESSION
+            else previous_window.ends_at
+        )
         async with self._session_maker.begin() as session:
             await self._authorize(session, actor=actor, room_id=room_id)
             if not await self._repo.has_leaderboard(
                 session, room_id=room_id, kind=leaderboard
             ):
                 raise errors.LeaderboardNotFound(str(leaderboard))
+
+            progression_weights: tuple[domain.ProgressionMetricWeight, ...] = ()
+            if leaderboard is domain.LeaderboardKind.PROGRESSION:
+                progression_weights = await self._repo.get_progression_metric_weights(
+                    session
+                )
+                try:
+                    domain.validate_progression_weights(progression_weights)
+                except ValueError as error:
+                    raise RuntimeError(
+                        "invalid progression metric configuration"
+                    ) from error
 
             rows = await self._ranked_scores(
                 session,
@@ -91,6 +122,7 @@ class RankingQueryService:
                 calculated_at=calculated_at,
                 limit=limit,
                 focus_user_id=actor.user_id if actor is not None else None,
+                progression_weights=progression_weights,
             )
 
             previous_rows = await self._ranked_scores(
@@ -98,9 +130,10 @@ class RankingQueryService:
                 leaderboard=leaderboard,
                 room_id=room_id,
                 window=previous_window,
-                calculated_at=previous_window.ends_at,
+                calculated_at=previous_calculated_at,
                 limit=3,
                 focus_user_id=None,
+                progression_weights=progression_weights,
             )
             previous_rows = [row for row in previous_rows if row.score > 0]
 
@@ -129,11 +162,7 @@ class RankingQueryService:
             )
         return LeaderboardPageView(
             timezone=domain.TEHRAN_TIMEZONE_NAME,
-            score_unit=(
-                domain.LeaderboardScoreUnit.SECONDS
-                if leaderboard is domain.LeaderboardKind.OVERALL_STUDY_TIME
-                else domain.LeaderboardScoreUnit.DAYS
-            ),
+            score_unit=self._score_unit(leaderboard),
             week_start=window.starts_at.astimezone(_TEHRAN),
             week_end=window.ends_at.astimezone(_TEHRAN),
             calculated_at=calculated_at.astimezone(_TEHRAN),
@@ -175,6 +204,7 @@ class RankingQueryService:
         calculated_at: datetime,
         limit: int,
         focus_user_id: domain.UserId | None,
+        progression_weights: tuple[domain.ProgressionMetricWeight, ...],
     ) -> list[RankedScoreRecord]:
         if leaderboard is domain.LeaderboardKind.OVERALL_STUDY_TIME:
             return await self._repo.ranked_study_time_scores(
@@ -187,16 +217,55 @@ class RankingQueryService:
                 focus_user_id=focus_user_id,
             )
 
-        # TODO - Later when add other leaderboards we have to adjusted here
-        return await self._repo.ranked_consistency_scores(
-            session,
-            room_id=room_id,
-            starts_on=window.starts_at.astimezone(_TEHRAN).date(),
-            ends_on=window.ends_at.astimezone(_TEHRAN).date(),
-            calculated_on=calculated_at.astimezone(_TEHRAN).date(),
-            limit=limit,
-            focus_user_id=focus_user_id,
-        )
+        if leaderboard is domain.LeaderboardKind.CONSISTENCY:
+            return await self._repo.ranked_consistency_scores(
+                session,
+                room_id=room_id,
+                starts_on=window.starts_at.astimezone(_TEHRAN).date(),
+                ends_on=window.ends_at.astimezone(_TEHRAN).date(),
+                calculated_on=calculated_at.astimezone(_TEHRAN).date(),
+                limit=limit,
+                focus_user_id=focus_user_id,
+            )
+
+        if leaderboard is domain.LeaderboardKind.PROGRESSION:
+            previous_window = domain.previous_week_window(window)
+            previous_calculated_at = domain.corresponding_previous_week_at(
+                at=calculated_at
+            )
+            return await self._repo.ranked_progression_scores(
+                session,
+                room_id=room_id,
+                current_starts_at=window.starts_at,
+                current_calculated_at=calculated_at,
+                previous_starts_at=previous_window.starts_at,
+                previous_calculated_at=previous_calculated_at,
+                current_starts_on=window.starts_at.astimezone(_TEHRAN).date(),
+                current_calculated_on=calculated_at.astimezone(_TEHRAN).date(),
+                previous_starts_on=(
+                    previous_window.starts_at.astimezone(_TEHRAN).date()
+                ),
+                previous_calculated_on=(
+                    previous_calculated_at.astimezone(_TEHRAN).date()
+                ),
+                weights=progression_weights,
+                limit=limit,
+                focus_user_id=focus_user_id,
+            )
+
+        raise RuntimeError(f"unsupported leaderboard kind: {leaderboard.value}")
+
+    @staticmethod
+    def _score_unit(
+        leaderboard: domain.LeaderboardKind,
+    ) -> domain.LeaderboardScoreUnit:
+        if leaderboard is domain.LeaderboardKind.OVERALL_STUDY_TIME:
+            return domain.LeaderboardScoreUnit.SECONDS
+        if leaderboard is domain.LeaderboardKind.CONSISTENCY:
+            return domain.LeaderboardScoreUnit.DAYS
+        if leaderboard is domain.LeaderboardKind.PROGRESSION:
+            return domain.LeaderboardScoreUnit.PERCENT
+        raise RuntimeError(f"unsupported leaderboard kind: {leaderboard.value}")
 
     @staticmethod
     def _entry_views(

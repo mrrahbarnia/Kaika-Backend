@@ -156,3 +156,44 @@ async def consistency(
         message="Consistency leaderboard retrieved.",
         data=_page_out(page, include_context=identity is not None),
     )
+
+
+@router.get(
+    "/rooms/{room_id}/leaderboards/progression",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.LeaderboardPageOut],
+    response_model_exclude_unset=True,
+    response_description="Progression leaderboard page retrieved.",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The optional access token is invalid.",
+            status.HTTP_403_FORBIDDEN: "The caller cannot view this leaderboard.",
+            status.HTTP_404_NOT_FOUND: "The room or leaderboard was not found.",
+        }
+    ),
+)
+async def progression(
+    room_id: domain.RoomId,
+    request: Request,
+    identity: Annotated[TokenIdentity | None, Depends(get_optional_token_payload)],
+    query: Annotated[
+        application.RankingQueryService,
+        Depends(dependencies.get_ranking_query_service),
+    ],
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> HTTPResponse[dtos.LeaderboardPageOut]:
+    _reject_legacy_period(request)
+    try:
+        page = await query.progression(
+            _optional_actor(identity),
+            room_id=room_id,
+            limit=limit,
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse(
+        success=True,
+        message="Progression leaderboard retrieved.",
+        data=_page_out(page, include_context=identity is not None),
+    )
