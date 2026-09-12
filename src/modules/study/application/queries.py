@@ -9,8 +9,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .. import domain
-from ..infra import StudyReadRepo, StudyRoomRepo, StudySessionRepo
-from ..infra.db_models import StudySessionModel
+from ..infra import StudyReadRepo, StudyRoomRepo
 from . import errors
 from .models import (
     ActiveRoomSessionSummary,
@@ -27,7 +26,6 @@ from .models import (
     RoomDetailView,
     RoomPage,
     RoomSort,
-    SessionView,
 )
 
 
@@ -137,14 +135,16 @@ class StudyQueryService:
     def __init__(
         self,
         room_repo: StudyRoomRepo,
-        session_repo: StudySessionRepo,
         read_repo: StudyReadRepo,
         session_maker: async_sessionmaker[AsyncSession],
+        max_open_session_minutes: int,
+        timer_grace_minutes: int,
     ) -> None:
         self._room_repo = room_repo
-        self._session_repo = session_repo
         self._read_repo = read_repo
         self._session_maker = session_maker
+        self._max_open_session_minutes = max_open_session_minutes
+        self._timer_grace_minutes = timer_grace_minutes
 
     async def discover_rooms(
         self,
@@ -338,6 +338,8 @@ class StudyQueryService:
             exact_room_id=exact_room_id,
             cursor=count_cursor,
             limit=limit,
+            max_open_session_minutes=self._max_open_session_minutes,
+            timer_grace_minutes=self._timer_grace_minutes,
         )
         page_online_rows = online_rows[:limit]
         caller_statuses = await self._caller_statuses(
@@ -410,7 +412,11 @@ class StudyQueryService:
         self, room_id: domain.RoomId, actor: ActorContext | None = None
     ) -> RoomDetail:
         async with self._session_maker.begin() as session:
-            room = await self._required_room(session, room_id)
+            room = await self._required_room(
+                session,
+                room_id,
+                user_id=actor.user_id if actor is not None else None,
+            )
             self._assert_can_view_room(room, actor)
             reveal_invitation = actor is not None and (
                 actor.is_platform_admin or self._is_room_moderator(room, actor.user_id)
@@ -481,7 +487,9 @@ class StudyQueryService:
             else None
         )
         async with self._session_maker.begin() as session:
-            room = await self._required_room(session, room_id)
+            room = await self._required_room(
+                session, room_id, user_id=actor.user_id
+            )
             self._assert_active_member_or_platform_admin(room, actor)
             rows = await self._read_repo.memberships(
                 session,
@@ -523,7 +531,9 @@ class StudyQueryService:
             else None
         )
         async with self._session_maker.begin() as session:
-            room = await self._required_room(session, room_id)
+            room = await self._required_room(
+                session, room_id, user_id=actor.user_id
+            )
             if not actor.is_platform_admin and not self._is_room_moderator(
                 room, actor.user_id
             ):
@@ -557,7 +567,10 @@ class StudyQueryService:
     ) -> ActiveRoomSessionSummary:
         async with self._session_maker.begin() as session:
             projection = await self._read_repo.active_room_session_summary(
-                session, room_id=room_id
+                session,
+                room_id=room_id,
+                max_open_session_minutes=self._max_open_session_minutes,
+                timer_grace_minutes=self._timer_grace_minutes,
             )
         if projection is None:
             raise errors.StudyRoomNotFound(str(room_id))
@@ -572,33 +585,17 @@ class StudyQueryService:
             ),
         )
 
-    async def get_active_session(
-        self, actor: ActorContext, user_id: domain.UserId | None = None
-    ) -> SessionView | None:
-        requested_user = user_id or actor.user_id
-        if requested_user != actor.user_id and not actor.is_platform_admin:
-            raise errors.StudyAccessDenied("users may only view their own sessions")
-        async with self._session_maker.begin() as session:
-            study_session = await self._session_repo.get_active_for_user(
-                session, requested_user
-            )
-        if study_session is None:
-            return None
-        return SessionView(
-            session_id=study_session.session_id,
-            room_id=study_session.room_id,
-            user_id=study_session.user_id,
-            status=study_session.status,
-            started_at=study_session.started_at,
-            completed_at=study_session.completed_at,
-            catalog_id=study_session.catalog_id,
-            plan_block_id=study_session.plan_block_id,
-        )
-
     async def _required_room(
-        self, session: AsyncSession, room_id: domain.RoomId
+        self,
+        session: AsyncSession,
+        room_id: domain.RoomId,
+        *,
+        user_id: domain.UserId | None,
     ) -> domain.StudyRoom:
-        room = await self._room_repo.get_by_id(session, room_id)
+        membership_user_ids = (user_id,) if user_id is not None else ()
+        room = await self._room_repo.get_by_id(
+            session, room_id, membership_user_ids=membership_user_ids
+        )
         if room is None:
             raise errors.StudyRoomNotFound(str(room_id))
 
@@ -635,23 +632,4 @@ class StudyQueryService:
         return membership is not None and membership.role in (
             domain.MembershipRole.OWNER,
             domain.MembershipRole.ADMIN,
-        )
-
-    @staticmethod
-    def _session_view(row: StudySessionModel) -> SessionView:
-        return SessionView(
-            session_id=domain.SessionId(row.id),
-            room_id=domain.RoomId(row.room_id),
-            user_id=domain.UserId(row.user_id),
-            status=domain.StudySessionStatus(row.status),
-            started_at=row.started_at,
-            completed_at=row.completed_at,
-            catalog_id=(
-                domain.CatalogId(row.catalog_id) if row.catalog_id is not None else None
-            ),
-            plan_block_id=(
-                domain.PlanBlockId(row.plan_block_id)
-                if row.plan_block_id is not None
-                else None
-            ),
         )

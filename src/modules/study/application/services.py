@@ -37,7 +37,9 @@ from .models import (
     PlannedBlockProgressResult,
     PlannedBlockProgressView,
     ResolveJoinRequestCommand,
+    SessionView,
     StartSessionCommand,
+    StartSessionResult,
     SubmitSessionReflectionCommand,
     SubmitSessionReflectionResult,
 )
@@ -98,7 +100,12 @@ class RoomService:
         self, actor: ActorContext, command: JoinRoomCommand
     ) -> AdmissionResult:
         async with self._session_maker.begin() as session:
-            room = await self._required_room_for_update(session, command.room_id)
+            room = await self._required_room_for_update(
+                session,
+                command.room_id,
+                membership_user_ids=(actor.user_id,),
+                pending_request_user_id=actor.user_id,
+            )
             request_id: domain.JoinRequestId | None = None
             if room.join_policy is domain.RoomJoinPolicy.OPEN:
                 room.join_open(
@@ -127,7 +134,12 @@ class RoomService:
         self, actor: ActorContext, command: DecideJoinRequestCommand
     ) -> None:
         async with self._session_maker.begin() as session:
-            room = await self._required_room_for_update(session, command.room_id)
+            room = await self._required_room_for_update(
+                session,
+                command.room_id,
+                membership_user_ids=(actor.user_id,),
+                pending_request_id=command.request_id,
+            )
             room.accept_join_request(
                 request_id=command.request_id, decided_by=actor.user_id, at=_now()
             )
@@ -140,7 +152,12 @@ class RoomService:
         self, actor: ActorContext, command: DecideJoinRequestCommand
     ) -> None:
         async with self._session_maker.begin() as session:
-            room = await self._required_room_for_update(session, command.room_id)
+            room = await self._required_room_for_update(
+                session,
+                command.room_id,
+                membership_user_ids=(actor.user_id,),
+                pending_request_id=command.request_id,
+            )
             room.reject_join_request(
                 request_id=command.request_id, decided_by=actor.user_id, at=_now()
             )
@@ -151,7 +168,9 @@ class RoomService:
 
     async def leave(self, actor: ActorContext, room_id: domain.RoomId) -> None:
         async with self._session_maker.begin() as session:
-            room = await self._required_room_for_update(session, room_id)
+            room = await self._required_room_for_update(
+                session, room_id, membership_user_ids=(actor.user_id,)
+            )
             room.leave(user_id=actor.user_id, at=_now())
             await self._room_repo.update(session, room)
             await self._outbox_writer.write(
@@ -162,7 +181,11 @@ class RoomService:
         self, actor: ActorContext, command: ChangeRoomMemberCommand
     ) -> None:
         async with self._session_maker.begin() as session:
-            room = await self._required_room_for_update(session, command.room_id)
+            room = await self._required_room_for_update(
+                session,
+                command.room_id,
+                membership_user_ids=(actor.user_id, command.user_id),
+            )
             room.transfer_ownership(
                 current_owner_id=actor.user_id,
                 new_owner_id=command.user_id,
@@ -177,7 +200,11 @@ class RoomService:
         self, actor: ActorContext, command: ChangeRoomMemberCommand
     ) -> None:
         async with self._session_maker.begin() as session:
-            room = await self._required_room_for_update(session, command.room_id)
+            room = await self._required_room_for_update(
+                session,
+                command.room_id,
+                membership_user_ids=(actor.user_id, command.user_id),
+            )
             room.assign_admin(
                 user_id=command.user_id, assigned_by=actor.user_id, at=_now()
             )
@@ -190,7 +217,11 @@ class RoomService:
         self, actor: ActorContext, command: ChangeRoomMemberCommand
     ) -> None:
         async with self._session_maker.begin() as session:
-            room = await self._required_room_for_update(session, command.room_id)
+            room = await self._required_room_for_update(
+                session,
+                command.room_id,
+                membership_user_ids=(actor.user_id, command.user_id),
+            )
             room.remove_admin(
                 user_id=command.user_id, removed_by=actor.user_id, at=_now()
             )
@@ -220,10 +251,21 @@ class RoomService:
             )
 
     async def _required_room_for_update(
-        self, session: AsyncSession, room_id: domain.RoomId
+        self,
+        session: AsyncSession,
+        room_id: domain.RoomId,
+        *,
+        membership_user_ids: tuple[domain.UserId, ...] = (),
+        pending_request_id: domain.JoinRequestId | None = None,
+        pending_request_user_id: domain.UserId | None = None,
     ) -> domain.StudyRoom:
         room = await self._room_repo.get_by_id(
-            session, room_id, db_lock=DBLock(is_active=True)
+            session,
+            room_id,
+            db_lock=DBLock(is_active=True),
+            membership_user_ids=membership_user_ids,
+            pending_request_id=pending_request_id,
+            pending_request_user_id=pending_request_user_id,
         )
         if room is None:
             raise errors.StudyRoomNotFound(str(room_id))
@@ -304,7 +346,11 @@ class RoomService:
         self, actor: ActorContext, room_id: domain.RoomId, user_id: domain.UserId
     ) -> None:
         async with self._session_maker.begin() as session:
-            room = await self._required_room_for_update(session, room_id)
+            room = await self._required_room_for_update(
+                session,
+                room_id,
+                membership_user_ids=(actor.user_id, user_id),
+            )
             room.remove_member(user_id=user_id, removed_by=actor.user_id, at=_now())
             await self._room_repo.update(session, room)
             await self._outbox_writer.write(
@@ -322,6 +368,9 @@ class SessionService:
         planned_block_lookup: PlannedStudyBlockLookup,
         session_maker: async_sessionmaker[AsyncSession],
         outbox_writer: OutboxWriter,
+        max_open_session_minutes: int,
+        timer_grace_minutes: int,
+        max_timer_minutes: int,
     ) -> None:
         self._room_repo = room_repo
         self._session_repo = session_repo
@@ -330,23 +379,39 @@ class SessionService:
         self._planned_block_lookup = planned_block_lookup
         self._session_maker = session_maker
         self._outbox_writer = outbox_writer
+        self._max_open_session_minutes = max_open_session_minutes
+        self._timer_grace_minutes = timer_grace_minutes
+        self._max_timer_minutes = max_timer_minutes
 
     async def start(
         self, actor: ActorContext, command: StartSessionCommand
-    ) -> domain.SessionId:
+    ) -> StartSessionResult:
         session_id = domain.SessionId(uuid7())
         started_at = _now()
+        if (
+            command.mode is domain.StudySessionMode.TIMER
+            and command.planned_duration_minutes is not None
+            and command.planned_duration_minutes > self._max_timer_minutes
+        ):
+            raise ValueError(
+                f"planned duration cannot exceed {self._max_timer_minutes} minutes"
+            )
         try:
             async with self._session_maker.begin() as session:
-                room = await self._room_repo.get_by_id(
+                room = await self._room_repo.get_session_start_room(
                     session,
-                    command.room_id,
-                    db_lock=DBLock(is_active=True),
+                    room_id=command.room_id,
+                    user_id=actor.user_id,
                 )
                 if room is None:
                     raise errors.StudyRoomNotFound(str(command.room_id))
 
-                room.assert_session_can_start(user_id=actor.user_id, at=started_at)
+                domain.StudyRoom.assert_session_start_allowed(
+                    status=room.status,
+                    created_at=room.created_at,
+                    has_active_membership=room.has_active_membership,
+                    at=started_at,
+                )
                 if (command.catalog_id is not None) and (
                     command.plan_block_id is not None
                 ):
@@ -377,12 +442,32 @@ class SessionService:
                 active_session = await self._session_repo.get_active_for_user(
                     session, actor.user_id
                 )
+                if (active_session is not None) and (
+                    active_session.is_overdue(
+                        at=started_at,
+                        max_open_session_minutes=self._max_open_session_minutes,
+                        timer_grace_minutes=self._timer_grace_minutes,
+                    )
+                ):
+                    active_session.mark_stale(
+                        at=started_at,
+                        max_open_session_minutes=self._max_open_session_minutes,
+                        timer_grace_minutes=self._timer_grace_minutes,
+                    )
+                    await self._session_repo.mark_stale_if_active(
+                        session, active_session
+                    )
+                    active_session = await self._session_repo.get_active_for_user(
+                        session, actor.user_id
+                    )
                 domain.ActiveSessionPolicy.ensure_can_start(active_session)
                 study_session = domain.StudySession(
                     session_id=session_id,
                     room_id=command.room_id,
                     user_id=actor.user_id,
                     started_at=started_at,
+                    mode=command.mode,
+                    planned_duration_minutes=command.planned_duration_minutes,
                     catalog_id=catalog_id,
                     plan_block_id=command.plan_block_id,
                 )
@@ -398,13 +483,24 @@ class SessionService:
                 raise domain.SessionNotAllowed(
                     "user already has an active study session"
                 ) from error
+
             raise
 
-        return session_id
+        return StartSessionResult(
+            session_id=session_id,
+            mode=study_session.mode,
+            planned_duration_minutes=study_session.planned_duration_minutes,
+            started_at=study_session.started_at,
+            stale_at=study_session.stale_at(
+                max_open_session_minutes=self._max_open_session_minutes,
+                timer_grace_minutes=self._timer_grace_minutes,
+            ),
+        )
 
     async def complete(
         self, actor: ActorContext, session_id: domain.SessionId
     ) -> domain.SessionId:
+        became_stale = False
         async with self._session_maker.begin() as session:
             study_session = await self._session_repo.get_by_id(
                 session, session_id, db_lock=DBLock(is_active=True)
@@ -413,14 +509,86 @@ class SessionService:
                 raise errors.StudySessionNotFound(str(session_id))
             if study_session.user_id != actor.user_id:
                 raise errors.StudyAccessDenied("session belongs to another user")
-            study_session.complete(at=_now())
-            await self._session_repo.update(session, study_session)
-            await self._outbox_writer.write(
-                session=session,
-                events=study_session.collect_events(),
-                schema_version=1,
-            )
+            at = _now()
+            if study_session.status is domain.StudySessionStatus.STALE:
+                raise domain.SessionNotAllowed(
+                    "stale study session cannot be completed"
+                )
+            if (
+                study_session.status is domain.StudySessionStatus.ACTIVE
+                and study_session.is_overdue(
+                    at=at,
+                    max_open_session_minutes=self._max_open_session_minutes,
+                    timer_grace_minutes=self._timer_grace_minutes,
+                )
+            ):
+                study_session.mark_stale(
+                    at=at,
+                    max_open_session_minutes=self._max_open_session_minutes,
+                    timer_grace_minutes=self._timer_grace_minutes,
+                )
+                await self._session_repo.update(session, study_session)
+                became_stale = True
+            elif study_session.status is domain.StudySessionStatus.ACTIVE:
+                study_session.complete(at=at)
+                await self._session_repo.update(session, study_session)
+                await self._outbox_writer.write(
+                    session=session,
+                    events=study_session.collect_events(),
+                    schema_version=1,
+                )
+        if became_stale:
+            raise domain.SessionNotAllowed("stale study session cannot be completed")
         return session_id
+
+    async def get_active_session(
+        self, actor: ActorContext, user_id: domain.UserId | None = None
+    ) -> SessionView | None:
+        requested_user = user_id or actor.user_id
+        if (requested_user != actor.user_id) and (not actor.is_platform_admin):
+            raise errors.StudyAccessDenied("users may only view their own sessions")
+
+        at = _now()
+        async with self._session_maker.begin() as session:
+            study_session = await self._session_repo.get_active_for_user(
+                session, requested_user
+            )
+            if (study_session is not None) and (
+                study_session.is_overdue(
+                    at=at,
+                    max_open_session_minutes=self._max_open_session_minutes,
+                    timer_grace_minutes=self._timer_grace_minutes,
+                )
+            ):
+                study_session.mark_stale(
+                    at=at,
+                    max_open_session_minutes=self._max_open_session_minutes,
+                    timer_grace_minutes=self._timer_grace_minutes,
+                )
+                await self._session_repo.mark_stale_if_active(session, study_session)
+                study_session = await self._session_repo.get_active_for_user(
+                    session, requested_user
+                )
+
+        if study_session is None:
+            return None
+
+        return SessionView(
+            session_id=study_session.session_id,
+            room_id=study_session.room_id,
+            user_id=study_session.user_id,
+            status=study_session.status,
+            started_at=study_session.started_at,
+            mode=study_session.mode,
+            planned_duration_minutes=study_session.planned_duration_minutes,
+            stale_at=study_session.stale_at(
+                max_open_session_minutes=self._max_open_session_minutes,
+                timer_grace_minutes=self._timer_grace_minutes,
+            ),
+            completed_at=study_session.completed_at,
+            catalog_id=study_session.catalog_id,
+            plan_block_id=study_session.plan_block_id,
+        )
 
     async def submit_reflection(
         self, actor: ActorContext, command: SubmitSessionReflectionCommand
@@ -516,11 +684,15 @@ class PlannedBlockReportingService:
         counselor_lookup: CounselorAssignmentLookup,
         report_writer: LearningBlockReportWriter,
         session_maker: async_sessionmaker[AsyncSession],
+        max_open_session_minutes: int,
+        timer_grace_minutes: int,
     ) -> None:
         self._session_repo = session_repo
         self._counselor_lookup = counselor_lookup
         self._report_writer = report_writer
         self._session_maker = session_maker
+        self._max_open_session_minutes = max_open_session_minutes
+        self._timer_grace_minutes = timer_grace_minutes
 
     async def query_own(
         self,
@@ -563,7 +735,11 @@ class PlannedBlockReportingService:
         async with self._session_maker.begin() as session:
             if (command.incomplete_reason is not None) and (
                 await self._session_repo.has_active_for_planned_block(
-                    session, user_id=actor.user_id, plan_block_id=block_id
+                    session,
+                    user_id=actor.user_id,
+                    plan_block_id=block_id,
+                    max_open_session_minutes=self._max_open_session_minutes,
+                    timer_grace_minutes=self._timer_grace_minutes,
                 )
             ):
                 raise domain.SessionNotAllowed(

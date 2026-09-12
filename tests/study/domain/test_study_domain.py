@@ -257,6 +257,7 @@ def test_session_is_terminal_and_global_policy_rejects_second_active_session() -
         room_id=rid(),
         user_id=uid(),
         started_at=NOW,
+        mode=domain.StudySessionMode.OPEN_ENDED,
         catalog_id=catalog_id,
     )
 
@@ -275,8 +276,86 @@ def test_session_is_terminal_and_global_policy_rejects_second_active_session() -
     assert completed.catalog_id == catalog_id
 
     domain.ActiveSessionPolicy.ensure_can_start(session)
-    with pytest.raises(domain.SessionAlreadyCompleted):
-        session.complete(at=NOW + timedelta(hours=2))
+    session.complete(at=NOW + timedelta(hours=2))
+    assert len(session.events) == 2
+
+
+def test_timer_session_deadline_staleness_and_completion_cap() -> None:
+    session = domain.StudySession(
+        session_id=domain.SessionId(uuid4()),
+        room_id=rid(),
+        user_id=uid(),
+        started_at=NOW,
+        mode=domain.StudySessionMode.TIMER,
+        planned_duration_minutes=25,
+    )
+
+    assert session.stale_at(
+        max_open_session_minutes=240, timer_grace_minutes=30
+    ) == NOW + timedelta(minutes=55)
+    assert not session.is_overdue(
+        at=NOW + timedelta(minutes=55) - timedelta(microseconds=1),
+        max_open_session_minutes=240,
+        timer_grace_minutes=30,
+    )
+    assert session.is_overdue(
+        at=NOW + timedelta(minutes=55),
+        max_open_session_minutes=240,
+        timer_grace_minutes=30,
+    )
+
+    session.complete(at=NOW + timedelta(minutes=40))
+
+    assert session.completed_at == NOW + timedelta(minutes=25)
+    completed = session.events[-1]
+    assert isinstance(completed, domain.StudySessionCompleted)
+    assert completed.completed_at == NOW + timedelta(minutes=25)
+    assert completed.occurred_at == NOW + timedelta(minutes=40)
+
+
+def test_open_session_becomes_terminal_stale_at_discovery_time() -> None:
+    session = domain.StudySession(
+        session_id=domain.SessionId(uuid4()),
+        room_id=rid(),
+        user_id=uid(),
+        started_at=NOW,
+        mode=domain.StudySessionMode.OPEN_ENDED,
+    )
+    discovered_at = NOW + timedelta(hours=5)
+
+    session.mark_stale(
+        at=discovered_at,
+        max_open_session_minutes=240,
+        timer_grace_minutes=30,
+    )
+
+    assert session.status is domain.StudySessionStatus.STALE
+    assert session.staled_at == discovered_at
+    assert len(session.events) == 1
+    with pytest.raises(domain.SessionNotAllowed):
+        session.complete(at=discovered_at)
+
+
+@pytest.mark.parametrize(
+    ("mode", "planned_duration_minutes"),
+    [
+        (domain.StudySessionMode.TIMER, None),
+        (domain.StudySessionMode.TIMER, 0),
+        (domain.StudySessionMode.OPEN_ENDED, 10),
+    ],
+)
+def test_session_mode_validates_planned_duration(
+    mode: domain.StudySessionMode, planned_duration_minutes: int | None
+) -> None:
+    with pytest.raises(ValueError):
+        domain.StudySession(
+            session_id=domain.SessionId(uuid4()),
+            room_id=rid(),
+            user_id=uid(),
+            started_at=NOW,
+            mode=mode,
+            planned_duration_minutes=planned_duration_minutes,
+        )
 
 
 def test_rehydrated_room_does_not_record_creation_events() -> None:
@@ -349,6 +428,7 @@ def test_study_timestamps_must_be_utc() -> None:
             room_id=rid(),
             user_id=uid(),
             started_at=NOW.replace(tzinfo=None),
+            mode=domain.StudySessionMode.OPEN_ENDED,
         )
 
 

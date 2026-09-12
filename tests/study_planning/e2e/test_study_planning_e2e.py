@@ -96,9 +96,10 @@ async def _seed_pre_redesign_state() -> tuple[UUID, UUID]:
         await connection.execute(
             sa.text(
                 "INSERT INTO study_sessions_v2 "
-                "(id, room_id, user_id, catalog_id, plan_block_id, started_at, status, "
+                "(id, room_id, user_id, catalog_id, plan_block_id, started_at, mode, status, "
                 "completed_at) VALUES "
-                "(:id, :room_id, :user_id, NULL, :plan_block_id, :now, 'COMPLETED', :now)"
+                "(:id, :room_id, :user_id, NULL, :plan_block_id, :now, "
+                "'OPEN_ENDED', 'COMPLETED', :now)"
             ),
             {
                 "id": session_id,
@@ -997,6 +998,7 @@ def test_daily_plans_and_planned_session_flow(
                     f"/v1/study/rooms/{room_id}/sessions",
                     headers=student_headers,
                     json={
+                        "mode": "open_ended",
                         "catalog_id": str(catalog_id),
                         "plan_block_id": block_id,
                     },
@@ -1028,7 +1030,10 @@ def test_daily_plans_and_planned_session_flow(
                 activity_start = await client.post(
                     f"/v1/study/rooms/{room_id}/sessions",
                     headers=student_headers,
-                    json={"plan_block_id": activity_block_id},
+                    json={
+                        "mode": "open_ended",
+                        "plan_block_id": activity_block_id,
+                    },
                 )
                 assert activity_start.status_code == 409
                 monkeypatch.setattr(
@@ -1041,7 +1046,10 @@ def test_daily_plans_and_planned_session_flow(
                 report_start = await client.post(
                     f"/v1/study/rooms/{room_id}/sessions",
                     headers=student_headers,
-                    json={"plan_block_id": report_block_id},
+                    json={
+                        "mode": "open_ended",
+                        "plan_block_id": report_block_id,
+                    },
                 )
                 assert report_start.status_code == 409
 
@@ -1063,7 +1071,10 @@ def test_daily_plans_and_planned_session_flow(
                     started = await client.post(
                         f"/v1/study/rooms/{room_id}/sessions",
                         headers=student_headers,
-                        json={"plan_block_id": planned_block_id},
+                        json={
+                            "mode": "open_ended",
+                            "plan_block_id": planned_block_id,
+                        },
                     )
                     assert started.status_code == 201, started.text
                     session_id = started.json()["data"]["session_id"]
@@ -1076,7 +1087,10 @@ def test_daily_plans_and_planned_session_flow(
                         active_conflict = await client.post(
                             f"/v1/study/rooms/{room_id}/sessions",
                             headers=student_headers,
-                            json={"plan_block_id": planned_block_id},
+                            json={
+                                "mode": "open_ended",
+                                "plan_block_id": planned_block_id,
+                            },
                         )
                         assert active_conflict.status_code == 409
                     completed = await client.post(
@@ -1088,7 +1102,10 @@ def test_daily_plans_and_planned_session_flow(
                         repeated = await client.post(
                             f"/v1/study/rooms/{room_id}/sessions",
                             headers=student_headers,
-                            json={"plan_block_id": planned_block_id},
+                            json={
+                                "mode": "open_ended",
+                                "plan_block_id": planned_block_id,
+                            },
                         )
                         assert repeated.status_code == 201
                         monkeypatch.setattr(
@@ -1115,14 +1132,20 @@ def test_daily_plans_and_planned_session_flow(
                 outside_window = await client.post(
                     f"/v1/study/rooms/{room_id}/sessions",
                     headers=student_headers,
-                    json={"plan_block_id": learning_block_ids["questions"]},
+                    json={
+                        "mode": "open_ended",
+                        "plan_block_id": learning_block_ids["questions"],
+                    },
                 )
                 assert outside_window.status_code == 409
 
                 generic = await client.post(
                     f"/v1/study/rooms/{room_id}/sessions",
                     headers=student_headers,
-                    json={"catalog_id": str(catalog_id)},
+                    json={
+                        "mode": "open_ended",
+                        "catalog_id": str(catalog_id),
+                    },
                 )
                 assert generic.status_code == 201
 

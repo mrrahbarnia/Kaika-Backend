@@ -239,9 +239,30 @@ def test_study_api_history_membership_sessions_and_outbox(
                 )
                 assert reduced.status_code == 200
 
+                missing_mode = await client.post(
+                    f"/v1/study/rooms/{room_id}/sessions",
+                    json={},
+                    headers=owner_headers,
+                )
+                assert missing_mode.status_code == 422
+                invalid_timer = await client.post(
+                    f"/v1/study/rooms/{room_id}/sessions",
+                    json={
+                        "mode": "timer",
+                        "planned_duration_minutes": (
+                            ENVS.STUDY.MAX_TIMER_MINUTES + 1
+                        ),
+                    },
+                    headers=owner_headers,
+                )
+                assert invalid_timer.status_code == 422
+
                 invalid_catalog = await client.post(
                     f"/v1/study/rooms/{room_id}/sessions",
-                    json={"catalog_id": str(uuid7())},
+                    json={
+                        "mode": "open_ended",
+                        "catalog_id": str(uuid7()),
+                    },
                     headers=owner_headers,
                 )
                 assert invalid_catalog.status_code == 404
@@ -251,11 +272,21 @@ def test_study_api_history_membership_sessions_and_outbox(
                 ].item_id
                 start = await client.post(
                     f"/v1/study/rooms/{room_id}/sessions",
-                    json={"catalog_id": str(selected_catalog_id)},
+                    json={
+                        "mode": "open_ended",
+                        "catalog_id": str(selected_catalog_id),
+                    },
                     headers=owner_headers,
                 )
                 assert start.status_code == 201, start.text
-                session_id = start.json()["data"]["session_id"]
+                started_data = start.json()["data"]
+                session_id = started_data["session_id"]
+                assert started_data["mode"] == "open_ended"
+                assert started_data["planned_duration_minutes"] is None
+                assert datetime.fromisoformat(started_data["stale_at"]) == (
+                    datetime.fromisoformat(started_data["started_at"])
+                    + timedelta(minutes=ENVS.STUDY.MAX_OPEN_SESSION_MINUTES)
+                )
                 active_summary = await client.get(
                     f"/v1/study/rooms/{room_id}/sessions/active"
                 )
@@ -268,11 +299,17 @@ def test_study_api_history_membership_sessions_and_outbox(
                     "/v1/study/sessions/active", headers=owner_headers
                 )
                 assert active_session.status_code == 200
+                assert active_session.json()["data"]["mode"] == "open_ended"
+                assert active_session.json()["data"]["stale_at"] == started_data[
+                    "stale_at"
+                ]
                 assert active_session.json()["data"]["catalog_id"] == str(
                     selected_catalog_id
                 )
                 second_start = await client.post(
-                    f"/v1/study/rooms/{room_id}/sessions", headers=owner_headers
+                    f"/v1/study/rooms/{room_id}/sessions",
+                    json={"mode": "open_ended"},
+                    headers=owner_headers,
                 )
                 assert second_start.status_code == 409
                 completed = await client.post(
@@ -289,6 +326,11 @@ def test_study_api_history_membership_sessions_and_outbox(
                     "active_members": 0,
                     "longest_sessions": [],
                 }
+                repeated_completion = await client.post(
+                    f"/v1/study/sessions/{session_id}/complete",
+                    headers=owner_headers,
+                )
+                assert repeated_completion.status_code == 200
 
                 async with session_maker() as session:
                     completion_events = await session.scalar(
@@ -313,6 +355,121 @@ def test_study_api_history_membership_sessions_and_outbox(
                             "WHERE event_type LIKE '%StudySessionCompleted'"
                         )
                     ) == str(selected_catalog_id)
+
+                expiring = await client.post(
+                    f"/v1/study/rooms/{room_id}/sessions",
+                    json={"mode": "open_ended"},
+                    headers=owner_headers,
+                )
+                assert expiring.status_code == 201
+                expiring_id = expiring.json()["data"]["session_id"]
+                async with session_maker.begin() as session:
+                    await session.execute(
+                        text(
+                            "UPDATE study_sessions_v2 SET started_at = "
+                            "current_timestamp - (:minutes * INTERVAL '1 minute') "
+                            "WHERE id = :id"
+                        ),
+                        {
+                            "minutes": ENVS.STUDY.MAX_OPEN_SESSION_MINUTES + 1,
+                            "id": UUID(expiring_id),
+                        },
+                    )
+                overdue_summary = await client.get(
+                    f"/v1/study/rooms/{room_id}/sessions/active"
+                )
+                assert overdue_summary.status_code == 200
+                assert overdue_summary.json()["data"]["active_members"] == 0
+                timer = await client.post(
+                    f"/v1/study/rooms/{room_id}/sessions",
+                    json={"mode": "timer", "planned_duration_minutes": 25},
+                    headers=owner_headers,
+                )
+                assert timer.status_code == 201, timer.text
+                timer_id = timer.json()["data"]["session_id"]
+                assert timer.json()["data"]["mode"] == "timer"
+                async with session_maker() as session:
+                    expired_row = (
+                        await session.execute(
+                            text(
+                                "SELECT status, staled_at FROM study_sessions_v2 "
+                                "WHERE id = :id"
+                            ),
+                            {"id": UUID(expiring_id)},
+                        )
+                    ).tuples().one()
+                    assert expired_row[0] == "STALE"
+                    assert expired_row[1] is not None
+
+                async with session_maker.begin() as session:
+                    await session.execute(
+                        text(
+                            "UPDATE study_sessions_v2 SET started_at = "
+                            "current_timestamp - INTERVAL '40 minutes' WHERE id = :id"
+                        ),
+                        {"id": UUID(timer_id)},
+                    )
+                timer_completion = await client.post(
+                    f"/v1/study/sessions/{timer_id}/complete",
+                    headers=owner_headers,
+                )
+                assert timer_completion.status_code == 200
+                async with session_maker() as session:
+                    timer_times = (
+                        await session.execute(
+                            text(
+                                "SELECT started_at, completed_at FROM study_sessions_v2 "
+                                "WHERE id = :id"
+                            ),
+                            {"id": UUID(timer_id)},
+                        )
+                    ).tuples().one()
+                    assert timer_times[1] - timer_times[0] == timedelta(minutes=25)
+                recovery_session = await client.post(
+                    f"/v1/study/rooms/{room_id}/sessions",
+                    json={"mode": "open_ended"},
+                    headers=owner_headers,
+                )
+                assert recovery_session.status_code == 201, recovery_session.text
+                recovery_session_id = recovery_session.json()["data"]["session_id"]
+                async with session_maker.begin() as session:
+                    await session.execute(
+                        text(
+                            "UPDATE study_sessions_v2 SET started_at = "
+                            "current_timestamp - (:minutes * INTERVAL '1 minute') "
+                            "WHERE id = :id"
+                        ),
+                        {
+                            "minutes": ENVS.STUDY.MAX_OPEN_SESSION_MINUTES + 1,
+                            "id": UUID(recovery_session_id),
+                        },
+                    )
+                expired_recovery = await client.get(
+                    "/v1/study/sessions/active", headers=owner_headers
+                )
+                assert expired_recovery.status_code == 200
+                assert expired_recovery.json()["data"] is None
+                stale_completion = await client.post(
+                    f"/v1/study/sessions/{recovery_session_id}/complete",
+                    headers=owner_headers,
+                )
+                assert stale_completion.status_code == 409
+                async with session_maker() as session:
+                    assert await session.scalar(
+                        text(
+                            "SELECT count(*) FROM outbox_events "
+                            "WHERE event_type LIKE '%StudySessionStal%'"
+                        )
+                    ) == 0
+                stale_reflection = await client.post(
+                    f"/v1/study/sessions/{expiring_id}/reflection",
+                    json={
+                        "lesson_key": "mathematics",
+                        "subject_keys": ["integral"],
+                    },
+                    headers=owner_headers,
+                )
+                assert stale_reflection.status_code == 409
 
                 invalid_subject = await client.post(
                     f"/v1/study/sessions/{session_id}/reflection",
@@ -399,7 +556,9 @@ def test_study_api_history_membership_sessions_and_outbox(
                 assert conflicting_answer.status_code == 409
 
                 next_start = await client.post(
-                    f"/v1/study/rooms/{room_id}/sessions", headers=owner_headers
+                    f"/v1/study/rooms/{room_id}/sessions",
+                    json={"mode": "open_ended"},
+                    headers=owner_headers,
                 )
                 assert next_start.status_code == 201
                 next_session_id = next_start.json()["data"]["session_id"]
@@ -867,9 +1026,9 @@ def test_study_room_search_sort_projections_and_cursors(
             await session.execute(
                 text(
                     "INSERT INTO study_sessions_v2 (id, room_id, user_id, catalog_id, "
-                    "plan_block_id, started_at, status, completed_at) VALUES "
+                    "plan_block_id, started_at, mode, status, completed_at) VALUES "
                     "(:id, :room_id, :user_id, :catalog_id, :plan_block_id, "
-                    ":started_at, :status, :completed_at)"
+                    ":started_at, 'OPEN_ENDED', :status, :completed_at)"
                 ),
                 session_rows,
             )
@@ -1231,6 +1390,34 @@ def test_study_room_search_sort_projections_and_cursors(
                     "/v1/study/rooms/{room_id}/sessions/active"
                 ]["get"]
                 assert set(summary_operation["responses"]) == {"200", "404", "422"}
+                start_operation = schema["paths"][
+                    "/v1/study/rooms/{room_id}/sessions"
+                ]["post"]
+                assert set(start_operation["responses"]) == {
+                    "201",
+                    "401",
+                    "404",
+                    "409",
+                    "422",
+                }
+                assert start_operation["requestBody"]["required"] is True
+                assert set(schemas["SessionCreatedOut"]["properties"]) == {
+                    "session_id",
+                    "mode",
+                    "planned_duration_minutes",
+                    "started_at",
+                    "stale_at",
+                }
+                assert "mode" in schemas["StartSessionIn"]["required"]
+                recovery_operation = schema["paths"][
+                    "/v1/study/sessions/active"
+                ]["get"]
+                assert set(recovery_operation["responses"]) == {
+                    "200",
+                    "401",
+                    "403",
+                    "422",
+                }
                 for path in ("/v1/study/rooms", "/v1/study/rooms/mine"):
                     operation = schema["paths"][path]["get"]
                     parameter_names = {

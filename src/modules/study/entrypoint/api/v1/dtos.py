@@ -3,6 +3,7 @@ from typing import Annotated, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from src.core.config import ENVS
 from src.modules.study_planning import application as study_planning_application
 from src.shared.utils import StrippedStr
 
@@ -67,9 +68,17 @@ class AdmissionOut(BaseModel):
 
 class SessionCreatedOut(BaseModel):
     session_id: domain.SessionId
+    mode: domain.StudySessionMode
+    planned_duration_minutes: int | None
+    started_at: datetime
+    stale_at: datetime
 
 
 class StartSessionIn(BaseModel):
+    mode: domain.StudySessionMode
+    planned_duration_minutes: Annotated[
+        int | None, Field(gt=0, le=ENVS.STUDY.MAX_TIMER_MINUTES)
+    ] = None
     catalog_id: domain.CatalogId | None = None
     plan_block_id: domain.PlanBlockId | None = None
 
@@ -77,6 +86,16 @@ class StartSessionIn(BaseModel):
     def validate_source(self) -> Self:
         if (self.catalog_id is not None) and (self.plan_block_id is not None):
             raise ValueError("catalog_id and plan_block_id are mutually exclusive")
+        if (
+            self.mode is domain.StudySessionMode.TIMER
+            and self.planned_duration_minutes is None
+        ):
+            raise ValueError("timer mode requires planned_duration_minutes")
+        if (
+            self.mode is domain.StudySessionMode.OPEN_ENDED
+            and self.planned_duration_minutes is not None
+        ):
+            raise ValueError("open-ended mode forbids planned_duration_minutes")
 
         return self
 
@@ -282,6 +301,9 @@ class SessionOut(BaseModel):
     user_id: domain.UserId
     status: domain.StudySessionStatus
     started_at: datetime
+    mode: domain.StudySessionMode
+    planned_duration_minutes: int | None
+    stale_at: datetime
     completed_at: datetime | None
     catalog_id: domain.CatalogId | None
     plan_block_id: domain.PlanBlockId | None

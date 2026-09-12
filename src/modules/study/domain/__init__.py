@@ -54,7 +54,12 @@ from .room import (
     RoomVisibility,
     StudyRoom,
 )
-from .session import ActiveSessionPolicy, StudySession, StudySessionStatus
+from .session import (
+    ActiveSessionPolicy,
+    StudySession,
+    StudySessionMode,
+    StudySessionStatus,
+)
 from .types import (
     CatalogId,
     JoinRequestId,
@@ -117,6 +122,7 @@ __all__ = [
     "StudyRoomSoftDeleted",
     "StudySession",
     "StudySessionCompleted",
+    "StudySessionMode",
     "StudySessionStarted",
     "StudySessionStatus",
     "SubjectKey",

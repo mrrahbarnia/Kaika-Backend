@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.core.config import ENVS
 from src.modules.counselor_relations.application import CounselorAssignmentLookup
 from src.modules.counselor_relations.infra import PostgresCounselorAssignmentLookup
 from src.modules.events import OutboxWriter
@@ -88,6 +89,9 @@ def get_session_service(
         planned_block_lookup=planned_block_lookup,
         session_maker=session_maker,
         outbox_writer=OutboxWriter(PostgresEventRepo()),
+        max_open_session_minutes=ENVS.STUDY.MAX_OPEN_SESSION_MINUTES,
+        timer_grace_minutes=ENVS.STUDY.TIMER_GRACE_MINUTES,
+        max_timer_minutes=ENVS.STUDY.MAX_TIMER_MINUTES,
     )
 
 
@@ -96,14 +100,14 @@ def get_study_query_service(
         async_sessionmaker[AsyncSession], Depends(get_session_maker)
     ],
     room_repo: Annotated[StudyRoomRepo, Depends(get_room_repo)],
-    session_repo: Annotated[StudySessionRepo, Depends(get_session_repo)],
     read_repo: Annotated[StudyReadRepo, Depends(get_read_repo)],
 ) -> StudyQueryService:
     return StudyQueryService(
         room_repo=room_repo,
-        session_repo=session_repo,
         read_repo=read_repo,
         session_maker=session_maker,
+        max_open_session_minutes=ENVS.STUDY.MAX_OPEN_SESSION_MINUTES,
+        timer_grace_minutes=ENVS.STUDY.TIMER_GRACE_MINUTES,
     )
 
 
@@ -124,4 +128,6 @@ def get_planned_block_reporting_service(
         counselor_lookup=counselor_lookup,
         report_writer=report_writer,
         session_maker=session_maker,
+        max_open_session_minutes=ENVS.STUDY.MAX_OPEN_SESSION_MINUTES,
+        timer_grace_minutes=ENVS.STUDY.TIMER_GRACE_MINUTES,
     )

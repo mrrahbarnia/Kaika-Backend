@@ -58,6 +58,11 @@ containing name, description, visibility, join policy, capacity, closing time,
 revision, actor, and UTC change time. Audit history is not exposed through HTTP in
 MVP. Empty or value-equivalent edits do not create a revision or event.
 
+The current room row also stores the active-member count. Membership rows remain the
+authoritative history, while admission, departure, and removal update the current
+count in the same transaction. Command hydration loads only the memberships and join
+request involved in the decision rather than the room's complete collections.
+
 ### `RoomMembership`
 
 Represents an accepted association between a user and a room. At minimum it records the room, user, role, and join/leave timestamps. Membership history is retained after the member leaves.
@@ -66,7 +71,11 @@ Join requests are pending admission records, not memberships. They may be repres
 
 ### `StudySession`
 
-Represents one continuous study period associated with exactly one room and one user. MVP states are `ACTIVE` and `COMPLETED`. There is no pause/resume: ending and later studying creates two sessions.
+Represents one continuous study period associated with exactly one room and one user.
+Modes are `TIMER` and `OPEN_ENDED`; a timer has a positive whole-minute planned
+duration, while an open-ended session has no planned duration. States are `ACTIVE`,
+`COMPLETED`, and terminal `STALE`. There is no pause/resume: ending and later
+studying creates two sessions.
 
 ### `SessionReflection`
 
@@ -165,8 +174,22 @@ For MVP, each room's invitation code is constant and does not expire or rotate a
   Existing unplanned session requests remain valid.
 - The user must be an active member of the room when starting a session.
 - Archived or soft-deleted rooms cannot start sessions.
+- Starting a session checks room lifecycle and the caller's active membership through
+  a narrow eligibility read. It does not lock or hydrate the room aggregate.
 - A user may have at most one `ACTIVE` study session across all rooms, not one per room.
+- Active-session expiry is calculated from current Study configuration. A timer
+  becomes overdue at `started_at + planned duration + timer grace`; an open-ended
+  session becomes overdue at `started_at + maximum open-session duration`. Equality
+  is expired. Configuration changes affect sessions that remain `ACTIVE`.
+- Expiry is lazy and requires no scheduler. Recovery, completion, and starting a new
+  session persist an overdue session as `STALE`; active-session projections exclude
+  overdue rows even before that transition is persisted. `staled_at` records when
+  expiry was discovered. Staleness emits no Outbox event and contributes no XP,
+  Ranking activity, planned-block progress, or reflection.
 - Completion is terminal; completed sessions cannot be resumed.
+- Completion retries by the owning user are idempotent. Open-ended sessions complete
+  at backend receipt time. Timer completions are capped at their planned end, so the
+  reconnect grace window never contributes study credit.
 - Completion and `StudySessionCompleted` emission happen immediately, independently
   of reflection submission, so XP and Ranking never depend on the client remaining
   online after a session ends.
@@ -334,7 +357,11 @@ frontend-owned question key. `POST /reflections/{reflection_id}/answer` records 
 validated answer key. There is no skip endpoint. User responses contain only the
 latest room configuration, never audit snapshots.
 
-Session start accepts an optional `catalog_id`; active-session responses return it.
+Session start requires a mode and accepts an optional `catalog_id`; timer mode also
+requires `planned_duration_minutes`, while open-ended mode forbids it. Start returns
+the session ID, mode, planned duration, backend `started_at`, and currently calculated
+`stale_at`. Active-session responses return the same recovery timing fields together
+with the existing session data. A missing active session is represented by null data.
 There is no session-history listing endpoint. Missing or inactive catalog
 identifiers are reported as not found.
 

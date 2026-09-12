@@ -152,6 +152,7 @@ class StudyRoom(AggregateRoot):
         self.deleted_at: datetime | None = None
         self.deleted_by: types.UserId | None = None
         self.configuration_version = 1
+        self._active_member_count = 1
         self._memberships: list[RoomMembership] = [
             RoomMembership(owner_id, MembershipRole.OWNER, created_at)
         ]
@@ -183,6 +184,7 @@ class StudyRoom(AggregateRoot):
         configuration_version: int,
         memberships: tuple[RoomMembership, ...],
         join_requests: tuple[RoomJoinRequest, ...],
+        active_member_count: int | None = None,
     ) -> "StudyRoom":
         _validate_utc(created_at)
 
@@ -221,6 +223,20 @@ class StudyRoom(AggregateRoot):
                 "configuration version must be positive"
             )
 
+        resolved_active_member_count = (
+            sum(membership.is_active for membership in memberships)
+            if active_member_count is None
+            else active_member_count
+        )
+        if resolved_active_member_count < 0:
+            raise errors.InvalidRoomConfiguration(
+                "active member count cannot be negative"
+            )
+        if capacity is not None and resolved_active_member_count > capacity:
+            raise errors.InvalidRoomConfiguration(
+                "active member count cannot exceed room capacity"
+            )
+
         active_owners = [
             membership
             for membership in memberships
@@ -254,6 +270,7 @@ class StudyRoom(AggregateRoot):
         instance.deleted_at = deleted_at
         instance.deleted_by = deleted_by
         instance.configuration_version = configuration_version
+        instance._active_member_count = resolved_active_member_count
         instance._memberships = list(memberships)
         instance._requests = {request.request_id: request for request in join_requests}
         return instance
@@ -268,7 +285,7 @@ class StudyRoom(AggregateRoot):
 
     @property
     def active_member_count(self) -> int:
-        return sum(member.is_active for member in self._memberships)
+        return self._active_member_count
 
     @property
     def owner_id(self) -> types.UserId:
@@ -435,6 +452,7 @@ class StudyRoom(AggregateRoot):
                 raise errors.OwnershipTransferRequired()
 
             self._mark_left(member, at)
+            self._active_member_count -= 1
             self.soft_delete(deleted_by=user_id, at=at)
 
             self._record(
@@ -445,6 +463,7 @@ class StudyRoom(AggregateRoot):
             return
 
         self._mark_left(member, at)
+        self._active_member_count -= 1
         self._record(
             events.UserLeftStudyRoom(
                 room_id=self.room_id, user_id=user_id, occurred_at=at
@@ -608,6 +627,7 @@ class StudyRoom(AggregateRoot):
             raise ValueError("member removal cannot precede membership")
 
         self._mark_left(member, at)
+        self._active_member_count -= 1
         self._record(
             events.UserRemovedFromStudyRoom(
                 room_id=self.room_id,
@@ -635,16 +655,30 @@ class StudyRoom(AggregateRoot):
         )
 
     def assert_session_can_start(self, *, user_id: types.UserId, at: datetime) -> None:
+        self.assert_session_start_allowed(
+            status=self.status,
+            created_at=self.created_at,
+            has_active_membership=self.active_membership(user_id) is not None,
+            at=at,
+        )
+
+    @staticmethod
+    def assert_session_start_allowed(
+        *,
+        status: RoomStatus,
+        created_at: datetime,
+        has_active_membership: bool,
+        at: datetime,
+    ) -> None:
         _validate_utc(at)
-        self._assert_not_before_creation(at)
+        _validate_utc(created_at)
+        if at < created_at:
+            raise ValueError("room action cannot precede creation")
 
-        try:
-            self._assert_active(at)
+        if status is not RoomStatus.ACTIVE:
+            raise errors.SessionNotAllowed(str(errors.RoomNotActive()))
 
-        except errors.RoomNotActive as error:
-            raise errors.SessionNotAllowed(str(error)) from error
-
-        if self.active_membership(user_id) is None:
+        if not has_active_membership:
             raise errors.SessionNotAllowed("active membership required")
 
     def _assert_active(self, at: datetime) -> None:
@@ -691,6 +725,7 @@ class StudyRoom(AggregateRoot):
             raise errors.RoomCapacityReached()
 
         self._memberships.append(RoomMembership(user_id, MembershipRole.MEMBER, at))
+        self._active_member_count += 1
         self._record(
             events.UserJoinedStudyRoom(
                 room_id=self.room_id, user_id=user_id, occurred_at=at

@@ -98,8 +98,19 @@ class EditRoomCommand:
 @dataclass(frozen=True, kw_only=True)
 class StartSessionCommand:
     room_id: domain.RoomId
+    mode: domain.StudySessionMode
+    planned_duration_minutes: int | None = None
     catalog_id: domain.CatalogId | None = None
     plan_block_id: domain.PlanBlockId | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class StartSessionResult:
+    session_id: domain.SessionId
+    mode: domain.StudySessionMode
+    planned_duration_minutes: int | None
+    started_at: datetime
+    stale_at: datetime
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -245,6 +256,9 @@ class SessionView:
     user_id: domain.UserId
     status: domain.StudySessionStatus
     started_at: datetime
+    mode: domain.StudySessionMode
+    planned_duration_minutes: int | None
+    stale_at: datetime
     completed_at: datetime | None
     catalog_id: domain.CatalogId | None
     plan_block_id: domain.PlanBlockId | None

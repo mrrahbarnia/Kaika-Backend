@@ -16,6 +16,10 @@ class StudyRoomModel(BaseModel):
             name="ck_study_rooms_capacity_positive",
         ),
         sa.CheckConstraint(
+            "member_count >= 0 AND (capacity IS NULL OR member_count <= capacity)",
+            name="ck_study_rooms_member_count",
+        ),
+        sa.CheckConstraint(
             "(status = 'ACTIVE' AND archived_at IS NULL AND deleted_at IS NULL "
             "AND deleted_by IS NULL) OR "
             "(status = 'ARCHIVED' AND archived_at IS NOT NULL "
@@ -30,6 +34,13 @@ class StudyRoomModel(BaseModel):
         ),
         sa.Index(
             "ix_study_rooms_discovery",
+            sa.text("created_at DESC"),
+            sa.text("id DESC"),
+            postgresql_where=sa.text("status = 'ACTIVE' AND visibility = 'VISIBLE'"),
+        ),
+        sa.Index(
+            "ix_study_rooms_discovery_member_count",
+            sa.text("member_count DESC"),
             sa.text("created_at DESC"),
             sa.text("id DESC"),
             postgresql_where=sa.text("status = 'ACTIVE' AND visibility = 'VISIBLE'"),
@@ -61,6 +72,7 @@ class StudyRoomModel(BaseModel):
         index=True,
     )
     capacity: so.Mapped[int | None]
+    member_count: so.Mapped[int] = so.mapped_column(server_default=sa.text("1"))
     invitation_code: so.Mapped[str] = so.mapped_column(sa.String(255), unique=True)
     status: so.Mapped[domain.RoomStatus] = so.mapped_column(
         sa.Enum(domain.RoomStatus),
@@ -210,9 +222,16 @@ class StudySessionModel(BaseModel):
     __tablename__ = "study_sessions_v2"
     __table_args__ = (
         sa.CheckConstraint(
-            "(status = 'ACTIVE' AND completed_at IS NULL) OR "
-            "(status = 'COMPLETED' AND completed_at IS NOT NULL)",
+            "(status = 'ACTIVE' AND completed_at IS NULL AND staled_at IS NULL) OR "
+            "(status = 'COMPLETED' AND completed_at IS NOT NULL AND staled_at IS NULL) OR "
+            "(status = 'STALE' AND completed_at IS NULL AND staled_at IS NOT NULL)",
             name="ck_study_session_lifecycle",
+        ),
+        sa.CheckConstraint(
+            "(mode = 'TIMER' AND planned_duration_minutes IS NOT NULL "
+            "AND planned_duration_minutes > 0) OR "
+            "(mode = 'OPEN_ENDED' AND planned_duration_minutes IS NULL)",
+            name="ck_study_session_timing",
         ),
         sa.Index(
             "uq_study_active_session_per_user",
@@ -261,11 +280,16 @@ class StudySessionModel(BaseModel):
         sa.Uuid(as_uuid=True), index=True
     )
     started_at: so.Mapped[datetime] = so.mapped_column(index=True)
+    mode: so.Mapped[domain.StudySessionMode] = so.mapped_column(
+        sa.Enum(domain.StudySessionMode)
+    )
+    planned_duration_minutes: so.Mapped[int | None]
     status: so.Mapped[domain.StudySessionStatus] = so.mapped_column(
         sa.Enum(domain.StudySessionStatus),
         index=True,
     )
     completed_at: so.Mapped[datetime | None]
+    staled_at: so.Mapped[datetime | None]
 
 
 class StudySessionReflectionModel(BaseModel):

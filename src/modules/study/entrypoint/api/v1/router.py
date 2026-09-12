@@ -619,6 +619,9 @@ async def soft_delete_room(
                 "The room or learning-directory catalog item was not found."
             ),
             status.HTTP_409_CONFLICT: "A session cannot be started in the current state.",
+            status.HTTP_422_UNPROCESSABLE_CONTENT: (
+                "The session mode, duration, or request body is invalid."
+            ),
         }
     ),
 )
@@ -628,15 +631,17 @@ async def start_session(
     service: Annotated[
         application.SessionService, Depends(dependencies.get_session_service)
     ],
-    payload: dtos.StartSessionIn | None = None,
+    payload: dtos.StartSessionIn,
 ) -> HTTPResponse[dtos.SessionCreatedOut]:
     try:
-        session_id = await service.start(
+        result = await service.start(
             _actor(identity),
             application.StartSessionCommand(
                 room_id=room_id,
-                catalog_id=payload.catalog_id if payload is not None else None,
-                plan_block_id=(payload.plan_block_id if payload is not None else None),
+                mode=payload.mode,
+                planned_duration_minutes=payload.planned_duration_minutes,
+                catalog_id=payload.catalog_id,
+                plan_block_id=payload.plan_block_id,
             ),
         )
     except Exception as error:
@@ -645,7 +650,7 @@ async def start_session(
     return HTTPResponse(
         success=True,
         message="Study session started.",
-        data=dtos.SessionCreatedOut(session_id=session_id),
+        data=dtos.SessionCreatedOut.model_validate(result, from_attributes=True),
     )
 
 
@@ -806,16 +811,17 @@ async def get_active_room_session_summary(
 )
 async def get_active_session(
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
-    query: Annotated[
-        application.StudyQueryService,
-        Depends(dependencies.get_study_query_service),
+    service: Annotated[
+        application.SessionService,
+        Depends(dependencies.get_session_service),
     ],
     user_id: domain.UserId | None = None,
 ) -> HTTPResponse[dtos.SessionOut | None]:
     try:
-        view = await query.get_active_session(_actor(identity), user_id=user_id)
+        view = await service.get_active_session(_actor(identity), user_id=user_id)
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(
         success=True,
         message="Active study session retrieved.",

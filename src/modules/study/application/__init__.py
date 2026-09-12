@@ -43,6 +43,7 @@ from .models import (
     RoomSummary,
     SessionView,
     StartSessionCommand,
+    StartSessionResult,
     SubmitSessionReflectionCommand,
     SubmitSessionReflectionResult,
 )
@@ -88,6 +89,7 @@ __all__ = [
     "SessionService",
     "SessionView",
     "StartSessionCommand",
+    "StartSessionResult",
     "StudyAccessDenied",
     "StudyApplicationError",
     "StudyCatalogNotFound",

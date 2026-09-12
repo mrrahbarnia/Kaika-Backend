@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import cast
 
 import sqlalchemy as sa
@@ -19,6 +19,25 @@ from .db_models import (
     StudySessionReflectionModel,
     StudySessionReflectionSubjectModel,
 )
+
+
+def _fresh_active_session_condition(
+    *, max_open_session_minutes: int, timer_grace_minutes: int
+) -> ColumnElement[bool]:
+    stale_at = sa.case(
+        (
+            StudySessionModel.mode == domain.StudySessionMode.TIMER,
+            StudySessionModel.started_at
+            + (StudySessionModel.planned_duration_minutes + timer_grace_minutes)
+            * timedelta(minutes=1),
+        ),
+        else_=StudySessionModel.started_at
+        + timedelta(minutes=max_open_session_minutes),
+    )
+    return sa.and_(
+        StudySessionModel.status == domain.StudySessionStatus.ACTIVE,
+        sa.func.current_timestamp() < stale_at,
+    )
 
 
 @dataclass(frozen=True)
@@ -78,6 +97,14 @@ class ActiveRoomSessionSummaryProjection:
     longest_sessions: tuple[LongestActiveSessionProjection, ...]
 
 
+@dataclass(frozen=True)
+class SessionStartRoomProjection:
+    room_id: domain.RoomId
+    created_at: datetime
+    status: domain.RoomStatus
+    has_active_membership: bool
+
+
 class StudyRoomRepo:
     async def add(self, session: AsyncSession, room: domain.StudyRoom) -> None:
         await session.execute(
@@ -91,6 +118,7 @@ class StudyRoomRepo:
                     StudyRoomModel.visibility: room.visibility,
                     StudyRoomModel.join_policy: room.join_policy,
                     StudyRoomModel.capacity: room.capacity,
+                    StudyRoomModel.member_count: room.active_member_count,
                     StudyRoomModel.invitation_code: room.invitation_code,
                     StudyRoomModel.status: room.status,
                     StudyRoomModel.created_at: room.created_at,
@@ -157,6 +185,9 @@ class StudyRoomRepo:
         room_id: domain.RoomId,
         *,
         db_lock: DBLock | None = None,
+        membership_user_ids: tuple[domain.UserId, ...] = (),
+        pending_request_id: domain.JoinRequestId | None = None,
+        pending_request_user_id: domain.UserId | None = None,
     ) -> domain.StudyRoom | None:
         statement = sa.select(StudyRoomModel).where(StudyRoomModel.id == room_id)
 
@@ -175,7 +206,43 @@ class StudyRoomRepo:
         if model is None:
             return None
 
-        return await self._hydrate(session, model)
+        return await self._hydrate(
+            session,
+            model,
+            membership_user_ids=membership_user_ids,
+            pending_request_id=pending_request_id,
+            pending_request_user_id=pending_request_user_id,
+        )
+
+    async def get_session_start_room(
+        self,
+        session: AsyncSession,
+        *,
+        room_id: domain.RoomId,
+        user_id: domain.UserId,
+    ) -> SessionStartRoomProjection | None:
+        has_active_membership = sa.exists().where(
+            RoomMembershipModel.room_id == StudyRoomModel.id,
+            RoomMembershipModel.user_id == user_id,
+            RoomMembershipModel.status == domain.MembershipStatus.ACTIVE,
+        )
+        statement = sa.select(
+            StudyRoomModel.id,
+            StudyRoomModel.created_at,
+            StudyRoomModel.status,
+            has_active_membership,
+        ).where(StudyRoomModel.id == room_id)
+        row = (await session.execute(statement)).tuples().one_or_none()
+        if row is None:
+            return None
+
+        selected_room_id, created_at, status, is_member = row
+        return SessionStartRoomProjection(
+            room_id=domain.RoomId(selected_room_id),
+            created_at=created_at,
+            status=status,
+            has_active_membership=is_member,
+        )
 
     async def update(self, session: AsyncSession, room: domain.StudyRoom) -> None:
         statement = (
@@ -190,6 +257,7 @@ class StudyRoomRepo:
                     StudyRoomModel.visibility: room.visibility,
                     StudyRoomModel.join_policy: room.join_policy,
                     StudyRoomModel.capacity: room.capacity,
+                    StudyRoomModel.member_count: room.active_member_count,
                     StudyRoomModel.status: room.status,
                     StudyRoomModel.archived_at: room.archived_at,
                     StudyRoomModel.deleted_at: room.deleted_at,
@@ -278,26 +346,46 @@ class StudyRoomRepo:
             await session.execute(request_statement)
 
     async def _hydrate(
-        self, session: AsyncSession, model: StudyRoomModel
+        self,
+        session: AsyncSession,
+        model: StudyRoomModel,
+        *,
+        membership_user_ids: tuple[domain.UserId, ...],
+        pending_request_id: domain.JoinRequestId | None,
+        pending_request_user_id: domain.UserId | None,
     ) -> domain.StudyRoom:
-        membership_statement = (
-            sa.select(RoomMembershipModel)
-            .where(
-                RoomMembershipModel.room_id == model.id,
-                RoomMembershipModel.status == domain.MembershipStatus.ACTIVE,
+        requested_members = set(membership_user_ids)
+        requested_members.add(domain.UserId(model.owner_id))
+        request_filters: list[ColumnElement[bool]] = []
+        if pending_request_id is not None:
+            request_filters.append(RoomJoinRequestModel.id == pending_request_id)
+        if pending_request_user_id is not None:
+            request_filters.append(
+                RoomJoinRequestModel.user_id == pending_request_user_id
             )
-            .order_by(RoomMembershipModel.joined_at)
-        )
-        requests_statement = (
-            sa.select(RoomJoinRequestModel)
-            .where(
-                RoomJoinRequestModel.room_id == model.id,
-                RoomJoinRequestModel.status == domain.JoinRequestStatus.PENDING,
+
+        requests: tuple[RoomJoinRequestModel, ...] = ()
+        if request_filters:
+            requests_statement = (
+                sa.select(RoomJoinRequestModel)
+                .where(
+                    RoomJoinRequestModel.room_id == model.id,
+                    RoomJoinRequestModel.status == domain.JoinRequestStatus.PENDING,
+                    sa.or_(*request_filters),
+                )
+                .order_by(RoomJoinRequestModel.requested_at)
             )
-            .order_by(RoomJoinRequestModel.requested_at)
+            requests = tuple((await session.scalars(requests_statement)).all())
+            requested_members.update(
+                domain.UserId(request.user_id) for request in requests
+            )
+
+        membership_statement = sa.select(RoomMembershipModel).where(
+            RoomMembershipModel.room_id == model.id,
+            RoomMembershipModel.user_id.in_(requested_members),
+            RoomMembershipModel.status == domain.MembershipStatus.ACTIVE,
         )
         memberships = (await session.scalars(membership_statement)).all()
-        requests = (await session.scalars(requests_statement)).all()
 
         return domain.StudyRoom.rehydrate(
             room_id=domain.RoomId(model.id),
@@ -315,6 +403,7 @@ class StudyRoomRepo:
             deleted_at=model.deleted_at,
             deleted_by=domain.UserId(model.deleted_by) if model.deleted_by else None,
             configuration_version=model.configuration_version,
+            active_member_count=model.member_count,
             memberships=tuple(
                 domain.RoomMembership(
                     user_id=domain.UserId(item.user_id),
@@ -367,8 +456,13 @@ class StudySessionRepo:
                     StudySessionModel.catalog_id: study_session.catalog_id,
                     StudySessionModel.plan_block_id: study_session.plan_block_id,
                     StudySessionModel.started_at: study_session.started_at,
+                    StudySessionModel.mode: study_session.mode,
+                    StudySessionModel.planned_duration_minutes: (
+                        study_session.planned_duration_minutes
+                    ),
                     StudySessionModel.status: study_session.status,
                     StudySessionModel.completed_at: study_session.completed_at,
+                    StudySessionModel.staled_at: study_session.staled_at,
                 }
             )
         )
@@ -414,6 +508,8 @@ class StudySessionRepo:
         *,
         user_id: domain.UserId,
         plan_block_id: domain.PlanBlockId,
+        max_open_session_minutes: int,
+        timer_grace_minutes: int,
     ) -> bool:
         return bool(
             await session.scalar(
@@ -422,8 +518,10 @@ class StudySessionRepo:
                         sa.select(StudySessionModel.id).where(
                             StudySessionModel.user_id == user_id,
                             StudySessionModel.plan_block_id == plan_block_id,
-                            StudySessionModel.status
-                            == domain.StudySessionStatus.ACTIVE,
+                            _fresh_active_session_condition(
+                                max_open_session_minutes=max_open_session_minutes,
+                                timer_grace_minutes=timer_grace_minutes,
+                            ),
                         )
                     )
                 )
@@ -481,10 +579,30 @@ class StudySessionRepo:
                 {
                     StudySessionModel.status: study_session.status,
                     StudySessionModel.completed_at: study_session.completed_at,
+                    StudySessionModel.staled_at: study_session.staled_at,
                 }
             )
         )
         await session.execute(statement)
+
+    async def mark_stale_if_active(
+        self, session: AsyncSession, study_session: domain.StudySession
+    ) -> bool:
+        statement = (
+            sa.update(StudySessionModel)
+            .where(
+                StudySessionModel.id == study_session.session_id,
+                StudySessionModel.status == domain.StudySessionStatus.ACTIVE,
+            )
+            .values(
+                {
+                    StudySessionModel.status: study_session.status,
+                    StudySessionModel.staled_at: study_session.staled_at,
+                }
+            )
+            .returning(StudySessionModel.id)
+        )
+        return await session.scalar(statement) is not None
 
     @staticmethod
     def _domain(model: StudySessionModel) -> domain.StudySession:
@@ -503,8 +621,11 @@ class StudySessionRepo:
                 else None
             ),
             started_at=model.started_at,
+            mode=model.mode,
+            planned_duration_minutes=model.planned_duration_minutes,
             status=model.status,
             completed_at=model.completed_at,
+            staled_at=model.staled_at,
         )
 
 
@@ -640,7 +761,12 @@ class StudyReflectionRepo:
 
 class StudyReadRepo:
     async def active_room_session_summary(
-        self, session: AsyncSession, *, room_id: domain.RoomId
+        self,
+        session: AsyncSession,
+        *,
+        room_id: domain.RoomId,
+        max_open_session_minutes: int,
+        timer_grace_minutes: int,
     ) -> ActiveRoomSessionSummaryProjection | None:
         active_room = (
             sa.select(StudyRoomModel.id.label("room_id"))
@@ -668,7 +794,12 @@ class StudyReadRepo:
                 active_room,
                 active_room.c.room_id == StudySessionModel.room_id,
             )
-            .where(StudySessionModel.status == domain.StudySessionStatus.ACTIVE)
+            .where(
+                _fresh_active_session_condition(
+                    max_open_session_minutes=max_open_session_minutes,
+                    timer_grace_minutes=timer_grace_minutes,
+                )
+            )
             .cte("active_room_sessions")
         )
         elapsed_minutes = sa.cast(
@@ -744,15 +875,6 @@ class StudyReadRepo:
                 .scalar_subquery(),
             )
 
-        member_count = (
-            sa.select(sa.func.count())
-            .where(
-                RoomMembershipModel.room_id == StudyRoomModel.id,
-                RoomMembershipModel.status == domain.MembershipStatus.ACTIVE,
-            )
-            .correlate(StudyRoomModel)
-            .scalar_subquery()
-        )
         pending_count = (
             sa.select(sa.func.count())
             .where(
@@ -802,7 +924,7 @@ class StudyReadRepo:
             StudyRoomModel.status,
             membership_role,
             pending_request_for_user,
-            member_count,
+            StudyRoomModel.member_count,
             visible_pending_count,
         ).where(StudyRoomModel.id == room_id)
         row = (await session.execute(statement)).tuples().one_or_none()
@@ -1012,15 +1134,7 @@ class StudyReadRepo:
         cursor: tuple[int, datetime, domain.RoomId] | None,
         limit: int,
     ) -> list[MemberCountRoomProjection]:
-        member_count = (
-            sa.select(sa.func.count())
-            .where(
-                RoomMembershipModel.room_id == StudyRoomModel.id,
-                RoomMembershipModel.status == domain.MembershipStatus.ACTIVE,
-            )
-            .correlate(StudyRoomModel)
-            .scalar_subquery()
-        )
+        member_count = StudyRoomModel.member_count
         statement = sa.select(
             StudyRoomModel.id,
             StudyRoomModel.name,
@@ -1094,6 +1208,8 @@ class StudyReadRepo:
         exact_room_id: domain.RoomId | None,
         cursor: tuple[int, datetime, domain.RoomId] | None,
         limit: int,
+        max_open_session_minutes: int,
+        timer_grace_minutes: int,
     ) -> list[OnlineMemberCountRoomProjection]:
         online_member_count = (
             sa.select(sa.func.count(sa.distinct(StudySessionModel.user_id)))
@@ -1108,7 +1224,10 @@ class StudyReadRepo:
             )
             .where(
                 StudySessionModel.room_id == StudyRoomModel.id,
-                StudySessionModel.status == domain.StudySessionStatus.ACTIVE,
+                _fresh_active_session_condition(
+                    max_open_session_minutes=max_open_session_minutes,
+                    timer_grace_minutes=timer_grace_minutes,
+                ),
             )
             .correlate(StudyRoomModel)
             .scalar_subquery()
