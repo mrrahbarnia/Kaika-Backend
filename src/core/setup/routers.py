@@ -4,6 +4,7 @@ from src.core.config import ENVS
 from src.modules.counselor_relations.entrypoint import v1_counselor_relations_router
 
 # from src.modules.course.entrypoint import v1_course_router
+from src.modules.feedback.entrypoint import v1_feedback_router
 from src.modules.gamification.entrypoint import v1_gamification_router
 from src.modules.identity.entrypoint import v1_auth_router, v1_user_router
 from src.modules.learning_directory.entrypoint import v1_learning_directory_router
@@ -18,6 +19,7 @@ router.include_router(router=v1_auth_router)
 router.include_router(router=v1_user_router)
 router.include_router(router=v1_learning_directory_router)
 router.include_router(router=v1_notifications_router)
+router.include_router(router=v1_feedback_router)
 # router.include_router(router=v1_course_router)
 router.include_router(router=v1_gamification_router)
 router.include_router(router=v1_counselor_relations_router)
