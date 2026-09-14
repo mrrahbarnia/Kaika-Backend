@@ -42,11 +42,18 @@ def _raise_http(error: Exception) -> NoReturn:
     ) from error
 
 
-def _actor(identity: TokenIdentity) -> application.ActorContext:
+def _actor(
+    identity: TokenIdentity, *, allow_admin_as_counselor: bool = False
+) -> application.ActorContext:
+    is_counselor = identity.role is identity_domain.PlatformRole.COUNSELOR
+    if allow_admin_as_counselor:
+        is_counselor = is_counselor or (
+            identity.role is identity_domain.PlatformRole.ADMIN
+        )
     return application.ActorContext(
         user_id=domain.CreatorId(identity.user_id),
         is_student=identity.role is identity_domain.PlatformRole.USER,
-        is_counselor=identity.role is identity_domain.PlatformRole.COUNSELOR,
+        is_counselor=is_counselor,
     )
 
 
@@ -363,7 +370,9 @@ async def list_own_plans(
     responses=documented_errors(
         {
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_403_FORBIDDEN: "An assigned counselor is required.",
+            status.HTTP_403_FORBIDDEN: (
+                "An assigned counselor or administrator acting as a counselor is required."
+            ),
         }
     ),
 )
@@ -386,7 +395,11 @@ async def list_student_plans(
     ],
 ) -> HTTPResponse[dtos.PlanSummaryListOut]:
     try:
-        views = await query.list_for_student(_actor(identity), student_id, tuple(dates))
+        views = await query.list_for_student(
+            _actor(identity, allow_admin_as_counselor=True),
+            student_id,
+            tuple(dates),
+        )
     except Exception as error:
         _raise_http(error)
 
