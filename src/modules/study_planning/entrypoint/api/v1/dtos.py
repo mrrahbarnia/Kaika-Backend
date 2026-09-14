@@ -405,6 +405,7 @@ class ActivityBlockSummaryOut(BaseModel):
     starts_at: ResolvedUtcInstant
     ends_at: ResolvedUtcInstant
     kind: Literal[domain.BlockKind.ACTIVITY]
+    activity_type: domain.ActivityType
 
 
 class QuestionReportBlockSummaryOut(BaseModel):

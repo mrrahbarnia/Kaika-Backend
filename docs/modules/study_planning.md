@@ -131,8 +131,9 @@ Authenticated endpoints under `/v1/study-planning` create self and counselor
 plans, retrieve lightweight plan summaries for one or more repeated `date` query
 parameters, retrieve one complete plan by ID, replace a complete plan using an
 expected revision, and delete a future plan. Summaries contain plan identity,
-source, date, and ordered block times/kinds, with catalog IDs only for learning
-blocks; they omit todos and semantic block details. Students can read both of their
+source, date, and ordered block times/kinds, with activity types for activity blocks
+and catalog IDs only for learning blocks; they omit todos and other semantic block
+details. Students can read both of their
 plans; their currently assigned counselor can also read both. An administrator who
 also acts as a counselor can read summaries for students assigned to that
 administrator's own user ID; administrators have no other implicit access. Write

@@ -690,6 +690,9 @@ def test_daily_plans_and_planned_session_flow(
                     }:
                         assert set(block) == common_keys | {"catalog_id"}
                         assert block["catalog_id"] == str(catalog_id)
+                    elif block["kind"] == "activity":
+                        assert set(block) == common_keys | {"activity_type"}
+                        assert block["activity_type"] == "breakfast"
                     else:
                         assert set(block) == common_keys
                 todo_only_summary = next(

@@ -308,10 +308,13 @@ class StudyPlanQueryService:
     @staticmethod
     def _block_summary_view(record: PlanSummaryBlockRecord) -> PlanBlockSummaryView:
         if record.kind is domain.BlockKind.ACTIVITY:
+            if record.activity_type is None:
+                raise domain.InvalidStudyPlan("activity block summary detail is invalid")
             return ActivityBlockSummaryView(
                 starts_at=record.starts_at,
                 ends_at=record.ends_at,
                 kind=domain.BlockKind.ACTIVITY,
+                activity_type=record.activity_type,
             )
         if record.kind is domain.BlockKind.QUESTION_REPORT:
             return QuestionReportBlockSummaryView(

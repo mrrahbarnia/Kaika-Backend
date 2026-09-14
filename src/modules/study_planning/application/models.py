@@ -295,6 +295,7 @@ class ActivityBlockSummaryView:
     starts_at: datetime
     ends_at: datetime
     kind: Literal[domain.BlockKind.ACTIVITY]
+    activity_type: domain.ActivityType
 
 
 @dataclass(frozen=True)

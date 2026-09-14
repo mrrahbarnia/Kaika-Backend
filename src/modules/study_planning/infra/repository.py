@@ -33,6 +33,7 @@ class PlanSummaryBlockRecord:
     starts_at: datetime
     ends_at: datetime
     kind: domain.BlockKind
+    activity_type: domain.ActivityType | None
     catalog_id: domain.CatalogId | None
 
 
@@ -229,11 +230,16 @@ class StudyPlanRepo:
                         sa.Nullable(StudyPlanBlockModel.starts_at),
                         sa.Nullable(StudyPlanBlockModel.ends_at),
                         sa.Nullable(StudyPlanBlockModel.kind),
+                        sa.Nullable(StudyPlanActivityBlockModel.activity_type),
                         sa.Nullable(StudyPlanLearningBlockModel.catalog_id),
                     )
                     .outerjoin(
                         StudyPlanBlockModel,
                         StudyPlanBlockModel.plan_id == StudyPlanModel.id,
+                    )
+                    .outerjoin(
+                        StudyPlanActivityBlockModel,
+                        StudyPlanActivityBlockModel.block_id == StudyPlanBlockModel.id,
                     )
                     .outerjoin(
                         StudyPlanLearningBlockModel,
@@ -259,7 +265,7 @@ class StudyPlanRepo:
             tuple[StudyPlanModel, list[PlanSummaryBlockRecord]],
         ] = {}
 
-        for plan_model, starts_at, ends_at, kind, catalog_id in rows:
+        for plan_model, starts_at, ends_at, kind, activity_type, catalog_id in rows:
             _, blocks = plans.setdefault(plan_model.id, (plan_model, []))
             if starts_at is None:
                 continue
@@ -270,6 +276,7 @@ class StudyPlanRepo:
                     starts_at=starts_at,
                     ends_at=ends_at,
                     kind=kind,
+                    activity_type=activity_type,
                     catalog_id=catalog_id,
                 )
             )
