@@ -236,7 +236,7 @@ async def reject_invitation(
         {
             status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid.",
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_403_FORBIDDEN: "A counselor account is required.",
+            status.HTTP_403_FORBIDDEN: "A counselor or administrator account is required.",
         }
     ),
 )
@@ -249,13 +249,18 @@ async def list_students(
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> HTTPResponse[dtos.AssignmentPageOut]:
-    _require_role(identity, identity_domain.PlatformRole.COUNSELOR)
+    if identity.role not in (
+        identity_domain.PlatformRole.COUNSELOR,
+        identity_domain.PlatformRole.ADMIN,
+    ):
+        _raise_http(application.CounselorRelationsAccessDenied())
     try:
         page = await query.list_students(
             domain.CounselorId(identity.user_id), cursor=cursor, limit=limit
         )
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(
         success=True,
         message="Assigned students retrieved.",
