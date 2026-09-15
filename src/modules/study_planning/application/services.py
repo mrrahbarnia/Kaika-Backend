@@ -107,6 +107,7 @@ class StudyPlanService:
         except IntegrityError as error:
             if _constraint_name(error) == "uq_study_plans_student_date_source":
                 raise errors.StudyPlanAlreadyExists() from error
+
             raise
 
     async def replace(
@@ -180,6 +181,7 @@ class StudyPlanService:
         except IntegrityError as error:
             if _constraint_name(error) == "uq_study_plans_student_date_source":
                 raise errors.StudyPlanAlreadyExists() from error
+
             raise
 
     async def _create_in_session(
@@ -229,6 +231,7 @@ class StudyPlanService:
                     raise domain.InvalidStudyPlan(
                         "question client references must be unique"
                     )
+
                 question_references[item.client_reference_id] = block_id
 
         blocks: list[domain.PlanBlock] = []

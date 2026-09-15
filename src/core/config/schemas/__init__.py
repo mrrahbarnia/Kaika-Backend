@@ -8,6 +8,7 @@ from .otp import OTP
 from .postgresql import PostgreSQL
 from .redis import Redis
 from .study import Study
+from .study_planning import StudyPlanning
 from .validation import Validation
 
 # Course is intentionally disabled until its configuration is restored.
@@ -21,5 +22,6 @@ __all__ = [
     "PostgreSQL",
     "Redis",
     "Study",
+    "StudyPlanning",
     "Validation",
 ]

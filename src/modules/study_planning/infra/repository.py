@@ -1,7 +1,7 @@
-from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Any
+from enum import StrEnum
+from typing import Any, TypeGuard
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -10,21 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import domain
 from .db_models import (
-    StudyPlanActivityBlockModel,
     StudyPlanActivityBlockReportModel,
     StudyPlanBlockModel,
-    StudyPlanLearningBlockModel,
     StudyPlanLearningBlockReportModel,
-    StudyPlanMaterialBlockModel,
-    StudyPlanMaterialResourceModel,
     StudyPlanModel,
-    StudyPlanQuestionBlockModel,
-    StudyPlanQuestionReportBlockModel,
-    StudyPlanQuestionResourceModel,
     StudyPlanQuestionResultModel,
     StudyPlanTodoModel,
     StudyPlanTodoReportModel,
-    StudyPlanVideoInstructorModel,
 )
 
 
@@ -132,6 +124,62 @@ class PlanDetailRecord:
     blocks: tuple[PlanDetailBlockRecord, ...]
 
 
+@dataclass(frozen=True, kw_only=True)
+class _BlockDetails:
+    note: str | None = None
+    activity_type: domain.ActivityType | None = None
+    catalog_id: domain.CatalogId | None = None
+    material: domain.StudyMaterial | None = None
+    question_type: domain.QuestionType | None = None
+    question_mode: domain.QuestionMode | None = None
+    question_origin: domain.QuestionOrigin | None = None
+    suggested_question_count: int | None = None
+    resource_ids: tuple[domain.ResourceId, ...] = ()
+    instructor_ids: tuple[domain.InstructorId, ...] = ()
+
+
+def _required_string(details: dict[str, object], key: str) -> str:
+    value = details.get(key)
+    if not isinstance(value, str):
+        raise domain.InvalidStudyPlan("block details are invalid")
+    return value
+
+
+def _enum_value[E: StrEnum](
+    details: dict[str, object], key: str, enum_type: type[E]
+) -> E:
+    try:
+        return enum_type(_required_string(details, key))
+    except ValueError as error:
+        raise domain.InvalidStudyPlan("block details are invalid") from error
+
+
+def _catalog_id(details: dict[str, object]) -> domain.CatalogId:
+    try:
+        return domain.CatalogId(UUID(_required_string(details, "catalog_id")))
+    except ValueError as error:
+        raise domain.InvalidStudyPlan("block catalog detail is invalid") from error
+
+
+def _note(details: dict[str, object]) -> str | None:
+    value = details.get("note")
+    if value is not None and not isinstance(value, str):
+        raise domain.InvalidStudyPlan("block note detail is invalid")
+    return value
+
+
+def _expect_keys(details: dict[str, object], keys: set[str]) -> None:
+    if set(details) != keys:
+        raise domain.InvalidStudyPlan("block detail shape is invalid")
+
+
+def _is_string_list(value: object) -> TypeGuard[list[str]]:
+    if not isinstance(value, list):
+        return False
+    values: list[object] = value  # # type: ignore
+    return all(isinstance(item, str) for item in values)
+
+
 class StudyPlanRepo:
     async def add(self, session: AsyncSession, plan: domain.StudyPlan) -> None:
         await session.execute(sa.insert(StudyPlanModel).values(self._plan_values(plan)))
@@ -158,6 +206,7 @@ class StudyPlanRepo:
         )
         if model is None:
             return None
+
         return PlanDetailRootRecord(
             plan_id=model.id,
             student_id=model.student_id,
@@ -230,20 +279,11 @@ class StudyPlanRepo:
                         sa.Nullable(StudyPlanBlockModel.starts_at),
                         sa.Nullable(StudyPlanBlockModel.ends_at),
                         sa.Nullable(StudyPlanBlockModel.kind),
-                        sa.Nullable(StudyPlanActivityBlockModel.activity_type),
-                        sa.Nullable(StudyPlanLearningBlockModel.catalog_id),
+                        sa.Nullable(StudyPlanBlockModel.details),
                     )
                     .outerjoin(
                         StudyPlanBlockModel,
                         StudyPlanBlockModel.plan_id == StudyPlanModel.id,
-                    )
-                    .outerjoin(
-                        StudyPlanActivityBlockModel,
-                        StudyPlanActivityBlockModel.block_id == StudyPlanBlockModel.id,
-                    )
-                    .outerjoin(
-                        StudyPlanLearningBlockModel,
-                        StudyPlanLearningBlockModel.block_id == StudyPlanBlockModel.id,
                     )
                     .where(
                         StudyPlanModel.student_id == student_id,
@@ -265,19 +305,20 @@ class StudyPlanRepo:
             tuple[StudyPlanModel, list[PlanSummaryBlockRecord]],
         ] = {}
 
-        for plan_model, starts_at, ends_at, kind, activity_type, catalog_id in rows:
+        for plan_model, starts_at, ends_at, kind, details in rows:
             _, blocks = plans.setdefault(plan_model.id, (plan_model, []))
             if starts_at is None:
                 continue
-            if (ends_at is None) or (kind is None):
+            if ends_at is None or kind is None or details is None:
                 raise domain.InvalidStudyPlan("plan summary block detail is invalid")
+            semantic = self.decode_block_details(kind, details)
             blocks.append(
                 PlanSummaryBlockRecord(
                     starts_at=starts_at,
                     ends_at=ends_at,
                     kind=kind,
-                    activity_type=activity_type,
-                    catalog_id=catalog_id,
+                    activity_type=semantic.activity_type,
+                    catalog_id=semantic.catalog_id,
                 )
             )
 
@@ -340,167 +381,175 @@ class StudyPlanRepo:
         student_id: domain.StudentId,
         started_at: datetime,
     ) -> domain.CatalogId | None:
-        catalog_id = await session.scalar(
-            sa.select(StudyPlanLearningBlockModel.catalog_id)
-            .join(
-                StudyPlanBlockModel,
-                StudyPlanBlockModel.id == StudyPlanLearningBlockModel.block_id,
-            )
+        block = await session.scalar(
+            sa.select(StudyPlanBlockModel)
             .join(StudyPlanModel, StudyPlanModel.id == StudyPlanBlockModel.plan_id)
             .where(
                 StudyPlanBlockModel.id == block_id,
                 StudyPlanModel.student_id == student_id,
+                StudyPlanBlockModel.kind.in_(
+                    (
+                        domain.BlockKind.STUDY,
+                        domain.BlockKind.REVIEW,
+                        domain.BlockKind.VIDEO,
+                        domain.BlockKind.QUESTIONS,
+                    )
+                ),
                 StudyPlanBlockModel.starts_at <= started_at,
                 StudyPlanBlockModel.ends_at > started_at,
             )
             .with_for_update(read=True, key_share=True)
         )
-        return domain.CatalogId(catalog_id) if catalog_id is not None else None
+        if block is None:
+            return None
+        return self.decode_block_details(block.kind, block.details).catalog_id
 
     async def _insert_blocks(
         self, session: AsyncSession, plan: domain.StudyPlan
     ) -> None:
         block_values: list[dict[Any, Any]] = [
-            {
-                StudyPlanBlockModel.id: block.block_id,
-                StudyPlanBlockModel.plan_id: plan.plan_id,
-                StudyPlanBlockModel.starts_at: block.starts_at,
-                StudyPlanBlockModel.ends_at: block.ends_at,
-                StudyPlanBlockModel.kind: block.kind,
-                StudyPlanBlockModel.note: block.note,
-            }
-            for block in plan.blocks
+            self._block_values(plan, block) for block in plan.blocks
         ]
         if block_values:
             await session.execute(sa.insert(StudyPlanBlockModel).values(block_values))
 
-        activity_values: list[dict[Any, Any]] = [
-            {
-                StudyPlanActivityBlockModel.block_id: block.block_id,
-                StudyPlanActivityBlockModel.activity_type: block.activity_type,
+    @staticmethod
+    def _block_values(
+        plan: domain.StudyPlan, block: domain.PlanBlock
+    ) -> dict[Any, Any]:
+        questions_block_id: domain.PlanBlockId | None = None
+        if isinstance(block, domain.ActivityBlock):
+            details: dict[str, object] = {
+                "activity_type": block.activity_type.value,
+                "note": block.note,
             }
-            for block in plan.blocks
-            if isinstance(block, domain.ActivityBlock)
-        ]
-        if activity_values:
-            await session.execute(
-                sa.insert(StudyPlanActivityBlockModel).values(activity_values)
-            )
+        elif isinstance(block, (domain.StudyBlock, domain.ReviewBlock)):
+            details = {
+                "catalog_id": str(block.catalog_id),
+                "material": block.material.value,
+                "resource_ids": [str(item) for item in block.resource_ids],
+                "note": block.note,
+            }
+        elif isinstance(block, domain.VideoBlock):
+            details = {
+                "catalog_id": str(block.catalog_id),
+                "instructor_ids": [str(item) for item in block.instructor_ids],
+                "note": block.note,
+            }
+        elif isinstance(block, domain.QuestionsBlock):
+            details = {
+                "catalog_id": str(block.catalog_id),
+                "question_type": block.question_type.value,
+                "question_mode": block.question_mode.value,
+                "question_origin": block.question_origin.value,
+                "suggested_question_count": block.suggested_question_count,
+                "resource_ids": [str(item) for item in block.resource_ids],
+                "note": block.note,
+            }
+        else:
+            questions_block_id = block.questions_block_id
+            details = {"note": block.note}
+        return {
+            StudyPlanBlockModel.id: block.block_id,
+            StudyPlanBlockModel.plan_id: plan.plan_id,
+            StudyPlanBlockModel.starts_at: block.starts_at,
+            StudyPlanBlockModel.ends_at: block.ends_at,
+            StudyPlanBlockModel.kind: block.kind,
+            StudyPlanBlockModel.questions_block_id: questions_block_id,
+            StudyPlanBlockModel.details: details,
+        }
 
-        learning_values: list[dict[Any, Any]] = [
-            {
-                StudyPlanLearningBlockModel.block_id: block.block_id,
-                StudyPlanLearningBlockModel.catalog_id: block.catalog_id,
-            }
-            for block in plan.blocks
-            if isinstance(
-                block,
-                (
-                    domain.StudyBlock,
-                    domain.ReviewBlock,
-                    domain.VideoBlock,
-                    domain.QuestionsBlock,
+    @staticmethod
+    def _resource_ids(details: dict[str, object]) -> tuple[domain.ResourceId, ...]:
+        values = details.get("resource_ids", [])
+        if not _is_string_list(values):
+            raise domain.InvalidStudyPlan("block resource details are invalid")
+        try:
+            return tuple(domain.ResourceId(UUID(item)) for item in values)
+        except ValueError as error:
+            raise domain.InvalidStudyPlan(
+                "block resource details are invalid"
+            ) from error
+
+    @staticmethod
+    def _instructor_ids(
+        details: dict[str, object],
+    ) -> tuple[domain.InstructorId, ...]:
+        values = details.get("instructor_ids", [])
+        if not _is_string_list(values):
+            raise domain.InvalidStudyPlan("block instructor details are invalid")
+        try:
+            return tuple(domain.InstructorId(UUID(item)) for item in values)
+        except ValueError as error:
+            raise domain.InvalidStudyPlan(
+                "block instructor details are invalid"
+            ) from error
+
+    @classmethod
+    def decode_block_details(
+        cls,
+        kind: domain.BlockKind,
+        details: dict[str, object],
+    ) -> _BlockDetails:
+        note = _note(details)
+        if kind is domain.BlockKind.ACTIVITY:
+            _expect_keys(details, {"activity_type", "note"})
+            return _BlockDetails(
+                note=note,
+                activity_type=_enum_value(
+                    details, "activity_type", domain.ActivityType
                 ),
             )
-        ]
-        if learning_values:
-            await session.execute(
-                sa.insert(StudyPlanLearningBlockModel).values(learning_values)
+        if kind in (domain.BlockKind.STUDY, domain.BlockKind.REVIEW):
+            _expect_keys(details, {"catalog_id", "material", "resource_ids", "note"})
+            return _BlockDetails(
+                note=note,
+                catalog_id=_catalog_id(details),
+                material=_enum_value(details, "material", domain.StudyMaterial),
+                resource_ids=cls._resource_ids(details),
             )
-
-        material_values: list[dict[Any, Any]] = [
-            {
-                StudyPlanMaterialBlockModel.block_id: block.block_id,
-                StudyPlanMaterialBlockModel.material: block.material,
-            }
-            for block in plan.blocks
-            if isinstance(block, (domain.StudyBlock, domain.ReviewBlock))
-        ]
-        if material_values:
-            await session.execute(
-                sa.insert(StudyPlanMaterialBlockModel).values(material_values)
+        if kind is domain.BlockKind.VIDEO:
+            _expect_keys(details, {"catalog_id", "instructor_ids", "note"})
+            return _BlockDetails(
+                note=note,
+                catalog_id=_catalog_id(details),
+                instructor_ids=cls._instructor_ids(details),
             )
-
-        material_resource_values: list[dict[Any, Any]] = [
-            {
-                StudyPlanMaterialResourceModel.block_id: block.block_id,
-                StudyPlanMaterialResourceModel.resource_id: resource_id,
-            }
-            for block in plan.blocks
-            if isinstance(block, (domain.StudyBlock, domain.ReviewBlock))
-            for resource_id in block.resource_ids
-        ]
-        if material_resource_values:
-            await session.execute(
-                sa.insert(StudyPlanMaterialResourceModel).values(
-                    material_resource_values
-                )
+        if kind is domain.BlockKind.QUESTIONS:
+            _expect_keys(
+                details,
+                {
+                    "catalog_id",
+                    "question_type",
+                    "question_mode",
+                    "question_origin",
+                    "suggested_question_count",
+                    "resource_ids",
+                    "note",
+                },
             )
-
-        video_instructor_values: list[dict[Any, Any]] = [
-            {
-                StudyPlanVideoInstructorModel.block_id: block.block_id,
-                StudyPlanVideoInstructorModel.instructor_id: instructor_id,
-            }
-            for block in plan.blocks
-            if isinstance(block, domain.VideoBlock)
-            for instructor_id in block.instructor_ids
-        ]
-        if video_instructor_values:
-            await session.execute(
-                sa.insert(StudyPlanVideoInstructorModel).values(video_instructor_values)
-            )
-
-        question_values: list[dict[Any, Any]] = [
-            {
-                StudyPlanQuestionBlockModel.block_id: block.block_id,
-                StudyPlanQuestionBlockModel.question_type: block.question_type,
-                StudyPlanQuestionBlockModel.question_mode: block.question_mode,
-                StudyPlanQuestionBlockModel.question_origin: block.question_origin,
-                StudyPlanQuestionBlockModel.suggested_question_count: (
-                    block.suggested_question_count
+            count = details.get("suggested_question_count")
+            if count is not None and (
+                isinstance(count, bool) or not isinstance(count, int)
+            ):
+                raise domain.InvalidStudyPlan("question count detail is invalid")
+            return _BlockDetails(
+                note=note,
+                catalog_id=_catalog_id(details),
+                question_type=_enum_value(
+                    details, "question_type", domain.QuestionType
                 ),
-            }
-            for block in plan.blocks
-            if isinstance(block, domain.QuestionsBlock)
-        ]
-        if question_values:
-            await session.execute(
-                sa.insert(StudyPlanQuestionBlockModel).values(question_values)
-            )
-
-        question_report_values: list[dict[Any, Any]] = [
-            {
-                StudyPlanQuestionReportBlockModel.block_id: block.block_id,
-                StudyPlanQuestionReportBlockModel.questions_block_id: (
-                    block.questions_block_id
+                question_mode=_enum_value(
+                    details, "question_mode", domain.QuestionMode
                 ),
-            }
-            for block in plan.blocks
-            if isinstance(block, domain.QuestionReportBlock)
-        ]
-        if question_report_values:
-            await session.execute(
-                sa.insert(StudyPlanQuestionReportBlockModel).values(
-                    question_report_values
-                )
+                question_origin=_enum_value(
+                    details, "question_origin", domain.QuestionOrigin
+                ),
+                suggested_question_count=count,
+                resource_ids=cls._resource_ids(details),
             )
-
-        question_resource_values: list[dict[Any, Any]] = [
-            {
-                StudyPlanQuestionResourceModel.block_id: block.block_id,
-                StudyPlanQuestionResourceModel.resource_id: resource_id,
-            }
-            for block in plan.blocks
-            if isinstance(block, domain.QuestionsBlock)
-            for resource_id in block.resource_ids
-        ]
-        if question_resource_values:
-            await session.execute(
-                sa.insert(StudyPlanQuestionResourceModel).values(
-                    question_resource_values
-                )
-            )
+        _expect_keys(details, {"note"})
+        return _BlockDetails(note=note)
 
     @staticmethod
     async def _insert_todos(session: AsyncSession, plan: domain.StudyPlan) -> None:
@@ -588,18 +637,6 @@ class StudyPlanRepo:
                 await session.execute(
                     sa.select(
                         StudyPlanBlockModel,
-                        sa.Nullable(StudyPlanActivityBlockModel.activity_type),
-                        sa.Nullable(StudyPlanLearningBlockModel.catalog_id),
-                        sa.Nullable(StudyPlanMaterialBlockModel.material),
-                        sa.Nullable(StudyPlanQuestionBlockModel.question_type),
-                        sa.Nullable(StudyPlanQuestionBlockModel.question_mode),
-                        sa.Nullable(StudyPlanQuestionBlockModel.question_origin),
-                        sa.Nullable(
-                            StudyPlanQuestionBlockModel.suggested_question_count
-                        ),
-                        sa.Nullable(
-                            StudyPlanQuestionReportBlockModel.questions_block_id
-                        ),
                         sa.Nullable(StudyPlanActivityBlockReportModel.completed),
                         sa.Nullable(StudyPlanActivityBlockReportModel.note),
                         sa.Nullable(StudyPlanActivityBlockReportModel.updated_at),
@@ -611,12 +648,8 @@ class StudyPlanRepo:
                             StudyPlanLearningBlockReportModel.incomplete_reason_other_note
                         ),
                         sa.Nullable(StudyPlanLearningBlockReportModel.updated_at),
-                        sa.Nullable(
-                            StudyPlanQuestionResultModel.actual_question_count
-                        ),
-                        sa.Nullable(
-                            StudyPlanQuestionResultModel.wrong_question_count
-                        ),
+                        sa.Nullable(StudyPlanQuestionResultModel.actual_question_count),
+                        sa.Nullable(StudyPlanQuestionResultModel.wrong_question_count),
                         sa.Nullable(
                             StudyPlanQuestionResultModel.unanswered_question_count
                         ),
@@ -632,69 +665,19 @@ class StudyPlanRepo:
                         sa.Nullable(StudyPlanQuestionResultModel.updated_at),
                     )
                     .outerjoin(
-                        StudyPlanActivityBlockModel,
-                        sa.and_(
-                            StudyPlanBlockModel.kind == domain.BlockKind.ACTIVITY,
-                            StudyPlanActivityBlockModel.block_id
-                            == StudyPlanBlockModel.id,
-                        ),
-                    )
-                    .outerjoin(
-                        StudyPlanLearningBlockModel,
-                        sa.and_(
-                            StudyPlanBlockModel.kind.in_(
-                                (
-                                    domain.BlockKind.STUDY,
-                                    domain.BlockKind.REVIEW,
-                                    domain.BlockKind.VIDEO,
-                                    domain.BlockKind.QUESTIONS,
-                                )
-                            ),
-                            StudyPlanLearningBlockModel.block_id
-                            == StudyPlanBlockModel.id,
-                        ),
-                    )
-                    .outerjoin(
-                        StudyPlanMaterialBlockModel,
-                        sa.and_(
-                            StudyPlanBlockModel.kind.in_(
-                                (domain.BlockKind.STUDY, domain.BlockKind.REVIEW)
-                            ),
-                            StudyPlanMaterialBlockModel.block_id
-                            == StudyPlanBlockModel.id,
-                        ),
-                    )
-                    .outerjoin(
-                        StudyPlanQuestionBlockModel,
-                        sa.and_(
-                            StudyPlanBlockModel.kind == domain.BlockKind.QUESTIONS,
-                            StudyPlanQuestionBlockModel.block_id
-                            == StudyPlanBlockModel.id,
-                        ),
-                    )
-                    .outerjoin(
-                        StudyPlanQuestionReportBlockModel,
-                        sa.and_(
-                            StudyPlanBlockModel.kind
-                            == domain.BlockKind.QUESTION_REPORT,
-                            StudyPlanQuestionReportBlockModel.block_id
-                            == StudyPlanBlockModel.id,
-                        ),
-                    )
-                    .outerjoin(
                         StudyPlanActivityBlockReportModel,
                         StudyPlanActivityBlockReportModel.block_id
-                        == StudyPlanActivityBlockModel.block_id,
+                        == StudyPlanBlockModel.id,
                     )
                     .outerjoin(
                         StudyPlanLearningBlockReportModel,
                         StudyPlanLearningBlockReportModel.block_id
-                        == StudyPlanLearningBlockModel.block_id,
+                        == StudyPlanBlockModel.id,
                     )
                     .outerjoin(
                         StudyPlanQuestionResultModel,
                         StudyPlanQuestionResultModel.report_block_id
-                        == StudyPlanQuestionReportBlockModel.block_id,
+                        == StudyPlanBlockModel.id,
                     )
                     .where(StudyPlanBlockModel.plan_id == plan_id)
                     .order_by(StudyPlanBlockModel.starts_at)
@@ -703,91 +686,10 @@ class StudyPlanRepo:
             .tuples()
             .all()
         )
-        block_ids = tuple(row[0].id for row in rows)
-        material_resources: dict[domain.PlanBlockId, list[domain.ResourceId]] = {
-            block_id: [] for block_id in block_ids
-        }
-        video_instructors: dict[domain.PlanBlockId, list[domain.InstructorId]] = {
-            block_id: [] for block_id in block_ids
-        }
-        question_resources: dict[domain.PlanBlockId, list[domain.ResourceId]] = {
-            block_id: [] for block_id in block_ids
-        }
-        if block_ids:
-            selection_rows: Sequence[tuple[UUID, UUID, str]] = (
-                (
-                    await session.execute(
-                        sa.union_all(
-                            sa.select(
-                                StudyPlanMaterialResourceModel.block_id.label(
-                                    "block_id"
-                                ),
-                                StudyPlanMaterialResourceModel.resource_id.label(
-                                    "selection_id"
-                                ),
-                                sa.literal("MATERIAL_RESOURCE").label(
-                                    "selection_kind"
-                                ),
-                            ).where(
-                                StudyPlanMaterialResourceModel.block_id.in_(block_ids)
-                            ),
-                            sa.select(
-                                StudyPlanVideoInstructorModel.block_id.label("block_id"),
-                                StudyPlanVideoInstructorModel.instructor_id.label(
-                                    "selection_id"
-                                ),
-                                sa.literal("VIDEO_INSTRUCTOR").label(
-                                    "selection_kind"
-                                ),
-                            ).where(
-                                StudyPlanVideoInstructorModel.block_id.in_(block_ids)
-                            ),
-                            sa.select(
-                                StudyPlanQuestionResourceModel.block_id.label("block_id"),
-                                StudyPlanQuestionResourceModel.resource_id.label(
-                                    "selection_id"
-                                ),
-                                sa.literal("QUESTION_RESOURCE").label(
-                                    "selection_kind"
-                                ),
-                            ).where(
-                                StudyPlanQuestionResourceModel.block_id.in_(block_ids)
-                            ),
-                        ).order_by("block_id", "selection_kind", "selection_id")
-                    )
-                )
-                .tuples()
-                .all()
-            )
-            for block_id, selection_id, selection_kind in selection_rows:
-                typed_block_id = domain.PlanBlockId(block_id)
-                if selection_kind == "MATERIAL_RESOURCE":
-                    material_resources[typed_block_id].append(
-                        domain.ResourceId(selection_id)
-                    )
-                elif selection_kind == "VIDEO_INSTRUCTOR":
-                    video_instructors[typed_block_id].append(
-                        domain.InstructorId(selection_id)
-                    )
-                elif selection_kind == "QUESTION_RESOURCE":
-                    question_resources[typed_block_id].append(
-                        domain.ResourceId(selection_id)
-                    )
-                else:
-                    raise domain.InvalidStudyPlan("block selection detail is invalid")
-
         blocks: list[PlanDetailBlockRecord] = []
         for row in rows:
             (
                 block,
-                activity_type,
-                catalog_id,
-                material,
-                question_type,
-                question_mode,
-                question_origin,
-                suggested_question_count,
-                questions_block_id,
                 activity_completed,
                 activity_report_note,
                 activity_report_updated_at,
@@ -841,27 +743,24 @@ class StudyPlanRepo:
                     note=question_result_note,
                     updated_at=question_result_updated_at,
                 )
+            semantic = StudyPlanRepo.decode_block_details(block.kind, block.details)
             blocks.append(
                 PlanDetailBlockRecord(
                     block_id=block.id,
                     starts_at=block.starts_at,
                     ends_at=block.ends_at,
                     kind=block.kind,
-                    note=block.note,
-                    activity_type=activity_type,
-                    catalog_id=catalog_id,
-                    material=material,
-                    question_type=question_type,
-                    question_mode=question_mode,
-                    question_origin=question_origin,
-                    suggested_question_count=suggested_question_count,
-                    questions_block_id=questions_block_id,
-                    resource_ids=(
-                        tuple(question_resources[block.id])
-                        if block.kind is domain.BlockKind.QUESTIONS
-                        else tuple(material_resources[block.id])
-                    ),
-                    instructor_ids=tuple(video_instructors[block.id]),
+                    note=semantic.note,
+                    activity_type=semantic.activity_type,
+                    catalog_id=semantic.catalog_id,
+                    material=semantic.material,
+                    question_type=semantic.question_type,
+                    question_mode=semantic.question_mode,
+                    question_origin=semantic.question_origin,
+                    suggested_question_count=semantic.suggested_question_count,
+                    questions_block_id=block.questions_block_id,
+                    resource_ids=semantic.resource_ids,
+                    instructor_ids=semantic.instructor_ids,
                     activity_report=activity_report,
                     learning_report=learning_report,
                     question_result=question_result,
@@ -917,140 +816,23 @@ class StudyPlanRepo:
                 .order_by(StudyPlanBlockModel.starts_at)
             )
         ).all()
-        block_ids = tuple(block.id for block in block_models)
-        activity_models = (
-            await session.scalars(
-                sa.select(StudyPlanActivityBlockModel).where(
-                    StudyPlanActivityBlockModel.block_id.in_(block_ids)
-                )
-            )
-        ).all()
-        learning_models = (
-            await session.scalars(
-                sa.select(StudyPlanLearningBlockModel).where(
-                    StudyPlanLearningBlockModel.block_id.in_(block_ids)
-                )
-            )
-        ).all()
-        material_models = (
-            await session.scalars(
-                sa.select(StudyPlanMaterialBlockModel).where(
-                    StudyPlanMaterialBlockModel.block_id.in_(block_ids)
-                )
-            )
-        ).all()
-        question_models = (
-            await session.scalars(
-                sa.select(StudyPlanQuestionBlockModel).where(
-                    StudyPlanQuestionBlockModel.block_id.in_(block_ids)
-                )
-            )
-        ).all()
-        question_report_models = (
-            await session.scalars(
-                sa.select(StudyPlanQuestionReportBlockModel).where(
-                    StudyPlanQuestionReportBlockModel.block_id.in_(block_ids)
-                )
-            )
-        ).all()
-        material_resource_rows = (
-            (
-                await session.execute(
-                    sa.select(
-                        StudyPlanMaterialResourceModel.block_id,
-                        StudyPlanMaterialResourceModel.resource_id,
-                    )
-                    .where(StudyPlanMaterialResourceModel.block_id.in_(block_ids))
-                    .order_by(
-                        StudyPlanMaterialResourceModel.block_id,
-                        StudyPlanMaterialResourceModel.resource_id,
-                    )
-                )
-            )
-            .tuples()
-            .all()
-        )
-        video_instructor_rows = (
-            (
-                await session.execute(
-                    sa.select(
-                        StudyPlanVideoInstructorModel.block_id,
-                        StudyPlanVideoInstructorModel.instructor_id,
-                    )
-                    .where(StudyPlanVideoInstructorModel.block_id.in_(block_ids))
-                    .order_by(
-                        StudyPlanVideoInstructorModel.block_id,
-                        StudyPlanVideoInstructorModel.instructor_id,
-                    )
-                )
-            )
-            .tuples()
-            .all()
-        )
-        question_resource_rows = (
-            (
-                await session.execute(
-                    sa.select(
-                        StudyPlanQuestionResourceModel.block_id,
-                        StudyPlanQuestionResourceModel.resource_id,
-                    )
-                    .where(StudyPlanQuestionResourceModel.block_id.in_(block_ids))
-                    .order_by(
-                        StudyPlanQuestionResourceModel.block_id,
-                        StudyPlanQuestionResourceModel.resource_id,
-                    )
-                )
-            )
-            .tuples()
-            .all()
-        )
-
-        activities = {item.block_id: item for item in activity_models}
-        learning = {item.block_id: item for item in learning_models}
-        materials = {item.block_id: item for item in material_models}
-        questions = {item.block_id: item for item in question_models}
-        question_reports = {item.block_id: item for item in question_report_models}
-        material_resources: dict[domain.PlanBlockId, list[domain.ResourceId]] = {
-            block_id: [] for block_id in block_ids
-        }
-        for block_id, resource_id in material_resource_rows:
-            material_resources[domain.PlanBlockId(block_id)].append(
-                domain.ResourceId(resource_id)
-            )
-        video_instructors: dict[domain.PlanBlockId, list[domain.InstructorId]] = {
-            block_id: [] for block_id in block_ids
-        }
-        for block_id, instructor_id in video_instructor_rows:
-            video_instructors[domain.PlanBlockId(block_id)].append(
-                domain.InstructorId(instructor_id)
-            )
-        question_resources: dict[domain.PlanBlockId, list[domain.ResourceId]] = {
-            block_id: [] for block_id in block_ids
-        }
-        for block_id, resource_id in question_resource_rows:
-            question_resources[domain.PlanBlockId(block_id)].append(
-                domain.ResourceId(resource_id)
-            )
         blocks: list[domain.PlanBlock] = []
         for block in block_models:
-            activity = activities.get(block.id)
-            learning_block = learning.get(block.id)
-            material = materials.get(block.id)
-            question = questions.get(block.id)
+            semantic = self.decode_block_details(block.kind, block.details)
             if block.kind is domain.BlockKind.ACTIVITY:
-                if activity is None:
+                if semantic.activity_type is None:
                     raise domain.InvalidStudyPlan("activity block detail is invalid")
                 blocks.append(
                     domain.ActivityBlock(
                         block_id=domain.PlanBlockId(block.id),
                         starts_at=block.starts_at,
                         ends_at=block.ends_at,
-                        activity_type=activity.activity_type,
-                        note=block.note,
+                        activity_type=semantic.activity_type,
+                        note=semantic.note,
                     )
                 )
             elif block.kind in (domain.BlockKind.STUDY, domain.BlockKind.REVIEW):
-                if learning_block is None or material is None:
+                if semantic.catalog_id is None or semantic.material is None:
                     raise domain.InvalidStudyPlan("material block detail is invalid")
                 block_type = (
                     domain.StudyBlock
@@ -1062,45 +844,49 @@ class StudyPlanRepo:
                         block_id=domain.PlanBlockId(block.id),
                         starts_at=block.starts_at,
                         ends_at=block.ends_at,
-                        catalog_id=domain.CatalogId(learning_block.catalog_id),
-                        material=material.material,
-                        resource_ids=tuple(material_resources[block.id]),
-                        note=block.note,
+                        catalog_id=semantic.catalog_id,
+                        material=semantic.material,
+                        resource_ids=semantic.resource_ids,
+                        note=semantic.note,
                     )
                 )
             elif block.kind is domain.BlockKind.VIDEO:
-                if learning_block is None:
+                if semantic.catalog_id is None:
                     raise domain.InvalidStudyPlan("video block detail is invalid")
                 blocks.append(
                     domain.VideoBlock(
                         block_id=domain.PlanBlockId(block.id),
                         starts_at=block.starts_at,
                         ends_at=block.ends_at,
-                        catalog_id=domain.CatalogId(learning_block.catalog_id),
-                        instructor_ids=tuple(video_instructors[block.id]),
-                        note=block.note,
+                        catalog_id=semantic.catalog_id,
+                        instructor_ids=semantic.instructor_ids,
+                        note=semantic.note,
                     )
                 )
             elif block.kind is domain.BlockKind.QUESTIONS:
-                if learning_block is None or question is None:
+                if (
+                    semantic.catalog_id is None
+                    or semantic.question_type is None
+                    or semantic.question_mode is None
+                    or semantic.question_origin is None
+                ):
                     raise domain.InvalidStudyPlan("question block detail is invalid")
                 blocks.append(
                     domain.QuestionsBlock(
                         block_id=domain.PlanBlockId(block.id),
                         starts_at=block.starts_at,
                         ends_at=block.ends_at,
-                        catalog_id=domain.CatalogId(learning_block.catalog_id),
-                        question_type=question.question_type,
-                        question_mode=question.question_mode,
-                        question_origin=question.question_origin,
-                        suggested_question_count=(question.suggested_question_count),
-                        resource_ids=tuple(question_resources[block.id]),
-                        note=block.note,
+                        catalog_id=semantic.catalog_id,
+                        question_type=semantic.question_type,
+                        question_mode=semantic.question_mode,
+                        question_origin=semantic.question_origin,
+                        suggested_question_count=semantic.suggested_question_count,
+                        resource_ids=semantic.resource_ids,
+                        note=semantic.note,
                     )
                 )
             else:
-                question_report = question_reports.get(block.id)
-                if question_report is None:
+                if block.questions_block_id is None:
                     raise domain.InvalidStudyPlan(
                         "question report block detail is invalid"
                     )
@@ -1109,10 +895,8 @@ class StudyPlanRepo:
                         block_id=domain.PlanBlockId(block.id),
                         starts_at=block.starts_at,
                         ends_at=block.ends_at,
-                        questions_block_id=domain.PlanBlockId(
-                            question_report.questions_block_id
-                        ),
-                        note=block.note,
+                        questions_block_id=domain.PlanBlockId(block.questions_block_id),
+                        note=semantic.note,
                     )
                 )
 
@@ -1164,11 +948,10 @@ class StudyPlanReportRepo:
                         StudyPlanBlockModel,
                         StudyPlanBlockModel.plan_id == StudyPlanModel.id,
                     )
-                    .join(
-                        StudyPlanActivityBlockModel,
-                        StudyPlanActivityBlockModel.block_id == StudyPlanBlockModel.id,
+                    .where(
+                        StudyPlanBlockModel.id == block_id,
+                        StudyPlanBlockModel.kind == domain.BlockKind.ACTIVITY,
                     )
-                    .where(StudyPlanBlockModel.id == block_id)
                 )
             )
             .tuples()
@@ -1195,11 +978,17 @@ class StudyPlanReportRepo:
                         StudyPlanBlockModel,
                         StudyPlanBlockModel.plan_id == StudyPlanModel.id,
                     )
-                    .join(
-                        StudyPlanLearningBlockModel,
-                        StudyPlanLearningBlockModel.block_id == StudyPlanBlockModel.id,
+                    .where(
+                        StudyPlanBlockModel.id == block_id,
+                        StudyPlanBlockModel.kind.in_(
+                            (
+                                domain.BlockKind.STUDY,
+                                domain.BlockKind.REVIEW,
+                                domain.BlockKind.VIDEO,
+                                domain.BlockKind.QUESTIONS,
+                            )
+                        ),
                     )
-                    .where(StudyPlanBlockModel.id == block_id)
                 )
             )
             .tuples()
@@ -1224,18 +1013,16 @@ class StudyPlanReportRepo:
                     sa.select(
                         StudyPlanModel.student_id,
                         StudyPlanModel.plan_date,
-                        StudyPlanQuestionReportBlockModel.questions_block_id,
+                        StudyPlanBlockModel.questions_block_id,
                     )
                     .join(
                         StudyPlanBlockModel,
                         StudyPlanBlockModel.plan_id == StudyPlanModel.id,
                     )
-                    .join(
-                        StudyPlanQuestionReportBlockModel,
-                        StudyPlanQuestionReportBlockModel.block_id
-                        == StudyPlanBlockModel.id,
+                    .where(
+                        StudyPlanBlockModel.id == block_id,
+                        StudyPlanBlockModel.kind == domain.BlockKind.QUESTION_REPORT,
                     )
-                    .where(StudyPlanBlockModel.id == block_id)
                 )
             )
             .tuples()

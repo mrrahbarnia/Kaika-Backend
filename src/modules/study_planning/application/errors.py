@@ -17,6 +17,14 @@ class StudyPlanAlreadyExists(StudyPlanningApplicationError):
     default_message = "study plan already exists for this source and date"
 
 
+class FavoriteStudyPlanNotFound(StudyPlanningApplicationError):
+    default_message = "favorite study plan was not found"
+
+
+class FavoriteStudyPlanLimitReached(StudyPlanningApplicationError):
+    default_message = "the favorite study plan limit has been reached"
+
+
 class StudyPlanCatalogNotFound(StudyPlanningApplicationError):
     default_message = "a learning directory catalog item was not found"
 

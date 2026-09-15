@@ -103,6 +103,21 @@ type TodoInput = WakeUpTodoInput | SleepTodoInput | OtherTodoInput
 
 
 @dataclass(frozen=True, kw_only=True)
+class FavoriteScheduleInput:
+    name: str
+    todos: tuple[TodoInput, ...] = ()
+    blocks: tuple[BlockInput, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReplaceFavoriteCommand:
+    expected_revision: int
+    name: str
+    todos: tuple[TodoInput, ...] = ()
+    blocks: tuple[BlockInput, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
 class PlanScheduleInput:
     plan_date: date
     todos: tuple[TodoInput, ...] = ()
@@ -343,6 +358,55 @@ class PlanView:
     updated_at: datetime
     todos: tuple[PlanTodoView, ...]
     blocks: tuple[PlanBlockView, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class FavoriteTodoView:
+    todo_id: domain.FavoritePlanTodoId
+    kind: domain.TodoKind
+    time: ClockTime | None
+    text: str | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class FavoriteBlockView:
+    block_id: domain.FavoritePlanBlockId
+    kind: domain.BlockKind
+    start_time: ClockTime
+    end_time: ClockTime
+    activity_type: domain.ActivityType | None
+    catalog_id: domain.CatalogId | None
+    material: domain.StudyMaterial | None
+    question_type: domain.QuestionType | None
+    question_mode: domain.QuestionMode | None
+    question_origin: domain.QuestionOrigin | None
+    suggested_question_count: int | None
+    resource_ids: tuple[domain.ResourceId, ...]
+    instructor_ids: tuple[domain.InstructorId, ...]
+    questions_block_id: domain.FavoritePlanBlockId | None
+    note: str | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class FavoritePlanView:
+    favorite_plan_id: domain.FavoritePlanId
+    owner_id: domain.CreatorId
+    name: str
+    revision: int
+    created_at: datetime
+    updated_at: datetime
+    todos: tuple[FavoriteTodoView, ...]
+    blocks: tuple[FavoriteBlockView, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class FavoritePlanSummaryView:
+    favorite_plan_id: domain.FavoritePlanId
+    owner_id: domain.CreatorId
+    name: str
+    revision: int
+    created_at: datetime
+    updated_at: datetime
 
 
 def to_plan_view(plan: domain.StudyPlan) -> PlanView:

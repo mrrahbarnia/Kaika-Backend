@@ -31,7 +31,7 @@ from src.shared.entrypoint.dependencies import get_redis_client, get_session_mak
 from .support import ContainerEndpoints
 
 
-async def _seed_pre_redesign_state() -> tuple[UUID, UUID]:
+async def _seed_normalized_block_state() -> tuple[UUID, UUID, UUID]:
     engine = create_async_engine(ENVS.POSTGRESQL.get_url)
     plan_id, block_id, room_id, session_id = uuid4(), uuid4(), uuid4(), uuid4()
     student_id = uuid4()
@@ -43,10 +43,9 @@ async def _seed_pre_redesign_state() -> tuple[UUID, UUID]:
         await connection.execute(
             sa.text(
                 "INSERT INTO study_plans "
-                "(id, student_id, source, creator_id, plan_date, wake_at, sleep_at, "
-                "revision, created_at, updated_at) VALUES "
-                "(:id, :student_id, 'SELF', :student_id, :plan_date, :wake_at, "
-                ":sleep_at, 1, :now, :now)"
+                "(id, student_id, source, creator_id, plan_date, revision, "
+                "created_at, updated_at) VALUES "
+                "(:id, :student_id, 'SELF', :student_id, :plan_date, 1, :now, :now)"
             ),
             {
                 "id": plan_id,
@@ -73,17 +72,18 @@ async def _seed_pre_redesign_state() -> tuple[UUID, UUID]:
         await connection.execute(
             sa.text(
                 "INSERT INTO study_plan_activity_blocks "
-                "(block_id, activity_type, note) VALUES (:block_id, 'REST', NULL)"
+                "(block_id, activity_type) VALUES (:block_id, 'REST')"
             ),
             {"block_id": block_id},
         )
         await connection.execute(
             sa.text(
                 "INSERT INTO study_rooms "
-                "(id, owner_id, name, description, visibility, join_policy, capacity, "
+                "(id, owner_id, name, image, description, visibility, join_policy, capacity, "
                 "invitation_code, status, created_at, archived_at, deleted_at, "
                 "deleted_by, configuration_version) VALUES "
-                "(:id, :owner_id, 'migration seed', NULL, 'HIDDEN', 'OPEN', NULL, "
+                "(:id, :owner_id, 'migration seed', 'migration.png', NULL, "
+                "'HIDDEN', 'OPEN', NULL, "
                 ":invitation_code, 'ACTIVE', :now, NULL, NULL, NULL, 1)"
             ),
             {
@@ -110,10 +110,12 @@ async def _seed_pre_redesign_state() -> tuple[UUID, UUID]:
             },
         )
     await engine.dispose()
-    return plan_id, session_id
+    return plan_id, block_id, session_id
 
 
-async def _assert_migration_reset(plan_id: UUID, session_id: UUID) -> None:
+async def _assert_consolidated_backfill(
+    plan_id: UUID, block_id: UUID, session_id: UUID
+) -> None:
     engine = create_async_engine(ENVS.POSTGRESQL.get_url)
     async with engine.connect() as connection:
         plan_count = await connection.scalar(
@@ -126,9 +128,19 @@ async def _assert_migration_reset(plan_id: UUID, session_id: UUID) -> None:
             ),
             {"session_id": session_id},
         )
+        block_values = (
+            await connection.execute(
+                sa.text(
+                    "SELECT details->>'activity_type', details FROM study_plan_blocks "
+                    "WHERE id = :block_id"
+                ),
+                {"block_id": block_id},
+            )
+        ).one()
     await engine.dispose()
-    assert plan_count == 0
-    assert plan_block_id is None
+    assert plan_count == 1
+    assert plan_block_id == block_id
+    assert block_values == ("rest", {"activity_type": "rest", "note": None})
 
 
 def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession]:
@@ -143,12 +155,11 @@ def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession
 
     config = Config("alembic.ini")
     command.upgrade(config, "head")
-    command.downgrade(config, "91a3c4d5e6f7")
-    command.upgrade(config, "e5f3a9c2d781")
-    plan_id, session_id = asyncio.run(_seed_pre_redesign_state())
+    command.downgrade(config, "a4e8c2d9f731")
+    plan_id, block_id, session_id = asyncio.run(_seed_normalized_block_state())
     command.upgrade(config, "head")
     command.check(config)
-    asyncio.run(_assert_migration_reset(plan_id, session_id))
+    asyncio.run(_assert_consolidated_backfill(plan_id, block_id, session_id))
     engine = create_async_engine(ENVS.POSTGRESQL.get_url)
     return async_sessionmaker(engine, expire_on_commit=False)
 
@@ -171,11 +182,13 @@ def test_daily_plans_and_planned_session_flow(
     session_maker = _configure(study_planning_containers)
 
     async def scenario() -> None:
-        await LearningDirectoryBootstrapService(
+        directory_bootstrap = LearningDirectoryBootstrapService(
             repo=LearningDirectoryRepository(),
             session_maker=session_maker,
             outbox_writer=OutboxWriter(PostgresEventRepo()),
-        ).reconcile()
+        )
+        await directory_bootstrap.seed_required_data()
+        await directory_bootstrap.reconcile()
         student_id, counselor_id, other_counselor_id, admin_id = (
             uuid4(),
             uuid4(),
@@ -285,6 +298,153 @@ def test_daily_plans_and_planned_session_flow(
             async with AsyncClient(
                 transport=ASGITransport(app=app), base_url="http://testserver"
             ) as client:
+                favorite_payload: dict[str, object] = {
+                    "name": "  Morning template  ",
+                    "todos": payload["todos"],
+                    "blocks": payload["blocks"],
+                }
+                student_favorite = await client.post(
+                    "/v1/study-planning/favorite-plans",
+                    headers=student_headers,
+                    json=favorite_payload,
+                )
+                assert student_favorite.status_code == 403
+
+                favorite_created = await client.post(
+                    "/v1/study-planning/favorite-plans",
+                    headers=counselor_headers,
+                    json=favorite_payload,
+                )
+                assert favorite_created.status_code == 201, favorite_created.text
+                favorite = favorite_created.json()["data"]
+                favorite_id = favorite["favorite_plan_id"]
+                assert favorite["name"] == "Morning template"
+                assert favorite["revision"] == 1
+                assert favorite["blocks"][1]["resource_ids"] == [str(resource_id)]
+                assert favorite["blocks"][3]["instructor_ids"] == [str(instructor_id)]
+                assert favorite["blocks"][0]["start_time"] == "07:00:00"
+
+                duplicate_created = await client.post(
+                    "/v1/study-planning/favorite-plans",
+                    headers=counselor_headers,
+                    json=favorite_payload,
+                )
+                assert duplicate_created.status_code == 201, duplicate_created.text
+
+                admin_created = await client.post(
+                    "/v1/study-planning/favorite-plans",
+                    headers=admin_headers,
+                    json=favorite_payload,
+                )
+                assert admin_created.status_code == 201, admin_created.text
+
+                cross_owner = await client.get(
+                    f"/v1/study-planning/favorite-plans/{favorite_id}",
+                    headers=other_headers,
+                )
+                assert cross_owner.status_code == 403
+                missing_favorite = await client.get(
+                    f"/v1/study-planning/favorite-plans/{uuid4()}",
+                    headers=counselor_headers,
+                )
+                assert missing_favorite.status_code == 404
+
+                invalid_favorite_payload: dict[str, object] = {
+                    "name": "Invalid directory reference",
+                    "todos": [],
+                    "blocks": [
+                        {
+                            "start_time": "10:00:00",
+                            "end_time": "11:00:00",
+                            "kind": "study",
+                            "catalog_id": str(uuid4()),
+                            "material": "class_notes",
+                        }
+                    ],
+                }
+                invalid_favorite = await client.post(
+                    "/v1/study-planning/favorite-plans",
+                    headers=counselor_headers,
+                    json=invalid_favorite_payload,
+                )
+                assert invalid_favorite.status_code == 404
+
+                favorite_replacement_payload: dict[str, object] = {
+                    "expected_revision": 1,
+                    "name": "Updated template",
+                    "todos": [{"kind": "wake_up", "time": "06:00:00"}],
+                    "blocks": [
+                        {
+                            "start_time": "23:00:00",
+                            "end_time": "00:00:00",
+                            "kind": "activity",
+                            "activity_type": "rest",
+                        }
+                    ],
+                }
+                replaced_favorite = await client.put(
+                    f"/v1/study-planning/favorite-plans/{favorite_id}",
+                    headers=counselor_headers,
+                    json=favorite_replacement_payload,
+                )
+                assert replaced_favorite.status_code == 200, replaced_favorite.text
+                replaced_favorite_data = replaced_favorite.json()["data"]
+                assert replaced_favorite_data["revision"] == 2
+                assert replaced_favorite_data["blocks"][0]["end_time"] == "00:00:00"
+
+                stale_favorite = await client.put(
+                    f"/v1/study-planning/favorite-plans/{favorite_id}",
+                    headers=counselor_headers,
+                    json=favorite_replacement_payload,
+                )
+                assert stale_favorite.status_code == 409
+
+                favorite_list = await client.get(
+                    "/v1/study-planning/favorite-plans",
+                    headers=counselor_headers,
+                )
+                assert favorite_list.status_code == 200, favorite_list.text
+                favorite_items = favorite_list.json()["data"]["items"]
+                assert favorite_items[0]["favorite_plan_id"] == favorite_id
+                assert "todos" not in favorite_items[0]
+                assert "blocks" not in favorite_items[0]
+
+                old_limit = ENVS.STUDY_PLANNING.MAX_FAVORITE_PLANS
+                ENVS.STUDY_PLANNING.MAX_FAVORITE_PLANS = 1
+                try:
+                    boundary_results = await asyncio.gather(
+                        client.post(
+                            "/v1/study-planning/favorite-plans",
+                            headers=other_headers,
+                            json=favorite_payload,
+                        ),
+                        client.post(
+                            "/v1/study-planning/favorite-plans",
+                            headers=other_headers,
+                            json=favorite_payload,
+                        ),
+                    )
+                finally:
+                    ENVS.STUDY_PLANNING.MAX_FAVORITE_PLANS = old_limit
+                assert sorted(
+                    response.status_code for response in boundary_results
+                ) == [
+                    201,
+                    409,
+                ]
+
+                deleted_favorite = await client.delete(
+                    f"/v1/study-planning/favorite-plans/{favorite_id}",
+                    headers=counselor_headers,
+                )
+                assert deleted_favorite.status_code == 200, deleted_favorite.text
+                assert deleted_favorite.json()["data"] is None
+                deleted_favorite_get = await client.get(
+                    f"/v1/study-planning/favorite-plans/{favorite_id}",
+                    headers=counselor_headers,
+                )
+                assert deleted_favorite_get.status_code == 404
+
                 self_created = await client.post(
                     "/v1/study-planning/plans/self",
                     headers=student_headers,
@@ -782,7 +942,7 @@ def test_daily_plans_and_planned_session_flow(
                         "time": "12:00:00",
                     },
                 ]
-                replacement_payload: dict[str, object] = {
+                plan_replacement_payload: dict[str, object] = {
                     "expected_revision": 1,
                     "todos": replacement_todos,
                     "blocks": replacement_blocks,
@@ -790,7 +950,7 @@ def test_daily_plans_and_planned_session_flow(
                 replaced = await client.put(
                     f"/v1/study-planning/plans/{self_plan['plan_id']}",
                     headers=student_headers,
-                    json=replacement_payload,
+                    json=plan_replacement_payload,
                 )
                 assert replaced.status_code == 200, replaced.text
                 assert replaced.json()["data"]["revision"] == 2
@@ -821,23 +981,23 @@ def test_daily_plans_and_planned_session_flow(
                     )
                     activity_count = await session.scalar(
                         sa.text(
-                            "SELECT count(*) FROM study_plan_activity_blocks "
-                            "WHERE block_id = :block_id"
+                            "SELECT count(*) FROM study_plan_blocks "
+                            "WHERE id = :block_id "
+                            "AND details->>'activity_type' IS NOT NULL"
                         ),
                         {"block_id": UUID(activity_block_id)},
                     )
                     learning_count = await session.scalar(
                         sa.text(
-                            "SELECT count(*) FROM study_plan_learning_blocks learning "
-                            "JOIN study_plan_blocks blocks ON blocks.id = learning.block_id "
-                            "WHERE blocks.plan_id = :plan_id"
+                            "SELECT count(*) FROM study_plan_blocks "
+                            "WHERE plan_id = :plan_id "
+                            "AND kind IN ('STUDY', 'REVIEW', 'VIDEO', 'QUESTIONS')"
                         ),
                         {"plan_id": UUID(self_plan["plan_id"])},
                     )
                     replaced_detail_count = await session.scalar(
                         sa.text(
-                            "SELECT count(*) FROM study_plan_learning_blocks "
-                            "WHERE block_id = :block_id"
+                            "SELECT count(*) FROM study_plan_blocks WHERE id = :block_id"
                         ),
                         {"block_id": UUID(original_block_id)},
                     )
@@ -860,33 +1020,36 @@ def test_daily_plans_and_planned_session_flow(
                     )
                     resource_count = await session.scalar(
                         sa.text(
-                            "SELECT count(*) FROM study_plan_material_block_resources "
-                            "WHERE block_id = :block_id"
+                            "SELECT jsonb_array_length(details->'resource_ids') "
+                            "FROM study_plan_blocks WHERE id = :block_id"
                         ),
                         {"block_id": UUID(block_id)},
                     )
                     instructor_count = await session.scalar(
                         sa.text(
-                            "SELECT count(*) FROM study_plan_video_block_instructors "
-                            "WHERE block_id = :block_id"
+                            "SELECT jsonb_array_length(details->'instructor_ids') "
+                            "FROM study_plan_blocks WHERE id = :block_id"
                         ),
                         {"block_id": UUID(learning_block_ids["video"])},
                     )
-                    video_marker_table = await session.scalar(
-                        sa.text("SELECT to_regclass('study_plan_video_blocks')")
+                    old_detail_table = await session.scalar(
+                        sa.text("SELECT to_regclass('study_plan_learning_blocks')")
                     )
-                    video_instructor_parent = await session.scalar(
+                    semantic_column_count = await session.scalar(
                         sa.text(
-                            "SELECT ccu.table_name "
-                            "FROM information_schema.table_constraints AS tc "
-                            "JOIN information_schema.constraint_column_usage AS ccu "
-                            "ON ccu.constraint_name = tc.constraint_name "
-                            "AND ccu.constraint_schema = tc.constraint_schema "
-                            "WHERE tc.table_schema = current_schema() "
-                            "AND tc.table_name = "
-                            "'study_plan_video_block_instructors' "
-                            "AND tc.constraint_type = 'FOREIGN KEY'"
+                            "SELECT count(*) FROM information_schema.columns "
+                            "WHERE table_schema = current_schema() "
+                            "AND table_name = 'study_plan_blocks' "
+                            "AND column_name IN ('note', 'activity_type', 'catalog_id', "
+                            "'material', 'question_type', 'question_mode', "
+                            "'question_origin', 'suggested_question_count')"
                         )
+                    )
+                    question_details = await session.scalar(
+                        sa.text(
+                            "SELECT details FROM study_plan_blocks WHERE id = :block_id"
+                        ),
+                        {"block_id": UUID(learning_block_ids["questions"])},
                     )
                     assert base_count == 6
                 assert activity_count == 1
@@ -899,8 +1062,17 @@ def test_daily_plans_and_planned_session_flow(
                 )
                 assert resource_count == 1
                 assert instructor_count == 0
-                assert video_marker_table is None
-                assert video_instructor_parent == "study_plan_learning_blocks"
+                assert old_detail_table is None
+                assert semantic_column_count == 0
+                assert question_details == {
+                    "catalog_id": str(catalog_id),
+                    "question_type": "descriptive",
+                    "question_mode": "practice",
+                    "question_origin": "exam_questions",
+                    "suggested_question_count": None,
+                    "resource_ids": [],
+                    "note": None,
+                }
 
                 stale = await client.put(
                     f"/v1/study-planning/plans/{self_plan['plan_id']}",
@@ -927,8 +1099,9 @@ def test_daily_plans_and_planned_session_flow(
                     )
                     deleted_detail_count = await session.scalar(
                         sa.text(
-                            "SELECT count(*) FROM study_plan_activity_blocks "
-                            "WHERE block_id = :block_id"
+                            "SELECT count(*) FROM study_plan_blocks "
+                            "WHERE id = :block_id "
+                            "AND details->>'activity_type' IS NOT NULL"
                         ),
                         {"block_id": UUID(counselor_block_id)},
                     )
@@ -986,6 +1159,7 @@ def test_daily_plans_and_planned_session_flow(
                     headers=student_headers,
                     json={
                         "name": "Planned study room",
+                        "image": "planned-study-room.png",
                         "visibility": "hidden",
                         "join_policy": "open",
                         "capacity": None,
@@ -1260,8 +1434,7 @@ def test_daily_plans_and_planned_session_flow(
                     ).astimezone(UTC),
                 )
                 closed_todo_report = await client.put(
-                    "/v1/study-planning/todos/"
-                    f"{replaced_todos[0]['todo_id']}/report",
+                    f"/v1/study-planning/todos/{replaced_todos[0]['todo_id']}/report",
                     headers=student_headers,
                     json={"completed": True},
                 )

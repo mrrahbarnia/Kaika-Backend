@@ -20,6 +20,7 @@ class _ENVS(BaseSettings):
     EVENTS: schemas.Events
     GAMIFICATION: schemas.Gamification
     STUDY: schemas.Study
+    STUDY_PLANNING: schemas.StudyPlanning = schemas.StudyPlanning()
     NOTIFICATIONS: schemas.Notifications = schemas.Notifications()
     # COURSE: schemas.Course
 

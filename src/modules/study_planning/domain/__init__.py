@@ -16,6 +16,7 @@ from .events import (
     StudyPlanRevised,
     StudyPlanTodoReported,
 )
+from .favorite import FavoriteBlock, FavoriteStudyPlan, FavoriteTodo
 from .plan import (
     TEHRAN,
     TEHRAN_TIMEZONE,
@@ -61,6 +62,9 @@ from .reports import (
 from .types import (
     CatalogId,
     CreatorId,
+    FavoritePlanBlockId,
+    FavoritePlanId,
+    FavoritePlanTodoId,
     InstructorId,
     PlanBlockId,
     PlanId,
@@ -78,6 +82,12 @@ __all__ = [
     "BlockKind",
     "CatalogId",
     "CreatorId",
+    "FavoriteBlock",
+    "FavoritePlanBlockId",
+    "FavoritePlanId",
+    "FavoritePlanTodoId",
+    "FavoriteStudyPlan",
+    "FavoriteTodo",
     "InstructorId",
     "InvalidStudyPlan",
     "InvalidStudyPlanReport",

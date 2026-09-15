@@ -368,15 +368,16 @@ class StudyPlan(AggregateRoot):
         self.revision = 1
         self.created_at = created_at
         self.updated_at = created_at
-        self._record(
-            events.StudyPlanCreated(
-                plan_id=plan_id,
-                student_id=student_id,
-                creator_id=creator_id,
-                plan_date=plan_date,
-                occurred_at=created_at,
+        if student_id != created_at:
+            self._record(
+                events.StudyPlanCreated(
+                    plan_id=plan_id,
+                    student_id=student_id,
+                    creator_id=creator_id,
+                    plan_date=plan_date,
+                    occurred_at=created_at,
+                )
             )
-        )
 
     @classmethod
     def rehydrate(

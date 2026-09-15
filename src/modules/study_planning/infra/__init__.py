@@ -1,3 +1,4 @@
+from .favorite_repository import FavoriteStudyPlanRepo
 from .repository import (
     PlanDetailBlockRecord,
     PlanDetailRecord,
@@ -9,6 +10,7 @@ from .repository import (
 )
 
 __all__ = [
+    "FavoriteStudyPlanRepo",
     "PlanDetailBlockRecord",
     "PlanDetailRecord",
     "PlanDetailRootRecord",

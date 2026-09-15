@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.core.config import ENVS
 from src.modules.counselor_relations.application import CounselorAssignmentLookup
 from src.modules.counselor_relations.infra import PostgresCounselorAssignmentLookup
 from src.modules.events import OutboxWriter
@@ -25,11 +26,16 @@ from ....application import (
     StudyPlanReportService,
     StudyPlanService,
 )
-from ....infra import StudyPlanRepo, StudyPlanReportRepo
+from ....application.favorite_services import FavoriteStudyPlanService
+from ....infra import FavoriteStudyPlanRepo, StudyPlanRepo, StudyPlanReportRepo
 
 
 def get_repo() -> StudyPlanRepo:
     return StudyPlanRepo()
+
+
+def get_favorite_repo() -> FavoriteStudyPlanRepo:
+    return FavoriteStudyPlanRepo()
 
 
 def get_report_repo() -> StudyPlanReportRepo:
@@ -60,6 +66,26 @@ def get_service(
         reference_lookup=reference_lookup,
         session_maker=session_maker,
         outbox_writer=OutboxWriter(PostgresEventRepo()),
+    )
+
+
+def get_favorite_service(
+    session_maker: Annotated[
+        async_sessionmaker[AsyncSession], Depends(get_session_maker)
+    ],
+    repo: Annotated[FavoriteStudyPlanRepo, Depends(get_favorite_repo)],
+    catalog_lookup: Annotated[CatalogItemLookup, Depends(get_catalog_item_lookup)],
+    reference_lookup: Annotated[
+        DirectoryReferenceLookup, Depends(get_directory_reference_lookup)
+    ],
+) -> FavoriteStudyPlanService:
+    return FavoriteStudyPlanService(
+        repo=repo,
+        session_maker=session_maker,
+        catalog_lookup=catalog_lookup,
+        reference_lookup=reference_lookup,
+        outbox_writer=OutboxWriter(PostgresEventRepo()),
+        max_favorite_plans=ENVS.STUDY_PLANNING.MAX_FAVORITE_PLANS,
     )
 
 

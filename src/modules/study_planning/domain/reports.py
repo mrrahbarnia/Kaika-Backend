@@ -70,9 +70,7 @@ def assert_learning_report_window(plan_date: date, at: datetime) -> None:
         raise errors.StudyPlanReportWindowClosed()
 
 
-def learning_block_is_complete(
-    *, completed_seconds: int, planned_seconds: int
-) -> bool:
+def learning_block_is_complete(*, completed_seconds: int, planned_seconds: int) -> bool:
     if completed_seconds < 0 or planned_seconds <= 0:
         raise errors.InvalidStudyPlanReport("learning durations are invalid")
     return completed_seconds * 10 >= planned_seconds * 9
@@ -185,9 +183,7 @@ class LearningBlockReport(AggregateRoot):
                 block_id=block_id,
                 student_id=student_id,
                 incomplete_reason=(
-                    incomplete_reason.value
-                    if incomplete_reason is not None
-                    else None
+                    incomplete_reason.value if incomplete_reason is not None else None
                 ),
                 occurred_at=at,
             )
@@ -257,9 +253,7 @@ class QuestionResult(AggregateRoot):
                 unanswered_question_count=unanswered_question_count,
                 wrong_reason=wrong_reason.value if wrong_reason is not None else None,
                 unanswered_reason=(
-                    unanswered_reason.value
-                    if unanswered_reason is not None
-                    else None
+                    unanswered_reason.value if unanswered_reason is not None else None
                 ),
                 occurred_at=at,
             )

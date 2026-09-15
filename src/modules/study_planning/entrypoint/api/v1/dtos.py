@@ -167,6 +167,18 @@ class CreatePlanIn(BaseModel):
     blocks: list[PlanBlockIn] = Field(default_factory=list[PlanBlockIn])
 
 
+class CreateFavoritePlanIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[StrippedStr, Field(min_length=1, max_length=100)]
+    todos: list[PlanTodoIn] = Field(default_factory=list[PlanTodoIn])
+    blocks: list[PlanBlockIn] = Field(default_factory=list[PlanBlockIn])
+
+
+class ReplaceFavoritePlanIn(CreateFavoritePlanIn):
+    expected_revision: Annotated[int, Field(gt=0)]
+
+
 class ReplacePlanIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -286,6 +298,55 @@ class PlanOut(BaseModel):
     updated_at: UtcTimestamp
     todos: tuple[PlanTodoOut, ...]
     blocks: tuple[PlanBlockOut, ...]
+
+
+class FavoriteTodoOut(BaseModel):
+    todo_id: domain.FavoritePlanTodoId
+    kind: domain.TodoKind
+    time: TehranClock | None
+    text: str | None
+
+
+class FavoriteBlockOut(BaseModel):
+    block_id: domain.FavoritePlanBlockId
+    kind: domain.BlockKind
+    start_time: TehranClock
+    end_time: TehranClock
+    activity_type: domain.ActivityType | None = None
+    catalog_id: domain.CatalogId | None = None
+    material: domain.StudyMaterial | None = None
+    question_type: domain.QuestionType | None = None
+    question_mode: domain.QuestionMode | None = None
+    question_origin: domain.QuestionOrigin | None = None
+    suggested_question_count: int | None = None
+    resource_ids: tuple[domain.ResourceId, ...] = ()
+    instructor_ids: tuple[domain.InstructorId, ...] = ()
+    questions_block_id: domain.FavoritePlanBlockId | None = None
+    note: str | None = None
+
+
+class FavoritePlanOut(BaseModel):
+    favorite_plan_id: domain.FavoritePlanId
+    owner_id: domain.CreatorId
+    name: str
+    revision: int
+    created_at: UtcTimestamp
+    updated_at: UtcTimestamp
+    todos: tuple[FavoriteTodoOut, ...]
+    blocks: tuple[FavoriteBlockOut, ...]
+
+
+class FavoritePlanSummaryOut(BaseModel):
+    favorite_plan_id: domain.FavoritePlanId
+    owner_id: domain.CreatorId
+    name: str
+    revision: int
+    created_at: UtcTimestamp
+    updated_at: UtcTimestamp
+
+
+class FavoritePlanSummaryListOut(BaseModel):
+    items: tuple[FavoritePlanSummaryOut, ...]
 
 
 class CompletionReportIn(BaseModel):

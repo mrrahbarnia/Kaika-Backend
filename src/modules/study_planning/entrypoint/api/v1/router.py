@@ -29,10 +29,18 @@ def _raise_http(error: Exception) -> NoReturn:
             application.StudyPlanCatalogNotFound,
             application.StudyPlanDirectoryReferenceNotFound,
             application.StudyPlanReportTargetNotFound,
+            application.FavoriteStudyPlanNotFound,
         ),
     ):
         code = status.HTTP_404_NOT_FOUND
-    elif isinstance(error, (DomainError, application.StudyPlanAlreadyExists)):
+    elif isinstance(
+        error,
+        (
+            DomainError,
+            application.StudyPlanAlreadyExists,
+            application.FavoriteStudyPlanLimitReached,
+        ),
+    ):
         code = status.HTTP_409_CONFLICT
     else:
         raise error
@@ -150,6 +158,16 @@ def _summary_out(view: application.PlanSummaryView) -> dtos.PlanSummaryOut:
     return dtos.PlanSummaryOut.model_validate(view, from_attributes=True)
 
 
+def _favorite_out(view: application.FavoritePlanView) -> dtos.FavoritePlanOut:
+    return dtos.FavoritePlanOut.model_validate(view, from_attributes=True)
+
+
+def _favorite_summary_out(
+    view: application.FavoritePlanSummaryView,
+) -> dtos.FavoritePlanSummaryOut:
+    return dtos.FavoritePlanSummaryOut.model_validate(view, from_attributes=True)
+
+
 def _detail_out(view: application.PlanDetailView) -> dtos.PlanDetailOut:
     plan = view.plan
     todos: list[dtos.PlanTodoDetailOut] = []
@@ -259,6 +277,159 @@ COMMON_WRITE_ERRORS = documented_errors(
         status.HTTP_409_CONFLICT: "The plan already exists, is frozen, or has a stale revision.",
     }
 )
+
+FAVORITE_ERRORS = documented_errors(
+    {
+        status.HTTP_400_BAD_REQUEST: "The favorite plan content or name is invalid.",
+        status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+        status.HTTP_403_FORBIDDEN: "A counselor or administrator owner is required.",
+        status.HTTP_404_NOT_FOUND: "The favorite plan was not found.",
+        status.HTTP_409_CONFLICT: "The favorite limit was reached or the revision is stale.",
+        status.HTTP_422_UNPROCESSABLE_CONTENT: "The favorite plan payload is invalid.",
+    }
+)
+
+
+@router.post(
+    "/favorite-plans",
+    status_code=status.HTTP_201_CREATED,
+    response_model=HTTPResponse[dtos.FavoritePlanOut],
+    response_description="Favorite study plan created.",
+    responses=FAVORITE_ERRORS,
+)
+async def create_favorite_plan(
+    payload: dtos.CreateFavoritePlanIn,
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.FavoriteStudyPlanService, Depends(dependencies.get_favorite_service)
+    ],
+) -> HTTPResponse[dtos.FavoritePlanOut]:
+    try:
+        view = await service.create(
+            _actor(identity, allow_admin_as_counselor=True),
+            application.FavoriteScheduleInput(
+                name=payload.name,
+                todos=_todos(payload.todos),
+                blocks=_blocks(payload.blocks),
+            ),
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse(
+        success=True, message="Favorite study plan created.", data=_favorite_out(view)
+    )
+
+
+@router.get(
+    "/favorite-plans",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.FavoritePlanSummaryListOut],
+    response_description="Favorite study plan summaries retrieved.",
+    responses=FAVORITE_ERRORS,
+)
+async def list_favorite_plans(
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.FavoriteStudyPlanService, Depends(dependencies.get_favorite_service)
+    ],
+) -> HTTPResponse[dtos.FavoritePlanSummaryListOut]:
+    try:
+        views = await service.list(_actor(identity, allow_admin_as_counselor=True))
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse(
+        success=True,
+        message="Favorite study plans retrieved.",
+        data=dtos.FavoritePlanSummaryListOut(
+            items=tuple(_favorite_summary_out(view) for view in views)
+        ),
+    )
+
+
+@router.get(
+    "/favorite-plans/{favorite_plan_id}",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.FavoritePlanOut],
+    response_description="Favorite study plan retrieved.",
+    responses=FAVORITE_ERRORS,
+)
+async def get_favorite_plan(
+    favorite_plan_id: domain.FavoritePlanId,
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.FavoriteStudyPlanService, Depends(dependencies.get_favorite_service)
+    ],
+) -> HTTPResponse[dtos.FavoritePlanOut]:
+    try:
+        view = await service.get(
+            _actor(identity, allow_admin_as_counselor=True), favorite_plan_id
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse(
+        success=True, message="Favorite study plan retrieved.", data=_favorite_out(view)
+    )
+
+
+@router.put(
+    "/favorite-plans/{favorite_plan_id}",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.FavoritePlanOut],
+    response_description="Favorite study plan replaced.",
+    responses=FAVORITE_ERRORS,
+)
+async def replace_favorite_plan(
+    favorite_plan_id: domain.FavoritePlanId,
+    payload: dtos.ReplaceFavoritePlanIn,
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.FavoriteStudyPlanService, Depends(dependencies.get_favorite_service)
+    ],
+) -> HTTPResponse[dtos.FavoritePlanOut]:
+    try:
+        view = await service.replace(
+            _actor(identity, allow_admin_as_counselor=True),
+            favorite_plan_id,
+            application.ReplaceFavoriteCommand(
+                expected_revision=payload.expected_revision,
+                name=payload.name,
+                todos=_todos(payload.todos),
+                blocks=_blocks(payload.blocks),
+            ),
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse(
+        success=True, message="Favorite study plan replaced.", data=_favorite_out(view)
+    )
+
+
+@router.delete(
+    "/favorite-plans/{favorite_plan_id}",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[None],
+    response_description="Favorite study plan deleted.",
+    responses=FAVORITE_ERRORS,
+)
+async def delete_favorite_plan(
+    favorite_plan_id: domain.FavoritePlanId,
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.FavoriteStudyPlanService, Depends(dependencies.get_favorite_service)
+    ],
+) -> HTTPResponse[None]:
+    try:
+        await service.delete(
+            _actor(identity, allow_admin_as_counselor=True), favorite_plan_id
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse(success=True, message="Favorite study plan deleted.", data=None)
 
 
 @router.post(
@@ -435,6 +606,7 @@ async def get_plan(
 
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(
         success=True, message="Study plan retrieved.", data=_detail_out(view)
     )

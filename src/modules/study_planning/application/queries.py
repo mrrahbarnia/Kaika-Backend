@@ -110,6 +110,7 @@ class StudyPlanQueryService:
             if todo_record.kind is domain.TodoKind.WAKE_UP:
                 if todo_record.scheduled_at is None:
                     raise domain.InvalidStudyPlan("wake-up todo detail is invalid")
+
                 todos.append(
                     WakeUpTodoView(
                         todo_id=todo_record.todo_id,
@@ -120,6 +121,7 @@ class StudyPlanQueryService:
             elif todo_record.kind is domain.TodoKind.SLEEP:
                 if todo_record.scheduled_at is None:
                     raise domain.InvalidStudyPlan("sleep todo detail is invalid")
+
                 todos.append(
                     SleepTodoView(
                         todo_id=todo_record.todo_id,
@@ -130,6 +132,7 @@ class StudyPlanQueryService:
             elif todo_record.kind is domain.TodoKind.OTHER:
                 if todo_record.text is None:
                     raise domain.InvalidStudyPlan("other todo detail is invalid")
+
                 todos.append(
                     OtherTodoView(
                         todo_id=todo_record.todo_id,
@@ -140,6 +143,7 @@ class StudyPlanQueryService:
                 )
             else:
                 raise domain.InvalidStudyPlan("todo kind is invalid")
+
             if todo_record.report is not None:
                 todo_reports[todo_record.todo_id] = CompletionReportView(
                     completed=todo_record.report.completed,
@@ -309,7 +313,9 @@ class StudyPlanQueryService:
     def _block_summary_view(record: PlanSummaryBlockRecord) -> PlanBlockSummaryView:
         if record.kind is domain.BlockKind.ACTIVITY:
             if record.activity_type is None:
-                raise domain.InvalidStudyPlan("activity block summary detail is invalid")
+                raise domain.InvalidStudyPlan(
+                    "activity block summary detail is invalid"
+                )
             return ActivityBlockSummaryView(
                 starts_at=record.starts_at,
                 ends_at=record.ends_at,

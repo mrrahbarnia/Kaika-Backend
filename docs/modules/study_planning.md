@@ -50,12 +50,12 @@ counselor assignments, the Learning Directory, study rooms, or study sessions.
   catalog. A questions block has at most one report reminder and may have none.
   Clients link the pair with a request-only UUID; only generated stable block IDs
   are persisted and returned.
-- Persistence gives every block one shared timeline identity and stores common
-  learning, semantic detail, resource, and instructor selections in internal
-  one-to-one or association tables.
-- `study_plan_blocks.kind` is the sole persistence discriminator. A `VIDEO` block
-  needs no empty detail row: its catalog is stored in the common learning row,
-  and its optional instructors reference that learning row directly.
+- Persistence stores each block as one row. The root row keeps only identity,
+  ownership, schedule times, kind, and the question-report self-reference.
+  `details` JSONB stores all kind-specific values, including notes, catalog and
+  resource identifiers, instructors, materials, activities, and question fields.
+- `study_plan_blocks.kind` is the persistence discriminator, and database check
+  constraints enforce each kind's required JSON shape.
 - Persistence stores todos in creator order with kind-specific content constraints
   and at most one wake-up and sleep todo per plan.
 - Replacements atomically replace the complete todo and block collections and are
@@ -127,6 +127,18 @@ events never contain free-form notes.
 
 ## HTTP API
 
+### Favorite study plans
+
+Counselors and administrators may maintain private, reusable favorite-plan
+templates. A favorite has an owner, a nonblank name of at most 100 characters,
+revision metadata, local Tehran clock values, todos, and blocks. It has no
+student, target date, reports, or daily-plan cutoff. Owners can create, list,
+retrieve, fully replace with an expected revision, and delete their favorites;
+other accounts cannot access them. Duplicate names are allowed. Each owner is
+limited by `STUDY_PLANNING__MAX_FAVORITE_PLANS` (default 20), enforced by an
+atomic owner counter. Favorite changes emit `FavoriteStudyPlanCreated`,
+`FavoriteStudyPlanRevised`, and `FavoriteStudyPlanDeleted` Outbox facts.
+
 Authenticated endpoints under `/v1/study-planning` create self and counselor
 plans, retrieve lightweight plan summaries for one or more repeated `date` query
 parameters, retrieve one complete plan by ID, replace a complete plan using an
@@ -152,21 +164,15 @@ reports are submitted through Study because Study owns session-duration state.
   retrieve only the data that response requires. Selecting a small ORM entity is
   acceptable when the response needs most of its columns and doing so materially
   simplifies typed mapping.
-- A plan-detail read loads the plan root once, then loads todos with their optional
-  reports, blocks with their one-to-one semantic details and optional reports, and
-  multi-value resource/instructor selections as separate grouped stages. The
-  application assembles these records without rehydrating the command aggregate.
-- Selective one-to-one joins are acceptable when they preserve one result row per
-  todo or block. Multi-value associations are never joined into the main block
-  result; they are selected separately and grouped by block ID in the application
-  to prevent Cartesian row multiplication.
+- A plan-detail read loads the plan root once, then todos with optional reports
+  and blocks with their JSONB semantic details and optional reports. It does not
+  require subtype or selection-table joins.
 - Reducing query count must not duplicate plan-root data across child rows, load
-  unrelated columns merely for convenience, or multiply result rows. Persistent
+  unrelated columns merely for convenience, or multiply result rows. Additional
   denormalized projections and caches require measured need and separate approval.
 
 ## Deployment
 
-The phase-two migration intentionally resets Study Planning data and clears Study
-session block references because existing question-report reminders have no target
-link. Pending Study Planning Outbox records must be drained before deployment;
-terminal historical facts remain retained.
+The consolidation migration defensively backfills existing normalized block rows
+into JSONB and preserves Study session block references. Its downgrade reconstructs
+the normalized tables before removing the consolidated fields.
