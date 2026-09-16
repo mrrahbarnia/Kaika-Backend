@@ -74,9 +74,6 @@ class StudyPlanService:
     async def create_self(
         self, actor: ActorContext, schedule: PlanScheduleInput
     ) -> PlanView:
-        if not actor.is_student:
-            raise errors.StudyPlanningAccessDenied("a student account is required")
-
         return await self._create(
             actor=actor,
             student_id=domain.StudentId(actor.user_id),
@@ -91,7 +88,9 @@ class StudyPlanService:
         schedule: PlanScheduleInput,
     ) -> PlanView:
         if not actor.is_counselor:
-            raise errors.StudyPlanningAccessDenied("a counselor account is required")
+            raise errors.StudyPlanningAccessDenied(
+                "a counselor or administrator account is required"
+            )
 
         try:
             async with self._session_maker.begin() as session:
@@ -455,9 +454,6 @@ class StudyPlanService:
             raise errors.StudyPlanningAccessDenied(
                 "only the creator may modify this plan"
             )
-
-        if (plan.source is domain.PlanSource.SELF) and (not actor.is_student):
-            raise errors.StudyPlanningAccessDenied()
 
         if plan.source is domain.PlanSource.COUNSELOR:
             if not actor.is_counselor:

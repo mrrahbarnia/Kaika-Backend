@@ -9,7 +9,7 @@ from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 from .support import ContainerEndpoints
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="session")  # pyright: ignore[reportUnknownMemberType]
 def ranking_containers() -> Iterator[ContainerEndpoints]:
     # Docker errors intentionally propagate: E2E must never substitute mocks.
     postgres_init = Path(__file__).parents[3] / "postgres" / "init.sql"

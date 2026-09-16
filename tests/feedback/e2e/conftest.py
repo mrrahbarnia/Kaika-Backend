@@ -9,7 +9,7 @@ from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 from .support import ContainerEndpoints
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="session")  # pyright: ignore[reportUnknownMemberType]
 def feedback_containers() -> Iterator[ContainerEndpoints]:
     postgres_init = Path(__file__).parents[3] / "postgres" / "init.sql"
     with (

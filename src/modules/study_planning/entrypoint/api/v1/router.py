@@ -278,11 +278,22 @@ COMMON_WRITE_ERRORS = documented_errors(
     }
 )
 
+SELF_CREATE_ERRORS = documented_errors(
+    {
+        status.HTTP_400_BAD_REQUEST: "The complete plan content is invalid.",
+        status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+        status.HTTP_404_NOT_FOUND: (
+            "The catalog item, resource, or instructor was not found."
+        ),
+        status.HTTP_409_CONFLICT: "A self-authored plan already exists or is invalid.",
+    }
+)
+
 FAVORITE_ERRORS = documented_errors(
     {
         status.HTTP_400_BAD_REQUEST: "The favorite plan content or name is invalid.",
         status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-        status.HTTP_403_FORBIDDEN: "A counselor or administrator owner is required.",
+        status.HTTP_403_FORBIDDEN: "Only the favorite plan owner may access it.",
         status.HTTP_404_NOT_FOUND: "The favorite plan was not found.",
         status.HTTP_409_CONFLICT: "The favorite limit was reached or the revision is stale.",
         status.HTTP_422_UNPROCESSABLE_CONTENT: "The favorite plan payload is invalid.",
@@ -306,7 +317,7 @@ async def create_favorite_plan(
 ) -> HTTPResponse[dtos.FavoritePlanOut]:
     try:
         view = await service.create(
-            _actor(identity, allow_admin_as_counselor=True),
+            _actor(identity),
             application.FavoriteScheduleInput(
                 name=payload.name,
                 todos=_todos(payload.todos),
@@ -335,7 +346,7 @@ async def list_favorite_plans(
     ],
 ) -> HTTPResponse[dtos.FavoritePlanSummaryListOut]:
     try:
-        views = await service.list(_actor(identity, allow_admin_as_counselor=True))
+        views = await service.list(_actor(identity))
     except Exception as error:
         _raise_http(error)
 
@@ -363,9 +374,7 @@ async def get_favorite_plan(
     ],
 ) -> HTTPResponse[dtos.FavoritePlanOut]:
     try:
-        view = await service.get(
-            _actor(identity, allow_admin_as_counselor=True), favorite_plan_id
-        )
+        view = await service.get(_actor(identity), favorite_plan_id)
     except Exception as error:
         _raise_http(error)
 
@@ -391,7 +400,7 @@ async def replace_favorite_plan(
 ) -> HTTPResponse[dtos.FavoritePlanOut]:
     try:
         view = await service.replace(
-            _actor(identity, allow_admin_as_counselor=True),
+            _actor(identity),
             favorite_plan_id,
             application.ReplaceFavoriteCommand(
                 expected_revision=payload.expected_revision,
@@ -423,9 +432,7 @@ async def delete_favorite_plan(
     ],
 ) -> HTTPResponse[None]:
     try:
-        await service.delete(
-            _actor(identity, allow_admin_as_counselor=True), favorite_plan_id
-        )
+        await service.delete(_actor(identity), favorite_plan_id)
     except Exception as error:
         _raise_http(error)
 
@@ -437,17 +444,16 @@ async def delete_favorite_plan(
     status_code=status.HTTP_201_CREATED,
     response_model=HTTPResponse[dtos.PlanOut],
     response_description="Self-authored daily plan created.",
-    responses=COMMON_WRITE_ERRORS,
+    responses=SELF_CREATE_ERRORS,
 )
 async def create_self_plan(
     payload: dtos.CreatePlanIn,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
     service: Annotated[application.StudyPlanService, Depends(dependencies.get_service)],
 ) -> HTTPResponse[dtos.PlanOut]:
-    actor = _actor(identity)
     try:
         view = await service.create_self(
-            actor,
+            _actor(identity),
             application.PlanScheduleInput(
                 plan_date=payload.plan_date,
                 todos=_todos(payload.todos),
@@ -464,7 +470,7 @@ async def create_self_plan(
     "/students/{student_id}/plans",
     status_code=status.HTTP_201_CREATED,
     response_model=HTTPResponse[dtos.PlanOut],
-    response_description="Counselor-authored daily plan created.",
+    response_description="Assigned-student plan created.",
     responses=COMMON_WRITE_ERRORS,
 )
 async def create_student_plan(
@@ -473,10 +479,9 @@ async def create_student_plan(
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
     service: Annotated[application.StudyPlanService, Depends(dependencies.get_service)],
 ) -> HTTPResponse[dtos.PlanOut]:
-    actor = _actor(identity)
     try:
         view = await service.create_for_student(
-            actor,
+            _actor(identity, allow_admin_as_counselor=True),
             student_id,
             application.PlanScheduleInput(
                 plan_date=payload.plan_date,
@@ -494,11 +499,12 @@ async def create_student_plan(
     "/plans",
     status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.PlanSummaryListOut],
-    response_description="Student's plan summaries for the requested dates retrieved.",
+    response_description=(
+        "The caller's self-authored plan summaries for the requested dates retrieved."
+    ),
     responses=documented_errors(
         {
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_403_FORBIDDEN: "A student account is required.",
         }
     ),
 )
@@ -542,7 +548,7 @@ async def list_own_plans(
         {
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
             status.HTTP_403_FORBIDDEN: (
-                "An assigned counselor or administrator acting as a counselor is required."
+                "A counselor or administrator assigned to this student is required."
             ),
         }
     ),
@@ -602,7 +608,7 @@ async def get_plan(
     ],
 ) -> HTTPResponse[dtos.PlanDetailOut]:
     try:
-        view = await query.get(_actor(identity), plan_id)
+        view = await query.get(_actor(identity, allow_admin_as_counselor=True), plan_id)
 
     except Exception as error:
         _raise_http(error)
@@ -742,10 +748,9 @@ async def replace_plan(
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
     service: Annotated[application.StudyPlanService, Depends(dependencies.get_service)],
 ) -> HTTPResponse[dtos.PlanOut]:
-    actor = _actor(identity)
     try:
         view = await service.replace(
-            actor,
+            _actor(identity, allow_admin_as_counselor=True),
             plan_id,
             application.ReplacePlanCommand(
                 expected_revision=payload.expected_revision,
@@ -779,7 +784,7 @@ async def delete_plan(
     service: Annotated[application.StudyPlanService, Depends(dependencies.get_service)],
 ) -> HTTPResponse[None]:
     try:
-        await service.delete(_actor(identity), plan_id)
+        await service.delete(_actor(identity, allow_admin_as_counselor=True), plan_id)
     except Exception as error:
         _raise_http(error)
 

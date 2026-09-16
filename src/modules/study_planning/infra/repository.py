@@ -269,6 +269,7 @@ class StudyPlanRepo:
         session: AsyncSession,
         *,
         student_id: domain.StudentId,
+        creator_id: domain.CreatorId,
         plan_dates: tuple[date, ...],
     ) -> tuple[PlanSummaryRecord, ...]:
         rows = (
@@ -287,6 +288,7 @@ class StudyPlanRepo:
                     )
                     .where(
                         StudyPlanModel.student_id == student_id,
+                        StudyPlanModel.creator_id == creator_id,
                         StudyPlanModel.plan_date.in_(plan_dates),
                     )
                     .order_by(

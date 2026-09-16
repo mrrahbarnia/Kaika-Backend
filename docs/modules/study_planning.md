@@ -12,9 +12,10 @@ counselor assignments, the Learning Directory, study rooms, or study sessions.
 
 ## Model and invariants
 
-- A student may have one `SELF` and one `COUNSELOR` plan per Tehran calendar date.
-- Only an Identity `USER` creates a self plan. Only the currently assigned
-  counselor creates a counselor plan.
+- An account may have one `SELF` plan per Tehran calendar date for itself.
+  A student may also have one `COUNSELOR` plan per date.
+- Any authenticated account may create a self plan. Only a counselor or
+  administrator currently assigned to a student may create a counselor plan.
 - A plan can be created, replaced, or hard-deleted only before 00:00
   `Asia/Tehran` on its target date. Only its creator may replace or delete it.
 - A plan contains at least one todo or block. Todos preserve creator submission
@@ -129,8 +130,9 @@ events never contain free-form notes.
 
 ### Favorite study plans
 
-Counselors and administrators may maintain private, reusable favorite-plan
-templates. A favorite has an owner, a nonblank name of at most 100 characters,
+Authenticated users (students, counselors, and administrators) may maintain
+private, reusable favorite-plan templates. A favorite has an owner, a nonblank
+name of at most 100 characters,
 revision metadata, local Tehran clock values, todos, and blocks. It has no
 student, target date, reports, or daily-plan cutoff. Owners can create, list,
 retrieve, fully replace with an expected revision, and delete their favorites;
@@ -139,17 +141,16 @@ limited by `STUDY_PLANNING__MAX_FAVORITE_PLANS` (default 20), enforced by an
 atomic owner counter. Favorite changes emit `FavoriteStudyPlanCreated`,
 `FavoriteStudyPlanRevised`, and `FavoriteStudyPlanDeleted` Outbox facts.
 
-Authenticated endpoints under `/v1/study-planning` create self and counselor
-plans, retrieve lightweight plan summaries for one or more repeated `date` query
-parameters, retrieve one complete plan by ID, replace a complete plan using an
-expected revision, and delete a future plan. Summaries contain plan identity,
-source, date, and ordered block times/kinds, with activity types for activity blocks
-and catalog IDs only for learning blocks; they omit todos and other semantic block
-details. Students can read both of their
-plans; their currently assigned counselor can also read both. An administrator who
-also acts as a counselor can read summaries for students assigned to that
-administrator's own user ID; administrators have no other implicit access. Write
-requests use Tehran-local calendar and clock values;
+Authenticated endpoints under `/v1/study-planning` create self and assigned-
+student plans, retrieve lightweight plan summaries for one or more repeated
+`date` query parameters, retrieve one complete plan by ID, replace a complete
+plan using an expected revision, and delete a future plan. Summaries contain plan
+identity, source, date, and ordered block times/kinds, with activity types for
+activity blocks and catalog IDs only for learning blocks; they omit todos and
+other semantic block details. Self-plan lists contain only plans created by the
+caller for itself. Counselor/admin student-plan lists and details require both
+matching authorship and a current assignment; one counselor cannot access
+another counselor's plans. Write requests use Tehran-local calendar and clock values;
 responses expose resolved UTC `scheduled_at`, `starts_at`, and `ends_at` instants
 without redundant local-clock or timezone fields. Todo and block collections are
 returned in their semantic order.

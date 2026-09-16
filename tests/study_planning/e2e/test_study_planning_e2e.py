@@ -189,7 +189,8 @@ def test_daily_plans_and_planned_session_flow(
         )
         await directory_bootstrap.seed_required_data()
         await directory_bootstrap.reconcile()
-        student_id, counselor_id, other_counselor_id, admin_id = (
+        student_id, other_student_id, counselor_id, other_counselor_id, admin_id = (
+            uuid4(),
             uuid4(),
             uuid4(),
             uuid4(),
@@ -205,6 +206,21 @@ def test_daily_plans_and_planned_session_flow(
                         ),
                         StudentRelationModel.assigned_counselor_id: relations_domain.CounselorId(
                             counselor_id
+                        ),
+                        StudentRelationModel.assigned_at: now,
+                        StudentRelationModel.created_at: now,
+                        StudentRelationModel.updated_at: now,
+                    }
+                )
+            )
+            await session.execute(
+                sa.insert(StudentRelationModel).values(
+                    {
+                        StudentRelationModel.student_id: relations_domain.StudentId(
+                            other_student_id
+                        ),
+                        StudentRelationModel.assigned_counselor_id: relations_domain.CounselorId(
+                            admin_id
                         ),
                         StudentRelationModel.assigned_at: now,
                         StudentRelationModel.created_at: now,
@@ -282,6 +298,9 @@ def test_daily_plans_and_planned_session_flow(
             ],
         }
         student_headers = _headers(student_id, identity_domain.PlatformRole.USER)
+        other_student_headers = _headers(
+            other_student_id, identity_domain.PlatformRole.USER
+        )
         counselor_headers = _headers(
             counselor_id, identity_domain.PlatformRole.COUNSELOR
         )
@@ -308,7 +327,24 @@ def test_daily_plans_and_planned_session_flow(
                     headers=student_headers,
                     json=favorite_payload,
                 )
-                assert student_favorite.status_code == 403
+                assert student_favorite.status_code == 201, student_favorite.text
+                student_favorite_id = student_favorite.json()["data"][
+                    "favorite_plan_id"
+                ]
+                student_favorite_get = await client.get(
+                    f"/v1/study-planning/favorite-plans/{student_favorite_id}",
+                    headers=student_headers,
+                )
+                assert student_favorite_get.status_code == 200, (
+                    student_favorite_get.text
+                )
+                student_favorite_list = await client.get(
+                    "/v1/study-planning/favorite-plans",
+                    headers=student_headers,
+                )
+                assert student_favorite_list.status_code == 200, (
+                    student_favorite_list.text
+                )
 
                 favorite_created = await client.post(
                     "/v1/study-planning/favorite-plans",
@@ -382,6 +418,40 @@ def test_daily_plans_and_planned_session_flow(
                         }
                     ],
                 }
+                student_replacement_payload: dict[str, object] = {
+                    **favorite_replacement_payload,
+                    "name": "Updated student template",
+                }
+                student_replaced_favorite = await client.put(
+                    f"/v1/study-planning/favorite-plans/{student_favorite_id}",
+                    headers=student_headers,
+                    json=student_replacement_payload,
+                )
+                assert student_replaced_favorite.status_code == 200, (
+                    student_replaced_favorite.text
+                )
+                student_cross_owner = await client.get(
+                    f"/v1/study-planning/favorite-plans/{student_favorite_id}",
+                    headers=counselor_headers,
+                )
+                assert student_cross_owner.status_code == 403
+                other_student_cross_owner = await client.get(
+                    f"/v1/study-planning/favorite-plans/{student_favorite_id}",
+                    headers=other_student_headers,
+                )
+                assert other_student_cross_owner.status_code == 403
+                admin_cross_owner = await client.get(
+                    f"/v1/study-planning/favorite-plans/{student_favorite_id}",
+                    headers=admin_headers,
+                )
+                assert admin_cross_owner.status_code == 403
+                student_deleted_favorite = await client.delete(
+                    f"/v1/study-planning/favorite-plans/{student_favorite_id}",
+                    headers=student_headers,
+                )
+                assert student_deleted_favorite.status_code == 200, (
+                    student_deleted_favorite.text
+                )
                 replaced_favorite = await client.put(
                     f"/v1/study-planning/favorite-plans/{favorite_id}",
                     headers=counselor_headers,
@@ -493,8 +563,7 @@ def test_daily_plans_and_planned_session_flow(
                     f"/v1/study-planning/plans/{self_plan['plan_id']}",
                     headers=counselor_headers,
                 )
-                assert counselor_detail.status_code == 200
-                assert counselor_detail.json()["data"] == own_detail_data
+                assert counselor_detail.status_code == 403
                 assert (
                     await client.get(
                         f"/v1/study-planning/plans/{self_plan['plan_id']}",
@@ -507,6 +576,142 @@ def test_daily_plans_and_planned_session_flow(
                         headers=other_headers,
                     )
                 ).status_code == 403
+
+                counselor_self = await client.post(
+                    "/v1/study-planning/plans/self",
+                    headers=counselor_headers,
+                    json={
+                        **payload,
+                        "plan_date": (target_date + timedelta(days=3)).isoformat(),
+                    },
+                )
+                assert counselor_self.status_code == 201, counselor_self.text
+                counselor_self_id = counselor_self.json()["data"]["plan_id"]
+                counselor_self_list = await client.get(
+                    "/v1/study-planning/plans",
+                    params={"date": (target_date + timedelta(days=3)).isoformat()},
+                    headers=counselor_headers,
+                )
+                assert counselor_self_list.status_code == 200
+                assert [
+                    item["plan_id"]
+                    for item in counselor_self_list.json()["data"]["items"]
+                ] == [counselor_self_id]
+                assert (
+                    await client.get(
+                        f"/v1/study-planning/plans/{counselor_self_id}",
+                        headers=counselor_headers,
+                    )
+                ).status_code == 200
+                counselor_self_replaced = await client.put(
+                    f"/v1/study-planning/plans/{counselor_self_id}",
+                    headers=counselor_headers,
+                    json={
+                        "expected_revision": 1,
+                        "todos": [{"kind": "other", "text": "Counselor self"}],
+                    },
+                )
+                assert counselor_self_replaced.status_code == 200
+                counselor_self_deleted = await client.delete(
+                    f"/v1/study-planning/plans/{counselor_self_id}",
+                    headers=counselor_headers,
+                )
+                assert counselor_self_deleted.status_code == 200
+
+                admin_self = await client.post(
+                    "/v1/study-planning/plans/self",
+                    headers=admin_headers,
+                    json={
+                        **payload,
+                        "plan_date": (target_date + timedelta(days=4)).isoformat(),
+                    },
+                )
+                assert admin_self.status_code == 201, admin_self.text
+                admin_self_id = admin_self.json()["data"]["plan_id"]
+                assert (
+                    await client.get(
+                        f"/v1/study-planning/plans/{admin_self_id}",
+                        headers=admin_headers,
+                    )
+                ).status_code == 200
+                assert (
+                    await client.delete(
+                        f"/v1/study-planning/plans/{admin_self_id}",
+                        headers=admin_headers,
+                    )
+                ).status_code == 200
+                admin_student = await client.post(
+                    f"/v1/study-planning/students/{other_student_id}/plans",
+                    headers=admin_headers,
+                    json={
+                        **payload,
+                        "plan_date": (target_date + timedelta(days=5)).isoformat(),
+                    },
+                )
+                assert admin_student.status_code == 201, admin_student.text
+                admin_student_id = admin_student.json()["data"]["plan_id"]
+                admin_student_list = await client.get(
+                    f"/v1/study-planning/students/{other_student_id}/plans",
+                    params={"date": (target_date + timedelta(days=5)).isoformat()},
+                    headers=admin_headers,
+                )
+                assert admin_student_list.status_code == 200
+                assert [
+                    item["plan_id"]
+                    for item in admin_student_list.json()["data"]["items"]
+                ] == [admin_student_id]
+                assert (
+                    await client.get(
+                        f"/v1/study-planning/plans/{admin_student_id}",
+                        headers=admin_headers,
+                    )
+                ).status_code == 200
+                async with session_maker.begin() as session:
+                    await session.execute(
+                        sa.update(StudentRelationModel)
+                        .where(StudentRelationModel.student_id == other_student_id)
+                        .values(
+                            {
+                                StudentRelationModel.assigned_counselor_id: counselor_id,
+                                StudentRelationModel.assigned_at: now,
+                            }
+                        )
+                    )
+                admin_student_replaced = await client.put(
+                    f"/v1/study-planning/plans/{admin_student_id}",
+                    headers=admin_headers,
+                    json={
+                        "expected_revision": 1,
+                        "todos": [{"kind": "other", "text": "Admin student"}],
+                    },
+                )
+                assert admin_student_replaced.status_code == 403
+                async with session_maker.begin() as session:
+                    await session.execute(
+                        sa.update(StudentRelationModel)
+                        .where(StudentRelationModel.student_id == other_student_id)
+                        .values(
+                            {
+                                StudentRelationModel.assigned_counselor_id: admin_id,
+                                StudentRelationModel.assigned_at: now,
+                            }
+                        )
+                    )
+                admin_student_replaced = await client.put(
+                    f"/v1/study-planning/plans/{admin_student_id}",
+                    headers=admin_headers,
+                    json={
+                        "expected_revision": 1,
+                        "todos": [{"kind": "other", "text": "Admin student"}],
+                    },
+                )
+                assert admin_student_replaced.status_code == 200
+                assert (
+                    await client.delete(
+                        f"/v1/study-planning/plans/{admin_student_id}",
+                        headers=admin_headers,
+                    )
+                ).status_code == 200
                 assert (
                     await client.get(
                         f"/v1/study-planning/plans/{uuid4()}",
@@ -788,7 +993,11 @@ def test_daily_plans_and_planned_session_flow(
                     headers=student_headers,
                 )
                 assert listed.status_code == 200
-                assert len(listed.json()["data"]["items"]) == 2
+                listed_ids = {
+                    item["plan_id"] for item in listed.json()["data"]["items"]
+                }
+                assert self_plan["plan_id"] in listed_ids
+                assert counselor_plan_id not in listed_ids
 
                 todo_only = await client.post(
                     f"/v1/study-planning/students/{student_id}/plans",
@@ -815,11 +1024,9 @@ def test_daily_plans_and_planned_session_flow(
                 )
                 assert weekly.status_code == 200, weekly.text
                 weekly_items = weekly.json()["data"]["items"]
-                assert len(weekly_items) == 4
+                assert len(weekly_items) == 2
                 assert [item["plan_date"] for item in weekly_items] == [
                     target_date.isoformat(),
-                    target_date.isoformat(),
-                    (target_date + timedelta(days=1)).isoformat(),
                     (target_date + timedelta(days=1)).isoformat(),
                 ]
                 assert all(
@@ -855,12 +1062,10 @@ def test_daily_plans_and_planned_session_flow(
                         assert block["activity_type"] == "breakfast"
                     else:
                         assert set(block) == common_keys
-                todo_only_summary = next(
-                    item
+                assert all(
+                    item["plan_id"] != todo_only.json()["data"]["plan_id"]
                     for item in weekly_items
-                    if item["plan_id"] == todo_only.json()["data"]["plan_id"]
                 )
-                assert todo_only_summary["blocks"] == []
 
                 counselor_weekly = await client.get(
                     f"/v1/study-planning/students/{student_id}/plans",
@@ -868,7 +1073,12 @@ def test_daily_plans_and_planned_session_flow(
                     headers=counselor_headers,
                 )
                 assert counselor_weekly.status_code == 200
-                assert counselor_weekly.json()["data"] == weekly.json()["data"]
+                counselor_weekly_ids = {
+                    item["plan_id"] for item in counselor_weekly.json()["data"]["items"]
+                }
+                assert counselor_plan_id in counselor_weekly_ids
+                assert todo_only.json()["data"]["plan_id"] in counselor_weekly_ids
+                assert self_plan["plan_id"] not in counselor_weekly_ids
                 assert (
                     await client.get(
                         f"/v1/study-planning/students/{student_id}/plans",
@@ -1441,7 +1651,7 @@ def test_daily_plans_and_planned_session_flow(
                 assert closed_todo_report.status_code == 409
                 reported_detail = await client.get(
                     f"/v1/study-planning/plans/{self_plan['plan_id']}",
-                    headers=counselor_headers,
+                    headers=student_headers,
                 )
                 assert reported_detail.status_code == 200
                 reported_data = reported_detail.json()["data"]
@@ -1490,7 +1700,6 @@ def test_daily_plans_and_planned_session_flow(
                         "201",
                         "400",
                         "401",
-                        "403",
                         "404",
                         "409",
                         "422",

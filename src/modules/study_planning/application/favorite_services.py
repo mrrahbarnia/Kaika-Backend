@@ -64,8 +64,6 @@ class FavoriteStudyPlanService:
     async def create(
         self, actor: ActorContext, schedule: FavoriteScheduleInput
     ) -> FavoritePlanView:
-        self._require_staff(actor)
-
         at = self._clock()
         todos = self._todos(schedule.todos)
         blocks = self._blocks(schedule.blocks)
@@ -89,7 +87,6 @@ class FavoriteStudyPlanService:
         return self._view(plan)
 
     async def list(self, actor: ActorContext) -> tuple[FavoritePlanSummaryView, ...]:
-        self._require_staff(actor)
         async with self._session_maker.begin() as session:
             plans = await self._repo.list_for_owner(
                 session, domain.CreatorId(actor.user_id)
@@ -110,7 +107,6 @@ class FavoriteStudyPlanService:
     async def get(
         self, actor: ActorContext, plan_id: domain.FavoritePlanId
     ) -> FavoritePlanView:
-        self._require_staff(actor)
         async with self._session_maker.begin() as session:
             plan = await self._repo.get_by_id(session, plan_id)
         if plan is None:
@@ -125,7 +121,6 @@ class FavoriteStudyPlanService:
         plan_id: domain.FavoritePlanId,
         command: ReplaceFavoriteCommand,
     ) -> FavoritePlanView:
-        self._require_staff(actor)
         todos = self._todos(command.todos)
         blocks = self._blocks(command.blocks)
         async with self._session_maker.begin() as session:
@@ -149,7 +144,6 @@ class FavoriteStudyPlanService:
         return self._view(plan)
 
     async def delete(self, actor: ActorContext, plan_id: domain.FavoritePlanId) -> None:
-        self._require_staff(actor)
         async with self._session_maker.begin() as session:
             plan = await self._repo.get_by_id(session, plan_id)
             if plan is None:
@@ -162,13 +156,6 @@ class FavoriteStudyPlanService:
                 session, plan_id, domain.CreatorId(actor.user_id)
             ):
                 raise errors.FavoriteStudyPlanNotFound()
-
-    @staticmethod
-    def _require_staff(actor: ActorContext) -> None:
-        if not actor.is_counselor:
-            raise errors.StudyPlanningAccessDenied(
-                "a counselor or administrator account is required"
-            )
 
     @staticmethod
     def _require_owner(actor: ActorContext, plan: domain.FavoriteStudyPlan) -> None:

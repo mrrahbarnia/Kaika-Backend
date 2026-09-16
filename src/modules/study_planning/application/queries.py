@@ -56,13 +56,11 @@ class StudyPlanQueryService:
     async def list_own(
         self, actor: ActorContext, plan_dates: tuple[date, ...]
     ) -> tuple[PlanSummaryView, ...]:
-        if not actor.is_student:
-            raise errors.StudyPlanningAccessDenied("a student account is required")
-
         async with self._session_maker.begin() as session:
             plans = await self._repo.list_summaries_for_dates(
                 session,
                 student_id=domain.StudentId(actor.user_id),
+                creator_id=actor.user_id,
                 plan_dates=tuple(dict.fromkeys(plan_dates)),
             )
 
@@ -75,13 +73,16 @@ class StudyPlanQueryService:
         plan_dates: tuple[date, ...],
     ) -> tuple[PlanSummaryView, ...]:
         if not actor.is_counselor:
-            raise errors.StudyPlanningAccessDenied("a counselor account is required")
+            raise errors.StudyPlanningAccessDenied(
+                "a counselor or administrator account is required"
+            )
 
         async with self._session_maker.begin() as session:
             await self._require_assignment(session, actor.user_id, student_id)
             plans = await self._repo.list_summaries_for_dates(
                 session,
                 student_id=student_id,
+                creator_id=actor.user_id,
                 plan_dates=tuple(dict.fromkeys(plan_dates)),
             )
 
@@ -93,14 +94,14 @@ class StudyPlanQueryService:
             if root is None:
                 raise errors.StudyPlanNotFound()
 
-            if (actor.is_student) and (actor.user_id == root.student_id):
-                return self._detail_view(await self._repo.get_detail(session, root))
+            if actor.user_id != root.creator_id:
+                raise errors.StudyPlanningAccessDenied()
 
-            if actor.is_counselor:
+            if root.source is domain.PlanSource.COUNSELOR:
+                if not actor.is_counselor:
+                    raise errors.StudyPlanningAccessDenied()
                 await self._require_assignment(session, actor.user_id, root.student_id)
-                return self._detail_view(await self._repo.get_detail(session, root))
-
-            raise errors.StudyPlanningAccessDenied()
+            return self._detail_view(await self._repo.get_detail(session, root))
 
     @staticmethod
     def _detail_view(record: PlanDetailRecord) -> PlanDetailView:
