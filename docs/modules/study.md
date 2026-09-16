@@ -169,7 +169,7 @@ For MVP, each room's invitation code is constant and does not expire or rotate a
   catalog ID. Study resolves the block through Study Planning's narrow application
   lookup at the proposed start time, revalidates the returned catalog ID, and
   persists the block ID. `STUDY`, `REVIEW`, `VIDEO`, and `QUESTIONS` blocks resolve
-  only within their half-open interval; activity and question-report blocks never
+  only within their half-open interval; activity blocks never
   resolve. A session started before the interval ends may complete afterward.
   Existing unplanned session requests remain valid.
 - The user must be an active member of the room when starting a session.
@@ -368,7 +368,7 @@ identifiers are reported as not found.
 Planned session start accepts a Study Planning block ID instead of a caller-supplied
 catalog ID. Study Planning resolves the authoritative catalog only for the owning
 student and only while a `STUDY`, `REVIEW`, `VIDEO`, or `QUESTIONS` block's
-half-open interval contains the start instant. `ACTIVITY` and `QUESTION_REPORT`
+half-open interval contains the start instant. `ACTIVITY`
 never start sessions.
 
 Study owns planned-block progress. Its batch endpoints accept 1–100 unique block

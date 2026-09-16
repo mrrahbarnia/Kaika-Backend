@@ -29,7 +29,6 @@ class BlockKind(StrEnum):
     REVIEW = auto()
     VIDEO = auto()
     QUESTIONS = auto()
-    QUESTION_REPORT = auto()
 
 
 class ActivityType(StrEnum):
@@ -280,26 +279,9 @@ class QuestionsBlock:
         return BlockKind.QUESTIONS
 
 
-@dataclass(frozen=True, kw_only=True)
-class QuestionReportBlock:
-    block_id: types.PlanBlockId
-    starts_at: datetime
-    ends_at: datetime
-    questions_block_id: types.PlanBlockId
-    note: str | None = None
-
-    def __post_init__(self) -> None:
-        _validate_block_interval(self.starts_at, self.ends_at)
-        _validate_note(self.note)
-
-    @property
-    def kind(self) -> BlockKind:
-        return BlockKind.QUESTION_REPORT
-
-
 type LearningBlock = StudyBlock | ReviewBlock | VideoBlock | QuestionsBlock
 type MaterialBlock = StudyBlock | ReviewBlock
-type PlanBlock = ActivityBlock | LearningBlock | QuestionReportBlock
+type PlanBlock = ActivityBlock | LearningBlock
 
 
 def _validate_block_interval(starts_at: datetime, ends_at: datetime) -> None:
@@ -528,30 +510,6 @@ class StudyPlan(AggregateRoot):
                 "blocks must be within the Tehran target date"
             )
 
-        questions = {
-            block.block_id: block
-            for block in blocks
-            if isinstance(block, QuestionsBlock)
-        }
-        report_targets: list[types.PlanBlockId] = []
-        for block in blocks:
-            if not isinstance(block, QuestionReportBlock):
-                continue
-            target = questions.get(block.questions_block_id)
-            if target is None:
-                raise errors.InvalidStudyPlan(
-                    "question report must reference a questions block in the plan"
-                )
-            if block.starts_at < target.ends_at:
-                raise errors.InvalidStudyPlan(
-                    "question report must start after its questions block ends"
-                )
-            report_targets.append(block.questions_block_id)
-        if len(report_targets) != len(set(report_targets)):
-            raise errors.InvalidStudyPlan(
-                "a questions block may have at most one question report"
-            )
-
         for previous, following in pairwise(blocks):
             if previous.ends_at > following.starts_at:
                 raise errors.InvalidStudyPlan("blocks must not overlap")
@@ -574,6 +532,7 @@ class StudyPlanReplacementCandidate(AggregateRoot):
         StudyPlan.validate_authorship(student_id, source, creator_id)
         if revision < 1:
             raise errors.InvalidStudyPlan("revision must be positive")
+
         _validate_utc(created_at)
         _validate_utc(updated_at)
         self.plan_id = plan_id
@@ -602,6 +561,7 @@ class StudyPlanReplacementCandidate(AggregateRoot):
         )
         if expected_revision != self.revision:
             raise errors.StudyPlanRevisionConflict()
+
         StudyPlan.validate_content(self.plan_date, todos, blocks)
         revised = StudyPlan.rehydrate(
             plan_id=self.plan_id,
@@ -615,15 +575,16 @@ class StudyPlanReplacementCandidate(AggregateRoot):
             created_at=self.created_at,
             updated_at=at,
         )
-        self._record(
-            events.StudyPlanRevised(
-                plan_id=self.plan_id,
-                student_id=self.student_id,
-                creator_id=actor_id,
-                revision=revised.revision,
-                occurred_at=at,
+        if self.student_id != actor_id:
+            self._record(
+                events.StudyPlanRevised(
+                    plan_id=self.plan_id,
+                    student_id=self.student_id,
+                    creator_id=actor_id,
+                    revision=revised.revision,
+                    occurred_at=at,
+                )
             )
-        )
         return revised
 
     @property

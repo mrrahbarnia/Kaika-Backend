@@ -29,8 +29,6 @@ from .models import (
     PlanSummaryView,
     PlanTodoView,
     PlanView,
-    QuestionReportBlockSummaryView,
-    QuestionReportBlockView,
     QuestionResultView,
     QuestionsBlockView,
     ReviewBlockView,
@@ -101,6 +99,7 @@ class StudyPlanQueryService:
                 if not actor.is_counselor:
                     raise errors.StudyPlanningAccessDenied()
                 await self._require_assignment(session, actor.user_id, root.student_id)
+
             return self._detail_view(await self._repo.get_detail(session, root))
 
     @staticmethod
@@ -285,18 +284,7 @@ class StudyPlanQueryService:
                 resource_ids=record.resource_ids,
                 note=record.note,
             )
-        if record.kind is not domain.BlockKind.QUESTION_REPORT:
-            raise domain.InvalidStudyPlan("block kind is invalid")
-        if record.questions_block_id is None:
-            raise domain.InvalidStudyPlan("question report block detail is invalid")
-        return QuestionReportBlockView(
-            block_id=record.block_id,
-            starts_at=record.starts_at,
-            ends_at=record.ends_at,
-            kind=domain.BlockKind.QUESTION_REPORT,
-            questions_block_id=record.questions_block_id,
-            note=record.note,
-        )
+        raise domain.InvalidStudyPlan("block kind is invalid")
 
     @staticmethod
     def _summary_view(record: PlanSummaryRecord) -> PlanSummaryView:
@@ -322,12 +310,6 @@ class StudyPlanQueryService:
                 ends_at=record.ends_at,
                 kind=domain.BlockKind.ACTIVITY,
                 activity_type=record.activity_type,
-            )
-        if record.kind is domain.BlockKind.QUESTION_REPORT:
-            return QuestionReportBlockSummaryView(
-                starts_at=record.starts_at,
-                ends_at=record.ends_at,
-                kind=domain.BlockKind.QUESTION_REPORT,
             )
         if record.catalog_id is None:
             raise domain.InvalidStudyPlan("learning block catalog detail is invalid")

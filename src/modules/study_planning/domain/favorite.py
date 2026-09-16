@@ -2,7 +2,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from datetime import time as ClockTime
 from itertools import pairwise
-from uuid import UUID
 
 from src.shared.const import AggregateRoot
 
@@ -69,8 +68,6 @@ class FavoriteBlock:
     suggested_question_count: int | None = None
     resource_ids: tuple[types.ResourceId, ...] = ()
     instructor_ids: tuple[types.InstructorId, ...] = ()
-    questions_block_id: types.FavoritePlanBlockId | None = None
-    client_reference_id: UUID | None = None
     note: str | None = None
 
     def __post_init__(self) -> None:
@@ -100,10 +97,8 @@ class FavoriteBlock:
                 or self.question_mode is not None
                 or self.question_origin is not None
                 or self.suggested_question_count is not None
-                or self.questions_block_id is not None
                 or self.resource_ids
                 or self.instructor_ids
-                or self.client_reference_id is not None
             ):
                 raise errors.InvalidStudyPlan(
                     "activity favorite block detail is invalid"
@@ -117,9 +112,7 @@ class FavoriteBlock:
                 or self.question_mode is not None
                 or self.question_origin is not None
                 or self.suggested_question_count is not None
-                or self.questions_block_id is not None
                 or self.instructor_ids
-                or self.client_reference_id is not None
             ):
                 raise errors.InvalidStudyPlan(
                     "learning favorite block detail is invalid"
@@ -140,9 +133,7 @@ class FavoriteBlock:
                 or self.question_mode is not None
                 or self.question_origin is not None
                 or self.suggested_question_count is not None
-                or self.questions_block_id is not None
                 or self.resource_ids
-                or self.client_reference_id is not None
             ):
                 raise errors.InvalidStudyPlan("video favorite block detail is invalid")
         elif self.kind is BlockKind.QUESTIONS:
@@ -153,7 +144,6 @@ class FavoriteBlock:
                 or self.question_type is None
                 or self.question_mode is None
                 or self.question_origin is None
-                or self.questions_block_id is not None
                 or self.instructor_ids
             ):
                 raise errors.InvalidStudyPlan(
@@ -165,23 +155,6 @@ class FavoriteBlock:
             ):
                 raise errors.InvalidStudyPlan(
                     "only supplementary-book questions accept resources"
-                )
-        elif self.kind is BlockKind.QUESTION_REPORT:
-            if (
-                self.activity_type is not None
-                or self.catalog_id is not None
-                or self.material is not None
-                or self.question_type is not None
-                or self.question_mode is not None
-                or self.question_origin is not None
-                or self.suggested_question_count is not None
-                or self.questions_block_id is None
-                or self.resource_ids
-                or self.instructor_ids
-                or self.client_reference_id is not None
-            ):
-                raise errors.InvalidStudyPlan(
-                    "question report favorite must reference questions"
                 )
         else:
             raise errors.InvalidStudyPlan("favorite block kind is invalid")
@@ -328,37 +301,3 @@ class FavoriteStudyPlan(AggregateRoot):
             previous_start = previous.start_time.hour * 60 + previous.start_time.minute
             if (previous_end <= previous_start) or (previous_end > following_start):
                 raise errors.InvalidStudyPlan("favorite blocks must not overlap")
-
-        questions = {
-            block.block_id: block
-            for block in blocks
-            if block.kind is BlockKind.QUESTIONS
-        }
-        refs: set[types.FavoritePlanBlockId] = set()
-        for block in blocks:
-            if block.kind is not BlockKind.QUESTION_REPORT:
-                continue
-            target_id = block.questions_block_id
-            if target_id is None:
-                raise errors.InvalidStudyPlan(
-                    "question report favorite reference was not found"
-                )
-
-            target = questions.get(target_id)
-            if target is None:
-                raise errors.InvalidStudyPlan(
-                    "question report favorite reference was not found"
-                )
-
-            target_end = (
-                24 * 60
-                if target.end_time == ClockTime.min
-                else target.end_time.hour * 60 + target.end_time.minute
-            )
-            report_start = block.start_time.hour * 60 + block.start_time.minute
-            if (report_start < target_end) or (target_id in refs):
-                raise errors.InvalidStudyPlan(
-                    "question report favorite timing or duplication is invalid"
-                )
-
-            refs.add(target_id)

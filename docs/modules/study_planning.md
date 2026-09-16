@@ -29,8 +29,8 @@ counselor assignments, the Learning Directory, study rooms, or study sessions.
 - Blocks are optional, positive, minute-aligned, ordered, and non-overlapping.
   Gaps are allowed. Every block remains within the Tehran target date, although a
   block may end exactly at the following midnight using `end_time=00:00`.
-- Blocks are direct semantic types: `ACTIVITY`, `STUDY`, `REVIEW`, `VIDEO`,
-  `QUESTIONS`, and `QUESTION_REPORT`. Every block may carry an optional non-blank
+- Blocks are direct semantic types: `ACTIVITY`, `STUDY`, `REVIEW`, `VIDEO`, and
+  `QUESTIONS`. Every block may carry an optional non-blank
   note.
 - Activity blocks use `SCHOOL`, `CLASS`, `BREAKFAST`, `LUNCH`, `DINNER`, `REST`,
   or `OTHER` and contain no learning classification.
@@ -46,13 +46,8 @@ counselor assignments, the Learning Directory, study rooms, or study sessions.
   Both question types use the same origins: `SUPPLEMENTARY_BOOK_LESSON` or
   `EXAM_QUESTIONS`. Only a supplementary origin may select optional unique active
   resources.
-- Each `QUESTION_REPORT` is linked to exactly one `QUESTIONS` block from the same
-  submitted schedule, starts at or after that questions block ends, and has no
-  catalog. A questions block has at most one report reminder and may have none.
-  Clients link the pair with a request-only UUID; only generated stable block IDs
-  are persisted and returned.
 - Persistence stores each block as one row. The root row keeps only identity,
-  ownership, schedule times, kind, and the question-report self-reference.
+  ownership, schedule times, and kind.
   `details` JSONB stores all kind-specific values, including notes, catalog and
   resource identifiers, instructors, materials, activities, and question fields.
 - `study_plan_blocks.kind` is the persistence discriminator, and database check
@@ -83,7 +78,7 @@ Study Planning exposes the application-owned `PlannedStudyBlockLookup`. Study us
 it with the session transaction to resolve an owned `STUDY`, `REVIEW`, `VIDEO`, or
 `QUESTIONS` block whose half-open window contains the proposed session start. The
 result contains the authoritative catalog UUID. Study stores the block UUID
-without a foreign key. Activity and question-report blocks never resolve.
+without a foreign key. Activity blocks never resolve.
 
 Study Planning also exposes `LearningBlockReportWriter`. Study calls it with the
 caller's transaction after checking active linked sessions and calculating
@@ -93,8 +88,10 @@ persistence, and report Outbox facts.
 
 ## Daily reporting
 
-- Report rows are mutable, last-write-wins records separate from immutable plan
-  schedules. No report revision or exclusive lock is used.
+- Reports are mutable, last-write-wins JSONB values stored on their immutable todo
+  or block rows. No report revision or exclusive lock is used. A questions report
+  contains independent learning and question-result facets so either workflow can
+  update without replacing the other.
 - Only the student owning a plan writes reports. The student and their currently
   assigned counselor may read them in plan detail; administrators have no implicit
   access. List projections never contain reports.
@@ -108,7 +105,8 @@ persistence, and report Outbox facts.
   wrong plus unanswered cannot exceed actual. Correct count is derived. Wrong and
   unanswered reasons are required exactly when their count is positive. Each
   `OTHER` reason alone permits its own separate optional Other note. A valid result,
-  including actual zero, completes the linked `QUESTION_REPORT` reminder.
+  including actual zero, completes the question-result facet of the `QUESTIONS`
+  block.
 - Question outcome reasons are `CARELESSNESS`, `CONCEPTUAL_WEAKNESS`,
   `FORGETFULNESS`, `CALCULATION_PROBLEM`, `TIME_SHORTAGE`, `OPTION_HESITATION`,
   and `OTHER`. Learning incomplete reasons are `TIME_SHORTAGE`,

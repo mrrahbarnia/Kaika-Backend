@@ -9,14 +9,14 @@ from src.shared.infra import BaseModel
 from .. import domain
 
 _BLOCK_DETAILS_CHECK = """
-(kind = 'ACTIVITY' AND questions_block_id IS NULL
+(kind = 'ACTIVITY'
  AND details ?& ARRAY['activity_type', 'note']
  AND details - ARRAY['activity_type', 'note'] = '{}'::jsonb
  AND jsonb_typeof(details->'activity_type') = 'string'
  AND (details->'note' = 'null'::jsonb OR
       (jsonb_typeof(details->'note') = 'string' AND btrim(details->>'note') <> '')))
 OR
-(kind IN ('STUDY', 'REVIEW') AND questions_block_id IS NULL
+(kind IN ('STUDY', 'REVIEW')
  AND details ?& ARRAY['catalog_id', 'material', 'resource_ids', 'note']
  AND details - ARRAY['catalog_id', 'material', 'resource_ids', 'note'] = '{}'::jsonb
  AND jsonb_typeof(details->'catalog_id') = 'string'
@@ -27,7 +27,7 @@ OR
  AND (details->>'material' = 'supplementary_book_lesson'
       OR jsonb_array_length(details->'resource_ids') = 0))
 OR
-(kind = 'VIDEO' AND questions_block_id IS NULL
+(kind = 'VIDEO'
  AND details ?& ARRAY['catalog_id', 'instructor_ids', 'note']
  AND details - ARRAY['catalog_id', 'instructor_ids', 'note'] = '{}'::jsonb
  AND jsonb_typeof(details->'catalog_id') = 'string'
@@ -35,7 +35,7 @@ OR
  AND (details->'note' = 'null'::jsonb OR
       (jsonb_typeof(details->'note') = 'string' AND btrim(details->>'note') <> '')))
 OR
-(kind = 'QUESTIONS' AND questions_block_id IS NULL
+(kind = 'QUESTIONS'
  AND details ?& ARRAY['catalog_id', 'question_type', 'question_mode',
                       'question_origin', 'suggested_question_count',
                       'resource_ids', 'note']
@@ -54,11 +54,104 @@ OR
       (jsonb_typeof(details->'note') = 'string' AND btrim(details->>'note') <> ''))
  AND (details->>'question_origin' = 'supplementary_book_lesson'
       OR jsonb_array_length(details->'resource_ids') = 0))
+"""
+
+_COMPLETION_REPORT_CHECK = """
+report IS NULL OR
+(jsonb_typeof(report) = 'object'
+ AND report ?& ARRAY['completed', 'note', 'created_at', 'updated_at']
+ AND report - ARRAY['completed', 'note', 'created_at', 'updated_at'] = '{}'::jsonb
+ AND jsonb_typeof(report->'completed') = 'boolean'
+ AND (report->'note' = 'null'::jsonb OR
+      (jsonb_typeof(report->'note') = 'string' AND btrim(report->>'note') <> ''))
+ AND jsonb_typeof(report->'created_at') = 'string'
+ AND jsonb_typeof(report->'updated_at') = 'string')
+"""
+
+_LEARNING_REPORT_SHAPE = """
+jsonb_typeof({value}) = 'object'
+ AND {value} ?& ARRAY['note', 'incomplete_reason',
+                       'incomplete_reason_other_note', 'created_at', 'updated_at']
+ AND {value} - ARRAY['note', 'incomplete_reason',
+                     'incomplete_reason_other_note', 'created_at', 'updated_at'] = '{{}}'::jsonb
+ AND ({value}->'note' = 'null'::jsonb OR
+      (jsonb_typeof({value}->'note') = 'string' AND btrim({value}->>'note') <> ''))
+ AND ({value}->'incomplete_reason' = 'null'::jsonb OR
+      {value}->>'incomplete_reason' IN
+      ('time_shortage', 'topic_difficulty', 'distraction', 'fatigue',
+       'inappropriate_planning', 'personal_problem', 'other'))
+ AND ({value}->'incomplete_reason_other_note' = 'null'::jsonb OR
+      ({value}->>'incomplete_reason' = 'other'
+       AND jsonb_typeof({value}->'incomplete_reason_other_note') = 'string'
+       AND btrim({value}->>'incomplete_reason_other_note') <> ''))
+ AND jsonb_typeof({value}->'created_at') = 'string'
+ AND jsonb_typeof({value}->'updated_at') = 'string'
+"""
+
+_QUESTION_RESULT_SHAPE = """
+jsonb_typeof({value}) = 'object'
+ AND {value} ?& ARRAY['actual_question_count', 'wrong_question_count',
+                       'unanswered_question_count', 'wrong_reason',
+                       'unanswered_reason', 'wrong_reason_other_note',
+                       'unanswered_reason_other_note', 'note',
+                       'created_at', 'updated_at']
+ AND {value} - ARRAY['actual_question_count', 'wrong_question_count',
+                     'unanswered_question_count', 'wrong_reason',
+                     'unanswered_reason', 'wrong_reason_other_note',
+                     'unanswered_reason_other_note', 'note',
+                     'created_at', 'updated_at'] = '{{}}'::jsonb
+ AND jsonb_typeof({value}->'actual_question_count') = 'number'
+ AND jsonb_typeof({value}->'wrong_question_count') = 'number'
+ AND jsonb_typeof({value}->'unanswered_question_count') = 'number'
+ AND ({value}->>'actual_question_count')::bigint >= 0
+ AND ({value}->>'wrong_question_count')::bigint >= 0
+ AND ({value}->>'unanswered_question_count')::bigint >= 0
+ AND ({value}->>'wrong_question_count')::bigint
+     + ({value}->>'unanswered_question_count')::bigint
+     <= ({value}->>'actual_question_count')::bigint
+ AND (({value}->>'wrong_question_count')::bigint = 0
+      AND {value}->'wrong_reason' = 'null'::jsonb
+      OR ({value}->>'wrong_question_count')::bigint > 0
+      AND {value}->>'wrong_reason' IN
+      ('carelessness', 'conceptual_weakness', 'forgetfulness',
+       'calculation_problem', 'time_shortage', 'option_hesitation', 'other'))
+ AND (({value}->>'unanswered_question_count')::bigint = 0
+      AND {value}->'unanswered_reason' = 'null'::jsonb
+      OR ({value}->>'unanswered_question_count')::bigint > 0
+      AND {value}->>'unanswered_reason' IN
+      ('carelessness', 'conceptual_weakness', 'forgetfulness',
+       'calculation_problem', 'time_shortage', 'option_hesitation', 'other'))
+ AND ({value}->'wrong_reason_other_note' = 'null'::jsonb OR
+      ({value}->>'wrong_reason' = 'other'
+       AND jsonb_typeof({value}->'wrong_reason_other_note') = 'string'
+       AND btrim({value}->>'wrong_reason_other_note') <> ''))
+ AND ({value}->'unanswered_reason_other_note' = 'null'::jsonb OR
+      ({value}->>'unanswered_reason' = 'other'
+       AND jsonb_typeof({value}->'unanswered_reason_other_note') = 'string'
+       AND btrim({value}->>'unanswered_reason_other_note') <> ''))
+ AND ({value}->'note' = 'null'::jsonb OR
+      (jsonb_typeof({value}->'note') = 'string' AND btrim({value}->>'note') <> ''))
+ AND jsonb_typeof({value}->'created_at') = 'string'
+ AND jsonb_typeof({value}->'updated_at') = 'string'
+"""
+
+_BLOCK_REPORT_CHECK = f"""
+report IS NULL OR
+(kind = 'ACTIVITY' AND ({_COMPLETION_REPORT_CHECK.replace('report IS NULL OR\n', '')}))
 OR
-(kind = 'QUESTION_REPORT' AND questions_block_id IS NOT NULL
- AND details ? 'note' AND details - 'note' = '{}'::jsonb
- AND (details->'note' = 'null'::jsonb OR
-      (jsonb_typeof(details->'note') = 'string' AND btrim(details->>'note') <> '')))
+(kind IN ('STUDY', 'REVIEW', 'VIDEO') AND
+ ({_LEARNING_REPORT_SHAPE.format(value='report')}))
+OR
+(kind = 'QUESTIONS'
+ AND jsonb_typeof(report) = 'object'
+ AND report ?& ARRAY['learning', 'question_result']
+ AND report - ARRAY['learning', 'question_result'] = '{{}}'::jsonb
+ AND (report->'learning' <> 'null'::jsonb OR
+      report->'question_result' <> 'null'::jsonb)
+ AND (report->'learning' = 'null'::jsonb OR
+      ({_LEARNING_REPORT_SHAPE.format(value="(report->'learning')")}))
+ AND (report->'question_result' = 'null'::jsonb OR
+      ({_QUESTION_RESULT_SHAPE.format(value="(report->'question_result')")})))
 """
 
 
@@ -197,11 +290,6 @@ class FavoriteStudyPlanBlockModel(BaseModel):
     start_time: so.Mapped[time] = so.mapped_column(sa.Time)
     end_time: so.Mapped[time] = so.mapped_column(sa.Time)
     kind: so.Mapped[domain.BlockKind] = so.mapped_column(sa.Enum(domain.BlockKind))
-    questions_block_id: so.Mapped[domain.FavoritePlanBlockId | None] = so.mapped_column(
-        sa.Uuid(as_uuid=True),
-        sa.ForeignKey("study_favorite_plan_blocks.id", ondelete="CASCADE"),
-        unique=True,
-    )
     details: so.Mapped[dict[str, object]] = so.mapped_column(JSONB)
 
 
@@ -216,6 +304,10 @@ class StudyPlanTodoModel(BaseModel):
             "AND text IS NULL) OR "
             "(kind = 'OTHER' AND text IS NOT NULL AND btrim(text) <> '')",
             name="ck_study_plan_todos_content",
+        ),
+        sa.CheckConstraint(
+            _COMPLETION_REPORT_CHECK,
+            name="ck_study_plan_todos_report",
         ),
         sa.UniqueConstraint(
             "plan_id", "position", name="uq_study_plan_todos_plan_position"
@@ -240,6 +332,7 @@ class StudyPlanTodoModel(BaseModel):
     scheduled_at: so.Mapped[datetime | None]
     text: so.Mapped[str | None] = so.mapped_column(sa.Text)
     position: so.Mapped[int]
+    report: so.Mapped[dict[str, object] | None] = so.mapped_column(JSONB)
 
 
 class StudyPlanBlockModel(BaseModel):
@@ -253,6 +346,7 @@ class StudyPlanBlockModel(BaseModel):
             name="ck_study_plan_blocks_details_object",
         ),
         sa.CheckConstraint(_BLOCK_DETAILS_CHECK, name="ck_study_plan_blocks_semantics"),
+        sa.CheckConstraint(_BLOCK_REPORT_CHECK, name="ck_study_plan_blocks_report"),
         sa.UniqueConstraint(
             "plan_id", "starts_at", name="uq_study_plan_blocks_plan_start"
         ),
@@ -269,135 +363,5 @@ class StudyPlanBlockModel(BaseModel):
     starts_at: so.Mapped[datetime]
     ends_at: so.Mapped[datetime]
     kind: so.Mapped[domain.BlockKind] = so.mapped_column(sa.Enum(domain.BlockKind))
-    questions_block_id: so.Mapped[domain.PlanBlockId | None] = so.mapped_column(
-        sa.Uuid(as_uuid=True),
-        sa.ForeignKey("study_plan_blocks.id", ondelete="CASCADE"),
-        unique=True,
-    )
     details: so.Mapped[dict[str, object]] = so.mapped_column(JSONB)
-
-
-class StudyPlanTodoReportModel(BaseModel):
-    __tablename__ = "study_plan_todo_reports"
-    __table_args__ = (
-        sa.CheckConstraint(
-            "note IS NULL OR btrim(note) <> ''",
-            name="ck_study_plan_todo_reports_note_not_blank",
-        ),
-    )
-
-    todo_id: so.Mapped[domain.PlanTodoId] = so.mapped_column(
-        sa.Uuid(as_uuid=True),
-        sa.ForeignKey("study_plan_todos.id", ondelete="CASCADE"),
-        primary_key=True,
-    )
-    completed: so.Mapped[bool]
-    note: so.Mapped[str | None] = so.mapped_column(sa.Text)
-    created_at: so.Mapped[datetime]
-    updated_at: so.Mapped[datetime]
-
-
-class StudyPlanActivityBlockReportModel(BaseModel):
-    __tablename__ = "study_plan_activity_block_reports"
-    __table_args__ = (
-        sa.CheckConstraint(
-            "note IS NULL OR btrim(note) <> ''",
-            name="ck_study_plan_activity_reports_note_not_blank",
-        ),
-    )
-
-    block_id: so.Mapped[domain.PlanBlockId] = so.mapped_column(
-        sa.Uuid(as_uuid=True),
-        sa.ForeignKey("study_plan_blocks.id", ondelete="CASCADE"),
-        primary_key=True,
-    )
-    completed: so.Mapped[bool]
-    note: so.Mapped[str | None] = so.mapped_column(sa.Text)
-    created_at: so.Mapped[datetime]
-    updated_at: so.Mapped[datetime]
-
-
-class StudyPlanLearningBlockReportModel(BaseModel):
-    __tablename__ = "study_plan_learning_block_reports"
-    __table_args__ = (
-        sa.CheckConstraint(
-            "note IS NULL OR btrim(note) <> ''",
-            name="ck_study_plan_learning_reports_note_not_blank",
-        ),
-        sa.CheckConstraint(
-            "incomplete_reason_other_note IS NULL OR "
-            "(incomplete_reason = 'OTHER' AND "
-            "btrim(incomplete_reason_other_note) <> '')",
-            name="ck_study_plan_learning_reports_other_note",
-        ),
-    )
-
-    block_id: so.Mapped[domain.PlanBlockId] = so.mapped_column(
-        sa.Uuid(as_uuid=True),
-        sa.ForeignKey("study_plan_blocks.id", ondelete="CASCADE"),
-        primary_key=True,
-    )
-    note: so.Mapped[str | None] = so.mapped_column(sa.Text)
-    incomplete_reason: so.Mapped[domain.LearningIncompleteReason | None] = (
-        so.mapped_column(sa.Enum(domain.LearningIncompleteReason))
-    )
-    incomplete_reason_other_note: so.Mapped[str | None] = so.mapped_column(sa.Text)
-    created_at: so.Mapped[datetime]
-    updated_at: so.Mapped[datetime]
-
-
-class StudyPlanQuestionResultModel(BaseModel):
-    __tablename__ = "study_plan_question_results"
-    __table_args__ = (
-        sa.CheckConstraint(
-            "actual_question_count >= 0 AND wrong_question_count >= 0 AND "
-            "unanswered_question_count >= 0 AND wrong_question_count + "
-            "unanswered_question_count <= actual_question_count",
-            name="ck_study_plan_question_results_counts",
-        ),
-        sa.CheckConstraint(
-            "(wrong_question_count = 0 AND wrong_reason IS NULL) OR "
-            "(wrong_question_count > 0 AND wrong_reason IS NOT NULL)",
-            name="ck_study_plan_question_results_wrong_reason",
-        ),
-        sa.CheckConstraint(
-            "(unanswered_question_count = 0 AND unanswered_reason IS NULL) OR "
-            "(unanswered_question_count > 0 AND unanswered_reason IS NOT NULL)",
-            name="ck_study_plan_question_results_unanswered_reason",
-        ),
-        sa.CheckConstraint(
-            "wrong_reason_other_note IS NULL OR (wrong_reason = 'OTHER' AND "
-            "btrim(wrong_reason_other_note) <> '')",
-            name="ck_study_plan_question_results_wrong_other_note",
-        ),
-        sa.CheckConstraint(
-            "unanswered_reason_other_note IS NULL OR "
-            "(unanswered_reason = 'OTHER' AND "
-            "btrim(unanswered_reason_other_note) <> '')",
-            name="ck_study_plan_question_results_unanswered_other_note",
-        ),
-        sa.CheckConstraint(
-            "note IS NULL OR btrim(note) <> ''",
-            name="ck_study_plan_question_results_note_not_blank",
-        ),
-    )
-
-    report_block_id: so.Mapped[domain.PlanBlockId] = so.mapped_column(
-        sa.Uuid(as_uuid=True),
-        sa.ForeignKey("study_plan_blocks.id", ondelete="CASCADE"),
-        primary_key=True,
-    )
-    actual_question_count: so.Mapped[int] = so.mapped_column(BIGINT)
-    wrong_question_count: so.Mapped[int] = so.mapped_column(BIGINT)
-    unanswered_question_count: so.Mapped[int] = so.mapped_column(BIGINT)
-    wrong_reason: so.Mapped[domain.QuestionOutcomeReason | None] = so.mapped_column(
-        sa.Enum(domain.QuestionOutcomeReason)
-    )
-    unanswered_reason: so.Mapped[domain.QuestionOutcomeReason | None] = (
-        so.mapped_column(sa.Enum(domain.QuestionOutcomeReason))
-    )
-    wrong_reason_other_note: so.Mapped[str | None] = so.mapped_column(sa.Text)
-    unanswered_reason_other_note: so.Mapped[str | None] = so.mapped_column(sa.Text)
-    note: so.Mapped[str | None] = so.mapped_column(sa.Text)
-    created_at: so.Mapped[datetime]
-    updated_at: so.Mapped[datetime]
+    report: so.Mapped[dict[str, object] | None] = so.mapped_column(JSONB)

@@ -100,14 +100,13 @@ class StudyPlanReportService:
         self._require_student(actor)
         at = self._clock()
         async with self._session_maker.begin() as session:
-            target = await self._repo.get_question_report_target(session, block_id)
-            if target is None or target.questions_block_id is None:
+            target = await self._repo.get_question_target(session, block_id)
+            if target is None:
                 raise errors.StudyPlanReportTargetNotFound()
             self._require_owner(actor, target.student_id)
             domain.assert_daily_report_window(target.plan_date, at)
             result = domain.QuestionResult(
-                report_block_id=block_id,
-                questions_block_id=target.questions_block_id,
+                block_id=block_id,
                 student_id=target.student_id,
                 actual_question_count=command.actual_question_count,
                 wrong_question_count=command.wrong_question_count,

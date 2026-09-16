@@ -1,6 +1,5 @@
 from datetime import date, datetime, time
 from typing import Annotated, Literal
-from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -98,24 +97,8 @@ class QuestionsBlockIn(BaseModel):
     question_mode: domain.QuestionMode
     question_origin: domain.QuestionOrigin
     suggested_question_count: Annotated[int | None, Field(gt=0)] = None
-    client_reference_id: UUID | None = Field(
-        default=None,
-        description="Request-only identifier used to link a QUESTION_REPORT block.",
-    )
     resource_ids: list[domain.ResourceId] = Field(
         default_factory=list[domain.ResourceId]
-    )
-    note: str | None = None
-
-
-class QuestionReportBlockIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    start_time: TehranClock
-    end_time: TehranClock
-    kind: Literal[domain.BlockKind.QUESTION_REPORT]
-    questions_client_reference_id: UUID = Field(
-        description="References a QUESTIONS block's client_reference_id in this request."
     )
     note: str | None = None
 
@@ -125,8 +108,7 @@ type PlanBlockIn = Annotated[
     | StudyBlockIn
     | ReviewBlockIn
     | VideoBlockIn
-    | QuestionsBlockIn
-    | QuestionReportBlockIn,
+    | QuestionsBlockIn,
     Field(discriminator="kind"),
 ]
 
@@ -242,22 +224,12 @@ class QuestionsBlockOut(BaseModel):
     note: str | None
 
 
-class QuestionReportBlockOut(BaseModel):
-    block_id: domain.PlanBlockId
-    starts_at: ResolvedUtcInstant
-    ends_at: ResolvedUtcInstant
-    kind: Literal[domain.BlockKind.QUESTION_REPORT]
-    questions_block_id: domain.PlanBlockId
-    note: str | None
-
-
 type PlanBlockOut = Annotated[
     ActivityBlockOut
     | StudyBlockOut
     | ReviewBlockOut
     | VideoBlockOut
-    | QuestionsBlockOut
-    | QuestionReportBlockOut,
+    | QuestionsBlockOut,
     Field(discriminator="kind"),
 ]
 
@@ -321,7 +293,6 @@ class FavoriteBlockOut(BaseModel):
     suggested_question_count: int | None = None
     resource_ids: tuple[domain.ResourceId, ...] = ()
     instructor_ids: tuple[domain.InstructorId, ...] = ()
-    questions_block_id: domain.FavoritePlanBlockId | None = None
     note: str | None = None
 
 
@@ -396,6 +367,11 @@ class QuestionResultOut(BaseModel):
     updated_at: UtcTimestamp
 
 
+class QuestionsReportOut(BaseModel):
+    learning: LearningReportOut | None
+    question_result: QuestionResultOut | None
+
+
 class ActivityBlockDetailOut(ActivityBlockOut):
     report: CompletionReportOut | None
 
@@ -413,11 +389,7 @@ class VideoBlockDetailOut(VideoBlockOut):
 
 
 class QuestionsBlockDetailOut(QuestionsBlockOut):
-    report: LearningReportOut | None
-
-
-class QuestionReportBlockDetailOut(QuestionReportBlockOut):
-    result: QuestionResultOut | None
+    report: QuestionsReportOut | None
 
 
 type PlanBlockDetailOut = Annotated[
@@ -425,8 +397,7 @@ type PlanBlockDetailOut = Annotated[
     | StudyBlockDetailOut
     | ReviewBlockDetailOut
     | VideoBlockDetailOut
-    | QuestionsBlockDetailOut
-    | QuestionReportBlockDetailOut,
+    | QuestionsBlockDetailOut,
     Field(discriminator="kind"),
 ]
 
@@ -469,12 +440,6 @@ class ActivityBlockSummaryOut(BaseModel):
     activity_type: domain.ActivityType
 
 
-class QuestionReportBlockSummaryOut(BaseModel):
-    starts_at: ResolvedUtcInstant
-    ends_at: ResolvedUtcInstant
-    kind: Literal[domain.BlockKind.QUESTION_REPORT]
-
-
 class LearningBlockSummaryOut(BaseModel):
     starts_at: ResolvedUtcInstant
     ends_at: ResolvedUtcInstant
@@ -488,7 +453,7 @@ class LearningBlockSummaryOut(BaseModel):
 
 
 type PlanBlockSummaryOut = Annotated[
-    ActivityBlockSummaryOut | QuestionReportBlockSummaryOut | LearningBlockSummaryOut,
+    ActivityBlockSummaryOut | LearningBlockSummaryOut,
     Field(discriminator="kind"),
 ]
 

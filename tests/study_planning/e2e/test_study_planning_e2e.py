@@ -233,7 +233,6 @@ def test_daily_plans_and_planned_session_flow(
         resource_id = directory_domain.RESOURCE_MANIFEST[0].resource_id
         instructor_id = directory_domain.INSTRUCTOR_MANIFEST[0].instructor_id
         target_date = datetime.now(planning_domain.TEHRAN).date() + timedelta(days=1)
-        questions_reference_id = uuid4()
         payload: dict[str, object] = {
             "plan_date": target_date.isoformat(),
             "todos": [
@@ -284,16 +283,8 @@ def test_daily_plans_and_planned_session_flow(
                     "question_mode": "timed",
                     "question_origin": "supplementary_book_lesson",
                     "suggested_question_count": 10,
-                    "client_reference_id": str(questions_reference_id),
                     "resource_ids": [str(resource_id)],
                     "note": "Questions",
-                },
-                {
-                    "start_time": "07:50:00",
-                    "end_time": "08:00:00",
-                    "kind": "question_report",
-                    "questions_client_reference_id": str(questions_reference_id),
-                    "note": "Report",
                 },
             ],
         }
@@ -537,7 +528,6 @@ def test_daily_plans_and_planned_session_flow(
                     "review",
                     "video",
                     "questions",
-                    "question_report",
                 ]
                 assert [todo["kind"] for todo in self_plan["todos"]] == [
                     "wake_up",
@@ -1045,7 +1035,6 @@ def test_daily_plans_and_planned_session_flow(
                     "review",
                     "video",
                     "questions",
-                    "question_report",
                 ]
                 for block in summary_with_blocks["blocks"]:
                     common_keys = {"starts_at", "ends_at", "kind"}
@@ -1134,14 +1123,6 @@ def test_daily_plans_and_planned_session_flow(
                         "question_type": "descriptive",
                         "question_mode": "practice",
                         "question_origin": "exam_questions",
-                        "client_reference_id": str(questions_reference_id),
-                    },
-                    {
-                        "start_time": "08:00:00",
-                        "end_time": "08:05:00",
-                        "kind": "question_report",
-                        "questions_client_reference_id": str(questions_reference_id),
-                        "note": "Daily report reminder",
                     },
                 ]
                 replacement_todos: list[dict[str, object]] = [
@@ -1172,15 +1153,14 @@ def test_daily_plans_and_planned_session_flow(
                 ]
                 assert all(todo["kind"] == "other" for todo in replaced_todos)
                 activity_block_id = replaced_blocks[0]["block_id"]
-                report_block_id = replaced_blocks[-1]["block_id"]
                 learning_block_ids: dict[str, str] = {
                     block["kind"]: block["block_id"]
                     for block in replaced_blocks
                     if block["kind"] in {"study", "review", "video", "questions"}
                 }
                 block_id = learning_block_ids["study"]
+                questions_block_id = learning_block_ids["questions"]
                 assert "catalog_id" not in replaced_blocks[0]
-                assert "catalog_id" not in replaced_blocks[-1]
 
                 async with session_maker() as session:
                     base_count = await session.scalar(
@@ -1261,7 +1241,7 @@ def test_daily_plans_and_planned_session_flow(
                         ),
                         {"block_id": UUID(learning_block_ids["questions"])},
                     )
-                    assert base_count == 6
+                    assert base_count == 5
                 assert activity_count == 1
                 assert learning_count == 4
                 assert replaced_detail_count == 0
@@ -1423,23 +1403,6 @@ def test_daily_plans_and_planned_session_flow(
                     },
                 )
                 assert activity_start.status_code == 409
-                monkeypatch.setattr(
-                    study_services,
-                    "_now",
-                    lambda: datetime.combine(
-                        target_date, time(7, 6), planning_domain.TEHRAN
-                    ).astimezone(UTC),
-                )
-                report_start = await client.post(
-                    f"/v1/study/rooms/{room_id}/sessions",
-                    headers=student_headers,
-                    json={
-                        "mode": "open_ended",
-                        "plan_block_id": report_block_id,
-                    },
-                )
-                assert report_start.status_code == 409
-
                 learning_starts = (
                     ("study", time(7, 19)),
                     ("review", time(7, 29)),
@@ -1570,8 +1533,8 @@ def test_daily_plans_and_planned_session_flow(
                 )
                 assert activity_reported.status_code == 200, activity_reported.text
                 question_result = await client.put(
-                    "/v1/study-planning/question-report-blocks/"
-                    f"{report_block_id}/report",
+                    "/v1/study-planning/question-blocks/"
+                    f"{questions_block_id}/report",
                     headers=student_headers,
                     json={
                         "actual_question_count": 12,
@@ -1585,9 +1548,18 @@ def test_daily_plans_and_planned_session_flow(
                 assert question_result.status_code == 200, question_result.text
                 assert question_result.json()["data"]["correct_question_count"] == 9
                 assert question_result.json()["data"]["completed"] is True
+                questions_learning_report = await client.put(
+                    f"/v1/study/planned-blocks/{questions_block_id}/report",
+                    headers=student_headers,
+                    json={
+                        "note": "Question session reflection",
+                        "incomplete_reason": "fatigue",
+                    },
+                )
+                assert questions_learning_report.status_code == 200
                 invalid_question_result = await client.put(
-                    "/v1/study-planning/question-report-blocks/"
-                    f"{report_block_id}/report",
+                    "/v1/study-planning/question-blocks/"
+                    f"{questions_block_id}/report",
                     headers=student_headers,
                     json={
                         "actual_question_count": 0,
@@ -1657,7 +1629,11 @@ def test_daily_plans_and_planned_session_flow(
                 reported_data = reported_detail.json()["data"]
                 assert reported_data["todos"][0]["report"]["completed"] is False
                 assert reported_data["blocks"][0]["report"]["completed"] is True
-                assert reported_data["blocks"][-1]["result"]["completed"] is True
+                questions_report = reported_data["blocks"][-1]["report"]
+                assert questions_report["learning"]["note"] == (
+                    "Question session reflection"
+                )
+                assert questions_report["question_result"]["completed"] is True
 
                 async with session_maker() as session:
                     explained = await session.execute(
@@ -1685,15 +1661,15 @@ def test_daily_plans_and_planned_session_flow(
                 summary_block_schema = schema["components"]["schemas"][
                     "PlanBlockSummaryOut"
                 ]
-                assert len(block_input_schema["oneOf"]) == 6
+                assert len(block_input_schema["oneOf"]) == 5
                 assert block_input_schema["discriminator"]["propertyName"] == "kind"
-                assert len(block_output_schema["oneOf"]) == 6
+                assert len(block_output_schema["oneOf"]) == 5
                 assert block_output_schema["discriminator"]["propertyName"] == "kind"
                 assert len(todo_input_schema["oneOf"]) == 3
                 assert todo_input_schema["discriminator"]["propertyName"] == "kind"
                 assert len(todo_output_schema["oneOf"]) == 3
                 assert todo_output_schema["discriminator"]["propertyName"] == "kind"
-                assert len(summary_block_schema["oneOf"]) == 3
+                assert len(summary_block_schema["oneOf"]) == 2
                 assert summary_block_schema["discriminator"]["propertyName"] == "kind"
                 expected_responses: dict[tuple[str, str], set[str]] = {
                     ("/v1/study-planning/plans/self", "post"): {
@@ -1716,7 +1692,6 @@ def test_daily_plans_and_planned_session_flow(
                     ("/v1/study-planning/plans", "get"): {
                         "200",
                         "401",
-                        "403",
                         "422",
                     },
                     ("/v1/study-planning/students/{student_id}/plans", "get"): {
@@ -1763,7 +1738,7 @@ def test_daily_plans_and_planned_session_flow(
                         "put",
                     ): {"200", "400", "401", "403", "404", "409", "422"},
                     (
-                        "/v1/study-planning/question-report-blocks/{block_id}/report",
+                        "/v1/study-planning/question-blocks/{block_id}/report",
                         "put",
                     ): {"200", "400", "401", "403", "404", "409", "422"},
                     ("/v1/study/planned-block-progress/query", "post"): {

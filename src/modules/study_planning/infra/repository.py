@@ -1,22 +1,19 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Any, TypeGuard
+from typing import Any, TypeGuard, cast
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
 from .. import domain
 from .db_models import (
-    StudyPlanActivityBlockReportModel,
     StudyPlanBlockModel,
-    StudyPlanLearningBlockReportModel,
     StudyPlanModel,
-    StudyPlanQuestionResultModel,
     StudyPlanTodoModel,
-    StudyPlanTodoReportModel,
 )
 
 
@@ -43,7 +40,6 @@ class ReportTargetRecord:
     plan_date: date
     starts_at: datetime | None = None
     ends_at: datetime | None = None
-    questions_block_id: domain.PlanBlockId | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -109,7 +105,6 @@ class PlanDetailBlockRecord:
     question_mode: domain.QuestionMode | None
     question_origin: domain.QuestionOrigin | None
     suggested_question_count: int | None
-    questions_block_id: domain.PlanBlockId | None
     resource_ids: tuple[domain.ResourceId, ...]
     instructor_ids: tuple[domain.InstructorId, ...]
     activity_report: CompletionReportRecord | None
@@ -178,6 +173,106 @@ def _is_string_list(value: object) -> TypeGuard[list[str]]:
         return False
     values: list[object] = value  # # type: ignore
     return all(isinstance(item, str) for item in values)
+
+
+def _report_object(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        raise domain.InvalidStudyPlan("report detail is invalid")
+    return cast(dict[str, object], value)
+
+
+def _report_timestamp(details: dict[str, object], key: str) -> datetime:
+    value = details.get(key)
+    if not isinstance(value, str):
+        raise domain.InvalidStudyPlan("report timestamp detail is invalid")
+    try:
+        timestamp = datetime.fromisoformat(value)
+    except ValueError as error:
+        raise domain.InvalidStudyPlan("report timestamp detail is invalid") from error
+    offset = timestamp.utcoffset()
+    if offset is None or offset.total_seconds() != 0:
+        raise domain.InvalidStudyPlan("report timestamp detail is invalid")
+    return timestamp
+
+
+def _report_note(details: dict[str, object], key: str) -> str | None:
+    value = details.get(key)
+    if value is not None and not isinstance(value, str):
+        raise domain.InvalidStudyPlan("report note detail is invalid")
+    return value
+
+
+def _completion_report(value: object) -> CompletionReportRecord:
+    details = _report_object(value)
+    completed = details.get("completed")
+    if not isinstance(completed, bool):
+        raise domain.InvalidStudyPlan("completion report detail is invalid")
+    return CompletionReportRecord(
+        completed=completed,
+        note=_report_note(details, "note"),
+        updated_at=_report_timestamp(details, "updated_at"),
+    )
+
+
+def _learning_report(value: object) -> LearningReportRecord:
+    details = _report_object(value)
+    reason_value = details.get("incomplete_reason")
+    if reason_value is not None and not isinstance(reason_value, str):
+        raise domain.InvalidStudyPlan("learning report detail is invalid")
+    try:
+        reason = (
+            domain.LearningIncompleteReason(reason_value)
+            if reason_value is not None
+            else None
+        )
+    except ValueError as error:
+        raise domain.InvalidStudyPlan("learning report detail is invalid") from error
+    return LearningReportRecord(
+        note=_report_note(details, "note"),
+        incomplete_reason=reason,
+        incomplete_reason_other_note=_report_note(
+            details, "incomplete_reason_other_note"
+        ),
+        updated_at=_report_timestamp(details, "updated_at"),
+    )
+
+
+def _report_count(details: dict[str, object], key: str) -> int:
+    value = details.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise domain.InvalidStudyPlan("question result detail is invalid")
+    return value
+
+
+def _outcome_reason(
+    details: dict[str, object], key: str
+) -> domain.QuestionOutcomeReason | None:
+    value = details.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise domain.InvalidStudyPlan("question result detail is invalid")
+    try:
+        return domain.QuestionOutcomeReason(value)
+    except ValueError as error:
+        raise domain.InvalidStudyPlan("question result detail is invalid") from error
+
+
+def _question_result(value: object) -> QuestionResultRecord:
+    details = _report_object(value)
+    return QuestionResultRecord(
+        actual_question_count=_report_count(details, "actual_question_count"),
+        wrong_question_count=_report_count(details, "wrong_question_count"),
+        unanswered_question_count=_report_count(details, "unanswered_question_count"),
+        wrong_reason=_outcome_reason(details, "wrong_reason"),
+        unanswered_reason=_outcome_reason(details, "unanswered_reason"),
+        wrong_reason_other_note=_report_note(details, "wrong_reason_other_note"),
+        unanswered_reason_other_note=_report_note(
+            details, "unanswered_reason_other_note"
+        ),
+        note=_report_note(details, "note"),
+        updated_at=_report_timestamp(details, "updated_at"),
+    )
 
 
 class StudyPlanRepo:
@@ -253,6 +348,7 @@ class StudyPlanRepo:
         model = await session.scalar(statement)
         if model is None:
             return None
+
         return domain.StudyPlanReplacementCandidate(
             plan_id=model.id,
             student_id=model.student_id,
@@ -313,6 +409,7 @@ class StudyPlanRepo:
                 continue
             if ends_at is None or kind is None or details is None:
                 raise domain.InvalidStudyPlan("plan summary block detail is invalid")
+
             semantic = self.decode_block_details(kind, details)
             blocks.append(
                 PlanSummaryBlockRecord(
@@ -419,45 +516,44 @@ class StudyPlanRepo:
     def _block_values(
         plan: domain.StudyPlan, block: domain.PlanBlock
     ) -> dict[Any, Any]:
-        questions_block_id: domain.PlanBlockId | None = None
-        if isinstance(block, domain.ActivityBlock):
-            details: dict[str, object] = {
-                "activity_type": block.activity_type.value,
-                "note": block.note,
-            }
-        elif isinstance(block, (domain.StudyBlock, domain.ReviewBlock)):
-            details = {
-                "catalog_id": str(block.catalog_id),
-                "material": block.material.value,
-                "resource_ids": [str(item) for item in block.resource_ids],
-                "note": block.note,
-            }
-        elif isinstance(block, domain.VideoBlock):
-            details = {
-                "catalog_id": str(block.catalog_id),
-                "instructor_ids": [str(item) for item in block.instructor_ids],
-                "note": block.note,
-            }
-        elif isinstance(block, domain.QuestionsBlock):
-            details = {
-                "catalog_id": str(block.catalog_id),
-                "question_type": block.question_type.value,
-                "question_mode": block.question_mode.value,
-                "question_origin": block.question_origin.value,
-                "suggested_question_count": block.suggested_question_count,
-                "resource_ids": [str(item) for item in block.resource_ids],
-                "note": block.note,
-            }
-        else:
-            questions_block_id = block.questions_block_id
-            details = {"note": block.note}
+        match block:
+            case domain.ActivityBlock:
+                details: dict[str, object] = {
+                    "activity_type": block.activity_type.value,
+                    "note": block.note,
+                }
+            case domain.StudyBlock | domain.ReviewBlock:
+                details = {
+                    "catalog_id": str(block.catalog_id),
+                    "material": block.material.value,
+                    "resource_ids": [str(item) for item in block.resource_ids],
+                    "note": block.note,
+                }
+            case domain.VideoBlock:
+                details = {
+                    "catalog_id": str(block.catalog_id),
+                    "instructor_ids": [str(item) for item in block.instructor_ids],
+                    "note": block.note,
+                }
+            case domain.QuestionsBlock:
+                details = {
+                    "catalog_id": str(block.catalog_id),
+                    "question_type": block.question_type.value,
+                    "question_mode": block.question_mode.value,
+                    "question_origin": block.question_origin.value,
+                    "suggested_question_count": block.suggested_question_count,
+                    "resource_ids": [str(item) for item in block.resource_ids],
+                    "note": block.note,
+                }
+            case _:
+                raise ValueError("Invalid block kind")
+
         return {
             StudyPlanBlockModel.id: block.block_id,
             StudyPlanBlockModel.plan_id: plan.plan_id,
             StudyPlanBlockModel.starts_at: block.starts_at,
             StudyPlanBlockModel.ends_at: block.ends_at,
             StudyPlanBlockModel.kind: block.kind,
-            StudyPlanBlockModel.questions_block_id: questions_block_id,
             StudyPlanBlockModel.details: details,
         }
 
@@ -550,8 +646,7 @@ class StudyPlanRepo:
                 suggested_question_count=count,
                 resource_ids=cls._resource_ids(details),
             )
-        _expect_keys(details, {"note"})
-        return _BlockDetails(note=note)
+        raise domain.InvalidStudyPlan("block kind is invalid")
 
     @staticmethod
     async def _insert_todos(session: AsyncSession, plan: domain.StudyPlan) -> None:
@@ -588,163 +683,59 @@ class StudyPlanRepo:
     async def _detail_todos(
         session: AsyncSession, plan_id: domain.PlanId
     ) -> tuple[PlanDetailTodoRecord, ...]:
-        rows = (
-            (
-                await session.execute(
-                    sa.select(
-                        StudyPlanTodoModel,
-                        sa.Nullable(StudyPlanTodoReportModel.completed),
-                        sa.Nullable(StudyPlanTodoReportModel.note),
-                        sa.Nullable(StudyPlanTodoReportModel.updated_at),
-                    )
-                    .outerjoin(
-                        StudyPlanTodoReportModel,
-                        StudyPlanTodoReportModel.todo_id == StudyPlanTodoModel.id,
-                    )
-                    .where(StudyPlanTodoModel.plan_id == plan_id)
-                    .order_by(StudyPlanTodoModel.position)
-                )
+        todos = (
+            await session.scalars(
+                sa.select(StudyPlanTodoModel)
+                .where(StudyPlanTodoModel.plan_id == plan_id)
+                .order_by(StudyPlanTodoModel.position)
             )
-            .tuples()
-            .all()
+        ).all()
+        return tuple(
+            PlanDetailTodoRecord(
+                todo_id=todo.id,
+                kind=todo.kind,
+                scheduled_at=todo.scheduled_at,
+                text=todo.text,
+                report=(
+                    _completion_report(todo.report) if todo.report is not None else None
+                ),
+            )
+            for todo in todos
         )
-        todos: list[PlanDetailTodoRecord] = []
-        for todo, completed, report_note, report_updated_at in rows:
-            report: CompletionReportRecord | None = None
-            if report_updated_at is not None:
-                if completed is None:
-                    raise domain.InvalidStudyPlan("todo report detail is invalid")
-                report = CompletionReportRecord(
-                    completed=completed,
-                    note=report_note,
-                    updated_at=report_updated_at,
-                )
-            todos.append(
-                PlanDetailTodoRecord(
-                    todo_id=todo.id,
-                    kind=todo.kind,
-                    scheduled_at=todo.scheduled_at,
-                    text=todo.text,
-                    report=report,
-                )
-            )
-        return tuple(todos)
 
     @staticmethod
     async def _detail_blocks(
         session: AsyncSession, plan_id: domain.PlanId
     ) -> tuple[PlanDetailBlockRecord, ...]:
         rows = (
-            (
-                await session.execute(
-                    sa.select(
-                        StudyPlanBlockModel,
-                        sa.Nullable(StudyPlanActivityBlockReportModel.completed),
-                        sa.Nullable(StudyPlanActivityBlockReportModel.note),
-                        sa.Nullable(StudyPlanActivityBlockReportModel.updated_at),
-                        sa.Nullable(StudyPlanLearningBlockReportModel.note),
-                        sa.Nullable(
-                            StudyPlanLearningBlockReportModel.incomplete_reason
-                        ),
-                        sa.Nullable(
-                            StudyPlanLearningBlockReportModel.incomplete_reason_other_note
-                        ),
-                        sa.Nullable(StudyPlanLearningBlockReportModel.updated_at),
-                        sa.Nullable(StudyPlanQuestionResultModel.actual_question_count),
-                        sa.Nullable(StudyPlanQuestionResultModel.wrong_question_count),
-                        sa.Nullable(
-                            StudyPlanQuestionResultModel.unanswered_question_count
-                        ),
-                        sa.Nullable(StudyPlanQuestionResultModel.wrong_reason),
-                        sa.Nullable(StudyPlanQuestionResultModel.unanswered_reason),
-                        sa.Nullable(
-                            StudyPlanQuestionResultModel.wrong_reason_other_note
-                        ),
-                        sa.Nullable(
-                            StudyPlanQuestionResultModel.unanswered_reason_other_note
-                        ),
-                        sa.Nullable(StudyPlanQuestionResultModel.note),
-                        sa.Nullable(StudyPlanQuestionResultModel.updated_at),
-                    )
-                    .outerjoin(
-                        StudyPlanActivityBlockReportModel,
-                        StudyPlanActivityBlockReportModel.block_id
-                        == StudyPlanBlockModel.id,
-                    )
-                    .outerjoin(
-                        StudyPlanLearningBlockReportModel,
-                        StudyPlanLearningBlockReportModel.block_id
-                        == StudyPlanBlockModel.id,
-                    )
-                    .outerjoin(
-                        StudyPlanQuestionResultModel,
-                        StudyPlanQuestionResultModel.report_block_id
-                        == StudyPlanBlockModel.id,
-                    )
-                    .where(StudyPlanBlockModel.plan_id == plan_id)
-                    .order_by(StudyPlanBlockModel.starts_at)
-                )
+            await session.scalars(
+                sa.select(StudyPlanBlockModel)
+                .where(StudyPlanBlockModel.plan_id == plan_id)
+                .order_by(StudyPlanBlockModel.starts_at)
             )
-            .tuples()
-            .all()
-        )
+        ).all()
         blocks: list[PlanDetailBlockRecord] = []
-        for row in rows:
-            (
-                block,
-                activity_completed,
-                activity_report_note,
-                activity_report_updated_at,
-                learning_report_note,
-                incomplete_reason,
-                incomplete_reason_other_note,
-                learning_report_updated_at,
-                actual_question_count,
-                wrong_question_count,
-                unanswered_question_count,
-                wrong_reason,
-                unanswered_reason,
-                wrong_reason_other_note,
-                unanswered_reason_other_note,
-                question_result_note,
-                question_result_updated_at,
-            ) = row
+        for block in rows:
             activity_report: CompletionReportRecord | None = None
-            if activity_report_updated_at is not None:
-                if activity_completed is None:
-                    raise domain.InvalidStudyPlan("activity report detail is invalid")
-                activity_report = CompletionReportRecord(
-                    completed=activity_completed,
-                    note=activity_report_note,
-                    updated_at=activity_report_updated_at,
-                )
             learning_report: LearningReportRecord | None = None
-            if learning_report_updated_at is not None:
-                learning_report = LearningReportRecord(
-                    note=learning_report_note,
-                    incomplete_reason=incomplete_reason,
-                    incomplete_reason_other_note=incomplete_reason_other_note,
-                    updated_at=learning_report_updated_at,
-                )
             question_result: QuestionResultRecord | None = None
-            if question_result_updated_at is not None:
-                if (
-                    actual_question_count is None
-                    or wrong_question_count is None
-                    or unanswered_question_count is None
+            if block.report is not None:
+                if block.kind is domain.BlockKind.ACTIVITY:
+                    activity_report = _completion_report(block.report)
+                elif block.kind in (
+                    domain.BlockKind.STUDY,
+                    domain.BlockKind.REVIEW,
+                    domain.BlockKind.VIDEO,
                 ):
-                    raise domain.InvalidStudyPlan("question result detail is invalid")
-                question_result = QuestionResultRecord(
-                    actual_question_count=actual_question_count,
-                    wrong_question_count=wrong_question_count,
-                    unanswered_question_count=unanswered_question_count,
-                    wrong_reason=wrong_reason,
-                    unanswered_reason=unanswered_reason,
-                    wrong_reason_other_note=wrong_reason_other_note,
-                    unanswered_reason_other_note=unanswered_reason_other_note,
-                    note=question_result_note,
-                    updated_at=question_result_updated_at,
-                )
+                    learning_report = _learning_report(block.report)
+                elif block.kind is domain.BlockKind.QUESTIONS:
+                    report = _report_object(block.report)
+                    learning = report.get("learning")
+                    result = report.get("question_result")
+                    if learning is not None:
+                        learning_report = _learning_report(learning)
+                    if result is not None:
+                        question_result = _question_result(result)
             semantic = StudyPlanRepo.decode_block_details(block.kind, block.details)
             blocks.append(
                 PlanDetailBlockRecord(
@@ -760,7 +751,6 @@ class StudyPlanRepo:
                     question_mode=semantic.question_mode,
                     question_origin=semantic.question_origin,
                     suggested_question_count=semantic.suggested_question_count,
-                    questions_block_id=block.questions_block_id,
                     resource_ids=semantic.resource_ids,
                     instructor_ids=semantic.instructor_ids,
                     activity_report=activity_report,
@@ -888,19 +878,7 @@ class StudyPlanRepo:
                     )
                 )
             else:
-                if block.questions_block_id is None:
-                    raise domain.InvalidStudyPlan(
-                        "question report block detail is invalid"
-                    )
-                blocks.append(
-                    domain.QuestionReportBlock(
-                        block_id=domain.PlanBlockId(block.id),
-                        starts_at=block.starts_at,
-                        ends_at=block.ends_at,
-                        questions_block_id=domain.PlanBlockId(block.questions_block_id),
-                        note=semantic.note,
-                    )
-                )
+                raise domain.InvalidStudyPlan("block kind is invalid")
 
         return domain.StudyPlan.rehydrate(
             plan_id=domain.PlanId(model.id),
@@ -1006,7 +984,7 @@ class StudyPlanReportRepo:
             ends_at=ends_at,
         )
 
-    async def get_question_report_target(
+    async def get_question_target(
         self, session: AsyncSession, block_id: domain.PlanBlockId
     ) -> ReportTargetRecord | None:
         row = (
@@ -1015,7 +993,6 @@ class StudyPlanReportRepo:
                     sa.select(
                         StudyPlanModel.student_id,
                         StudyPlanModel.plan_date,
-                        StudyPlanBlockModel.questions_block_id,
                     )
                     .join(
                         StudyPlanBlockModel,
@@ -1023,7 +1000,7 @@ class StudyPlanReportRepo:
                     )
                     .where(
                         StudyPlanBlockModel.id == block_id,
-                        StudyPlanBlockModel.kind == domain.BlockKind.QUESTION_REPORT,
+                        StudyPlanBlockModel.kind == domain.BlockKind.QUESTIONS,
                     )
                 )
             )
@@ -1032,127 +1009,168 @@ class StudyPlanReportRepo:
         )
         if row is None:
             return None
-        student_id, plan_date, questions_block_id = row
+        student_id, plan_date = row
         return ReportTargetRecord(
             student_id=student_id,
             plan_date=plan_date,
-            questions_block_id=questions_block_id,
         )
+
+    @staticmethod
+    def _replace_report(
+        column: InstrumentedAttribute[dict[str, object] | None],
+        payload: dict[str, object],
+    ) -> sa.ColumnElement[object]:
+        value = sa.cast(payload, JSONB)
+        created_at = sa.func.coalesce(column["created_at"], value["created_at"])
+        path = sa.cast(["created_at"], sa.ARRAY(sa.Text()))
+        return sa.func.jsonb_set(value, path, created_at, True)
+
+    @staticmethod
+    def _replace_report_facet(
+        column: InstrumentedAttribute[dict[str, object] | None],
+        *,
+        facet: str,
+        payload: dict[str, object],
+    ) -> sa.ColumnElement[object]:
+        raw_value = sa.cast(payload, JSONB)
+        created_at_path = sa.cast([facet, "created_at"], sa.ARRAY(sa.Text()))
+        old_created_at = column.op("#>")(created_at_path)
+        value = sa.func.jsonb_set(
+            raw_value,
+            sa.cast(["created_at"], sa.ARRAY(sa.Text())),
+            sa.func.coalesce(old_created_at, raw_value["created_at"]),
+            True,
+        )
+        base = sa.func.coalesce(
+            column,
+            sa.cast({"learning": None, "question_result": None}, JSONB),
+        )
+        path = sa.cast([facet], sa.ARRAY(sa.Text()))
+        return sa.func.jsonb_set(base, path, value, True)
 
     async def upsert_todo(
         self, session: AsyncSession, report: domain.TodoReport
     ) -> None:
-        statement = pg_insert(StudyPlanTodoReportModel).values(
-            {
-                StudyPlanTodoReportModel.todo_id: report.todo_id,
-                StudyPlanTodoReportModel.completed: report.completed,
-                StudyPlanTodoReportModel.note: report.note,
-                StudyPlanTodoReportModel.created_at: report.updated_at,
-                StudyPlanTodoReportModel.updated_at: report.updated_at,
-            }
-        )
+        payload: dict[str, object] = {
+            "completed": report.completed,
+            "note": report.note,
+            "created_at": report.updated_at.isoformat(),
+            "updated_at": report.updated_at.isoformat(),
+        }
         await session.execute(
-            statement.on_conflict_do_update(
-                index_elements=[StudyPlanTodoReportModel.todo_id],
-                set_={
-                    StudyPlanTodoReportModel.completed: statement.excluded.completed,
-                    StudyPlanTodoReportModel.note: statement.excluded.note,
-                    StudyPlanTodoReportModel.updated_at: statement.excluded.updated_at,
-                },
+            sa.update(StudyPlanTodoModel)
+            .where(StudyPlanTodoModel.id == report.todo_id)
+            .values(
+                {
+                    StudyPlanTodoModel.report: self._replace_report(
+                        StudyPlanTodoModel.report, payload
+                    )
+                }
             )
         )
 
     async def upsert_activity(
         self, session: AsyncSession, report: domain.ActivityBlockReport
     ) -> None:
-        statement = pg_insert(StudyPlanActivityBlockReportModel).values(
-            {
-                StudyPlanActivityBlockReportModel.block_id: report.block_id,
-                StudyPlanActivityBlockReportModel.completed: report.completed,
-                StudyPlanActivityBlockReportModel.note: report.note,
-                StudyPlanActivityBlockReportModel.created_at: report.updated_at,
-                StudyPlanActivityBlockReportModel.updated_at: report.updated_at,
-            }
-        )
+        payload: dict[str, object] = {
+            "completed": report.completed,
+            "note": report.note,
+            "created_at": report.updated_at.isoformat(),
+            "updated_at": report.updated_at.isoformat(),
+        }
         await session.execute(
-            statement.on_conflict_do_update(
-                index_elements=[StudyPlanActivityBlockReportModel.block_id],
-                set_={
-                    StudyPlanActivityBlockReportModel.completed: statement.excluded.completed,
-                    StudyPlanActivityBlockReportModel.note: statement.excluded.note,
-                    StudyPlanActivityBlockReportModel.updated_at: statement.excluded.updated_at,
-                },
+            sa.update(StudyPlanBlockModel)
+            .where(
+                StudyPlanBlockModel.id == report.block_id,
+                StudyPlanBlockModel.kind == domain.BlockKind.ACTIVITY,
+            )
+            .values(
+                {
+                    StudyPlanBlockModel.report: self._replace_report(
+                        StudyPlanBlockModel.report, payload
+                    )
+                }
             )
         )
 
     async def upsert_learning(
         self, session: AsyncSession, report: domain.LearningBlockReport
     ) -> None:
-        statement = pg_insert(StudyPlanLearningBlockReportModel).values(
-            {
-                StudyPlanLearningBlockReportModel.block_id: report.block_id,
-                StudyPlanLearningBlockReportModel.note: report.note,
-                StudyPlanLearningBlockReportModel.incomplete_reason: report.incomplete_reason,
-                StudyPlanLearningBlockReportModel.incomplete_reason_other_note: (
-                    report.incomplete_reason_other_note
-                ),
-                StudyPlanLearningBlockReportModel.created_at: report.updated_at,
-                StudyPlanLearningBlockReportModel.updated_at: report.updated_at,
-            }
+        payload: dict[str, object] = {
+            "note": report.note,
+            "incomplete_reason": (
+                report.incomplete_reason.value
+                if report.incomplete_reason is not None
+                else None
+            ),
+            "incomplete_reason_other_note": report.incomplete_reason_other_note,
+            "created_at": report.updated_at.isoformat(),
+            "updated_at": report.updated_at.isoformat(),
+        }
+        direct = self._replace_report(StudyPlanBlockModel.report, payload)
+        questions = self._replace_report_facet(
+            StudyPlanBlockModel.report, facet="learning", payload=payload
         )
         await session.execute(
-            statement.on_conflict_do_update(
-                index_elements=[StudyPlanLearningBlockReportModel.block_id],
-                set_={
-                    StudyPlanLearningBlockReportModel.note: statement.excluded.note,
-                    StudyPlanLearningBlockReportModel.incomplete_reason: (
-                        statement.excluded.incomplete_reason
-                    ),
-                    StudyPlanLearningBlockReportModel.incomplete_reason_other_note: (
-                        statement.excluded.incomplete_reason_other_note
-                    ),
-                    StudyPlanLearningBlockReportModel.updated_at: statement.excluded.updated_at,
-                },
+            sa.update(StudyPlanBlockModel)
+            .where(
+                StudyPlanBlockModel.id == report.block_id,
+                StudyPlanBlockModel.kind.in_(
+                    (
+                        domain.BlockKind.STUDY,
+                        domain.BlockKind.REVIEW,
+                        domain.BlockKind.VIDEO,
+                        domain.BlockKind.QUESTIONS,
+                    )
+                ),
+            )
+            .values(
+                {
+                    StudyPlanBlockModel.report: sa.case(
+                        (
+                            StudyPlanBlockModel.kind == domain.BlockKind.QUESTIONS,
+                            questions,
+                        ),
+                        else_=direct,
+                    )
+                }
             )
         )
 
     async def upsert_question_result(
         self, session: AsyncSession, result: domain.QuestionResult
     ) -> None:
-        statement = pg_insert(StudyPlanQuestionResultModel).values(
-            {
-                StudyPlanQuestionResultModel.report_block_id: result.report_block_id,
-                StudyPlanQuestionResultModel.actual_question_count: result.actual_question_count,
-                StudyPlanQuestionResultModel.wrong_question_count: result.wrong_question_count,
-                StudyPlanQuestionResultModel.unanswered_question_count: (
-                    result.unanswered_question_count
-                ),
-                StudyPlanQuestionResultModel.wrong_reason: result.wrong_reason,
-                StudyPlanQuestionResultModel.unanswered_reason: result.unanswered_reason,
-                StudyPlanQuestionResultModel.wrong_reason_other_note: (
-                    result.wrong_reason_other_note
-                ),
-                StudyPlanQuestionResultModel.unanswered_reason_other_note: (
-                    result.unanswered_reason_other_note
-                ),
-                StudyPlanQuestionResultModel.note: result.note,
-                StudyPlanQuestionResultModel.created_at: result.updated_at,
-                StudyPlanQuestionResultModel.updated_at: result.updated_at,
-            }
-        )
+        payload: dict[str, object] = {
+            "actual_question_count": result.actual_question_count,
+            "wrong_question_count": result.wrong_question_count,
+            "unanswered_question_count": result.unanswered_question_count,
+            "wrong_reason": (
+                result.wrong_reason.value if result.wrong_reason is not None else None
+            ),
+            "unanswered_reason": (
+                result.unanswered_reason.value
+                if result.unanswered_reason is not None
+                else None
+            ),
+            "wrong_reason_other_note": result.wrong_reason_other_note,
+            "unanswered_reason_other_note": result.unanswered_reason_other_note,
+            "note": result.note,
+            "created_at": result.updated_at.isoformat(),
+            "updated_at": result.updated_at.isoformat(),
+        }
         await session.execute(
-            statement.on_conflict_do_update(
-                index_elements=[StudyPlanQuestionResultModel.report_block_id],
-                set_={
-                    StudyPlanQuestionResultModel.actual_question_count: statement.excluded.actual_question_count,
-                    StudyPlanQuestionResultModel.wrong_question_count: statement.excluded.wrong_question_count,
-                    StudyPlanQuestionResultModel.unanswered_question_count: statement.excluded.unanswered_question_count,
-                    StudyPlanQuestionResultModel.wrong_reason: statement.excluded.wrong_reason,
-                    StudyPlanQuestionResultModel.unanswered_reason: statement.excluded.unanswered_reason,
-                    StudyPlanQuestionResultModel.wrong_reason_other_note: statement.excluded.wrong_reason_other_note,
-                    StudyPlanQuestionResultModel.unanswered_reason_other_note: statement.excluded.unanswered_reason_other_note,
-                    StudyPlanQuestionResultModel.note: statement.excluded.note,
-                    StudyPlanQuestionResultModel.updated_at: statement.excluded.updated_at,
-                },
+            sa.update(StudyPlanBlockModel)
+            .where(
+                StudyPlanBlockModel.id == result.block_id,
+                StudyPlanBlockModel.kind == domain.BlockKind.QUESTIONS,
+            )
+            .values(
+                {
+                    StudyPlanBlockModel.report: self._replace_report_facet(
+                        StudyPlanBlockModel.report,
+                        facet="question_result",
+                        payload=payload,
+                    )
+                }
             )
         )

@@ -195,7 +195,6 @@ class FavoriteStudyPlanRepo:
                 FavoriteStudyPlanBlockModel.start_time: block.start_time,
                 FavoriteStudyPlanBlockModel.end_time: block.end_time,
                 FavoriteStudyPlanBlockModel.kind: block.kind,
-                FavoriteStudyPlanBlockModel.questions_block_id: block.questions_block_id,
                 FavoriteStudyPlanBlockModel.details: self._block_details(block),
             }
             for block in plan.blocks
@@ -300,6 +299,5 @@ class FavoriteStudyPlanRepo:
             suggested_question_count=semantic.suggested_question_count,
             resource_ids=semantic.resource_ids,
             instructor_ids=semantic.instructor_ids,
-            questions_block_id=model.questions_block_id,
             note=semantic.note,
         )

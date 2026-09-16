@@ -62,39 +62,6 @@ def test_favorite_accepts_midnight_end_and_rejects_clock_seconds() -> None:
         _block(start=time(8, 0, 1))
 
 
-def test_favorite_question_report_must_follow_one_questions_block() -> None:
-    questions_id = domain.FavoritePlanBlockId(uuid4())
-    questions = domain.FavoriteBlock(
-        block_id=questions_id,
-        kind=domain.BlockKind.QUESTIONS,
-        start_time=time(8),
-        end_time=time(9),
-        catalog_id=domain.CatalogId(uuid4()),
-        question_type=domain.QuestionType.TEST,
-        question_mode=domain.QuestionMode.TIMED,
-        question_origin=domain.QuestionOrigin.EXAM_QUESTIONS,
-    )
-    report = domain.FavoriteBlock(
-        block_id=domain.FavoritePlanBlockId(uuid4()),
-        kind=domain.BlockKind.QUESTION_REPORT,
-        start_time=time(9),
-        end_time=time(9, 15),
-        questions_block_id=questions_id,
-    )
-    domain.FavoriteStudyPlan.validate_content((), (questions, report))
-    duplicate_report = domain.FavoriteBlock(
-        block_id=domain.FavoritePlanBlockId(uuid4()),
-        kind=domain.BlockKind.QUESTION_REPORT,
-        start_time=time(9, 15),
-        end_time=time(9, 30),
-        questions_block_id=questions_id,
-    )
-    with pytest.raises(domain.InvalidStudyPlan, match="duplication"):
-        domain.FavoriteStudyPlan.validate_content(
-            (), (questions, report, duplicate_report)
-        )
-
-
 def test_favorite_enforces_block_kind_and_resource_semantics() -> None:
     resource_id = domain.ResourceId(uuid4())
     with pytest.raises(domain.InvalidStudyPlan, match="activity"):

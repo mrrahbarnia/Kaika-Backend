@@ -1,5 +1,5 @@
 from datetime import date
-from typing import Annotated, NoReturn
+from typing import Annotated, NoReturn, assert_never
 
 from fastapi import APIRouter, Depends, Query, status
 
@@ -68,71 +68,64 @@ def _actor(
 def _blocks(payload: list[dtos.PlanBlockIn]) -> tuple[application.BlockInput, ...]:
     blocks: list[application.BlockInput] = []
     for item in payload:
-        if isinstance(item, dtos.ActivityBlockIn):
-            blocks.append(
-                application.ActivityBlockInput(
-                    start_time=item.start_time,
-                    end_time=item.end_time,
-                    activity_type=item.activity_type,
-                    note=item.note,
+        match item:
+            case dtos.ActivityBlockIn() as activity:
+                blocks.append(
+                    application.ActivityBlockInput(
+                        start_time=activity.start_time,
+                        end_time=activity.end_time,
+                        activity_type=activity.activity_type,
+                        note=activity.note,
+                    )
                 )
-            )
-        elif isinstance(item, dtos.StudyBlockIn):
-            blocks.append(
-                application.StudyBlockInput(
-                    start_time=item.start_time,
-                    end_time=item.end_time,
-                    catalog_id=item.catalog_id,
-                    material=item.material,
-                    resource_ids=tuple(item.resource_ids),
-                    note=item.note,
+            case dtos.StudyBlockIn() as study:
+                blocks.append(
+                    application.StudyBlockInput(
+                        start_time=study.start_time,
+                        end_time=study.end_time,
+                        catalog_id=study.catalog_id,
+                        material=study.material,
+                        resource_ids=tuple(study.resource_ids),
+                        note=study.note,
+                    )
                 )
-            )
-        elif isinstance(item, dtos.ReviewBlockIn):
-            blocks.append(
-                application.ReviewBlockInput(
-                    start_time=item.start_time,
-                    end_time=item.end_time,
-                    catalog_id=item.catalog_id,
-                    material=item.material,
-                    resource_ids=tuple(item.resource_ids),
-                    note=item.note,
+            case dtos.ReviewBlockIn() as review:
+                blocks.append(
+                    application.ReviewBlockInput(
+                        start_time=review.start_time,
+                        end_time=review.end_time,
+                        catalog_id=review.catalog_id,
+                        material=review.material,
+                        resource_ids=tuple(review.resource_ids),
+                        note=review.note,
+                    )
                 )
-            )
-        elif isinstance(item, dtos.VideoBlockIn):
-            blocks.append(
-                application.VideoBlockInput(
-                    start_time=item.start_time,
-                    end_time=item.end_time,
-                    catalog_id=item.catalog_id,
-                    instructor_ids=tuple(item.instructor_ids),
-                    note=item.note,
+            case dtos.VideoBlockIn() as video:
+                blocks.append(
+                    application.VideoBlockInput(
+                        start_time=video.start_time,
+                        end_time=video.end_time,
+                        catalog_id=video.catalog_id,
+                        instructor_ids=tuple(video.instructor_ids),
+                        note=video.note,
+                    )
                 )
-            )
-        elif isinstance(item, dtos.QuestionsBlockIn):
-            blocks.append(
-                application.QuestionsBlockInput(
-                    start_time=item.start_time,
-                    end_time=item.end_time,
-                    catalog_id=item.catalog_id,
-                    question_type=item.question_type,
-                    question_mode=item.question_mode,
-                    question_origin=item.question_origin,
-                    suggested_question_count=item.suggested_question_count,
-                    client_reference_id=item.client_reference_id,
-                    resource_ids=tuple(item.resource_ids),
-                    note=item.note,
+            case dtos.QuestionsBlockIn() as questions:
+                blocks.append(
+                    application.QuestionsBlockInput(
+                        start_time=questions.start_time,
+                        end_time=questions.end_time,
+                        catalog_id=questions.catalog_id,
+                        question_type=questions.question_type,
+                        question_mode=questions.question_mode,
+                        question_origin=questions.question_origin,
+                        suggested_question_count=questions.suggested_question_count,
+                        resource_ids=tuple(questions.resource_ids),
+                        note=questions.note,
+                    )
                 )
-            )
-        else:
-            blocks.append(
-                application.QuestionReportBlockInput(
-                    start_time=item.start_time,
-                    end_time=item.end_time,
-                    questions_client_reference_id=(item.questions_client_reference_id),
-                    note=item.note,
-                )
-            )
+            case _:
+                assert_never(item)
 
     return tuple(blocks)
 
@@ -192,65 +185,76 @@ def _detail_out(view: application.PlanDetailView) -> dtos.PlanDetailOut:
 
     blocks: list[dtos.PlanBlockDetailOut] = []
     for block_item in plan.blocks:
-        values = {**block_item.__dict__}
-        if isinstance(block_item, application.ActivityBlockView):
-            activity_report = view.reports.activity_reports.get(block_item.block_id)
-            values["report"] = (
-                dtos.CompletionReportOut.model_validate(
-                    activity_report, from_attributes=True
+        block_values: dict[str, object] = {**block_item.__dict__}
+        match block_item:
+            case application.ActivityBlockView() as activity:
+                activity_report = view.reports.activity_reports.get(activity.block_id)
+                block_values["report"] = (
+                    dtos.CompletionReportOut.model_validate(
+                        activity_report, from_attributes=True
+                    )
+                    if activity_report is not None
+                    else None
                 )
-                if activity_report is not None
-                else None
-            )
-            blocks.append(dtos.ActivityBlockDetailOut.model_validate(values))
-        elif isinstance(block_item, application.StudyBlockView):
-            learning_report = view.reports.learning_reports.get(block_item.block_id)
-            values["report"] = (
-                dtos.LearningReportOut.model_validate(
-                    learning_report, from_attributes=True
+                blocks.append(dtos.ActivityBlockDetailOut.model_validate(block_values))
+            case application.StudyBlockView() as study:
+                learning_report = view.reports.learning_reports.get(study.block_id)
+                block_values["report"] = (
+                    dtos.LearningReportOut.model_validate(
+                        learning_report, from_attributes=True
+                    )
+                    if learning_report is not None
+                    else None
                 )
-                if learning_report is not None
-                else None
-            )
-            blocks.append(dtos.StudyBlockDetailOut.model_validate(values))
-        elif isinstance(block_item, application.ReviewBlockView):
-            learning_report = view.reports.learning_reports.get(block_item.block_id)
-            values["report"] = (
-                dtos.LearningReportOut.model_validate(
-                    learning_report, from_attributes=True
+                blocks.append(dtos.StudyBlockDetailOut.model_validate(block_values))
+            case application.ReviewBlockView() as review:
+                learning_report = view.reports.learning_reports.get(review.block_id)
+                block_values["report"] = (
+                    dtos.LearningReportOut.model_validate(
+                        learning_report, from_attributes=True
+                    )
+                    if learning_report is not None
+                    else None
                 )
-                if learning_report is not None
-                else None
-            )
-            blocks.append(dtos.ReviewBlockDetailOut.model_validate(values))
-        elif isinstance(block_item, application.VideoBlockView):
-            learning_report = view.reports.learning_reports.get(block_item.block_id)
-            values["report"] = (
-                dtos.LearningReportOut.model_validate(
-                    learning_report, from_attributes=True
+                blocks.append(dtos.ReviewBlockDetailOut.model_validate(block_values))
+            case application.VideoBlockView() as video:
+                learning_report = view.reports.learning_reports.get(video.block_id)
+                block_values["report"] = (
+                    dtos.LearningReportOut.model_validate(
+                        learning_report, from_attributes=True
+                    )
+                    if learning_report is not None
+                    else None
                 )
-                if learning_report is not None
-                else None
-            )
-            blocks.append(dtos.VideoBlockDetailOut.model_validate(values))
-        elif isinstance(block_item, application.QuestionsBlockView):
-            learning_report = view.reports.learning_reports.get(block_item.block_id)
-            values["report"] = (
-                dtos.LearningReportOut.model_validate(
-                    learning_report, from_attributes=True
+                blocks.append(dtos.VideoBlockDetailOut.model_validate(block_values))
+            case application.QuestionsBlockView() as questions:
+                learning_report = view.reports.learning_reports.get(questions.block_id)
+                result = view.reports.question_results.get(questions.block_id)
+                learning_out = (
+                    dtos.LearningReportOut.model_validate(
+                        learning_report, from_attributes=True
+                    )
+                    if learning_report is not None
+                    else None
                 )
-                if learning_report is not None
-                else None
-            )
-            blocks.append(dtos.QuestionsBlockDetailOut.model_validate(values))
-        else:
-            result = view.reports.question_results.get(block_item.block_id)
-            values["result"] = (
-                dtos.QuestionResultOut.model_validate(result, from_attributes=True)
-                if result is not None
-                else None
-            )
-            blocks.append(dtos.QuestionReportBlockDetailOut.model_validate(values))
+                result_out = (
+                    dtos.QuestionResultOut.model_validate(result, from_attributes=True)
+                    if result is not None
+                    else None
+                )
+                block_values["report"] = (
+                    dtos.QuestionsReportOut(
+                        learning=learning_out,
+                        question_result=result_out,
+                    )
+                    if learning_out is not None or result_out is not None
+                    else None
+                )
+                blocks.append(
+                    dtos.QuestionsBlockDetailOut.model_validate(block_values)
+                )
+            case _:
+                assert_never(block_item)
 
     return dtos.PlanDetailOut(
         plan_id=plan.plan_id,
@@ -696,7 +700,7 @@ async def report_activity(
 
 
 @router.put(
-    "/question-report-blocks/{block_id}/report",
+    "/question-blocks/{block_id}/report",
     status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.QuestionResultOut],
     response_description="Question result created or replaced.",

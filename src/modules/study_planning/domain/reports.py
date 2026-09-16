@@ -194,8 +194,7 @@ class QuestionResult(AggregateRoot):
     def __init__(
         self,
         *,
-        report_block_id: types.PlanBlockId,
-        questions_block_id: types.PlanBlockId,
+        block_id: types.PlanBlockId,
         student_id: types.StudentId,
         actual_question_count: int,
         wrong_question_count: int,
@@ -231,8 +230,7 @@ class QuestionResult(AggregateRoot):
         )
         _validate_note(note, "question result note")
         _validate_utc(at)
-        self.report_block_id = report_block_id
-        self.questions_block_id = questions_block_id
+        self.block_id = block_id
         self.student_id = student_id
         self.actual_question_count = actual_question_count
         self.wrong_question_count = wrong_question_count
@@ -245,8 +243,7 @@ class QuestionResult(AggregateRoot):
         self.updated_at = at
         self._record(
             events.StudyPlanQuestionResultReported(
-                report_block_id=report_block_id,
-                questions_block_id=questions_block_id,
+                block_id=block_id,
                 student_id=student_id,
                 actual_question_count=actual_question_count,
                 wrong_question_count=wrong_question_count,

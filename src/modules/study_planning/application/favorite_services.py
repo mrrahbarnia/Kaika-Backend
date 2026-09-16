@@ -25,8 +25,6 @@ from .models import (
     FavoriteScheduleInput,
     FavoriteTodoView,
     OtherTodoInput,
-    QuestionReportBlockInput,
-    QuestionsBlockInput,
     ReplaceFavoriteCommand,
     ReviewBlockInput,
     SleepTodoInput,
@@ -199,38 +197,10 @@ class FavoriteStudyPlanService:
 
     @staticmethod
     def _blocks(inputs: tuple[BlockInput, ...]) -> tuple[domain.FavoriteBlock, ...]:
-        refs: dict[UUID, domain.FavoritePlanBlockId] = {}
         ids = [domain.FavoritePlanBlockId(uuid7()) for _ in inputs]
-        for item, block_id in zip(inputs, ids, strict=True):
-            if (
-                isinstance(item, QuestionsBlockInput)
-                and item.client_reference_id is not None
-            ):
-                if item.client_reference_id in refs:
-                    raise domain.InvalidStudyPlan(
-                        "question client references must be unique"
-                    )
-
-                refs[item.client_reference_id] = block_id
         result: list[domain.FavoriteBlock] = []
         for item, block_id in zip(inputs, ids, strict=True):
-            if isinstance(item, QuestionReportBlockInput):
-                target = refs.get(item.questions_client_reference_id)
-                if target is None:
-                    raise domain.InvalidStudyPlan(
-                        "question report reference was not found"
-                    )
-                result.append(
-                    domain.FavoriteBlock(
-                        block_id=block_id,
-                        kind=domain.BlockKind.QUESTION_REPORT,
-                        start_time=item.start_time,
-                        end_time=item.end_time,
-                        questions_block_id=target,
-                        note=item.note,
-                    )
-                )
-            elif isinstance(item, ActivityBlockInput):
+            if isinstance(item, ActivityBlockInput):
                 result.append(
                     domain.FavoriteBlock(
                         block_id=block_id,
@@ -292,7 +262,6 @@ class FavoriteStudyPlanService:
                         question_origin=item.question_origin,
                         suggested_question_count=item.suggested_question_count,
                         resource_ids=item.resource_ids,
-                        client_reference_id=item.client_reference_id,
                         note=item.note,
                     )
                 )
@@ -357,7 +326,6 @@ class FavoriteStudyPlanService:
                     suggested_question_count=item.suggested_question_count,
                     resource_ids=item.resource_ids,
                     instructor_ids=item.instructor_ids,
-                    questions_block_id=item.questions_block_id,
                     note=item.note,
                 )
                 for item in plan.blocks

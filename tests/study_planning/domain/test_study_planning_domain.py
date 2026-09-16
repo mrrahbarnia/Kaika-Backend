@@ -172,13 +172,6 @@ def test_all_block_kinds_accept_non_blank_notes() -> None:
             suggested_question_count=20,
             note="Track timing",
         ),
-        domain.QuestionReportBlock(
-            block_id=domain.PlanBlockId(uuid4()),
-            starts_at=starts_at,
-            ends_at=ends_at,
-            questions_block_id=domain.PlanBlockId(uuid4()),
-            note="Report mistakes",
-        ),
     )
     assert tuple(block.kind for block in blocks) == tuple(domain.BlockKind)
     with pytest.raises(domain.InvalidStudyPlan, match="note"):
@@ -462,47 +455,9 @@ def test_lightweight_deletion_candidate_enforces_the_same_policy_and_records_fac
     assert event.creator_id == candidate.creator_id
 
 
-def test_question_report_must_link_one_ended_questions_block() -> None:
-    question_start, question_end = interval(time(8), time(9))
-    report_start, report_end = interval(time(9), time(10))
-    questions = domain.QuestionsBlock(
-        block_id=domain.PlanBlockId(uuid4()),
-        starts_at=question_start,
-        ends_at=question_end,
-        catalog_id=domain.CatalogId(uuid4()),
-        question_type=domain.QuestionType.TEST,
-        question_mode=domain.QuestionMode.PRACTICE,
-        question_origin=domain.QuestionOrigin.EXAM_QUESTIONS,
-    )
-    report = domain.QuestionReportBlock(
-        block_id=domain.PlanBlockId(uuid4()),
-        starts_at=report_start,
-        ends_at=report_end,
-        questions_block_id=questions.block_id,
-    )
-    domain.StudyPlan.validate_content(PLAN_DATE, (), (questions, report))
-    duplicate = domain.QuestionReportBlock(
-        block_id=domain.PlanBlockId(uuid4()),
-        starts_at=report_end,
-        ends_at=report_end + timedelta(minutes=30),
-        questions_block_id=questions.block_id,
-    )
-    with pytest.raises(domain.InvalidStudyPlan, match="at most one"):
-        domain.StudyPlan.validate_content(PLAN_DATE, (), (questions, report, duplicate))
-    early = domain.QuestionReportBlock(
-        block_id=domain.PlanBlockId(uuid4()),
-        starts_at=question_start + timedelta(minutes=30),
-        ends_at=question_end,
-        questions_block_id=questions.block_id,
-    )
-    with pytest.raises(domain.InvalidStudyPlan, match="after"):
-        domain.StudyPlan.validate_content(PLAN_DATE, (), (questions, early))
-
-
 def test_question_result_validates_counts_reasons_and_derives_correct() -> None:
     zero = domain.QuestionResult(
-        report_block_id=domain.PlanBlockId(uuid4()),
-        questions_block_id=domain.PlanBlockId(uuid4()),
+        block_id=domain.PlanBlockId(uuid4()),
         student_id=domain.StudentId(uuid4()),
         actual_question_count=0,
         wrong_question_count=0,
@@ -516,8 +471,7 @@ def test_question_result_validates_counts_reasons_and_derives_correct() -> None:
     )
     assert zero.correct_question_count == 0
     result = domain.QuestionResult(
-        report_block_id=domain.PlanBlockId(uuid4()),
-        questions_block_id=domain.PlanBlockId(uuid4()),
+        block_id=domain.PlanBlockId(uuid4()),
         student_id=domain.StudentId(uuid4()),
         actual_question_count=70,
         wrong_question_count=10,
@@ -533,8 +487,7 @@ def test_question_result_validates_counts_reasons_and_derives_correct() -> None:
     assert isinstance(result.events[-1], domain.StudyPlanQuestionResultReported)
     with pytest.raises(domain.InvalidStudyPlanReport, match="exceed"):
         domain.QuestionResult(
-            report_block_id=result.report_block_id,
-            questions_block_id=result.questions_block_id,
+            block_id=result.block_id,
             student_id=result.student_id,
             actual_question_count=10,
             wrong_question_count=6,
@@ -557,8 +510,7 @@ def test_question_result_requires_reason_exactly_for_positive_count(
 ) -> None:
     with pytest.raises(domain.InvalidStudyPlanReport, match="exactly"):
         domain.QuestionResult(
-            report_block_id=domain.PlanBlockId(uuid4()),
-            questions_block_id=domain.PlanBlockId(uuid4()),
+            block_id=domain.PlanBlockId(uuid4()),
             student_id=domain.StudentId(uuid4()),
             actual_question_count=max(count, 1),
             wrong_question_count=count,

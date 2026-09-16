@@ -2,7 +2,6 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from datetime import time as ClockTime
 from typing import Literal, assert_never
-from uuid import UUID
 
 from .. import domain
 
@@ -60,16 +59,7 @@ class QuestionsBlockInput:
     question_mode: domain.QuestionMode
     question_origin: domain.QuestionOrigin
     suggested_question_count: int | None = None
-    client_reference_id: UUID | None = None
     resource_ids: tuple[domain.ResourceId, ...] = ()
-    note: str | None = None
-
-
-@dataclass(frozen=True, kw_only=True)
-class QuestionReportBlockInput:
-    start_time: ClockTime
-    end_time: ClockTime
-    questions_client_reference_id: UUID
     note: str | None = None
 
 
@@ -79,7 +69,6 @@ type BlockInput = (
     | ReviewBlockInput
     | VideoBlockInput
     | QuestionsBlockInput
-    | QuestionReportBlockInput
 )
 
 
@@ -260,23 +249,12 @@ class QuestionsBlockView:
     note: str | None
 
 
-@dataclass(frozen=True)
-class QuestionReportBlockView:
-    block_id: domain.PlanBlockId
-    starts_at: datetime
-    ends_at: datetime
-    kind: Literal[domain.BlockKind.QUESTION_REPORT]
-    questions_block_id: domain.PlanBlockId
-    note: str | None
-
-
 type PlanBlockView = (
     ActivityBlockView
     | StudyBlockView
     | ReviewBlockView
     | VideoBlockView
     | QuestionsBlockView
-    | QuestionReportBlockView
 )
 
 
@@ -314,13 +292,6 @@ class ActivityBlockSummaryView:
 
 
 @dataclass(frozen=True)
-class QuestionReportBlockSummaryView:
-    starts_at: datetime
-    ends_at: datetime
-    kind: Literal[domain.BlockKind.QUESTION_REPORT]
-
-
-@dataclass(frozen=True)
 class LearningBlockSummaryView:
     starts_at: datetime
     ends_at: datetime
@@ -333,9 +304,7 @@ class LearningBlockSummaryView:
     catalog_id: domain.CatalogId
 
 
-type PlanBlockSummaryView = (
-    ActivityBlockSummaryView | QuestionReportBlockSummaryView | LearningBlockSummaryView
-)
+type PlanBlockSummaryView = ActivityBlockSummaryView | LearningBlockSummaryView
 
 
 @dataclass(frozen=True)
@@ -383,7 +352,6 @@ class FavoriteBlockView:
     suggested_question_count: int | None
     resource_ids: tuple[domain.ResourceId, ...]
     instructor_ids: tuple[domain.InstructorId, ...]
-    questions_block_id: domain.FavoritePlanBlockId | None
     note: str | None
 
 
@@ -505,15 +473,6 @@ def _block_view(block: domain.PlanBlock) -> PlanBlockView:
                 suggested_question_count=questions.suggested_question_count,
                 resource_ids=questions.resource_ids,
                 note=questions.note,
-            )
-        case domain.QuestionReportBlock() as question_report:
-            return QuestionReportBlockView(
-                block_id=question_report.block_id,
-                starts_at=question_report.starts_at,
-                ends_at=question_report.ends_at,
-                kind=domain.BlockKind.QUESTION_REPORT,
-                questions_block_id=question_report.questions_block_id,
-                note=question_report.note,
             )
         case _:
             assert_never(block)

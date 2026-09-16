@@ -52,8 +52,7 @@ class StudyPlanLearningBlockReported(DomainEvent):
 
 @dataclass(frozen=True, kw_only=True)
 class StudyPlanQuestionResultReported(DomainEvent):
-    report_block_id: types.PlanBlockId
-    questions_block_id: types.PlanBlockId
+    block_id: types.PlanBlockId
     student_id: types.StudentId
     actual_question_count: int
     wrong_question_count: int
