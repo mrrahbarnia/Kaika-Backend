@@ -517,25 +517,25 @@ class StudyPlanRepo:
         plan: domain.StudyPlan, block: domain.PlanBlock
     ) -> dict[Any, Any]:
         match block:
-            case domain.ActivityBlock:
+            case domain.ActivityBlock():
                 details: dict[str, object] = {
                     "activity_type": block.activity_type.value,
                     "note": block.note,
                 }
-            case domain.StudyBlock | domain.ReviewBlock:
+            case domain.StudyBlock() | domain.ReviewBlock():
                 details = {
                     "catalog_id": str(block.catalog_id),
                     "material": block.material.value,
                     "resource_ids": [str(item) for item in block.resource_ids],
                     "note": block.note,
                 }
-            case domain.VideoBlock:
+            case domain.VideoBlock():
                 details = {
                     "catalog_id": str(block.catalog_id),
                     "instructor_ids": [str(item) for item in block.instructor_ids],
                     "note": block.note,
                 }
-            case domain.QuestionsBlock:
+            case domain.QuestionsBlock():
                 details = {
                     "catalog_id": str(block.catalog_id),
                     "question_type": block.question_type.value,

@@ -55,17 +55,22 @@ CATALOG_ITEM_MANIFEST: tuple[CatalogManifestItem, ...] = (
     ),
 )
 
-JOHN_DOE_ID = InstructorId(UUID("01a048d1-b2dc-7192-9f1f-dbb249392980"))
-MIT_RESOURCE_ID = ResourceId(UUID("01a048d1-b2dd-7076-86eb-02c7141157cd"))
+SAMPLE_TEACHER_ID = InstructorId(UUID("01a048d1-b2dc-7192-9f1f-dbb249392980"))
+MAZ_RESOURCE_ID = ResourceId(UUID("01a048d1-b2dd-7076-86eb-02c7141157cd"))
+GHALAMCHI_RESOURCE_ID = ResourceId(UUID("01a048d1-b2dd-7076-86eb-02c7142357cd"))
+GAJ_RESOURCE_ID = ResourceId(UUID("01a048d1-b2dd-7054-86eb-02c7141157cd"))
+
 
 INSTRUCTOR_MANIFEST: tuple[InstructorManifestItem, ...] = (
     InstructorManifestItem(
-        instructor_id=JOHN_DOE_ID,
-        name="John Doe",
+        instructor_id=SAMPLE_TEACHER_ID,
+        name="استاد کیانی",
         catalog_ids=(MATHEMATICS_ID, DERIVATIVE_ID),
     ),
 )
 
 RESOURCE_MANIFEST: tuple[ResourceManifestItem, ...] = (
-    ResourceManifestItem(resource_id=MIT_RESOURCE_ID, name="MIT"),
+    ResourceManifestItem(resource_id=MAZ_RESOURCE_ID, name="ماز"),
+    ResourceManifestItem(resource_id=GHALAMCHI_RESOURCE_ID, name="قلم چی"),
+    ResourceManifestItem(resource_id=GAJ_RESOURCE_ID, name="گاج"),
 )
