@@ -221,3 +221,4 @@ AGENTS.md
 !docs/modules/
 !docs/modules/*.md
 sources/*
+.gemini/*
