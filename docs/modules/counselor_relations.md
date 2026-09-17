@@ -60,13 +60,13 @@ payloads are public deployment contracts.
 ## HTTP API
 
 All endpoints require Identity authentication. Counselors may create invitations,
-list pending sent invitations, and list assigned student IDs. Users may list their
-pending received invitations and accept or reject them. Admins may list student IDs
-assigned to their own user ID, allowing an admin who also acts as a counselor to use
-the same assigned-students view. Admins have no CounselorRelations mutation,
-invitation, global-assignment, or other dashboard privileges. Responses contain
-relation identifiers, state, and UTC timestamps only, with cursor pagination for
-lists.
+list pending sent invitations, and list assigned student IDs. Users may check
+whether they have an assigned counselor, list their pending received invitations,
+and accept or reject them. Admins may list student IDs assigned to their own user ID,
+allowing an admin who also acts as a counselor to use the same assigned-students
+view. Admins have no CounselorRelations mutation, invitation, global-assignment,
+or other dashboard privileges. Responses contain relation identifiers, state, and
+UTC timestamps only, with cursor pagination for lists.
 
 An in-app persisted record is the complete meaning of sending an invitation in this
 version; SMS, email, and push delivery are outside this context.

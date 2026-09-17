@@ -179,13 +179,17 @@ class CounselorRelationRepository:
                 < cursor
             )
         rows = (
-            await session.execute(
-                statement.order_by(
-                    StudentRelationModel.assigned_at.desc(),
-                    StudentRelationModel.student_id.desc(),
-                ).limit(limit)
+            (
+                await session.execute(
+                    statement.order_by(
+                        StudentRelationModel.assigned_at.desc(),
+                        StudentRelationModel.student_id.desc(),
+                    ).limit(limit)
+                )
             )
-        ).tuples().all()
+            .tuples()
+            .all()
+        )
         return [
             AssignmentRecord(
                 counselor_id=domain.CounselorId(row[0]),
@@ -195,6 +199,26 @@ class CounselorRelationRepository:
             for row in rows
             if (row[0] is not None) and (row[2] is not None)
         ]
+
+    async def find_assignment_by_student(
+        self, session: AsyncSession, *, student_id: domain.StudentId
+    ) -> AssignmentRecord | None:
+        statement = sa.select(
+            StudentRelationModel.assigned_counselor_id,
+            StudentRelationModel.assigned_at,
+        ).where(
+            StudentRelationModel.student_id == student_id,
+            StudentRelationModel.assigned_counselor_id.is_not(None),
+        )
+        row = (await session.execute(statement)).tuples().one_or_none()
+        if (row is None) or (row[0] is None) or (row[1] is None):
+            return None
+
+        return AssignmentRecord(
+            counselor_id=domain.CounselorId(row[0]),
+            student_id=student_id,
+            assigned_at=row[1],
+        )
 
     async def _get_locked_by_student(
         self,

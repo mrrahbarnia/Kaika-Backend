@@ -52,13 +52,18 @@ class StudyPlanQueryService:
         self._session_maker = session_maker
 
     async def list_own(
-        self, actor: ActorContext, plan_dates: tuple[date, ...]
+        self,
+        actor: ActorContext,
+        plan_dates: tuple[date, ...],
+        source: domain.PlanSource = domain.PlanSource.SELF,
     ) -> tuple[PlanSummaryView, ...]:
         async with self._session_maker.begin() as session:
+            creator_id = actor.user_id if source is domain.PlanSource.SELF else None
             plans = await self._repo.list_summaries_for_dates(
                 session,
                 student_id=domain.StudentId(actor.user_id),
-                creator_id=actor.user_id,
+                creator_id=creator_id,
+                source=source,
                 plan_dates=tuple(dict.fromkeys(plan_dates)),
             )
 
@@ -81,6 +86,7 @@ class StudyPlanQueryService:
                 session,
                 student_id=student_id,
                 creator_id=actor.user_id,
+                source=domain.PlanSource.COUNSELOR,
                 plan_dates=tuple(dict.fromkeys(plan_dates)),
             )
 
@@ -93,9 +99,14 @@ class StudyPlanQueryService:
                 raise errors.StudyPlanNotFound()
 
             if actor.user_id != root.creator_id:
-                raise errors.StudyPlanningAccessDenied()
-
-            if root.source is domain.PlanSource.COUNSELOR:
+                if (
+                    root.source is domain.PlanSource.COUNSELOR
+                    and actor.user_id == root.student_id
+                ):
+                    pass
+                else:
+                    raise errors.StudyPlanningAccessDenied()
+            elif root.source is domain.PlanSource.COUNSELOR:
                 if not actor.is_counselor:
                     raise errors.StudyPlanningAccessDenied()
                 await self._require_assignment(session, actor.user_id, root.student_id)

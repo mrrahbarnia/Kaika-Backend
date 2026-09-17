@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from .. import domain
 from ..infra import CounselorRelationRepository
 from ..infra.repository import InvitationRecord
-from .models import AssignmentView, CursorPage, InvitationView
+from .models import AssignmentView, CursorPage, InvitationView, StudentCounselorView
 
 
 def _encode_cursor(timestamp: datetime, identifier: UUID) -> str:
@@ -146,3 +146,24 @@ class CounselorRelationQueryService:
             else None
         )
         return CursorPage(items=items, next_cursor=next_cursor)
+
+    async def get_student_counselor(
+        self,
+        student_id: domain.StudentId,
+    ) -> StudentCounselorView:
+        async with self._session_maker() as session:
+            record = await self._repo.find_assignment_by_student(
+                session, student_id=student_id
+            )
+        if record is None:
+            return StudentCounselorView(
+                has_counselor=False,
+                counselor_id=None,
+                assigned_at=None,
+            )
+
+        return StudentCounselorView(
+            has_counselor=True,
+            counselor_id=record.counselor_id,
+            assigned_at=record.assigned_at,
+        )

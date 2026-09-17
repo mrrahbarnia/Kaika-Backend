@@ -141,14 +141,16 @@ atomic owner counter. Favorite changes emit `FavoriteStudyPlanCreated`,
 
 Authenticated endpoints under `/v1/study-planning` create self and assigned-
 student plans, retrieve lightweight plan summaries for one or more repeated
-`date` query parameters, retrieve one complete plan by ID, replace a complete
+`date` query parameters and an optional `source` query parameter (`self` or `counselor`,
+default `self`), retrieve one complete plan by ID, replace a complete
 plan using an expected revision, and delete a future plan. Summaries contain plan
 identity, source, date, and ordered block times/kinds, with activity types for
 activity blocks and catalog IDs only for learning blocks; they omit todos and
-other semantic block details. Self-plan lists contain only plans created by the
-caller for itself. Counselor/admin student-plan lists and details require both
-matching authorship and a current assignment; one counselor cannot access
-another counselor's plans. Write requests use Tehran-local calendar and clock values;
+other semantic block details. Plan lists queried by the caller filter by the requested
+source: `self` returns plans created by the caller for itself, while `counselor`
+returns plans created for the student by an assigned counselor. Counselor/admin
+student-plan lists and details require both matching authorship and a current assignment;
+one counselor cannot access another counselor's plans. Write requests use Tehran-local calendar and clock values;
 responses expose resolved UTC `scheduled_at`, `starts_at`, and `ends_at` instants
 without redundant local-clock or timezone fields. Todo and block collections are
 returned in their semantic order.

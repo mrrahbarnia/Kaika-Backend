@@ -35,8 +35,6 @@ def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession
 
     config = Config("alembic.ini")
     command.upgrade(config, "head")
-    command.downgrade(config, "2d4b8f6a9c10")
-    command.upgrade(config, "head")
     command.check(config)
     engine = create_async_engine(ENVS.POSTGRESQL.get_url)
     return async_sessionmaker(engine, expire_on_commit=False)
@@ -152,7 +150,7 @@ def test_identity_lookup_and_counselor_relation_workflows(
                 transport=ASGITransport(app=app), base_url="http://testserver"
             ) as client:
                 lookup = await client.post(
-                    "/users/lookup",
+                    "/v1/users/lookup",
                     headers=counselor_one_headers,
                     json={"phone_number": "09120000004"},
                 )
@@ -165,32 +163,52 @@ def test_identity_lookup_and_counselor_relation_workflows(
                 }
                 assert (
                     await client.post(
-                        "/users/lookup",
+                        "/v1/users/lookup",
                         headers=admin_headers,
                         json={"phone_number": "+989120000004"},
                     )
                 ).status_code == 200
                 assert (
                     await client.post(
-                        "/users/lookup",
+                        "/v1/users/lookup",
                         headers=student_headers,
                         json={"phone_number": "+989120000004"},
                     )
                 ).status_code == 403
                 assert (
                     await client.post(
-                        "/users/lookup",
+                        "/v1/users/lookup",
                         headers=counselor_one_headers,
                         json={"phone_number": "+989120000007"},
                     )
                 ).status_code == 404
                 assert (
                     await client.post(
-                        "/users/lookup",
+                        "/v1/users/lookup",
                         headers=counselor_one_headers,
                         json={"phone_number": "invalid"},
                     )
                 ).status_code == 400
+
+                unassigned_counselor = await client.get(
+                    "/v1/counselor-relations/counselor",
+                    headers=student_headers,
+                )
+                assert unassigned_counselor.status_code == 200
+                assert unassigned_counselor.json()["data"] == {
+                    "has_counselor": False,
+                    "counselor_id": None,
+                    "assigned_at": None,
+                }
+                forbidden_counselor = await client.get(
+                    "/v1/counselor-relations/counselor",
+                    headers=counselor_one_headers,
+                )
+                assert forbidden_counselor.status_code == 403
+                unauthorized_counselor = await client.get(
+                    "/v1/counselor-relations/counselor",
+                )
+                assert unauthorized_counselor.status_code == 401
 
                 first = await client.post(
                     "/v1/counselor-relations/invitations",
@@ -246,6 +264,19 @@ def test_identity_lookup_and_counselor_relation_workflows(
                     )
                 ).json()["data"]["items"] == []
 
+                assigned_counselor_resp = await client.get(
+                    "/v1/counselor-relations/counselor",
+                    headers=student_headers,
+                )
+                assert assigned_counselor_resp.status_code == 200
+                assigned_data = assigned_counselor_resp.json()["data"]
+                assert assigned_data["has_counselor"] is True
+                assert assigned_data["counselor_id"] in (
+                    str(counselor_one),
+                    str(counselor_two),
+                )
+                assert assigned_data["assigned_at"] is not None
+
                 assigned_counts: list[int] = []
                 for headers in (counselor_one_headers, counselor_two_headers):
                     response = await client.get(
@@ -274,6 +305,18 @@ def test_identity_lookup_and_counselor_relation_workflows(
                         headers=rejected_headers,
                     )
                 ).status_code == 200
+
+                rejected_counselor_resp = await client.get(
+                    "/v1/counselor-relations/counselor",
+                    headers=rejected_headers,
+                )
+                assert rejected_counselor_resp.status_code == 200
+                assert rejected_counselor_resp.json()["data"] == {
+                    "has_counselor": False,
+                    "counselor_id": None,
+                    "assigned_at": None,
+                }
+
                 assert (
                     await client.post(
                         "/v1/counselor-relations/invitations",

@@ -365,29 +365,36 @@ class StudyPlanRepo:
         session: AsyncSession,
         *,
         student_id: domain.StudentId,
-        creator_id: domain.CreatorId,
         plan_dates: tuple[date, ...],
+        creator_id: domain.CreatorId | None = None,
+        source: domain.PlanSource | None = None,
     ) -> tuple[PlanSummaryRecord, ...]:
+        query = (
+            sa.select(
+                StudyPlanModel,
+                sa.Nullable(StudyPlanBlockModel.starts_at),
+                sa.Nullable(StudyPlanBlockModel.ends_at),
+                sa.Nullable(StudyPlanBlockModel.kind),
+                sa.Nullable(StudyPlanBlockModel.details),
+            )
+            .outerjoin(
+                StudyPlanBlockModel,
+                StudyPlanBlockModel.plan_id == StudyPlanModel.id,
+            )
+            .where(
+                StudyPlanModel.student_id == student_id,
+                StudyPlanModel.plan_date.in_(plan_dates),
+            )
+        )
+        if creator_id is not None:
+            query = query.where(StudyPlanModel.creator_id == creator_id)
+        if source is not None:
+            query = query.where(StudyPlanModel.source == source)
+
         rows = (
             (
                 await session.execute(
-                    sa.select(
-                        StudyPlanModel,
-                        sa.Nullable(StudyPlanBlockModel.starts_at),
-                        sa.Nullable(StudyPlanBlockModel.ends_at),
-                        sa.Nullable(StudyPlanBlockModel.kind),
-                        sa.Nullable(StudyPlanBlockModel.details),
-                    )
-                    .outerjoin(
-                        StudyPlanBlockModel,
-                        StudyPlanBlockModel.plan_id == StudyPlanModel.id,
-                    )
-                    .where(
-                        StudyPlanModel.student_id == student_id,
-                        StudyPlanModel.creator_id == creator_id,
-                        StudyPlanModel.plan_date.in_(plan_dates),
-                    )
-                    .order_by(
+                    query.order_by(
                         StudyPlanModel.plan_date,
                         StudyPlanModel.source,
                         StudyPlanBlockModel.starts_at,

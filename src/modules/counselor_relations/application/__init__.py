@@ -10,6 +10,7 @@ from .models import (
     CursorPage,
     InvitationView,
     InviteStudentCommand,
+    StudentCounselorView,
 )
 from .queries import CounselorRelationQueryService
 from .services import CounselorRelationService
@@ -25,5 +26,6 @@ __all__ = [
     "CursorPage",
     "InvitationView",
     "InviteStudentCommand",
+    "StudentCounselorView",
     "StudentNotEligible",
 ]

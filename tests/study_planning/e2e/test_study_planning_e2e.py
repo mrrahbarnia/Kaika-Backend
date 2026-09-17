@@ -989,6 +989,28 @@ def test_daily_plans_and_planned_session_flow(
                 assert self_plan["plan_id"] in listed_ids
                 assert counselor_plan_id not in listed_ids
 
+                counselor_listed = await client.get(
+                    "/v1/study-planning/plans",
+                    params={"date": target_date.isoformat(), "source": "counselor"},
+                    headers=student_headers,
+                )
+                assert counselor_listed.status_code == 200
+                counselor_listed_ids = {
+                    item["plan_id"] for item in counselor_listed.json()["data"]["items"]
+                }
+                assert counselor_plan_id in counselor_listed_ids
+                assert self_plan["plan_id"] not in counselor_listed_ids
+
+                student_counselor_detail = await client.get(
+                    f"/v1/study-planning/plans/{counselor_plan_id}",
+                    headers=student_headers,
+                )
+                assert student_counselor_detail.status_code == 200
+                assert (
+                    student_counselor_detail.json()["data"]["plan_id"]
+                    == counselor_plan_id
+                )
+
                 todo_only = await client.post(
                     f"/v1/study-planning/students/{student_id}/plans",
                     headers=counselor_headers,

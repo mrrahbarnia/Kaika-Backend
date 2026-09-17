@@ -504,7 +504,7 @@ async def create_student_plan(
     status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.PlanSummaryListOut],
     response_description=(
-        "The caller's self-authored plan summaries for the requested dates retrieved."
+        "The caller's plan summaries for the requested dates and source retrieved."
     ),
     responses=documented_errors(
         {
@@ -528,9 +528,19 @@ async def list_own_plans(
     query: Annotated[
         application.StudyPlanQueryService, Depends(dependencies.get_query_service)
     ],
+    source: Annotated[
+        domain.PlanSource,
+        Query(
+            description=(
+                "The source of the study plans: 'self' for self-authored plans, "
+                "or 'counselor' for plans created by an assigned counselor. "
+                "Defaults to 'self'."
+            ),
+        ),
+    ] = domain.PlanSource.SELF,
 ) -> HTTPResponse[dtos.PlanSummaryListOut]:
     try:
-        views = await query.list_own(_actor(identity), tuple(dates))
+        views = await query.list_own(_actor(identity), tuple(dates), source=source)
     except Exception as error:
         _raise_http(error)
 

@@ -27,6 +27,13 @@ class AssignmentView:
     assigned_at: datetime
 
 
+@dataclass(frozen=True)
+class StudentCounselorView:
+    has_counselor: bool
+    counselor_id: domain.CounselorId | None = None
+    assigned_at: datetime | None = None
+
+
 T = TypeVar("T")
 
 

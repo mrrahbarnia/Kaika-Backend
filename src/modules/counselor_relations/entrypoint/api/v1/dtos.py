@@ -43,3 +43,9 @@ class AssignmentPageOut(BaseModel):
             description="Opaque cursor for the next page; null when this is the last page."
         ),
     ]
+
+
+class StudentCounselorOut(BaseModel):
+    has_counselor: bool
+    counselor_id: domain.CounselorId | None = None
+    assigned_at: datetime | None = None

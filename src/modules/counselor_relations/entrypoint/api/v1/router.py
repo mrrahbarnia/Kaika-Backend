@@ -266,3 +266,35 @@ async def list_students(
         message="Assigned students retrieved.",
         data=dtos.AssignmentPageOut.model_validate(page, from_attributes=True),
     )
+
+
+@router.get(
+    "/counselor",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.StudentCounselorOut],
+    response_description="Counselor assignment status retrieved.",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "A student account is required.",
+        }
+    ),
+)
+async def get_counselor(
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    query: Annotated[
+        application.CounselorRelationQueryService,
+        Depends(dependencies.get_query_service),
+    ],
+) -> HTTPResponse[dtos.StudentCounselorOut]:
+    _require_role(identity, identity_domain.PlatformRole.USER)
+    try:
+        view = await query.get_student_counselor(domain.StudentId(identity.user_id))
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse(
+        success=True,
+        message="Counselor assignment status retrieved.",
+        data=dtos.StudentCounselorOut.model_validate(view, from_attributes=True),
+    )
