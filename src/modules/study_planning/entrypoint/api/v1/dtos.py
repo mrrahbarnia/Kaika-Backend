@@ -1,7 +1,7 @@
 from datetime import date, datetime, time
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from src.shared.utils import StrippedStr
 
@@ -344,6 +344,20 @@ class CompletionReportOut(BaseModel):
     completed: bool
     note: str | None
     updated_at: UtcTimestamp
+
+
+class LearningReportIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    incomplete_reason: domain.LearningIncompleteReason | None = Field(
+        default=None,
+        validation_alias=AliasChoices("incomplete_reason", "reason"),
+    )
+    incomplete_reason_other_note: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("incomplete_reason_other_note", "other_note"),
+    )
+    note: str | None = None
 
 
 class LearningReportOut(BaseModel):

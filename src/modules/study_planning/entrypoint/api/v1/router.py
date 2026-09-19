@@ -17,7 +17,13 @@ router = APIRouter(prefix="/v1/study-planning", tags=["study-planning"])
 
 def _raise_http(error: Exception) -> NoReturn:
     if isinstance(
-        error, (domain.InvalidStudyPlan, domain.InvalidStudyPlanReport, ValueError)
+        error,
+        (
+            domain.InvalidStudyPlan,
+            domain.InvalidStudyPlanReport,
+            application.StudyPlanReportContentInvalid,
+            ValueError,
+        ),
     ):
         code = status.HTTP_400_BAD_REQUEST
     elif isinstance(error, application.StudyPlanningAccessDenied):
@@ -39,6 +45,7 @@ def _raise_http(error: Exception) -> NoReturn:
             DomainError,
             application.StudyPlanAlreadyExists,
             application.FavoriteStudyPlanLimitReached,
+            application.StudyPlanReportConflict,
         ),
     ):
         code = status.HTTP_409_CONFLICT
@@ -62,6 +69,7 @@ def _actor(
         user_id=domain.CreatorId(identity.user_id),
         is_student=identity.role is identity_domain.PlatformRole.USER,
         is_counselor=is_counselor,
+        is_admin=identity.role is identity_domain.PlatformRole.ADMIN,
     )
 
 
@@ -250,9 +258,7 @@ def _detail_out(view: application.PlanDetailView) -> dtos.PlanDetailOut:
                     if learning_out is not None or result_out is not None
                     else None
                 )
-                blocks.append(
-                    dtos.QuestionsBlockDetailOut.model_validate(block_values)
-                )
+                blocks.append(dtos.QuestionsBlockDetailOut.model_validate(block_values))
             case _:
                 assert_never(block_item)
 
@@ -669,6 +675,7 @@ async def report_todo(
         )
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(
         success=True,
         message="Todo report saved.",
@@ -702,6 +709,7 @@ async def report_activity(
         )
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(
         success=True,
         message="Activity report saved.",
@@ -742,10 +750,47 @@ async def report_question_result(
         )
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(
         success=True,
         message="Question result saved.",
         data=dtos.QuestionResultOut.model_validate(view, from_attributes=True),
+    )
+
+
+@router.put(
+    "/learning-blocks/{block_id}/report",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.LearningReportOut],
+    response_description="Learning report created or replaced.",
+    responses=REPORT_WRITE_ERRORS,
+)
+async def report_learning(
+    block_id: domain.PlanBlockId,
+    payload: dtos.LearningReportIn,
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.StudyPlanReportService,
+        Depends(dependencies.get_report_service),
+    ],
+) -> HTTPResponse[dtos.LearningReportOut]:
+    try:
+        view = await service.report_learning(
+            _actor(identity),
+            block_id,
+            application.LearningReportCommand(
+                note=payload.note,
+                incomplete_reason=payload.incomplete_reason,
+                incomplete_reason_other_note=payload.incomplete_reason_other_note,
+            ),
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse(
+        success=True,
+        message="Learning report saved.",
+        data=dtos.LearningReportOut.model_validate(view, from_attributes=True),
     )
 
 

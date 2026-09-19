@@ -3,8 +3,6 @@ from datetime import datetime
 from enum import StrEnum, auto
 from typing import Generic, TypeVar
 
-from src.modules.study_planning import application as study_planning_application
-
 from .. import domain
 
 
@@ -111,13 +109,6 @@ class StartSessionResult:
     planned_duration_minutes: int | None
     started_at: datetime
     stale_at: datetime
-
-
-@dataclass(frozen=True, kw_only=True)
-class LearningBlockReportCommand:
-    note: str | None = None
-    incomplete_reason: study_planning_application.LearningIncompleteReason | None = None
-    incomplete_reason_other_note: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

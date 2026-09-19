@@ -42,12 +42,20 @@ def _validate_other_note(
     reason: QuestionOutcomeReason | LearningIncompleteReason | None,
     note: str | None,
     name: str,
+    *,
+    required_when_other: bool = False,
 ) -> None:
     _validate_note(note, name)
     if (note is not None) and (
         reason not in (QuestionOutcomeReason.OTHER, LearningIncompleteReason.OTHER)
     ):
         raise errors.InvalidStudyPlanReport(f"{name} is allowed only for OTHER")
+    if (
+        required_when_other
+        and (reason in (QuestionOutcomeReason.OTHER, LearningIncompleteReason.OTHER))
+        and (note is None)
+    ):
+        raise errors.InvalidStudyPlanReport(f"{name} is required for OTHER")
 
 
 def assert_daily_report_window(plan_date: date, at: datetime) -> None:
@@ -58,6 +66,15 @@ def assert_daily_report_window(plan_date: date, at: datetime) -> None:
     )
     if not start <= at < end:
         raise errors.StudyPlanReportWindowClosed()
+
+
+def assert_block_ended(*, block_ends_at: datetime, at: datetime) -> None:
+    _validate_utc(block_ends_at)
+    _validate_utc(at)
+    if at < block_ends_at:
+        raise errors.StudyPlanReportStateConflict(
+            "reports can only be submitted after the block ends"
+        )
 
 
 def assert_learning_report_window(plan_date: date, at: datetime) -> None:
@@ -71,8 +88,9 @@ def assert_learning_report_window(plan_date: date, at: datetime) -> None:
 
 
 def learning_block_is_complete(*, completed_seconds: int, planned_seconds: int) -> bool:
-    if completed_seconds < 0 or planned_seconds <= 0:
+    if (completed_seconds < 0) or (planned_seconds <= 0):
         raise errors.InvalidStudyPlanReport("learning durations are invalid")
+
     return completed_seconds * 10 >= planned_seconds * 9
 
 
@@ -131,6 +149,7 @@ class ActivityBlockReport(AggregateRoot):
         *,
         block_id: types.PlanBlockId,
         student_id: types.StudentId,
+        creator_id: types.CreatorId,
         completed: bool,
         note: str | None,
         at: datetime,
@@ -143,14 +162,15 @@ class ActivityBlockReport(AggregateRoot):
         self.completed = completed
         self.note = note
         self.updated_at = at
-        self._record(
-            events.StudyPlanActivityBlockReported(
-                block_id=block_id,
-                student_id=student_id,
-                completed=completed,
-                occurred_at=at,
+        if creator_id != self.student_id:
+            self._record(
+                events.StudyPlanActivityBlockReported(
+                    block_id=block_id,
+                    student_id=student_id,
+                    completed=completed,
+                    occurred_at=at,
+                )
             )
-        )
 
 
 class LearningBlockReport(AggregateRoot):
@@ -159,6 +179,7 @@ class LearningBlockReport(AggregateRoot):
         *,
         block_id: types.PlanBlockId,
         student_id: types.StudentId,
+        creator_id: types.CreatorId,
         note: str | None,
         incomplete_reason: LearningIncompleteReason | None,
         incomplete_reason_other_note: str | None,
@@ -170,6 +191,7 @@ class LearningBlockReport(AggregateRoot):
             incomplete_reason,
             incomplete_reason_other_note,
             "incomplete reason Other note",
+            required_when_other=True,
         )
         _validate_utc(at)
         self.block_id = block_id
@@ -178,16 +200,15 @@ class LearningBlockReport(AggregateRoot):
         self.incomplete_reason = incomplete_reason
         self.incomplete_reason_other_note = incomplete_reason_other_note
         self.updated_at = at
-        self._record(
-            events.StudyPlanLearningBlockReported(
-                block_id=block_id,
-                student_id=student_id,
-                incomplete_reason=(
-                    incomplete_reason.value if incomplete_reason is not None else None
-                ),
-                occurred_at=at,
+        if creator_id != self.student_id:
+            self._record(
+                events.StudyPlanLearningBlockReported(
+                    block_id=self.block_id,
+                    student_id=self.student_id,
+                    incomplete_reason=self.incomplete_reason,
+                    occurred_at=at,
+                )
             )
-        )
 
 
 class QuestionResult(AggregateRoot):
@@ -196,6 +217,7 @@ class QuestionResult(AggregateRoot):
         *,
         block_id: types.PlanBlockId,
         student_id: types.StudentId,
+        creator_id: types.CreatorId,
         actual_question_count: int,
         wrong_question_count: int,
         unanswered_question_count: int,
@@ -212,10 +234,12 @@ class QuestionResult(AggregateRoot):
             < 0
         ):
             raise errors.InvalidStudyPlanReport("question counts must be nonnegative")
+
         if wrong_question_count + unanswered_question_count > actual_question_count:
             raise errors.InvalidStudyPlanReport(
                 "wrong and unanswered counts cannot exceed actual count"
             )
+
         self._validate_reason(wrong_question_count, wrong_reason, "wrong")
         self._validate_reason(
             unanswered_question_count, unanswered_reason, "unanswered"
@@ -241,20 +265,25 @@ class QuestionResult(AggregateRoot):
         self.unanswered_reason_other_note = unanswered_reason_other_note
         self.note = note
         self.updated_at = at
-        self._record(
-            events.StudyPlanQuestionResultReported(
-                block_id=block_id,
-                student_id=student_id,
-                actual_question_count=actual_question_count,
-                wrong_question_count=wrong_question_count,
-                unanswered_question_count=unanswered_question_count,
-                wrong_reason=wrong_reason.value if wrong_reason is not None else None,
-                unanswered_reason=(
-                    unanswered_reason.value if unanswered_reason is not None else None
-                ),
-                occurred_at=at,
+        if creator_id != student_id:
+            self._record(
+                events.StudyPlanQuestionResultReported(
+                    block_id=block_id,
+                    student_id=student_id,
+                    actual_question_count=actual_question_count,
+                    wrong_question_count=wrong_question_count,
+                    unanswered_question_count=unanswered_question_count,
+                    wrong_reason=(
+                        wrong_reason.value if wrong_reason is not None else None
+                    ),
+                    unanswered_reason=(
+                        unanswered_reason.value
+                        if unanswered_reason is not None
+                        else None
+                    ),
+                    occurred_at=at,
+                )
             )
-        )
 
     @staticmethod
     def _validate_reason(

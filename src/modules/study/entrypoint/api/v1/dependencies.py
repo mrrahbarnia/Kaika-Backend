@@ -12,12 +12,8 @@ from src.modules.learning_directory.application import CatalogItemLookup
 from src.modules.learning_directory.entrypoint.api.v1.dependencies import (
     get_catalog_item_lookup,
 )
-from src.modules.study_planning.application import (
-    LearningBlockReportWriter,
-    PlannedStudyBlockLookup,
-)
+from src.modules.study_planning.application import PlannedStudyBlockLookup
 from src.modules.study_planning.entrypoint.api.v1.dependencies import (
-    get_learning_report_writer,
     get_planned_study_block_lookup,
 )
 from src.shared.entrypoint.dependencies import get_session_maker
@@ -119,15 +115,9 @@ def get_planned_block_reporting_service(
     counselor_lookup: Annotated[
         CounselorAssignmentLookup, Depends(get_counselor_lookup)
     ],
-    report_writer: Annotated[
-        LearningBlockReportWriter, Depends(get_learning_report_writer)
-    ],
 ) -> PlannedBlockReportingService:
     return PlannedBlockReportingService(
         session_repo=session_repo,
         counselor_lookup=counselor_lookup,
-        report_writer=report_writer,
         session_maker=session_maker,
-        max_open_session_minutes=ENVS.STUDY.MAX_OPEN_SESSION_MINUTES,
-        timer_grace_minutes=ENVS.STUDY.TIMER_GRACE_MINUTES,
     )

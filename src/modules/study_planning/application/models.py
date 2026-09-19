@@ -11,6 +11,7 @@ class ActorContext:
     user_id: domain.CreatorId
     is_student: bool
     is_counselor: bool
+    is_admin: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -1,4 +1,5 @@
 from .repository import (
+    PostgresStudyBlockSessionLookup,
     StudyReadRepo,
     StudyReflectionRepo,
     StudyRoomRepo,
@@ -6,6 +7,7 @@ from .repository import (
 )
 
 __all__ = [
+    "PostgresStudyBlockSessionLookup",
     "StudyReadRepo",
     "StudyReflectionRepo",
     "StudyRoomRepo",

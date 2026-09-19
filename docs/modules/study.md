@@ -379,11 +379,9 @@ The full completed-session duration contributes even when completion occurs afte
 the block end. Completion is `completed_seconds * 10 >= planned_seconds * 9`, and
 raw progress is not capped.
 
-Students submit learning notes and incomplete reasons through Study. For an
-incomplete reason, Study first rejects an active linked session, then aggregates
-completed duration and invokes Study Planning's application-owned report writer in
-the same transaction. Assigned counselors may use the counselor batch progress
-endpoint through CounselorRelations' assignment lookup but cannot write reports.
+Assigned counselors may use the counselor batch progress endpoint through
+CounselorRelations' assignment lookup. Platform administrators may query their own
+or any student's planned-block progress without counselor assignment.
 
 ## Transaction and Consistency Rules
 

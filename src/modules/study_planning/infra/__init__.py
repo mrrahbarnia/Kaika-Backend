@@ -5,6 +5,7 @@ from .repository import (
     PlanDetailRootRecord,
     PlanSummaryBlockRecord,
     PlanSummaryRecord,
+    ReportTargetRecord,
     StudyPlanRepo,
     StudyPlanReportRepo,
 )
@@ -16,6 +17,7 @@ __all__ = [
     "PlanDetailRootRecord",
     "PlanSummaryBlockRecord",
     "PlanSummaryRecord",
+    "ReportTargetRecord",
     "StudyPlanRepo",
     "StudyPlanReportRepo",
 ]

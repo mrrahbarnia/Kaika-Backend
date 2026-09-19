@@ -49,3 +49,8 @@ explicit_package_bases = true
 
 [tool.ruff.lint]
 ignore = ["UP046", "UP047", "RUF012", "BLE001"]
+
+[tool.pyrefly]
+search-path = ["."]
+disable-search-path-heuristics = true
+

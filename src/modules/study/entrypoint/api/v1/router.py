@@ -721,51 +721,6 @@ async def query_student_planned_block_progress(
     )
 
 
-@router.put(
-    "/planned-blocks/{plan_block_id}/report",
-    status_code=status.HTTP_200_OK,
-    response_model=HTTPResponse[dtos.LearningBlockReportOut],
-    response_description="Learning-block report created or replaced.",
-    responses=documented_errors(
-        {
-            status.HTTP_400_BAD_REQUEST: "The report content is invalid.",
-            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_403_FORBIDDEN: "Only the owning student may report.",
-            status.HTTP_404_NOT_FOUND: "The planned learning block was not found.",
-            status.HTTP_409_CONFLICT: (
-                "The report window, completion state, or active session prevents reporting."
-            ),
-        }
-    ),
-)
-async def report_planned_learning_block(
-    plan_block_id: domain.PlanBlockId,
-    payload: dtos.LearningBlockReportIn,
-    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
-    service: Annotated[
-        application.PlannedBlockReportingService,
-        Depends(dependencies.get_planned_block_reporting_service),
-    ],
-) -> HTTPResponse[dtos.LearningBlockReportOut]:
-    try:
-        result = await service.report(
-            _actor(identity),
-            plan_block_id,
-            application.LearningBlockReportCommand(
-                note=payload.note,
-                incomplete_reason=payload.incomplete_reason,
-                incomplete_reason_other_note=payload.incomplete_reason_other_note,
-            ),
-        )
-    except Exception as error:
-        _raise_http(error)
-    return HTTPResponse(
-        success=True,
-        message="Learning-block report saved.",
-        data=dtos.LearningBlockReportOut.model_validate(result, from_attributes=True),
-    )
-
-
 @router.get(
     "/rooms/{room_id}/sessions/active",
     status_code=status.HTTP_200_OK,

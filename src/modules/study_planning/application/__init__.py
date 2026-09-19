@@ -12,12 +12,7 @@ from .errors import (
     StudyPlanReportTargetNotFound,
 )
 from .favorite_services import FavoriteStudyPlanService
-from .interfaces import (
-    LearningBlockReportResult,
-    LearningBlockReportWriter,
-    LearningIncompleteReason,
-    PlannedStudyBlockLookup,
-)
+from .interfaces import PlannedStudyBlockLookup
 from .models import (
     ActivityBlockInput,
     ActivityBlockSummaryView,
@@ -63,7 +58,7 @@ from .models import (
     WakeUpTodoView,
 )
 from .queries import StudyPlanQueryService
-from .report_services import StudyPlanningLearningReportWriter, StudyPlanReportService
+from .report_services import StudyPlanReportService
 from .services import StudyPlanningBlockLookupService, StudyPlanService
 
 __all__ = [
@@ -82,10 +77,7 @@ __all__ = [
     "FavoriteStudyPlanNotFound",
     "FavoriteStudyPlanService",
     "FavoriteTodoView",
-    "LearningBlockReportResult",
-    "LearningBlockReportWriter",
     "LearningBlockSummaryView",
-    "LearningIncompleteReason",
     "LearningReportCommand",
     "LearningReportView",
     "OtherTodoInput",
@@ -124,7 +116,6 @@ __all__ = [
     "StudyPlanningAccessDenied",
     "StudyPlanningApplicationError",
     "StudyPlanningBlockLookupService",
-    "StudyPlanningLearningReportWriter",
     "TodoInput",
     "VideoBlockInput",
     "VideoBlockView",

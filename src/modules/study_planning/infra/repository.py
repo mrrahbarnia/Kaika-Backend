@@ -37,7 +37,9 @@ class PlanSummaryRecord:
 @dataclass(frozen=True, kw_only=True)
 class ReportTargetRecord:
     student_id: domain.StudentId
+    creator_id: domain.CreatorId
     plan_date: date
+    source: domain.PlanSource
     starts_at: datetime | None = None
     ends_at: datetime | None = None
 
@@ -908,7 +910,12 @@ class StudyPlanReportRepo:
         row = (
             (
                 await session.execute(
-                    sa.select(StudyPlanModel.student_id, StudyPlanModel.plan_date)
+                    sa.select(
+                        StudyPlanModel.student_id,
+                        StudyPlanModel.creator_id,
+                        StudyPlanModel.plan_date,
+                        StudyPlanModel.source,
+                    )
                     .join(
                         StudyPlanTodoModel,
                         StudyPlanTodoModel.plan_id == StudyPlanModel.id,
@@ -921,8 +928,14 @@ class StudyPlanReportRepo:
         )
         if row is None:
             return None
-        student_id, plan_date = row
-        return ReportTargetRecord(student_id=student_id, plan_date=plan_date)
+
+        student_id, creator_id, plan_date, source = row
+        return ReportTargetRecord(
+            student_id=student_id,
+            creator_id=creator_id,
+            plan_date=plan_date,
+            source=source,
+        )
 
     async def get_activity_target(
         self, session: AsyncSession, block_id: domain.PlanBlockId
@@ -930,7 +943,14 @@ class StudyPlanReportRepo:
         row = (
             (
                 await session.execute(
-                    sa.select(StudyPlanModel.student_id, StudyPlanModel.plan_date)
+                    sa.select(
+                        StudyPlanModel.student_id,
+                        StudyPlanModel.creator_id,
+                        StudyPlanModel.plan_date,
+                        StudyPlanModel.source,
+                        StudyPlanBlockModel.starts_at,
+                        StudyPlanBlockModel.ends_at,
+                    )
                     .join(
                         StudyPlanBlockModel,
                         StudyPlanBlockModel.plan_id == StudyPlanModel.id,
@@ -946,8 +966,15 @@ class StudyPlanReportRepo:
         )
         if row is None:
             return None
-        student_id, plan_date = row
-        return ReportTargetRecord(student_id=student_id, plan_date=plan_date)
+        student_id, creator_id, plan_date, source, starts_at, ends_at = row
+        return ReportTargetRecord(
+            student_id=student_id,
+            creator_id=creator_id,
+            plan_date=plan_date,
+            source=source,
+            starts_at=starts_at,
+            ends_at=ends_at,
+        )
 
     async def get_learning_target(
         self, session: AsyncSession, block_id: domain.PlanBlockId
@@ -957,7 +984,9 @@ class StudyPlanReportRepo:
                 await session.execute(
                     sa.select(
                         StudyPlanModel.student_id,
+                        StudyPlanModel.creator_id,
                         StudyPlanModel.plan_date,
+                        StudyPlanModel.source,
                         StudyPlanBlockModel.starts_at,
                         StudyPlanBlockModel.ends_at,
                     )
@@ -983,10 +1012,13 @@ class StudyPlanReportRepo:
         )
         if row is None:
             return None
-        student_id, plan_date, starts_at, ends_at = row
+
+        student_id, creator_id, plan_date, source, starts_at, ends_at = row
         return ReportTargetRecord(
             student_id=student_id,
+            creator_id=creator_id,
             plan_date=plan_date,
+            source=source,
             starts_at=starts_at,
             ends_at=ends_at,
         )
@@ -999,7 +1031,11 @@ class StudyPlanReportRepo:
                 await session.execute(
                     sa.select(
                         StudyPlanModel.student_id,
+                        StudyPlanModel.creator_id,
                         StudyPlanModel.plan_date,
+                        StudyPlanModel.source,
+                        StudyPlanBlockModel.starts_at,
+                        StudyPlanBlockModel.ends_at,
                     )
                     .join(
                         StudyPlanBlockModel,
@@ -1016,10 +1052,14 @@ class StudyPlanReportRepo:
         )
         if row is None:
             return None
-        student_id, plan_date = row
+        student_id, creator_id, plan_date, source, starts_at, ends_at = row
         return ReportTargetRecord(
             student_id=student_id,
+            creator_id=creator_id,
             plan_date=plan_date,
+            source=source,
+            starts_at=starts_at,
+            ends_at=ends_at,
         )
 
     @staticmethod

@@ -4,7 +4,6 @@ from typing import Annotated, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.core.config import ENVS
-from src.modules.study_planning import application as study_planning_application
 from src.shared.utils import StrippedStr
 
 from .... import application, domain
@@ -124,22 +123,6 @@ class PlannedBlockProgressQueryOut(BaseModel):
     calculated_at: Annotated[
         datetime, Field(description="Timezone-aware UTC calculation timestamp.")
     ]
-
-
-class LearningBlockReportIn(BaseModel):
-    note: str | None = None
-    incomplete_reason: study_planning_application.LearningIncompleteReason | None = None
-    incomplete_reason_other_note: str | None = Field(
-        default=None,
-        description="Optional only when incomplete_reason is OTHER.",
-    )
-
-
-class LearningBlockReportOut(BaseModel):
-    note: str | None
-    incomplete_reason: study_planning_application.LearningIncompleteReason | None
-    incomplete_reason_other_note: str | None
-    updated_at: Annotated[datetime, Field(description="Timezone-aware UTC timestamp.")]
 
 
 class SubmitSessionReflectionIn(BaseModel):

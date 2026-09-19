@@ -8,11 +8,7 @@ from uuid6 import uuid7
 from src.modules.counselor_relations.application import CounselorAssignmentLookup
 from src.modules.events import OutboxWriter
 from src.modules.learning_directory.application import CatalogItemLookup
-from src.modules.study_planning.application import (
-    LearningBlockReportResult,
-    LearningBlockReportWriter,
-    PlannedStudyBlockLookup,
-)
+from src.modules.study_planning.application import PlannedStudyBlockLookup
 from src.shared.const import DBLock
 
 from .. import domain
@@ -32,7 +28,6 @@ from .models import (
     EditRoomCommand,
     JoinRequestDecision,
     JoinRoomCommand,
-    LearningBlockReportCommand,
     MemberRoleChange,
     PlannedBlockProgressResult,
     PlannedBlockProgressView,
@@ -682,25 +677,19 @@ class PlannedBlockReportingService:
         *,
         session_repo: StudySessionRepo,
         counselor_lookup: CounselorAssignmentLookup,
-        report_writer: LearningBlockReportWriter,
         session_maker: async_sessionmaker[AsyncSession],
-        max_open_session_minutes: int,
-        timer_grace_minutes: int,
     ) -> None:
         self._session_repo = session_repo
         self._counselor_lookup = counselor_lookup
-        self._report_writer = report_writer
         self._session_maker = session_maker
-        self._max_open_session_minutes = max_open_session_minutes
-        self._timer_grace_minutes = timer_grace_minutes
 
     async def query_own(
         self,
         actor: ActorContext,
         block_ids: tuple[domain.PlanBlockId, ...],
     ) -> PlannedBlockProgressResult:
-        if not actor.is_student:
-            raise errors.StudyAccessDenied("a student account is required")
+        if not (actor.is_student or actor.is_platform_admin):
+            raise errors.StudyAccessDenied("a student or admin account is required")
         return await self._query(actor.user_id, block_ids)
 
     async def query_student(
@@ -709,8 +698,12 @@ class PlannedBlockReportingService:
         student_id: domain.UserId,
         block_ids: tuple[domain.PlanBlockId, ...],
     ) -> PlannedBlockProgressResult:
-        if not actor.is_counselor:
-            raise errors.StudyAccessDenied("a counselor account is required")
+        if not (actor.is_counselor or actor.is_platform_admin):
+            raise errors.StudyAccessDenied("a counselor or admin account is required")
+
+        if actor.is_platform_admin:
+            return await self._query(student_id, block_ids)
+
         async with self._session_maker.begin() as session:
             assigned = await self._counselor_lookup.is_assigned(
                 session,
@@ -721,43 +714,8 @@ class PlannedBlockReportingService:
                 raise errors.StudyAccessDenied(
                     "counselor is not assigned to this student"
                 )
-            return await self._query_in_session(session, student_id, block_ids)
 
-    async def report(
-        self,
-        actor: ActorContext,
-        block_id: domain.PlanBlockId,
-        command: LearningBlockReportCommand,
-    ) -> LearningBlockReportResult:
-        if not actor.is_student:
-            raise errors.StudyAccessDenied("a student account is required")
-        at = _now()
-        async with self._session_maker.begin() as session:
-            if (command.incomplete_reason is not None) and (
-                await self._session_repo.has_active_for_planned_block(
-                    session,
-                    user_id=actor.user_id,
-                    plan_block_id=block_id,
-                    max_open_session_minutes=self._max_open_session_minutes,
-                    timer_grace_minutes=self._timer_grace_minutes,
-                )
-            ):
-                raise domain.SessionNotAllowed(
-                    "complete the active linked session before reporting a reason"
-                )
-            durations = await self._session_repo.completed_seconds_by_planned_blocks(
-                session, user_id=actor.user_id, plan_block_ids=(block_id,)
-            )
-            return await self._report_writer.write(
-                session,
-                student_id=actor.user_id,
-                block_id=block_id,
-                completed_seconds=durations.get(block_id, 0),
-                at=at,
-                note=command.note,
-                incomplete_reason=command.incomplete_reason,
-                incomplete_reason_other_note=(command.incomplete_reason_other_note),
-            )
+            return await self._query_in_session(session, student_id, block_ids)
 
     async def _query(
         self,

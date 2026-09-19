@@ -7,6 +7,7 @@ from .errors import (
     StudySessionNotFound,
     StudySessionReflectionNotFound,
 )
+from .interfaces import StudyBlockSessionLookup
 from .models import (
     ActiveRoomSessionSummary,
     ActorContext,
@@ -24,7 +25,6 @@ from .models import (
     JoinRequestDecision,
     JoinRequestView,
     JoinRoomCommand,
-    LearningBlockReportCommand,
     LongestActiveSessionView,
     MemberCountRoomSummary,
     MemberRoleChange,
@@ -67,7 +67,6 @@ __all__ = [
     "JoinRequestDecision",
     "JoinRequestView",
     "JoinRoomCommand",
-    "LearningBlockReportCommand",
     "LongestActiveSessionView",
     "MemberCountRoomSummary",
     "MemberRoleChange",
@@ -92,6 +91,7 @@ __all__ = [
     "StartSessionResult",
     "StudyAccessDenied",
     "StudyApplicationError",
+    "StudyBlockSessionLookup",
     "StudyCatalogNotFound",
     "StudyPlanBlockUnavailable",
     "StudyQueryService",

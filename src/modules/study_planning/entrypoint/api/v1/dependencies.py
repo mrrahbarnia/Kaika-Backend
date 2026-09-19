@@ -16,12 +16,13 @@ from src.modules.learning_directory.entrypoint.api.v1.dependencies import (
     get_catalog_item_lookup,
     get_directory_reference_lookup,
 )
+from src.modules.study.application import StudyBlockSessionLookup
+from src.modules.study.infra import PostgresStudyBlockSessionLookup
 from src.shared.entrypoint.dependencies import get_session_maker
 
 from ....application import (
     PlannedStudyBlockLookup,
     StudyPlanningBlockLookupService,
-    StudyPlanningLearningReportWriter,
     StudyPlanQueryService,
     StudyPlanReportService,
     StudyPlanService,
@@ -44,6 +45,10 @@ def get_report_repo() -> StudyPlanReportRepo:
 
 def get_counselor_assignment_lookup() -> CounselorAssignmentLookup:
     return PostgresCounselorAssignmentLookup()
+
+
+def get_study_block_session_lookup() -> StudyBlockSessionLookup:
+    return PostgresStudyBlockSessionLookup()
 
 
 def get_service(
@@ -94,18 +99,16 @@ def get_report_service(
         async_sessionmaker[AsyncSession], Depends(get_session_maker)
     ],
     repo: Annotated[StudyPlanReportRepo, Depends(get_report_repo)],
+    study_lookup: Annotated[
+        StudyBlockSessionLookup, Depends(get_study_block_session_lookup)
+    ],
 ) -> StudyPlanReportService:
     return StudyPlanReportService(
         repo=repo,
         session_maker=session_maker,
         outbox_writer=OutboxWriter(PostgresEventRepo()),
+        study_lookup=study_lookup,
     )
-
-
-def get_learning_report_writer(
-    repo: Annotated[StudyPlanReportRepo, Depends(get_report_repo)],
-) -> StudyPlanningLearningReportWriter:
-    return StudyPlanningLearningReportWriter(repo, OutboxWriter(PostgresEventRepo()))
 
 
 def get_query_service(

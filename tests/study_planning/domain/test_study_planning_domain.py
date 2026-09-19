@@ -372,16 +372,17 @@ def test_revision_replaces_todos_and_blocks_and_records_fact() -> None:
 
 
 def test_lightweight_replacement_candidate_builds_the_new_aggregate_and_fact() -> None:
-    aggregate = plan()
+    student_id = domain.StudentId(uuid4())
+    creator_id = domain.CreatorId(uuid4())
     candidate = domain.StudyPlanReplacementCandidate(
-        plan_id=aggregate.plan_id,
-        student_id=aggregate.student_id,
-        source=aggregate.source,
-        creator_id=aggregate.creator_id,
-        plan_date=aggregate.plan_date,
-        revision=aggregate.revision,
-        created_at=aggregate.created_at,
-        updated_at=aggregate.updated_at,
+        plan_id=domain.PlanId(uuid4()),
+        student_id=student_id,
+        source=domain.PlanSource.COUNSELOR,
+        creator_id=creator_id,
+        plan_date=PLAN_DATE,
+        revision=1,
+        created_at=CREATED_AT,
+        updated_at=CREATED_AT,
     )
     todos: tuple[domain.PlanTodo, ...] = (other_todo(text="Root-only update"),)
 
@@ -459,6 +460,7 @@ def test_question_result_validates_counts_reasons_and_derives_correct() -> None:
     zero = domain.QuestionResult(
         block_id=domain.PlanBlockId(uuid4()),
         student_id=domain.StudentId(uuid4()),
+        creator_id=domain.CreatorId(uuid4()),
         actual_question_count=0,
         wrong_question_count=0,
         unanswered_question_count=0,
@@ -473,6 +475,7 @@ def test_question_result_validates_counts_reasons_and_derives_correct() -> None:
     result = domain.QuestionResult(
         block_id=domain.PlanBlockId(uuid4()),
         student_id=domain.StudentId(uuid4()),
+        creator_id=domain.CreatorId(uuid4()),
         actual_question_count=70,
         wrong_question_count=10,
         unanswered_question_count=5,
@@ -489,6 +492,7 @@ def test_question_result_validates_counts_reasons_and_derives_correct() -> None:
         domain.QuestionResult(
             block_id=result.block_id,
             student_id=result.student_id,
+            creator_id=domain.CreatorId(uuid4()),
             actual_question_count=10,
             wrong_question_count=6,
             unanswered_question_count=5,
@@ -512,6 +516,7 @@ def test_question_result_requires_reason_exactly_for_positive_count(
         domain.QuestionResult(
             block_id=domain.PlanBlockId(uuid4()),
             student_id=domain.StudentId(uuid4()),
+            creator_id=domain.CreatorId(uuid4()),
             actual_question_count=max(count, 1),
             wrong_question_count=count,
             unanswered_question_count=0,
@@ -529,14 +534,26 @@ def test_other_notes_are_conditional_and_general_notes_are_separate() -> None:
         domain.LearningBlockReport(
             block_id=domain.PlanBlockId(uuid4()),
             student_id=domain.StudentId(uuid4()),
+            creator_id=domain.CreatorId(uuid4()),
             note="general",
             incomplete_reason=domain.LearningIncompleteReason.FATIGUE,
             incomplete_reason_other_note="custom",
             at=CREATED_AT,
         )
+    with pytest.raises(domain.InvalidStudyPlanReport, match="required for OTHER"):
+        domain.LearningBlockReport(
+            block_id=domain.PlanBlockId(uuid4()),
+            student_id=domain.StudentId(uuid4()),
+            creator_id=domain.CreatorId(uuid4()),
+            note="general",
+            incomplete_reason=domain.LearningIncompleteReason.OTHER,
+            incomplete_reason_other_note=None,
+            at=CREATED_AT,
+        )
     report = domain.LearningBlockReport(
         block_id=domain.PlanBlockId(uuid4()),
         student_id=domain.StudentId(uuid4()),
+        creator_id=domain.CreatorId(uuid4()),
         note="general",
         incomplete_reason=domain.LearningIncompleteReason.OTHER,
         incomplete_reason_other_note="custom",
@@ -583,3 +600,16 @@ def test_learning_completion_uses_exact_ninety_percent_integer_rule() -> None:
             planned_seconds=3_600,
             at=CREATED_AT,
         )
+
+
+def test_block_reporting_requires_ended_block() -> None:
+    block_ends_at = CREATED_AT + timedelta(hours=1)
+    with pytest.raises(
+        domain.StudyPlanReportStateConflict, match="after the block ends"
+    ):
+        domain.assert_block_ended(block_ends_at=block_ends_at, at=CREATED_AT)
+
+    domain.assert_block_ended(block_ends_at=block_ends_at, at=block_ends_at)
+    domain.assert_block_ended(
+        block_ends_at=block_ends_at, at=block_ends_at + timedelta(minutes=1)
+    )

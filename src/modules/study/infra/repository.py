@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import cast
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -501,32 +502,6 @@ class StudySessionRepo:
         )
         model = await session.scalar(statement)
         return self._domain(model) if model else None
-
-    async def has_active_for_planned_block(
-        self,
-        session: AsyncSession,
-        *,
-        user_id: domain.UserId,
-        plan_block_id: domain.PlanBlockId,
-        max_open_session_minutes: int,
-        timer_grace_minutes: int,
-    ) -> bool:
-        return bool(
-            await session.scalar(
-                sa.select(sa.literal(True)).where(
-                    sa.exists(
-                        sa.select(StudySessionModel.id).where(
-                            StudySessionModel.user_id == user_id,
-                            StudySessionModel.plan_block_id == plan_block_id,
-                            _fresh_active_session_condition(
-                                max_open_session_minutes=max_open_session_minutes,
-                                timer_grace_minutes=timer_grace_minutes,
-                            ),
-                        )
-                    )
-                )
-            )
-        )
 
     async def completed_seconds_by_planned_blocks(
         self,
@@ -1353,3 +1328,22 @@ class StudyReadRepo:
         ).limit(limit + 1)
 
         return list((await session.scalars(statement)).all())
+
+
+class PostgresStudyBlockSessionLookup:
+    def __init__(self, session_repo: StudySessionRepo | None = None) -> None:
+        self._repo = session_repo or StudySessionRepo()
+
+    async def get_completed_seconds(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: UUID,
+        plan_block_id: UUID,
+    ) -> int:
+        durations = await self._repo.completed_seconds_by_planned_blocks(
+            session,
+            user_id=domain.UserId(user_id),
+            plan_block_ids=(domain.PlanBlockId(plan_block_id),),
+        )
+        return durations.get(domain.PlanBlockId(plan_block_id), 0)

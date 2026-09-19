@@ -80,11 +80,11 @@ it with the session transaction to resolve an owned `STUDY`, `REVIEW`, `VIDEO`, 
 result contains the authoritative catalog UUID. Study stores the block UUID
 without a foreign key. Activity blocks never resolve.
 
-Study Planning also exposes `LearningBlockReportWriter`. Study calls it with the
-caller's transaction after checking active linked sessions and calculating
-completed linked-session seconds. Study Planning remains authoritative for block
-ownership, kind, report windows, block-end eligibility, the 90% threshold, report
-persistence, and report Outbox facts.
+Study Planning synchronously calls Study's application-owned
+`StudyBlockSessionLookup` with the caller's transaction to obtain total completed
+session seconds for a planned learning block. Study Planning remains authoritative
+for block ownership, kind, report windows, block-end eligibility, the 90% threshold,
+report persistence, and report Outbox facts.
 
 ## Daily reporting
 
@@ -92,9 +92,11 @@ persistence, and report Outbox facts.
   or block rows. No report revision or exclusive lock is used. A questions report
   contains independent learning and question-result facets so either workflow can
   update without replacing the other.
-- Only the student owning a plan writes reports. The student and their currently
-  assigned counselor may read them in plan detail; administrators have no implicit
-  access. List projections never contain reports.
+- Any authenticated account may write reports on their own self plan (`source=SELF`).
+  A student may also write reports on a plan created for them by an assigned counselor
+  (`source=COUNSELOR`). Counselors and administrators cannot submit reports on plans
+  created for students. The student and their currently assigned counselor may read them
+  in plan detail; administrators have no implicit access. List projections never contain reports.
 - Todo and activity reports distinguish no report from an explicit
   `completed=false`; each accepts an optional nonblank general note.
 - Learning reports accept a general note and an optional incomplete reason. An
@@ -112,8 +114,9 @@ persistence, and report Outbox facts.
   and `OTHER`. Learning incomplete reasons are `TIME_SHORTAGE`,
   `TOPIC_DIFFICULTY`, `DISTRACTION`, `FATIGUE`, `INAPPROPRIATE_PLANNING`,
   `PERSONAL_PROBLEM`, and `OTHER`.
-- Todo, activity, and question-result writes are open only during the target
-  Tehran date. Learning report writes are open from target-date midnight until
+- Todo writes are open during the target Tehran date. Activity and question-result
+  writes are open during the target Tehran date only at or after the block ends
+  (`at >= ends_at`). Learning report writes are open from target-date midnight until
   midnight after the following Tehran day. Reads remain available afterward.
 
 ## Events
@@ -122,7 +125,8 @@ persistence, and report Outbox facts.
 `StudyPlanTodoReported`, `StudyPlanActivityBlockReported`,
 `StudyPlanLearningBlockReported`, and `StudyPlanQuestionResultReported` are
 schema-version-1 facts persisted to the Outbox with their transaction. Report
-events never contain free-form notes.
+events never contain free-form notes. `StudyPlanQuestionResultReported` is emitted
+only when the plan creator differs from the student.
 
 ## HTTP API
 
@@ -155,9 +159,9 @@ responses expose resolved UTC `scheduled_at`, `starts_at`, and `ends_at` instant
 without redundant local-clock or timezone fields. Todo and block collections are
 returned in their semantic order.
 
-The detail response nests nullable report objects on todos and blocks. Student-only
-item PUT endpoints replace todo, activity, and question-result reports. Learning
-reports are submitted through Study because Study owns session-duration state.
+The detail response nests nullable report objects on todos and blocks. Authenticated
+item PUT endpoints replace todo, activity, learning, and question-result reports subject to
+row-level authorship, timing, and block-completion rules.
 
 ## Read projections
 
