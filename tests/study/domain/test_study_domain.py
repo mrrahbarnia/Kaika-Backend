@@ -92,7 +92,8 @@ def test_hidden_approval_room_creates_request_without_code() -> None:
 
 
 def test_visible_approval_room_creates_request_without_code() -> None:
-    aggregate = room(policy=domain.RoomJoinPolicy.APPROVAL_REQUIRED)
+    owner = uid()
+    aggregate = room(owner=owner, policy=domain.RoomJoinPolicy.APPROVAL_REQUIRED)
     applicant = uid()
 
     aggregate.request_join(
@@ -103,6 +104,45 @@ def test_visible_approval_room_creates_request_without_code() -> None:
 
     assert aggregate.active_membership(applicant) is None
     assert aggregate.join_requests[-1].status is domain.JoinRequestStatus.PENDING
+    event = aggregate.events[-1]
+    assert isinstance(event, domain.StudyRoomJoinRequested)
+    assert event.owner_id == owner
+
+
+def test_join_request_captures_owner_after_ownership_transfer() -> None:
+    previous_owner = uid()
+    new_owner = uid()
+    applicant = uid()
+    aggregate = room(
+        owner=previous_owner,
+        policy=domain.RoomJoinPolicy.APPROVAL_REQUIRED,
+    )
+    new_owner_request_id = domain.JoinRequestId(uuid4())
+    aggregate.request_join(
+        request_id=new_owner_request_id,
+        user_id=new_owner,
+        at=NOW + timedelta(minutes=1),
+    )
+    aggregate.accept_join_request(
+        request_id=new_owner_request_id,
+        decided_by=previous_owner,
+        at=NOW + timedelta(minutes=2),
+    )
+    aggregate.transfer_ownership(
+        current_owner_id=previous_owner,
+        new_owner_id=new_owner,
+        at=NOW + timedelta(minutes=3),
+    )
+
+    aggregate.request_join(
+        request_id=domain.JoinRequestId(uuid4()),
+        user_id=applicant,
+        at=NOW + timedelta(minutes=4),
+    )
+
+    event = aggregate.events[-1]
+    assert isinstance(event, domain.StudyRoomJoinRequested)
+    assert event.owner_id == new_owner
 
 
 def test_unlimited_room_accepts_members_without_a_capacity_ceiling() -> None:

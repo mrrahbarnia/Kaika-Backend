@@ -20,8 +20,6 @@ class MessageRecord:
     id: domain.NotificationId
     kind: domain.NotificationKind
     origin: domain.NotificationOrigin
-    title: str
-    body: str
     metadata: domain.NotificationMetadata
     published_at: datetime
     read_at: datetime | None
@@ -54,7 +52,7 @@ class NotificationRepository:
             .values(
                 {
                     NotificationMessageModel.id: message.notification_id,
-                    NotificationMessageModel.kind: message.kind,
+                    NotificationMessageModel.kind: message.kind.value,
                     NotificationMessageModel.origin: message.origin,
                     NotificationMessageModel.recipient_id: message.recipient_id,
                     NotificationMessageModel.source_event_id: message.source_event_id,
@@ -82,7 +80,7 @@ class NotificationRepository:
             sa.insert(NotificationMessageModel).values(
                 {
                     NotificationMessageModel.id: message.notification_id,
-                    NotificationMessageModel.kind: message.kind,
+                    NotificationMessageModel.kind: message.kind.value,
                     NotificationMessageModel.origin: message.origin,
                     NotificationMessageModel.recipient_id: None,
                     NotificationMessageModel.source_event_id: None,
@@ -364,10 +362,8 @@ class NotificationRepository:
         }
         return MessageRecord(
             id=message.id,
-            kind=message.kind,
+            kind=domain.NotificationKind(message.kind),
             origin=message.origin,
-            title=message.title,
-            body=message.body,
             metadata=metadata,
             published_at=message.published_at,
             read_at=read_at,
@@ -379,6 +375,8 @@ class NotificationRepository:
         message: NotificationMessageModel,
         channels: frozenset[domain.NotificationChannel],
     ) -> CampaignRecord:
+        if message.title is None or message.body is None:
+            raise ValueError("campaign message content is required")
         return CampaignRecord(
             id=campaign.id,
             title=message.title,

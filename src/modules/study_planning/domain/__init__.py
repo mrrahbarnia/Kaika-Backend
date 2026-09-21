@@ -8,13 +8,9 @@ from .errors import (
     StudyPlanRevisionConflict,
 )
 from .events import (
-    StudyPlanActivityBlockReported,
     StudyPlanCreated,
     StudyPlanDeleted,
-    StudyPlanLearningBlockReported,
-    StudyPlanQuestionResultReported,
     StudyPlanRevised,
-    StudyPlanTodoReported,
 )
 from .favorite import FavoriteBlock, FavoriteStudyPlan, FavoriteTodo
 from .plan import (
@@ -115,19 +111,15 @@ __all__ = [
     "StudyBlock",
     "StudyMaterial",
     "StudyPlan",
-    "StudyPlanActivityBlockReported",
     "StudyPlanCreated",
     "StudyPlanDeleted",
     "StudyPlanDeletionCandidate",
-    "StudyPlanLearningBlockReported",
     "StudyPlanModificationNotAllowed",
-    "StudyPlanQuestionResultReported",
     "StudyPlanReplacementCandidate",
     "StudyPlanReportStateConflict",
     "StudyPlanReportWindowClosed",
     "StudyPlanRevised",
     "StudyPlanRevisionConflict",
-    "StudyPlanTodoReported",
     "StudyPlanningDomainError",
     "TodoKind",
     "TodoReport",

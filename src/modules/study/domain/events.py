@@ -43,6 +43,7 @@ class StudyRoomJoinRequested(DomainEvent):
     room_id: types.RoomId
     request_id: types.JoinRequestId
     user_id: types.UserId
+    owner_id: types.UserId | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

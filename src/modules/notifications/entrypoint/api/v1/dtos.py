@@ -21,9 +21,15 @@ class NotificationOut(BaseModel):
     notification_id: domain.NotificationId
     kind: domain.NotificationKind
     origin: domain.NotificationOrigin
-    title: str
-    body: str
-    metadata: dict[str, str | int]
+    metadata: Annotated[
+        dict[str, str | int],
+        Field(
+            description=(
+                "Stable kind-specific values used by clients to render copy and "
+                "navigate to the referenced resource."
+            )
+        ),
+    ]
     published_at: datetime
     is_read: bool
     read_at: datetime | None

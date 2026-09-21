@@ -331,6 +331,7 @@ class StudyRoom(AggregateRoot):
                 room_id=self.room_id,
                 request_id=request_id,
                 user_id=user_id,
+                owner_id=self.owner_id,
                 occurred_at=at,
             )
         )

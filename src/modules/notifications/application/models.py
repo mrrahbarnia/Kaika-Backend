@@ -22,8 +22,6 @@ class NotificationView:
     notification_id: domain.NotificationId
     kind: domain.NotificationKind
     origin: domain.NotificationOrigin
-    title: str
-    body: str
     metadata: domain.NotificationMetadata
     published_at: datetime
     is_read: bool

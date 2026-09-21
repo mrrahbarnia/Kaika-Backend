@@ -25,6 +25,7 @@ class NotificationKind(StrEnum):
     FROZEN_DAYS_REFILLED = auto()
     COUNSELOR_INVITATION_RECEIVED = auto()
     COUNSELOR_INVITATION_ANSWERED = auto()
+    STUDY_ROOM_JOIN_REQUESTED = auto()
     ADMIN_BROADCAST = auto()
 
 
@@ -64,30 +65,37 @@ class NotificationMessage:
     origin: NotificationOrigin
     recipient_id: RecipientId | None
     source_event_id: UUID | None
-    title: str
-    body: str
+    title: str | None
+    body: str | None
     metadata: NotificationMetadata
     published_at: datetime
 
     def __post_init__(self) -> None:
         validate_utc(self.published_at)
+        automated = self.origin is NotificationOrigin.AUTOMATED
+        if automated:
+            if self.recipient_id is None or self.source_event_id is None:
+                raise errors.InvalidNotification(
+                    "automated notifications require a recipient and source event"
+                )
+            if self.title is not None or self.body is not None:
+                raise errors.InvalidNotification(
+                    "automated notification copy is rendered by the client"
+                )
+            return
+
+        if self.recipient_id is not None or self.source_event_id is not None:
+            raise errors.InvalidNotification(
+                "admin broadcasts cannot have a direct recipient or source event"
+            )
+        if self.title is None or self.body is None:
+            raise errors.InvalidNotification("admin broadcasts require title and body")
         object.__setattr__(
             self, "title", normalize_content(self.title, field="title", maximum=120)
         )
         object.__setattr__(
             self, "body", normalize_content(self.body, field="body", maximum=4000)
         )
-        automated = self.origin is NotificationOrigin.AUTOMATED
-        if automated and (self.recipient_id is None or self.source_event_id is None):
-            raise errors.InvalidNotification(
-                "automated notifications require a recipient and source event"
-            )
-        if (not automated) and (
-            self.recipient_id is not None or self.source_event_id is not None
-        ):
-            raise errors.InvalidNotification(
-                "admin broadcasts cannot have a direct recipient or source event"
-            )
 
 
 @dataclass(frozen=True, kw_only=True)

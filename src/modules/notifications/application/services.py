@@ -9,31 +9,31 @@ from src.modules.identity.application import NotificationRecipientDirectory
 from .. import domain
 from ..infra import NotificationRepository
 from . import errors
-from .models import CampaignView, CreateCampaignCommand, NotificationView
+from .models import NotificationView
 
 
 def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _campaign_view(record: object) -> CampaignView:
-    from ..infra import CampaignRecord
+# def _campaign_view(record: object) -> CampaignView:
+#     from ..infra import CampaignRecord
 
-    if not isinstance(record, CampaignRecord):
-        raise TypeError("invalid campaign record")
-    return CampaignView(
-        campaign_id=record.id,
-        title=record.title,
-        body=record.body,
-        channels=record.channels,
-        audience_kind=record.audience_kind,
-        status=record.status,
-        snapshot_at=record.snapshot_at,
-        processed_sms_count=record.processed_sms_count,
-        created_at=record.created_at,
-        completed_at=record.completed_at,
-        last_error=record.last_error,
-    )
+#     if not isinstance(record, CampaignRecord):
+#         raise TypeError("invalid campaign record")
+#     return CampaignView(
+#         campaign_id=record.id,
+#         title=record.title,
+#         body=record.body,
+#         channels=record.channels,
+#         audience_kind=record.audience_kind,
+#         status=record.status,
+#         snapshot_at=record.snapshot_at,
+#         processed_sms_count=record.processed_sms_count,
+#         created_at=record.created_at,
+#         completed_at=record.completed_at,
+#         last_error=record.last_error,
+#     )
 
 
 class NotificationService:
@@ -48,49 +48,49 @@ class NotificationService:
         self._recipient_directory = recipient_directory
         self._session_maker = session_maker
 
-    async def create_campaign(
-        self, command: CreateCampaignCommand
-    ) -> CampaignView:
-        now = _now()
-        campaign_id = domain.CampaignId(uuid7())
-        message = domain.NotificationMessage(
-            notification_id=domain.NotificationId(campaign_id),
-            kind=domain.NotificationKind.ADMIN_BROADCAST,
-            origin=domain.NotificationOrigin.ADMIN,
-            recipient_id=None,
-            source_event_id=None,
-            title=command.title,
-            body=command.body,
-            metadata={"audience": command.audience.kind.value},
-            published_at=now,
-        )
-        status = (
-            domain.CampaignStatus.PENDING
-            if domain.NotificationChannel.SMS in command.channels
-            else domain.CampaignStatus.COMPLETED
-        )
-        campaign = domain.NotificationCampaign(
-            campaign_id=campaign_id,
-            channels=command.channels,
-            audience_kind=command.audience.kind,
-            snapshot_at=now,
-            status=status,
-        )
-        async with self._session_maker.begin() as session:
-            await self._repo.add_campaign(
-                session, message=message, campaign=campaign
-            )
-            record = await self._repo.get_campaign(session, campaign_id)
-        if record is None:
-            raise errors.CampaignNotFound()
-        return _campaign_view(record)
+    # async def create_campaign(
+    #     self, command: CreateCampaignCommand
+    # ) -> CampaignView:
+    #     now = _now()
+    #     campaign_id = domain.CampaignId(uuid7())
+    #     message = domain.NotificationMessage(
+    #         notification_id=domain.NotificationId(campaign_id),
+    #         kind=domain.NotificationKind.ADMIN_BROADCAST,
+    #         origin=domain.NotificationOrigin.ADMIN,
+    #         recipient_id=None,
+    #         source_event_id=None,
+    #         title=command.title,
+    #         body=command.body,
+    #         metadata={"audience": command.audience.kind.value},
+    #         published_at=now,
+    #     )
+    #     status = (
+    #         domain.CampaignStatus.PENDING
+    #         if domain.NotificationChannel.SMS in command.channels
+    #         else domain.CampaignStatus.COMPLETED
+    #     )
+    #     campaign = domain.NotificationCampaign(
+    #         campaign_id=campaign_id,
+    #         channels=command.channels,
+    #         audience_kind=command.audience.kind,
+    #         snapshot_at=now,
+    #         status=status,
+    #     )
+    #     async with self._session_maker.begin() as session:
+    #         await self._repo.add_campaign(
+    #             session, message=message, campaign=campaign
+    #         )
+    #         record = await self._repo.get_campaign(session, campaign_id)
+    #     if record is None:
+    #         raise errors.CampaignNotFound()
+    #     return _campaign_view(record)
 
-    async def get_campaign(self, campaign_id: domain.CampaignId) -> CampaignView:
-        async with self._session_maker() as session:
-            record = await self._repo.get_campaign(session, campaign_id)
-        if record is None:
-            raise errors.CampaignNotFound()
-        return _campaign_view(record)
+    # async def get_campaign(self, campaign_id: domain.CampaignId) -> CampaignView:
+    #     async with self._session_maker() as session:
+    #         record = await self._repo.get_campaign(session, campaign_id)
+    #     if record is None:
+    #         raise errors.CampaignNotFound()
+    #     return _campaign_view(record)
 
     async def mark_read(
         self,
@@ -123,8 +123,6 @@ class NotificationService:
             notification_id=record.id,
             kind=record.kind,
             origin=record.origin,
-            title=record.title,
-            body=record.body,
             metadata=record.metadata,
             published_at=record.published_at,
             is_read=True,
@@ -143,7 +141,7 @@ class AutomatedNotificationService:
         source_event_id: UUID,
         recipient_id: domain.RecipientId,
         kind: domain.NotificationKind,
-        rendered: domain.RenderedNotification,
+        metadata: domain.NotificationMetadata,
         published_at: datetime,
     ) -> bool:
         message = domain.NotificationMessage(
@@ -152,9 +150,9 @@ class AutomatedNotificationService:
             origin=domain.NotificationOrigin.AUTOMATED,
             recipient_id=recipient_id,
             source_event_id=source_event_id,
-            title=rendered.title,
-            body=rendered.body,
-            metadata=rendered.metadata,
+            title=None,
+            body=None,
+            metadata=metadata,
             published_at=published_at,
         )
         return await self._repo.add_automated(session, message)

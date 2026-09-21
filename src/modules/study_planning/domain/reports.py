@@ -3,7 +3,7 @@ from enum import StrEnum, auto
 
 from src.shared.const import AggregateRoot
 
-from . import errors, events, types
+from . import errors, types
 from .plan import TEHRAN
 
 
@@ -133,14 +133,6 @@ class TodoReport(AggregateRoot):
         self.completed = completed
         self.note = note
         self.updated_at = at
-        self._record(
-            events.StudyPlanTodoReported(
-                todo_id=todo_id,
-                student_id=student_id,
-                completed=completed,
-                occurred_at=at,
-            )
-        )
 
 
 class ActivityBlockReport(AggregateRoot):
@@ -149,7 +141,6 @@ class ActivityBlockReport(AggregateRoot):
         *,
         block_id: types.PlanBlockId,
         student_id: types.StudentId,
-        creator_id: types.CreatorId,
         completed: bool,
         note: str | None,
         at: datetime,
@@ -162,15 +153,6 @@ class ActivityBlockReport(AggregateRoot):
         self.completed = completed
         self.note = note
         self.updated_at = at
-        if creator_id != self.student_id:
-            self._record(
-                events.StudyPlanActivityBlockReported(
-                    block_id=block_id,
-                    student_id=student_id,
-                    completed=completed,
-                    occurred_at=at,
-                )
-            )
 
 
 class LearningBlockReport(AggregateRoot):
@@ -179,7 +161,6 @@ class LearningBlockReport(AggregateRoot):
         *,
         block_id: types.PlanBlockId,
         student_id: types.StudentId,
-        creator_id: types.CreatorId,
         note: str | None,
         incomplete_reason: LearningIncompleteReason | None,
         incomplete_reason_other_note: str | None,
@@ -200,15 +181,6 @@ class LearningBlockReport(AggregateRoot):
         self.incomplete_reason = incomplete_reason
         self.incomplete_reason_other_note = incomplete_reason_other_note
         self.updated_at = at
-        if creator_id != self.student_id:
-            self._record(
-                events.StudyPlanLearningBlockReported(
-                    block_id=self.block_id,
-                    student_id=self.student_id,
-                    incomplete_reason=self.incomplete_reason,
-                    occurred_at=at,
-                )
-            )
 
 
 class QuestionResult(AggregateRoot):
@@ -217,7 +189,6 @@ class QuestionResult(AggregateRoot):
         *,
         block_id: types.PlanBlockId,
         student_id: types.StudentId,
-        creator_id: types.CreatorId,
         actual_question_count: int,
         wrong_question_count: int,
         unanswered_question_count: int,
@@ -265,25 +236,6 @@ class QuestionResult(AggregateRoot):
         self.unanswered_reason_other_note = unanswered_reason_other_note
         self.note = note
         self.updated_at = at
-        if creator_id != student_id:
-            self._record(
-                events.StudyPlanQuestionResultReported(
-                    block_id=block_id,
-                    student_id=student_id,
-                    actual_question_count=actual_question_count,
-                    wrong_question_count=wrong_question_count,
-                    unanswered_question_count=unanswered_question_count,
-                    wrong_reason=(
-                        wrong_reason.value if wrong_reason is not None else None
-                    ),
-                    unanswered_reason=(
-                        unanswered_reason.value
-                        if unanswered_reason is not None
-                        else None
-                    ),
-                    occurred_at=at,
-                )
-            )
 
     @staticmethod
     def _validate_reason(

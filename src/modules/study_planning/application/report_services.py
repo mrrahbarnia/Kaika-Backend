@@ -86,7 +86,6 @@ class StudyPlanReportService:
             report = domain.ActivityBlockReport(
                 block_id=block_id,
                 student_id=target.student_id,
-                creator_id=target.creator_id,
                 completed=command.completed,
                 note=command.note,
                 at=at,
@@ -114,10 +113,10 @@ class StudyPlanReportService:
             domain.assert_daily_report_window(target.plan_date, at)
             if target.ends_at is not None:
                 domain.assert_block_ended(block_ends_at=target.ends_at, at=at)
+
             result = domain.QuestionResult(
                 block_id=block_id,
                 student_id=target.student_id,
-                creator_id=target.creator_id,
                 actual_question_count=command.actual_question_count,
                 wrong_question_count=command.wrong_question_count,
                 unanswered_question_count=command.unanswered_question_count,
@@ -183,7 +182,6 @@ class StudyPlanReportService:
             report = domain.LearningBlockReport(
                 block_id=block_id,
                 student_id=target.student_id,
-                creator_id=target.creator_id,
                 note=command.note,
                 incomplete_reason=command.incomplete_reason,
                 incomplete_reason_other_note=command.incomplete_reason_other_note,

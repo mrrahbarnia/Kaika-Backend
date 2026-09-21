@@ -7,7 +7,8 @@ Approved MVP domain specification for Notifications.
 ## Responsibility and Boundary
 
 Notifications owns in-app notification messages, administrator campaigns, sparse
-read receipts, SMS campaign progress, channel dispatch, and notification copy. It
+read receipts, SMS campaign progress, channel dispatch, administrator-authored copy,
+and automated-notification metadata contracts. It
 stores Identity user identifiers without foreign keys and never reads Identity
 tables. Identity remains the source of account status, role, phone number, and
 activation time. Notifications does not own authentication or counselor,
@@ -22,10 +23,22 @@ interface; MVP uses a console implementation and adds no external provider.
 
 Automated notification kinds are `ACHIEVEMENT_EARNED`,
 `FROZEN_DAYS_REFILLED`, `COUNSELOR_INVITATION_RECEIVED`, and
-`COUNSELOR_INVITATION_ANSWERED`. Administrator messages use
-`ADMIN_BROADCAST`. Automated copy is rendered in Persian and persisted with typed
-reference metadata. Each automated message belongs to one recipient and has a
-unique source event ID.
+`COUNSELOR_INVITATION_ANSWERED`, plus `STUDY_ROOM_JOIN_REQUESTED`.
+Administrator messages use `ADMIN_BROADCAST`. Automated notifications persist only
+a stable kind and typed reference metadata; clients render their visible copy.
+Each automated message belongs to one recipient and has a unique source event ID.
+Notification kind is intentionally stored as a bounded string rather than a native
+PostgreSQL enum because this discriminator expands whenever a notification is added.
+The Python `NotificationKind` remains the validated application and API contract;
+lifecycle enums with genuinely closed state sets continue using native enums.
+
+Stable automated metadata is:
+
+- `ACHIEVEMENT_EARNED`: `achievement_code`, `achievement_level`.
+- `FROZEN_DAYS_REFILLED`: `frozen_days`.
+- `COUNSELOR_INVITATION_RECEIVED`: `invitation_id`, `counselor_id`.
+- `COUNSELOR_INVITATION_ANSWERED`: `invitation_id`, `student_id`, `decision`.
+- `STUDY_ROOM_JOIN_REQUESTED`: `room_id`, `request_id`, `requester_id`.
 
 Administrator broadcasts use one shared message and campaign row. The MVP audience
 is `ALL_ACTIVE`, meaning every user, counselor, and administrator active when the
@@ -46,7 +59,9 @@ Identity repositories, ORM mappings, or unrestricted account queries.
 
 Notifications consumes `AchievementEarned`, `FrozenDaysRefilled`,
 `StudentInvitedByCounselor`, `CounselorInvitationAccepted`, and
-`CounselorInvitationRejected`. It does not consume
+`CounselorInvitationRejected`, plus `StudyRoomJoinRequested`. A room join request
+targets the `owner_id` captured by Study when the request occurred; a legacy event
+without that additive field produces no notification. Notifications does not consume
 `CounselorInvitationCancelled`. The source event UUID is a durable natural
 idempotency key committed with the message. Delivery remains safe under the Events
 module's at-least-once semantics.
@@ -65,7 +80,8 @@ administrator inspection.
 
 Authenticated accounts list newest-first in-app notifications with cursor and limit,
 read one visible detail, and idempotently mark it read. Inaccessible notification
-identifiers are reported as not found. Platform administrators create campaigns and
-read campaign delivery status. SMS-only campaigns never appear in user notification
-reads. There is no deletion, expiry, scheduling, unread-count endpoint, or read
-reversal in MVP.
+identifiers are reported as not found. Automated notification responses expose
+`kind` and `metadata`, not `title` or `body`; clients own copy rendering. Platform
+administrators create campaigns and read campaign delivery status. SMS-only
+campaigns never appear in user notification reads. There is no deletion, expiry,
+scheduling, unread-count endpoint, or read reversal in MVP.

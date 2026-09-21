@@ -39,8 +39,6 @@ def _view(record: MessageRecord) -> NotificationView:
         notification_id=record.id,
         kind=record.kind,
         origin=record.origin,
-        title=record.title,
-        body=record.body,
         metadata=record.metadata,
         published_at=record.published_at,
         is_read=record.read_at is not None,

@@ -460,7 +460,6 @@ def test_question_result_validates_counts_reasons_and_derives_correct() -> None:
     zero = domain.QuestionResult(
         block_id=domain.PlanBlockId(uuid4()),
         student_id=domain.StudentId(uuid4()),
-        creator_id=domain.CreatorId(uuid4()),
         actual_question_count=0,
         wrong_question_count=0,
         unanswered_question_count=0,
@@ -475,7 +474,6 @@ def test_question_result_validates_counts_reasons_and_derives_correct() -> None:
     result = domain.QuestionResult(
         block_id=domain.PlanBlockId(uuid4()),
         student_id=domain.StudentId(uuid4()),
-        creator_id=domain.CreatorId(uuid4()),
         actual_question_count=70,
         wrong_question_count=10,
         unanswered_question_count=5,
@@ -487,12 +485,11 @@ def test_question_result_validates_counts_reasons_and_derives_correct() -> None:
         at=CREATED_AT,
     )
     assert result.correct_question_count == 55
-    assert isinstance(result.events[-1], domain.StudyPlanQuestionResultReported)
+
     with pytest.raises(domain.InvalidStudyPlanReport, match="exceed"):
         domain.QuestionResult(
             block_id=result.block_id,
             student_id=result.student_id,
-            creator_id=domain.CreatorId(uuid4()),
             actual_question_count=10,
             wrong_question_count=6,
             unanswered_question_count=5,
@@ -516,7 +513,6 @@ def test_question_result_requires_reason_exactly_for_positive_count(
         domain.QuestionResult(
             block_id=domain.PlanBlockId(uuid4()),
             student_id=domain.StudentId(uuid4()),
-            creator_id=domain.CreatorId(uuid4()),
             actual_question_count=max(count, 1),
             wrong_question_count=count,
             unanswered_question_count=0,
@@ -534,7 +530,6 @@ def test_other_notes_are_conditional_and_general_notes_are_separate() -> None:
         domain.LearningBlockReport(
             block_id=domain.PlanBlockId(uuid4()),
             student_id=domain.StudentId(uuid4()),
-            creator_id=domain.CreatorId(uuid4()),
             note="general",
             incomplete_reason=domain.LearningIncompleteReason.FATIGUE,
             incomplete_reason_other_note="custom",
@@ -544,7 +539,6 @@ def test_other_notes_are_conditional_and_general_notes_are_separate() -> None:
         domain.LearningBlockReport(
             block_id=domain.PlanBlockId(uuid4()),
             student_id=domain.StudentId(uuid4()),
-            creator_id=domain.CreatorId(uuid4()),
             note="general",
             incomplete_reason=domain.LearningIncompleteReason.OTHER,
             incomplete_reason_other_note=None,
@@ -553,7 +547,6 @@ def test_other_notes_are_conditional_and_general_notes_are_separate() -> None:
     report = domain.LearningBlockReport(
         block_id=domain.PlanBlockId(uuid4()),
         student_id=domain.StudentId(uuid4()),
-        creator_id=domain.CreatorId(uuid4()),
         note="general",
         incomplete_reason=domain.LearningIncompleteReason.OTHER,
         incomplete_reason_other_note="custom",

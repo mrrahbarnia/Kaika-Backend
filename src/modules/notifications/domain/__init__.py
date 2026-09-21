@@ -10,13 +10,6 @@ from .notification import (
     NotificationMetadataValue,
     NotificationOrigin,
 )
-from .templates import (
-    RenderedNotification,
-    achievement_earned,
-    counselor_invitation_answered,
-    counselor_invitation_received,
-    frozen_days_refilled,
-)
 from .types import CampaignId, NotificationId, RecipientId
 
 __all__ = [
@@ -35,9 +28,4 @@ __all__ = [
     "NotificationMetadataValue",
     "NotificationOrigin",
     "RecipientId",
-    "RenderedNotification",
-    "achievement_earned",
-    "counselor_invitation_answered",
-    "counselor_invitation_received",
-    "frozen_days_refilled",
 ]

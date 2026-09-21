@@ -16,9 +16,12 @@ class NotificationMessageModel(BaseModel):
     __table_args__ = (
         sa.CheckConstraint(
             "(origin = 'AUTOMATED' AND recipient_id IS NOT NULL "
-            "AND source_event_id IS NOT NULL) OR "
+            "AND source_event_id IS NOT NULL AND "
+            "((title IS NULL AND body IS NULL) OR "
+            "(title IS NOT NULL AND body IS NOT NULL))) OR "
             "(origin = 'ADMIN' AND recipient_id IS NULL "
-            "AND source_event_id IS NULL)",
+            "AND source_event_id IS NULL AND title IS NOT NULL "
+            "AND body IS NOT NULL)",
             name="ck_notification_message_origin",
         ),
         sa.Index(
@@ -33,9 +36,7 @@ class NotificationMessageModel(BaseModel):
     id: so.Mapped[domain.NotificationId] = so.mapped_column(
         sa.Uuid(as_uuid=True), primary_key=True
     )
-    kind: so.Mapped[domain.NotificationKind] = so.mapped_column(
-        sa.Enum(domain.NotificationKind)
-    )
+    kind: so.Mapped[str] = so.mapped_column(sa.String(100))
     origin: so.Mapped[domain.NotificationOrigin] = so.mapped_column(
         sa.Enum(domain.NotificationOrigin)
     )
@@ -45,8 +46,8 @@ class NotificationMessageModel(BaseModel):
     source_event_id: so.Mapped[UUID | None] = so.mapped_column(
         sa.Uuid(as_uuid=True), unique=True
     )
-    title: so.Mapped[str] = so.mapped_column(sa.String(120))
-    body: so.Mapped[str] = so.mapped_column(sa.Text)
+    title: so.Mapped[str | None] = so.mapped_column(sa.String(120))
+    body: so.Mapped[str | None] = so.mapped_column(sa.Text)
     metadata_: so.Mapped[dict[str, Any]] = so.mapped_column("metadata", JSONB)
     published_at: so.Mapped[datetime]
 

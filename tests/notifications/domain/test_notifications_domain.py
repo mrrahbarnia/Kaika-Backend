@@ -11,28 +11,42 @@ def _now() -> datetime:
 
 
 @pytest.mark.domain
-def test_automated_persian_templates_render_typed_metadata() -> None:
-    achievement = domain.achievement_earned(code="consistency", level=2)
-    frozen = domain.frozen_days_refilled(frozen_days=3)
-    invitation = domain.counselor_invitation_received(
-        invitation_id=str(uuid4()), counselor_id=str(uuid4())
-    )
-    accepted = domain.counselor_invitation_answered(
-        invitation_id=str(uuid4()), student_id=str(uuid4()), decision="accepted"
-    )
-    rejected = domain.counselor_invitation_answered(
-        invitation_id=str(uuid4()), student_id=str(uuid4()), decision="rejected"
+def test_automated_message_requires_metadata_only_content() -> None:
+    recipient_id = domain.RecipientId(uuid4())
+    source_event_id = uuid4()
+    metadata: domain.NotificationMetadata = {
+        "room_id": str(uuid4()),
+        "request_id": str(uuid4()),
+        "requester_id": str(uuid4()),
+    }
+    message = domain.NotificationMessage(
+        notification_id=domain.NotificationId(uuid4()),
+        kind=domain.NotificationKind.STUDY_ROOM_JOIN_REQUESTED,
+        origin=domain.NotificationOrigin.AUTOMATED,
+        recipient_id=recipient_id,
+        source_event_id=source_event_id,
+        title=None,
+        body=None,
+        metadata=metadata,
+        published_at=_now(),
     )
 
-    assert achievement.title == "دستاورد جدید"
-    assert achievement.metadata == {
-        "achievement_code": "consistency",
-        "achievement_level": 2,
-    }
-    assert frozen.metadata == {"frozen_days": 3}
-    assert invitation.title == "درخواست جدید مشاور"
-    assert "پذیرفت" in accepted.body
-    assert "رد کرد" in rejected.body
+    assert message.metadata == metadata
+    assert message.title is None
+    assert message.body is None
+
+    with pytest.raises(domain.InvalidNotification):
+        domain.NotificationMessage(
+            notification_id=domain.NotificationId(uuid4()),
+            kind=domain.NotificationKind.STUDY_ROOM_JOIN_REQUESTED,
+            origin=domain.NotificationOrigin.AUTOMATED,
+            recipient_id=recipient_id,
+            source_event_id=source_event_id,
+            title="Backend copy",
+            body=None,
+            metadata=metadata,
+            published_at=_now(),
+        )
 
 
 @pytest.mark.domain
@@ -84,6 +98,18 @@ def test_message_validates_content_origin_and_utc() -> None:
             source_event_id=None,
             title="   ",
             body="body",
+            metadata={},
+            published_at=_now(),
+        )
+    with pytest.raises(domain.InvalidNotification):
+        domain.NotificationMessage(
+            notification_id=domain.NotificationId(uuid4()),
+            kind=domain.NotificationKind.ADMIN_BROADCAST,
+            origin=domain.NotificationOrigin.ADMIN,
+            recipient_id=None,
+            source_event_id=None,
+            title="title",
+            body=None,
             metadata={},
             published_at=_now(),
         )

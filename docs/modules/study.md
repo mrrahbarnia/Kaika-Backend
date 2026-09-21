@@ -150,6 +150,10 @@ For MVP, each room's invitation code is constant and does not expire or rotate a
 - A `null` capacity means unlimited membership. A configured capacity must be a
   positive integer.
 - Pending join requests do not consume capacity.
+- `StudyRoomJoinRequested` captures the room owner at request time so consumers can
+  notify that owner without querying Study-owned persistence. Newly produced events
+  always include `owner_id`; consumers must tolerate legacy schema-version-1 events
+  where it is absent.
 - A join request may be created while capacity remains; once accepted membership reaches capacity, new requests cannot be created.
 - Capacity must be checked again atomically when a request is accepted, because concurrent acceptances may fill the room.
 - An `OPEN` join must enforce a configured capacity atomically at admission.
