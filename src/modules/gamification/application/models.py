@@ -62,4 +62,6 @@ class ProfileView:
 @dataclass(frozen=True, kw_only=True)
 class XPProgressView:
     current_xp: int
+    current_level: int
+    next_level: int | None
     required_xp_for_next_level: int | None

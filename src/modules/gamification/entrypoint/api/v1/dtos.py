@@ -66,6 +66,19 @@ class ProfileOut(BaseModel):
 
 class XPProgressOut(BaseModel):
     current_xp: int
+    current_level: Annotated[
+        int,
+        Field(description="The user's current gamification level."),
+    ]
+    next_level: Annotated[
+        int | None,
+        Field(
+            description=(
+                "The next configured gamification level; null at the highest "
+                "defined level."
+            )
+        ),
+    ]
     required_xp_for_next_level: Annotated[
         int | None,
         Field(

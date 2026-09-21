@@ -45,6 +45,8 @@ class GamificationQueryService:
         next_level = next((item for item in domain.LEVELS if item.level > level), None)
         return XPProgressView(
             current_xp=(total_xp_half_units + 1) // 2,
+            current_level=level,
+            next_level=(next_level.level if next_level is not None else None),
             required_xp_for_next_level=(
                 next_level.required_xp if next_level is not None else None
             ),

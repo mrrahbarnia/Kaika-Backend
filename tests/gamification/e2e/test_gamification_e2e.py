@@ -332,6 +332,38 @@ def test_activation_session_delivery_maintenance_and_profile_api(
             assert payload["streak_days"] == 1
             assert payload["frozen_days"] == 2
             assert payload["achievements"][0]["next"]["level"] == 1
+
+            xp_response = await client.get(
+                "/v1/gamification/me/xp",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            assert xp_response.status_code == 200
+            xp_payload = xp_response.json()["data"]
+            assert xp_payload == {
+                "current_xp": 10,
+                "current_level": 1,
+                "next_level": 2,
+                "required_xp_for_next_level": 100,
+            }
+
+            openapi = app.openapi()
+            xp_schema = openapi["components"]["schemas"]["XPProgressOut"]
+            assert {
+                "current_xp",
+                "current_level",
+                "next_level",
+                "required_xp_for_next_level",
+            } <= set(xp_schema["properties"])
+            assert xp_schema["required"] == [
+                "current_xp",
+                "current_level",
+                "next_level",
+                "required_xp_for_next_level",
+            ]
+            assert xp_schema["properties"]["next_level"]["anyOf"] == [
+                {"type": "integer"},
+                {"type": "null"},
+            ]
             async with session_maker() as session:
                 assert (
                     await session.scalar(
@@ -343,6 +375,41 @@ def test_activation_session_delivery_maintenance_and_profile_api(
                     )
                     == 4
                 )
+
+            max_user_id = identity_domain.UserId(uuid4())
+            max_day = date(2026, 9, 1)
+            await service.ensure_profile(
+                user_id=gamification_domain.UserId(max_user_id),
+                at=gamification_domain.streak_day_start_utc(max_day),
+            )
+            for offset in range(9):
+                await _process_session(
+                    service,
+                    _completed_session(
+                        user_id=max_user_id,
+                        day=max_day + timedelta(days=offset),
+                        minutes=120,
+                    ),
+                )
+            max_token = JWT(
+                secret_key=ENVS.JWT.SECRET_KEY,
+                algorithm=ENVS.JWT.ALGORITHM,
+                access_expires_minutes=ENVS.JWT.ACCESS_TOKEN_EXPIRES_MINUTE,
+                refresh_expires_days=ENVS.JWT.REFRESH_TOKEN_EXPIRES_DAY,
+            ).create_access(
+                TokenIdentity(
+                    user_id=max_user_id, role=identity_domain.PlatformRole.USER
+                )
+            )
+            max_response = await client.get(
+                "/v1/gamification/me/xp",
+                headers={"Authorization": f"Bearer {max_token}"},
+            )
+            assert max_response.status_code == 200
+            max_payload = max_response.json()["data"]
+            assert max_payload["current_level"] == 5
+            assert max_payload["next_level"] is None
+            assert max_payload["required_xp_for_next_level"] is None
 
             referral = identity_domain.InvitedUserActivated(
                 inviter_user_id=user_id,
