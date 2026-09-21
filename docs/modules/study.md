@@ -154,6 +154,10 @@ For MVP, each room's invitation code is constant and does not expire or rotate a
   notify that owner without querying Study-owned persistence. Newly produced events
   always include `owner_id`; consumers must tolerate legacy schema-version-1 events
   where it is absent.
+- `StudyRoomJoinRequestRejected` preserves the rejecting moderator in `rejected_by`
+  and captures the room owner at rejection time in `owner_id`. Newly produced events
+  always include the owner; consumers must tolerate legacy schema-version-1 events
+  where it is absent.
 - A join request may be created while capacity remains; once accepted membership reaches capacity, new requests cannot be created.
 - Capacity must be checked again atomically when a request is accepted, because concurrent acceptances may fill the room.
 - An `OPEN` join must enforce a configured capacity atomically at admission.

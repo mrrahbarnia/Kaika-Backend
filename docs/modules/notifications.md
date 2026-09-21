@@ -23,10 +23,14 @@ interface; MVP uses a console implementation and adds no external provider.
 
 Automated notification kinds are `ACHIEVEMENT_EARNED`,
 `FROZEN_DAYS_REFILLED`, `COUNSELOR_INVITATION_RECEIVED`, and
-`COUNSELOR_INVITATION_ANSWERED`, plus `STUDY_ROOM_JOIN_REQUESTED`.
+`COUNSELOR_INVITATION_ANSWERED`, plus `STUDY_ROOM_JOIN_REQUESTED`,
+`STUDY_ROOM_JOIN_REQUEST_REJECTED`, and
+`STUDY_ROOM_JOIN_REQUEST_REJECTED_BY_ADMIN`.
 Administrator messages use `ADMIN_BROADCAST`. Automated notifications persist only
 a stable kind and typed reference metadata; clients render their visible copy.
-Each automated message belongs to one recipient and has a unique source event ID.
+Each automated message belongs to one recipient. The pair of source event ID and
+recipient ID is unique, allowing one fact to notify multiple recipients while
+remaining idempotent under replay.
 Notification kind is intentionally stored as a bounded string rather than a native
 PostgreSQL enum because this discriminator expands whenever a notification is added.
 The Python `NotificationKind` remains the validated application and API contract;
@@ -39,6 +43,9 @@ Stable automated metadata is:
 - `COUNSELOR_INVITATION_RECEIVED`: `invitation_id`, `counselor_id`.
 - `COUNSELOR_INVITATION_ANSWERED`: `invitation_id`, `student_id`, `decision`.
 - `STUDY_ROOM_JOIN_REQUESTED`: `room_id`, `request_id`, `requester_id`.
+- `STUDY_ROOM_JOIN_REQUEST_REJECTED`: `room_id`, `request_id`.
+- `STUDY_ROOM_JOIN_REQUEST_REJECTED_BY_ADMIN`: `room_id`, `request_id`,
+  `requester_id`, `rejected_by`.
 
 Administrator broadcasts use one shared message and campaign row. The MVP audience
 is `ALL_ACTIVE`, meaning every user, counselor, and administrator active when the
@@ -59,9 +66,13 @@ Identity repositories, ORM mappings, or unrestricted account queries.
 
 Notifications consumes `AchievementEarned`, `FrozenDaysRefilled`,
 `StudentInvitedByCounselor`, `CounselorInvitationAccepted`, and
-`CounselorInvitationRejected`, plus `StudyRoomJoinRequested`. A room join request
-targets the `owner_id` captured by Study when the request occurred; a legacy event
-without that additive field produces no notification. Notifications does not consume
+`CounselorInvitationRejected`, plus `StudyRoomJoinRequested` and
+`StudyRoomJoinRequestRejected`. A room join request targets the `owner_id` captured
+by Study when the request occurred; a legacy event without that additive field
+produces no notification. A rejection always notifies the requester. It also
+notifies the owner captured at rejection time when a different moderator rejected
+the request, including that moderator's ID; legacy rejection events without an owner
+notify only the requester. Notifications does not consume
 `CounselorInvitationCancelled`. The source event UUID is a durable natural
 idempotency key committed with the message. Delivery remains safe under the Events
 module's at-least-once semantics.

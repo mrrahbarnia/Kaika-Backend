@@ -4,7 +4,10 @@ from src.modules.counselor_relations.domain import (
     StudentInvitedByCounselor,
 )
 from src.modules.events import EventHandlerContext, register_handler
-from src.modules.study.domain import StudyRoomJoinRequested
+from src.modules.study.domain import (
+    StudyRoomJoinRequested,
+    StudyRoomJoinRequestRejected,
+)
 
 # from src.modules.gamification.domain import AchievementEarned, FrozenDaysRefilled
 from .. import domain
@@ -125,5 +128,42 @@ async def notify_study_room_join_requested(
             recipient_id=domain.RecipientId(event.owner_id),
             kind=domain.NotificationKind.STUDY_ROOM_JOIN_REQUESTED,
             metadata=metadata,
+            published_at=event.occurred_at,
+        )
+
+
+@register_handler(StudyRoomJoinRequestRejected)
+async def notify_study_room_join_request_rejected(
+    event: StudyRoomJoinRequestRejected, context: EventHandlerContext
+) -> None:
+    requester_metadata: domain.NotificationMetadata = {
+        "room_id": str(event.room_id),
+        "request_id": str(event.request_id),
+    }
+    async with context.session_maker.begin() as session:
+        service = _service()
+        await service.create(
+            session,
+            source_event_id=event.event_id,
+            recipient_id=domain.RecipientId(event.user_id),
+            kind=domain.NotificationKind.STUDY_ROOM_JOIN_REQUEST_REJECTED,
+            metadata=requester_metadata,
+            published_at=event.occurred_at,
+        )
+        if event.owner_id is None or event.rejected_by == event.owner_id:
+            return
+
+        owner_metadata: domain.NotificationMetadata = {
+            "room_id": str(event.room_id),
+            "request_id": str(event.request_id),
+            "requester_id": str(event.user_id),
+            "rejected_by": str(event.rejected_by),
+        }
+        await service.create(
+            session,
+            source_event_id=event.event_id,
+            recipient_id=domain.RecipientId(event.owner_id),
+            kind=domain.NotificationKind.STUDY_ROOM_JOIN_REQUEST_REJECTED_BY_ADMIN,
+            metadata=owner_metadata,
             published_at=event.occurred_at,
         )

@@ -145,6 +145,64 @@ def test_join_request_captures_owner_after_ownership_transfer() -> None:
     assert event.owner_id == new_owner
 
 
+def test_join_request_rejection_captures_owner_and_actual_moderator() -> None:
+    owner = uid()
+    admin = uid()
+    owner_rejected_user = uid()
+    admin_rejected_user = uid()
+    aggregate = room(owner=owner, policy=domain.RoomJoinPolicy.APPROVAL_REQUIRED)
+    admin_request_id = domain.JoinRequestId(uuid4())
+    aggregate.request_join(
+        request_id=admin_request_id,
+        user_id=admin,
+        at=NOW + timedelta(minutes=1),
+    )
+    aggregate.accept_join_request(
+        request_id=admin_request_id,
+        decided_by=owner,
+        at=NOW + timedelta(minutes=2),
+    )
+    aggregate.assign_admin(
+        user_id=admin,
+        assigned_by=owner,
+        at=NOW + timedelta(minutes=3),
+    )
+    aggregate.collect_events()
+
+    owner_request_id = domain.JoinRequestId(uuid4())
+    aggregate.request_join(
+        request_id=owner_request_id,
+        user_id=owner_rejected_user,
+        at=NOW + timedelta(minutes=4),
+    )
+    aggregate.reject_join_request(
+        request_id=owner_request_id,
+        decided_by=owner,
+        at=NOW + timedelta(minutes=5),
+    )
+    owner_event = aggregate.events[-1]
+
+    admin_request_id = domain.JoinRequestId(uuid4())
+    aggregate.request_join(
+        request_id=admin_request_id,
+        user_id=admin_rejected_user,
+        at=NOW + timedelta(minutes=6),
+    )
+    aggregate.reject_join_request(
+        request_id=admin_request_id,
+        decided_by=admin,
+        at=NOW + timedelta(minutes=7),
+    )
+    admin_event = aggregate.events[-1]
+
+    assert isinstance(owner_event, domain.StudyRoomJoinRequestRejected)
+    assert owner_event.owner_id == owner
+    assert owner_event.rejected_by == owner
+    assert isinstance(admin_event, domain.StudyRoomJoinRequestRejected)
+    assert admin_event.owner_id == owner
+    assert admin_event.rejected_by == admin
+
+
 def test_unlimited_room_accepts_members_without_a_capacity_ceiling() -> None:
     aggregate = room(capacity=None)
 

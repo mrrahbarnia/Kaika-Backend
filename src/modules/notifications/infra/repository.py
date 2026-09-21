@@ -63,7 +63,10 @@ class NotificationRepository:
                 }
             )
             .on_conflict_do_nothing(
-                index_elements=[NotificationMessageModel.source_event_id]
+                index_elements=[
+                    NotificationMessageModel.source_event_id,
+                    NotificationMessageModel.recipient_id,
+                ]
             )
             .returning(NotificationMessageModel.id)
         )

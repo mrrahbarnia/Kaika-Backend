@@ -21,6 +21,16 @@ def upgrade() -> None:
     )
     op.execute("DROP TYPE notificationkind")
 
+    op.drop_constraint(
+        "notification_messages_source_event_id_key",
+        "notification_messages",
+        type_="unique",
+    )
+    op.create_unique_constraint(
+        "uq_notification_source_recipient",
+        "notification_messages",
+        ["source_event_id", "recipient_id"],
+    )
     op.alter_column("notification_messages", "title", nullable=True)
     op.alter_column("notification_messages", "body", nullable=True)
     op.drop_constraint(
@@ -44,7 +54,20 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute(
         "DELETE FROM notification_messages "
-        "WHERE kind = 'STUDY_ROOM_JOIN_REQUESTED'"
+        "WHERE kind IN ("
+        "'STUDY_ROOM_JOIN_REQUESTED', "
+        "'STUDY_ROOM_JOIN_REQUEST_REJECTED', "
+        "'STUDY_ROOM_JOIN_REQUEST_REJECTED_BY_ADMIN')"
+    )
+    op.drop_constraint(
+        "uq_notification_source_recipient",
+        "notification_messages",
+        type_="unique",
+    )
+    op.create_unique_constraint(
+        "notification_messages_source_event_id_key",
+        "notification_messages",
+        ["source_event_id"],
     )
     op.execute(
         "UPDATE notification_messages SET "

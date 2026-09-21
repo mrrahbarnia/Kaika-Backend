@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from alembic import command
 from src.core.config import ENVS
 from src.core.setup import application as app
-from src.modules.events import EventConsumer, RetryPolicy, event_type_for
+from src.modules.events import EventConsumer, OutboxWriter, RetryPolicy, event_type_for
 from src.modules.events.application import DEFAULT_REGISTRY
 from src.modules.events.entrypoint.worker import load_handler_modules
 from src.modules.events.infrastructure import PostgresEventRepo
@@ -116,11 +116,17 @@ def test_room_join_request_notifies_only_owner_through_outbox(
         app.dependency_overrides[get_identity_session_maker] = lambda: session_maker
         app.dependency_overrides[get_redis_client] = lambda: redis_client
         activated_at = datetime.now(UTC) - timedelta(days=1)
-        owner_id, requester_id, outsider_id = uuid4(), uuid4(), uuid4()
+        owner_id = uuid4()
+        admin_id = uuid4()
+        requester_id = uuid4()
+        second_requester_id = uuid4()
+        outsider_id = uuid4()
         users: tuple[tuple[UUID, str], ...] = (
             (owner_id, "+989120000011"),
-            (requester_id, "+989120000012"),
-            (outsider_id, "+989120000013"),
+            (admin_id, "+989120000012"),
+            (requester_id, "+989120000013"),
+            (second_requester_id, "+989120000014"),
+            (outsider_id, "+989120000015"),
         )
         for user_id, phone_number in users:
             await _seed_user(
@@ -131,7 +137,9 @@ def test_room_join_request_notifies_only_owner_through_outbox(
             )
 
         owner_headers: dict[str, str] = _headers(owner_id)
+        admin_headers: dict[str, str] = _headers(admin_id)
         requester_headers: dict[str, str] = _headers(requester_id)
+        second_requester_headers: dict[str, str] = _headers(second_requester_id)
         outsider_headers: dict[str, str] = _headers(outsider_id)
         load_handler_modules()
         consumer = EventConsumer(
@@ -232,6 +240,202 @@ def test_room_join_request_notifies_only_owner_through_outbox(
                 )
                 assert len(replay_page.json()["data"]["items"]) == 1
 
+                admin_joined = await client.post(
+                    f"/v1/study/rooms/{room_id}/join",
+                    headers=admin_headers,
+                )
+                assert admin_joined.status_code == 201
+                admin_request_id = admin_joined.json()["data"]["request_id"]
+                admin_accepted = await client.patch(
+                    f"/v1/study/rooms/{room_id}/join-requests/{admin_request_id}",
+                    headers=owner_headers,
+                    json={"decision": "accepted"},
+                )
+                assert admin_accepted.status_code == 200
+                admin_assigned = await client.patch(
+                    f"/v1/study/rooms/{room_id}/memberships/{admin_id}",
+                    headers=owner_headers,
+                    json={"role": "admin"},
+                )
+                assert admin_assigned.status_code == 200
+
+                owner_rejected = await client.patch(
+                    f"/v1/study/rooms/{room_id}/join-requests/{request_id}",
+                    headers=owner_headers,
+                    json={"decision": "rejected"},
+                )
+                assert owner_rejected.status_code == 200
+
+                second_requested = await client.post(
+                    f"/v1/study/rooms/{room_id}/join",
+                    headers=second_requester_headers,
+                )
+                assert second_requested.status_code == 201
+                second_request_id = second_requested.json()["data"]["request_id"]
+                admin_rejected = await client.patch(
+                    f"/v1/study/rooms/{room_id}/join-requests/{second_request_id}",
+                    headers=admin_headers,
+                    json={"decision": "rejected"},
+                )
+                assert admin_rejected.status_code == 200
+
+                rejected_result = await consumer.run_once()
+                assert rejected_result.dead_lettered_events == 0
+                assert rejected_result.dead_lettered_deliveries == 0
+
+                first_requester_page = await client.get(
+                    "/v1/notifications", headers=requester_headers
+                )
+                first_requester_items = cast(
+                    list[dict[str, Any]],
+                    first_requester_page.json()["data"]["items"],
+                )
+                assert [
+                    item
+                    for item in first_requester_items
+                    if item["kind"] == "study_room_join_request_rejected"
+                    and item["metadata"]["request_id"] == request_id
+                ]
+
+                second_requester_page = await client.get(
+                    "/v1/notifications", headers=second_requester_headers
+                )
+                second_requester_items = cast(
+                    list[dict[str, Any]],
+                    second_requester_page.json()["data"]["items"],
+                )
+                assert [
+                    item
+                    for item in second_requester_items
+                    if item["kind"] == "study_room_join_request_rejected"
+                    and item["metadata"]
+                    == {"room_id": room_id, "request_id": second_request_id}
+                ]
+
+                owner_rejection_page = await client.get(
+                    "/v1/notifications", headers=owner_headers
+                )
+                owner_rejection_items = cast(
+                    list[dict[str, Any]],
+                    owner_rejection_page.json()["data"]["items"],
+                )
+                owner_rejections = [
+                    item
+                    for item in owner_rejection_items
+                    if item["kind"]
+                    == "study_room_join_request_rejected_by_admin"
+                ]
+                assert len(owner_rejections) == 1
+                assert owner_rejections[0]["metadata"] == {
+                    "room_id": room_id,
+                    "request_id": second_request_id,
+                    "requester_id": str(second_requester_id),
+                    "rejected_by": str(admin_id),
+                }
+                assert all(
+                    item["metadata"].get("request_id") != request_id
+                    for item in owner_rejections
+                )
+
+                for headers in (admin_headers, outsider_headers):
+                    page = await client.get("/v1/notifications", headers=headers)
+                    assert page.status_code == 200
+                    assert page.json()["data"]["items"] == []
+
+                async with session_maker() as session:
+                    rejection_event_id = await session.scalar(
+                        sa.select(OutboxEvent.id)
+                        .where(
+                            OutboxEvent.event_type
+                            == event_type_for(
+                                study_domain.StudyRoomJoinRequestRejected
+                            )
+                        )
+                        .order_by(OutboxEvent.id.desc())
+                        .limit(1)
+                    )
+                assert rejection_event_id is not None
+                assert (
+                    await consumer.replay_deliveries(event_id=rejection_event_id) == 1
+                )
+                rejection_replay = await consumer.run_once()
+                assert rejection_replay.completed_deliveries == 1
+
+                replayed_owner_page = await client.get(
+                    "/v1/notifications", headers=owner_headers
+                )
+                replayed_owner_items = cast(
+                    list[dict[str, Any]],
+                    replayed_owner_page.json()["data"]["items"],
+                )
+                assert (
+                    sum(
+                        item["kind"]
+                        == "study_room_join_request_rejected_by_admin"
+                        for item in replayed_owner_items
+                    )
+                    == 1
+                )
+                replayed_requester_page = await client.get(
+                    "/v1/notifications", headers=second_requester_headers
+                )
+                replayed_requester_items = cast(
+                    list[dict[str, Any]],
+                    replayed_requester_page.json()["data"]["items"],
+                )
+                assert (
+                    sum(
+                        item["kind"] == "study_room_join_request_rejected"
+                        for item in replayed_requester_items
+                    )
+                    == 1
+                )
+
+                legacy_event = study_domain.StudyRoomJoinRequestRejected(
+                    room_id=study_domain.RoomId(UUID(room_id)),
+                    request_id=study_domain.JoinRequestId(uuid4()),
+                    user_id=study_domain.UserId(requester_id),
+                    rejected_by=study_domain.UserId(admin_id),
+                    owner_id=None,
+                )
+                async with session_maker.begin() as session:
+                    await OutboxWriter(PostgresEventRepo()).write(
+                        session=session,
+                        events=(legacy_event,),
+                        schema_version=1,
+                    )
+                legacy_result = await consumer.run_once()
+                assert legacy_result.dead_lettered_events == 0
+                legacy_requester_page = await client.get(
+                    "/v1/notifications", headers=requester_headers
+                )
+                legacy_requester_items = cast(
+                    list[dict[str, Any]],
+                    legacy_requester_page.json()["data"]["items"],
+                )
+                assert (
+                    sum(
+                        item["kind"] == "study_room_join_request_rejected"
+                        for item in legacy_requester_items
+                    )
+                    == 2
+                )
+                legacy_owner_page = await client.get(
+                    "/v1/notifications", headers=owner_headers
+                )
+                legacy_owner_items = cast(
+                    list[dict[str, Any]],
+                    legacy_owner_page.json()["data"]["items"],
+                )
+                assert (
+                    sum(
+                        item["kind"]
+                        == "study_room_join_request_rejected_by_admin"
+                        for item in legacy_owner_items
+                    )
+                    == 1
+                )
+
                 properties = cast(
                     dict[str, Any],
                     app.openapi()["components"]["schemas"]["NotificationOut"][
@@ -240,6 +444,16 @@ def test_room_join_request_notifies_only_owner_through_outbox(
                 )
                 assert "title" not in properties
                 assert "body" not in properties
+                kind_values = cast(
+                    list[str],
+                    app.openapi()["components"]["schemas"]["NotificationKind"][
+                        "enum"
+                    ],
+                )
+                assert {
+                    "study_room_join_request_rejected",
+                    "study_room_join_request_rejected_by_admin",
+                } <= set(kind_values)
         finally:
             app.dependency_overrides.clear()
             await redis_client.aclose()

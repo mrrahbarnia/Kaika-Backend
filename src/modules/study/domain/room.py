@@ -392,6 +392,7 @@ class StudyRoom(AggregateRoot):
                 request_id=request_id,
                 user_id=request.user_id,
                 rejected_by=decided_by,
+                owner_id=self.owner_id,
                 occurred_at=at,
             )
         )

@@ -24,6 +24,11 @@ class NotificationMessageModel(BaseModel):
             "AND body IS NOT NULL)",
             name="ck_notification_message_origin",
         ),
+        sa.UniqueConstraint(
+            "source_event_id",
+            "recipient_id",
+            name="uq_notification_source_recipient",
+        ),
         sa.Index(
             "ix_notification_personal_page",
             "recipient_id",
@@ -43,9 +48,7 @@ class NotificationMessageModel(BaseModel):
     recipient_id: so.Mapped[domain.RecipientId | None] = so.mapped_column(
         sa.Uuid(as_uuid=True), index=True
     )
-    source_event_id: so.Mapped[UUID | None] = so.mapped_column(
-        sa.Uuid(as_uuid=True), unique=True
-    )
+    source_event_id: so.Mapped[UUID | None] = so.mapped_column(sa.Uuid(as_uuid=True))
     title: so.Mapped[str | None] = so.mapped_column(sa.String(120))
     body: so.Mapped[str | None] = so.mapped_column(sa.Text)
     metadata_: so.Mapped[dict[str, Any]] = so.mapped_column("metadata", JSONB)

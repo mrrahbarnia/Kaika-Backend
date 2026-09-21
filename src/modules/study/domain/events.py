@@ -58,6 +58,7 @@ class StudyRoomJoinRequestRejected(DomainEvent):
     request_id: types.JoinRequestId
     user_id: types.UserId
     rejected_by: types.UserId
+    owner_id: types.UserId | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
