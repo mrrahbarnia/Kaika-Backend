@@ -50,6 +50,8 @@ class StudyRoomJoinRequested(DomainEvent):
 class UserJoinedStudyRoom(DomainEvent):
     room_id: types.RoomId
     user_id: types.UserId
+    owner_id: types.UserId | None = None
+    accepted_by: types.UserId | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -65,6 +67,7 @@ class StudyRoomJoinRequestRejected(DomainEvent):
 class UserLeftStudyRoom(DomainEvent):
     room_id: types.RoomId
     user_id: types.UserId
+    owner_id: types.UserId | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -72,6 +75,7 @@ class UserRemovedFromStudyRoom(DomainEvent):
     room_id: types.RoomId
     user_id: types.UserId
     removed_by: types.UserId
+    owner_id: types.UserId | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

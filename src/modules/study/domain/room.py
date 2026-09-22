@@ -45,7 +45,9 @@ def _normalize_image(value: str) -> str:
     if not normalized:
         raise errors.InvalidRoomConfiguration("room image is required")
     if len(normalized) > 255:
-        raise errors.InvalidRoomConfiguration("room image must not exceed 255 characters")
+        raise errors.InvalidRoomConfiguration(
+            "room image must not exceed 255 characters"
+        )
     return normalized
 
 
@@ -346,7 +348,7 @@ class StudyRoom(AggregateRoot):
         if self.join_policy is not RoomJoinPolicy.OPEN:
             raise errors.JoinApprovalNotAllowed("approval is required")
 
-        self._add_member(user_id, at)
+        self._add_member(user_id, at, accepted_by=None)
 
     def accept_join_request(
         self, *, request_id: types.JoinRequestId, decided_by: types.UserId, at: datetime
@@ -367,7 +369,7 @@ class StudyRoom(AggregateRoot):
         request.status = JoinRequestStatus.ACCEPTED
         request.decided_at = at
         request.decided_by = decided_by
-        self._add_member(request.user_id, at)
+        self._add_member(request.user_id, at, accepted_by=decided_by)
 
     def reject_join_request(
         self, *, request_id: types.JoinRequestId, decided_by: types.UserId, at: datetime
@@ -459,7 +461,10 @@ class StudyRoom(AggregateRoot):
 
             self._record(
                 events.UserLeftStudyRoom(
-                    room_id=self.room_id, user_id=user_id, occurred_at=at
+                    room_id=self.room_id,
+                    user_id=user_id,
+                    owner_id=self.owner_id,
+                    occurred_at=at,
                 )
             )
             return
@@ -468,7 +473,10 @@ class StudyRoom(AggregateRoot):
         self._active_member_count -= 1
         self._record(
             events.UserLeftStudyRoom(
-                room_id=self.room_id, user_id=user_id, occurred_at=at
+                room_id=self.room_id,
+                user_id=user_id,
+                owner_id=self.owner_id,
+                occurred_at=at,
             )
         )
 
@@ -615,16 +623,23 @@ class StudyRoom(AggregateRoot):
         _validate_utc(at)
         self._assert_not_before_creation(at)
 
-        if removed_by != self.owner_id:
-            raise errors.RoomOwnerRequired()
+        self._assert_moderator(removed_by)
+
         if self.status is not RoomStatus.ACTIVE:
             raise errors.RoomNotActive()
+
         if user_id == self.owner_id:
             raise errors.MemberRemovalNotAllowed("owner cannot remove themselves")
 
         member = self.active_membership(user_id)
         if member is None:
             raise errors.MemberNotFound()
+
+        if (removed_by != self.owner_id) and (member.role is not MembershipRole.MEMBER):
+            raise errors.MemberRemovalNotAllowed(
+                "admins may remove ordinary members only"
+            )
+
         if at < member.joined_at:
             raise ValueError("member removal cannot precede membership")
 
@@ -635,6 +650,7 @@ class StudyRoom(AggregateRoot):
                 room_id=self.room_id,
                 user_id=user_id,
                 removed_by=removed_by,
+                owner_id=self.owner_id,
                 occurred_at=at,
             )
         )
@@ -722,7 +738,13 @@ class StudyRoom(AggregateRoot):
 
         return request
 
-    def _add_member(self, user_id: types.UserId, at: datetime) -> None:
+    def _add_member(
+        self,
+        user_id: types.UserId,
+        at: datetime,
+        *,
+        accepted_by: types.UserId | None,
+    ) -> None:
         if self.capacity is not None and self.active_member_count >= self.capacity:
             raise errors.RoomCapacityReached()
 
@@ -730,7 +752,11 @@ class StudyRoom(AggregateRoot):
         self._active_member_count += 1
         self._record(
             events.UserJoinedStudyRoom(
-                room_id=self.room_id, user_id=user_id, occurred_at=at
+                room_id=self.room_id,
+                user_id=user_id,
+                owner_id=self.owner_id,
+                accepted_by=accepted_by,
+                occurred_at=at,
             )
         )
 

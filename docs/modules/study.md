@@ -154,17 +154,25 @@ For MVP, each room's invitation code is constant and does not expire or rotate a
   notify that owner without querying Study-owned persistence. Newly produced events
   always include `owner_id`; consumers must tolerate legacy schema-version-1 events
   where it is absent.
+- `UserJoinedStudyRoom` captures the room owner at admission time and the accepting
+  moderator when admission came from a join request. `accepted_by` is absent for a
+  direct open-room join. Newly produced events always include `owner_id`; consumers
+  must tolerate legacy schema-version-1 events where both additive fields are absent.
 - `StudyRoomJoinRequestRejected` preserves the rejecting moderator in `rejected_by`
   and captures the room owner at rejection time in `owner_id`. Newly produced events
   always include the owner; consumers must tolerate legacy schema-version-1 events
   where it is absent.
+- `UserLeftStudyRoom` and `UserRemovedFromStudyRoom` capture the room owner at the
+  time of departure/removal. Their additive `owner_id` fields are present on new
+  events and nullable for legacy schema-version-1 compatibility.
 - A join request may be created while capacity remains; once accepted membership reaches capacity, new requests cannot be created.
 - Capacity must be checked again atomically when a request is accepted, because concurrent acceptances may fill the room.
 - An `OPEN` join must enforce a configured capacity atomically at admission.
 - For MVP, owner and room admins may accept pending members. No finer-grained admin permission model exists yet.
-- Only the owner may remove another active member, including an admin. The owner
-  cannot remove themselves. Removal retains membership history and does not cancel
-  an already active session.
+- The owner may remove another active member, including an admin. Room admins may
+  remove ordinary members but may not remove the owner, themselves, or another
+  admin. The owner cannot remove themselves. Removal retains membership history
+  and does not cancel an already active session.
 - Capacity may not be lowered below the active-member count. Equality is allowed.
 
 ### Study sessions

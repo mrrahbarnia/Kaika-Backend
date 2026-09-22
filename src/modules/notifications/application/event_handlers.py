@@ -7,6 +7,9 @@ from src.modules.events import EventHandlerContext, register_handler
 from src.modules.study.domain import (
     StudyRoomJoinRequested,
     StudyRoomJoinRequestRejected,
+    UserJoinedStudyRoom,
+    UserLeftStudyRoom,
+    UserRemovedFromStudyRoom,
 )
 
 # from src.modules.gamification.domain import AchievementEarned, FrozenDaysRefilled
@@ -132,6 +135,76 @@ async def notify_study_room_join_requested(
         )
 
 
+@register_handler(UserJoinedStudyRoom)
+async def notify_study_room_user_joined(
+    event: UserJoinedStudyRoom, context: EventHandlerContext
+) -> None:
+    if (event.owner_id is None) or (event.accepted_by == event.owner_id):
+        return
+
+    metadata: domain.NotificationMetadata = {
+        "room_id": str(event.room_id),
+        "user_id": str(event.user_id),
+    }
+    if event.accepted_by is not None:
+        metadata["accepted_by"] = str(event.accepted_by)
+
+    async with context.session_maker.begin() as session:
+        await _service().create(
+            session,
+            source_event_id=event.event_id,
+            recipient_id=domain.RecipientId(event.owner_id),
+            kind=domain.NotificationKind.STUDY_ROOM_USER_JOINED,
+            metadata=metadata,
+            published_at=event.occurred_at,
+        )
+
+
+@register_handler(UserLeftStudyRoom)
+async def notify_study_room_user_left(
+    event: UserLeftStudyRoom, context: EventHandlerContext
+) -> None:
+    if (event.owner_id is None) or (event.user_id == event.owner_id):
+        return
+
+    metadata: domain.NotificationMetadata = {
+        "room_id": str(event.room_id),
+        "user_id": str(event.user_id),
+    }
+    async with context.session_maker.begin() as session:
+        await _service().create(
+            session,
+            source_event_id=event.event_id,
+            recipient_id=domain.RecipientId(event.owner_id),
+            kind=domain.NotificationKind.STUDY_ROOM_USER_LEFT,
+            metadata=metadata,
+            published_at=event.occurred_at,
+        )
+
+
+@register_handler(UserRemovedFromStudyRoom)
+async def notify_study_room_user_removed_by_admin(
+    event: UserRemovedFromStudyRoom, context: EventHandlerContext
+) -> None:
+    if (event.owner_id is None) or (event.removed_by == event.owner_id):
+        return
+
+    metadata: domain.NotificationMetadata = {
+        "room_id": str(event.room_id),
+        "user_id": str(event.user_id),
+        "removed_by": str(event.removed_by),
+    }
+    async with context.session_maker.begin() as session:
+        await _service().create(
+            session,
+            source_event_id=event.event_id,
+            recipient_id=domain.RecipientId(event.owner_id),
+            kind=domain.NotificationKind.STUDY_ROOM_USER_REMOVED_BY_ADMIN,
+            metadata=metadata,
+            published_at=event.occurred_at,
+        )
+
+
 @register_handler(StudyRoomJoinRequestRejected)
 async def notify_study_room_join_request_rejected(
     event: StudyRoomJoinRequestRejected, context: EventHandlerContext
@@ -150,7 +223,7 @@ async def notify_study_room_join_request_rejected(
             metadata=requester_metadata,
             published_at=event.occurred_at,
         )
-        if event.owner_id is None or event.rejected_by == event.owner_id:
+        if (event.owner_id is None) or (event.rejected_by == event.owner_id):
             return
 
         owner_metadata: domain.NotificationMetadata = {

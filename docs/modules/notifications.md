@@ -24,7 +24,8 @@ interface; MVP uses a console implementation and adds no external provider.
 Automated notification kinds are `ACHIEVEMENT_EARNED`,
 `FROZEN_DAYS_REFILLED`, `COUNSELOR_INVITATION_RECEIVED`, and
 `COUNSELOR_INVITATION_ANSWERED`, plus `STUDY_ROOM_JOIN_REQUESTED`,
-`STUDY_ROOM_JOIN_REQUEST_REJECTED`, and
+`STUDY_ROOM_USER_JOINED`, `STUDY_ROOM_USER_LEFT`,
+`STUDY_ROOM_USER_REMOVED_BY_ADMIN`, `STUDY_ROOM_JOIN_REQUEST_REJECTED`, and
 `STUDY_ROOM_JOIN_REQUEST_REJECTED_BY_ADMIN`.
 Administrator messages use `ADMIN_BROADCAST`. Automated notifications persist only
 a stable kind and typed reference metadata; clients render their visible copy.
@@ -43,6 +44,10 @@ Stable automated metadata is:
 - `COUNSELOR_INVITATION_RECEIVED`: `invitation_id`, `counselor_id`.
 - `COUNSELOR_INVITATION_ANSWERED`: `invitation_id`, `student_id`, `decision`.
 - `STUDY_ROOM_JOIN_REQUESTED`: `room_id`, `request_id`, `requester_id`.
+- `STUDY_ROOM_USER_JOINED`: `room_id`, `user_id`, plus `accepted_by` when a room
+  administrator accepted the request.
+- `STUDY_ROOM_USER_LEFT`: `room_id`, `user_id`.
+- `STUDY_ROOM_USER_REMOVED_BY_ADMIN`: `room_id`, `user_id`, `removed_by`.
 - `STUDY_ROOM_JOIN_REQUEST_REJECTED`: `room_id`, `request_id`.
 - `STUDY_ROOM_JOIN_REQUEST_REJECTED_BY_ADMIN`: `room_id`, `request_id`,
   `requester_id`, `rejected_by`.
@@ -66,13 +71,23 @@ Identity repositories, ORM mappings, or unrestricted account queries.
 
 Notifications consumes `AchievementEarned`, `FrozenDaysRefilled`,
 `StudentInvitedByCounselor`, `CounselorInvitationAccepted`, and
-`CounselorInvitationRejected`, plus `StudyRoomJoinRequested` and
-`StudyRoomJoinRequestRejected`. A room join request targets the `owner_id` captured
-by Study when the request occurred; a legacy event without that additive field
-produces no notification. A rejection always notifies the requester. It also
-notifies the owner captured at rejection time when a different moderator rejected
-the request, including that moderator's ID; legacy rejection events without an owner
-notify only the requester. Notifications does not consume
+`CounselorInvitationRejected`, plus `StudyRoomJoinRequested`,
+`UserJoinedStudyRoom`, `UserLeftStudyRoom`, `UserRemovedFromStudyRoom`, and
+`StudyRoomJoinRequestRejected`. A room join request
+targets the `owner_id` captured by Study when the request occurred; a legacy event
+without that additive field produces no notification. A direct open-room join
+notifies the owner captured at admission time. An accepted join request notifies
+that owner only when a different room administrator accepted it, and includes
+`accepted_by`; an owner accepting a request never receives a notification for their
+own action. Legacy joined events without an owner produce no notification. A
+member departure notifies the captured owner unless the owner departed; legacy
+leave events without an owner produce no notification. An admin removal notifies
+the captured owner with `removed_by`; owner removals and legacy removal events
+produce no notification. A
+rejection always notifies the requester. It also notifies the owner captured at
+rejection time when a different moderator rejected the request, including that
+moderator's ID; legacy rejection events without an owner notify only the requester.
+Notifications does not consume
 `CounselorInvitationCancelled`. The source event UUID is a durable natural
 idempotency key committed with the message. Delivery remains safe under the Events
 module's at-least-once semantics.

@@ -1,21 +1,22 @@
 """init
 
-Revision ID: 92d5776f1d0f
+Revision ID: 601f6c155c29
 Revises: 
-Create Date: 2026-09-05 06:04:13.344085
+Create Date: 2026-09-22 12:51:42.256572
 
 """
-from typing import Sequence, Union
+from collections.abc import Sequence
 
-from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
+from alembic import op
+
 # revision identifiers, used by Alembic.
-revision: str = '92d5776f1d0f'
-down_revision: Union[str, Sequence[str], None] = None
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+revision: str = "601f6c155c29"
+down_revision: str | Sequence[str] | None = None
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
@@ -32,6 +33,15 @@ def upgrade() -> None:
     sa.PrimaryKeyConstraint('student_id')
     )
     op.create_index('ix_counselor_relation_students_counselor', 'counselor_relation_students', ['assigned_counselor_id', sa.literal_column('assigned_at DESC'), sa.literal_column('student_id DESC')], unique=False, postgresql_where=sa.text('assigned_counselor_id IS NOT NULL'))
+    op.create_table('feedback_submissions',
+    sa.Column('id', sa.Uuid(), nullable=False),
+    sa.Column('user_id', sa.Uuid(), nullable=True),
+    sa.Column('text', sa.Text(), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
+    sa.CheckConstraint('char_length(text) BETWEEN 1 AND 4000', name='ck_feedback_submission_text_length'),
+    sa.PrimaryKeyConstraint('id')
+    )
+    op.create_index('ix_feedback_submission_page', 'feedback_submissions', [sa.literal_column('created_at DESC'), sa.literal_column('id DESC')], unique=False)
     op.create_table('gamification_achievement_definitions',
     sa.Column('achievement_code', sa.Enum('CONSISTENCY', 'REFERRALS', name='achievementcode'), nullable=False),
     sa.Column('level', sa.Integer(), nullable=False),
@@ -140,17 +150,17 @@ def upgrade() -> None:
     )
     op.create_table('notification_messages',
     sa.Column('id', sa.Uuid(), nullable=False),
-    sa.Column('kind', sa.Enum('ACHIEVEMENT_EARNED', 'FROZEN_DAYS_REFILLED', 'COUNSELOR_INVITATION_RECEIVED', 'COUNSELOR_INVITATION_ANSWERED', 'ADMIN_BROADCAST', name='notificationkind'), nullable=False),
+    sa.Column('kind', sa.String(length=100), nullable=False),
     sa.Column('origin', sa.Enum('AUTOMATED', 'ADMIN', name='notificationorigin'), nullable=False),
     sa.Column('recipient_id', sa.Uuid(), nullable=True),
     sa.Column('source_event_id', sa.Uuid(), nullable=True),
-    sa.Column('title', sa.String(length=120), nullable=False),
-    sa.Column('body', sa.Text(), nullable=False),
+    sa.Column('title', sa.String(length=120), nullable=True),
+    sa.Column('body', sa.Text(), nullable=True),
     sa.Column('metadata', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
     sa.Column('published_at', sa.DateTime(timezone=True), nullable=False),
-    sa.CheckConstraint("(origin = 'AUTOMATED' AND recipient_id IS NOT NULL AND source_event_id IS NOT NULL) OR (origin = 'ADMIN' AND recipient_id IS NULL AND source_event_id IS NULL)", name='ck_notification_message_origin'),
+    sa.CheckConstraint("(origin = 'AUTOMATED' AND recipient_id IS NOT NULL AND source_event_id IS NOT NULL AND ((title IS NULL AND body IS NULL) OR (title IS NOT NULL AND body IS NOT NULL))) OR (origin = 'ADMIN' AND recipient_id IS NULL AND source_event_id IS NULL AND title IS NOT NULL AND body IS NOT NULL)", name='ck_notification_message_origin'),
     sa.PrimaryKeyConstraint('id'),
-    sa.UniqueConstraint('source_event_id')
+    sa.UniqueConstraint('source_event_id', 'recipient_id', name='uq_notification_source_recipient')
     )
     op.create_index(op.f('ix_notification_messages_recipient_id'), 'notification_messages', ['recipient_id'], unique=False)
     op.create_index('ix_notification_personal_page', 'notification_messages', ['recipient_id', sa.literal_column('published_at DESC'), sa.literal_column('id DESC')], unique=False, postgresql_where=sa.text('recipient_id IS NOT NULL'))
@@ -183,6 +193,14 @@ def upgrade() -> None:
     sa.Column('processed_at', sa.DateTime(timezone=True), nullable=False),
     sa.PrimaryKeyConstraint('event_id', 'consumer_name')
     )
+    op.create_table('ranking_progression_metrics',
+    sa.Column('kind', sa.Enum('OVERALL_STUDY_TIME', 'CONSISTENCY', 'PROGRESSION', name='leaderboardkind'), nullable=False),
+    sa.Column('weight_basis_points', sa.Integer(), nullable=False),
+    sa.Column('enabled', sa.Boolean(), server_default=sa.text('true'), nullable=False),
+    sa.CheckConstraint("kind <> 'PROGRESSION'", name='ck_ranking_progression_metric_not_recursive'),
+    sa.CheckConstraint('weight_basis_points > 0 AND weight_basis_points <= 10000', name='ck_ranking_progression_metric_weight'),
+    sa.PrimaryKeyConstraint('kind')
+    )
     op.create_table('ranking_rooms',
     sa.Column('room_id', sa.Uuid(), nullable=False),
     sa.Column('status', sa.Enum('ACTIVE', 'ARCHIVED', 'SOFT_DELETED', name='rankingroomstatus'), nullable=True),
@@ -192,6 +210,24 @@ def upgrade() -> None:
     sa.PrimaryKeyConstraint('room_id')
     )
     op.create_index(op.f('ix_ranking_rooms_status'), 'ranking_rooms', ['status'], unique=False)
+    op.create_table('study_favorite_plan_owners',
+    sa.Column('owner_id', sa.Uuid(), nullable=False),
+    sa.Column('favorite_count', sa.BIGINT(), nullable=False),
+    sa.CheckConstraint('favorite_count >= 0', name='ck_study_favorite_plan_owners_count_nonnegative'),
+    sa.PrimaryKeyConstraint('owner_id')
+    )
+    op.create_table('study_favorite_plans',
+    sa.Column('id', sa.Uuid(), nullable=False),
+    sa.Column('owner_id', sa.Uuid(), nullable=False),
+    sa.Column('name', sa.String(length=100), nullable=False),
+    sa.Column('revision', sa.BIGINT(), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
+    sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
+    sa.CheckConstraint("btrim(name) <> '' AND char_length(name) <= 100", name='ck_study_favorite_plans_name'),
+    sa.CheckConstraint('revision > 0', name='ck_study_favorite_plans_revision_positive'),
+    sa.PrimaryKeyConstraint('id')
+    )
+    op.create_index('ix_study_favorite_plans_owner_updated', 'study_favorite_plans', ['owner_id', 'updated_at'], unique=False)
     op.create_table('study_plans',
     sa.Column('id', sa.Uuid(), nullable=False),
     sa.Column('student_id', sa.Uuid(), nullable=False),
@@ -212,14 +248,15 @@ def upgrade() -> None:
     sa.Column('id', sa.Uuid(), nullable=False),
     sa.Column('owner_id', sa.Uuid(), nullable=False),
     sa.Column('name', sa.String(length=255), nullable=False),
+    sa.Column('image', sa.String(length=255), nullable=False),
     sa.Column('description', sa.Text(), nullable=True),
     sa.Column('visibility', sa.Enum('VISIBLE', 'HIDDEN', name='roomvisibility'), nullable=False),
     sa.Column('join_policy', sa.Enum('OPEN', 'APPROVAL_REQUIRED', name='roomjoinpolicy'), nullable=False),
     sa.Column('capacity', sa.Integer(), nullable=True),
+    sa.Column('member_count', sa.Integer(), server_default=sa.text('1'), nullable=False),
     sa.Column('invitation_code', sa.String(length=255), nullable=False),
     sa.Column('status', sa.Enum('ACTIVE', 'ARCHIVED', 'SOFT_DELETED', name='roomstatus'), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
-    sa.Column('closes_at', sa.DateTime(timezone=True), nullable=True),
     sa.Column('archived_at', sa.DateTime(timezone=True), nullable=True),
     sa.Column('deleted_at', sa.DateTime(timezone=True), nullable=True),
     sa.Column('deleted_by', sa.Uuid(), nullable=True),
@@ -227,10 +264,12 @@ def upgrade() -> None:
     sa.CheckConstraint("(status = 'ACTIVE' AND archived_at IS NULL AND deleted_at IS NULL AND deleted_by IS NULL) OR (status = 'ARCHIVED' AND archived_at IS NOT NULL AND deleted_at IS NULL AND deleted_by IS NULL) OR (status = 'SOFT_DELETED' AND deleted_at IS NOT NULL AND deleted_by IS NOT NULL)", name='ck_study_rooms_lifecycle'),
     sa.CheckConstraint('capacity IS NULL OR capacity > 0', name='ck_study_rooms_capacity_positive'),
     sa.CheckConstraint('configuration_version > 0', name='ck_study_rooms_configuration_version_positive'),
+    sa.CheckConstraint('member_count >= 0 AND (capacity IS NULL OR member_count <= capacity)', name='ck_study_rooms_member_count'),
     sa.PrimaryKeyConstraint('id'),
     sa.UniqueConstraint('invitation_code')
     )
     op.create_index('ix_study_rooms_discovery', 'study_rooms', [sa.literal_column('created_at DESC'), sa.literal_column('id DESC')], unique=False, postgresql_where=sa.text("status = 'ACTIVE' AND visibility = 'VISIBLE'"))
+    op.create_index('ix_study_rooms_discovery_member_count', 'study_rooms', [sa.literal_column('member_count DESC'), sa.literal_column('created_at DESC'), sa.literal_column('id DESC')], unique=False, postgresql_where=sa.text("status = 'ACTIVE' AND visibility = 'VISIBLE'"))
     op.create_index(op.f('ix_study_rooms_join_policy'), 'study_rooms', ['join_policy'], unique=False)
     op.create_index('ix_study_rooms_name_trgm', 'study_rooms', ['name'], unique=False, postgresql_using='gin', postgresql_ops={'name': 'gin_trgm_ops'})
     op.create_index(op.f('ix_study_rooms_owner_id'), 'study_rooms', ['owner_id'], unique=False)
@@ -412,7 +451,7 @@ def upgrade() -> None:
     op.create_table('ranking_leaderboards',
     sa.Column('id', sa.Uuid(), nullable=False),
     sa.Column('room_id', sa.Uuid(), nullable=False),
-    sa.Column('kind', sa.Enum('OVERALL_STUDY_TIME', 'CONSISTENCY', name='leaderboardkind'), nullable=False),
+    sa.Column('kind', sa.Enum('OVERALL_STUDY_TIME', 'CONSISTENCY', 'PROGRESSION', name='leaderboardkind'), nullable=False),
     sa.Column('enabled', sa.Boolean(), server_default=sa.text('true'), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
     sa.ForeignKeyConstraint(['room_id'], ['ranking_rooms.room_id'], ondelete='CASCADE'),
@@ -445,14 +484,45 @@ def upgrade() -> None:
     )
     op.create_index('ix_ranking_contributions_room_completed', 'ranking_study_contributions', ['room_id', 'completed_at'], unique=False)
     op.create_index('ix_ranking_contributions_room_user', 'ranking_study_contributions', ['room_id', 'user_id'], unique=False)
+    op.create_table('study_favorite_plan_blocks',
+    sa.Column('id', sa.Uuid(), nullable=False),
+    sa.Column('plan_id', sa.Uuid(), nullable=False),
+    sa.Column('start_time', sa.Time(), nullable=False),
+    sa.Column('end_time', sa.Time(), nullable=False),
+    sa.Column('kind', sa.Enum('ACTIVITY', 'STUDY', 'REVIEW', 'VIDEO', 'QUESTIONS', name='blockkind'), nullable=False),
+    sa.Column('details', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+    sa.CheckConstraint("\n(kind = 'ACTIVITY'\n AND details ?& ARRAY['activity_type', 'note']\n AND details - ARRAY['activity_type', 'note'] = '{}'::jsonb\n AND jsonb_typeof(details->'activity_type') = 'string'\n AND (details->'note' = 'null'::jsonb OR\n      (jsonb_typeof(details->'note') = 'string' AND btrim(details->>'note') <> '')))\nOR\n(kind IN ('STUDY', 'REVIEW')\n AND details ?& ARRAY['catalog_id', 'material', 'resource_ids', 'note']\n AND details - ARRAY['catalog_id', 'material', 'resource_ids', 'note'] = '{}'::jsonb\n AND jsonb_typeof(details->'catalog_id') = 'string'\n AND jsonb_typeof(details->'material') = 'string'\n AND jsonb_typeof(details->'resource_ids') = 'array'\n AND (details->'note' = 'null'::jsonb OR\n      (jsonb_typeof(details->'note') = 'string' AND btrim(details->>'note') <> ''))\n AND (details->>'material' = 'supplementary_book_lesson'\n      OR jsonb_array_length(details->'resource_ids') = 0))\nOR\n(kind = 'VIDEO'\n AND details ?& ARRAY['catalog_id', 'instructor_ids', 'note']\n AND details - ARRAY['catalog_id', 'instructor_ids', 'note'] = '{}'::jsonb\n AND jsonb_typeof(details->'catalog_id') = 'string'\n AND jsonb_typeof(details->'instructor_ids') = 'array'\n AND (details->'note' = 'null'::jsonb OR\n      (jsonb_typeof(details->'note') = 'string' AND btrim(details->>'note') <> '')))\nOR\n(kind = 'QUESTIONS'\n AND details ?& ARRAY['catalog_id', 'question_type', 'question_mode',\n                      'question_origin', 'suggested_question_count',\n                      'resource_ids', 'note']\n AND details - ARRAY['catalog_id', 'question_type', 'question_mode',\n                     'question_origin', 'suggested_question_count',\n                     'resource_ids', 'note'] = '{}'::jsonb\n AND jsonb_typeof(details->'catalog_id') = 'string'\n AND jsonb_typeof(details->'question_type') = 'string'\n AND jsonb_typeof(details->'question_mode') = 'string'\n AND jsonb_typeof(details->'question_origin') = 'string'\n AND (details->'suggested_question_count' = 'null'::jsonb OR\n      (jsonb_typeof(details->'suggested_question_count') = 'number'\n       AND (details->>'suggested_question_count')::bigint > 0))\n AND jsonb_typeof(details->'resource_ids') = 'array'\n AND (details->'note' = 'null'::jsonb OR\n      (jsonb_typeof(details->'note') = 'string' AND btrim(details->>'note') <> ''))\n AND (details->>'question_origin' = 'supplementary_book_lesson'\n      OR jsonb_array_length(details->'resource_ids') = 0))\n", name='ck_study_favorite_plan_blocks_semantics'),
+    sa.CheckConstraint("jsonb_typeof(details) = 'object'", name='ck_study_favorite_plan_blocks_details_object'),
+    sa.CheckConstraint('start_time <> end_time', name='ck_study_favorite_plan_blocks_time_order'),
+    sa.ForeignKeyConstraint(['plan_id'], ['study_favorite_plans.id'], ondelete='CASCADE'),
+    sa.PrimaryKeyConstraint('id'),
+    sa.UniqueConstraint('plan_id', 'start_time', name='uq_study_favorite_plan_blocks_start')
+    )
+    op.create_table('study_favorite_plan_todos',
+    sa.Column('id', sa.Uuid(), nullable=False),
+    sa.Column('plan_id', sa.Uuid(), nullable=False),
+    sa.Column('kind', sa.Enum('WAKE_UP', 'SLEEP', 'OTHER', name='todokind'), nullable=False),
+    sa.Column('scheduled_time', sa.Time(), nullable=True),
+    sa.Column('text', sa.Text(), nullable=True),
+    sa.Column('position', sa.Integer(), nullable=False),
+    sa.CheckConstraint("(kind IN ('WAKE_UP', 'SLEEP') AND scheduled_time IS NOT NULL AND text IS NULL) OR (kind = 'OTHER' AND text IS NOT NULL AND btrim(text) <> '')", name='ck_study_favorite_plan_todos_content'),
+    sa.CheckConstraint('position >= 0', name='ck_study_favorite_plan_todos_position'),
+    sa.ForeignKeyConstraint(['plan_id'], ['study_favorite_plans.id'], ondelete='CASCADE'),
+    sa.PrimaryKeyConstraint('id'),
+    sa.UniqueConstraint('plan_id', 'position', name='uq_study_favorite_plan_todos_position')
+    )
+    op.create_index('uq_study_favorite_plan_todos_fixed_kind', 'study_favorite_plan_todos', ['plan_id', 'kind'], unique=True, postgresql_where=sa.text("kind IN ('WAKE_UP', 'SLEEP')"))
     op.create_table('study_plan_blocks',
     sa.Column('id', sa.Uuid(), nullable=False),
     sa.Column('plan_id', sa.Uuid(), nullable=False),
     sa.Column('starts_at', sa.DateTime(timezone=True), nullable=False),
     sa.Column('ends_at', sa.DateTime(timezone=True), nullable=False),
-    sa.Column('kind', sa.Enum('ACTIVITY', 'STUDY', 'REVIEW', 'VIDEO', 'QUESTIONS', 'QUESTION_REPORT', name='blockkind'), nullable=False),
-    sa.Column('note', sa.Text(), nullable=True),
-    sa.CheckConstraint("note IS NULL OR btrim(note) <> ''", name='ck_study_plan_blocks_note_not_blank'),
+    sa.Column('kind', sa.Enum('ACTIVITY', 'STUDY', 'REVIEW', 'VIDEO', 'QUESTIONS', name='blockkind'), nullable=False),
+    sa.Column('details', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+    sa.Column('report', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
+    sa.CheckConstraint("\n(kind = 'ACTIVITY'\n AND details ?& ARRAY['activity_type', 'note']\n AND details - ARRAY['activity_type', 'note'] = '{}'::jsonb\n AND jsonb_typeof(details->'activity_type') = 'string'\n AND (details->'note' = 'null'::jsonb OR\n      (jsonb_typeof(details->'note') = 'string' AND btrim(details->>'note') <> '')))\nOR\n(kind IN ('STUDY', 'REVIEW')\n AND details ?& ARRAY['catalog_id', 'material', 'resource_ids', 'note']\n AND details - ARRAY['catalog_id', 'material', 'resource_ids', 'note'] = '{}'::jsonb\n AND jsonb_typeof(details->'catalog_id') = 'string'\n AND jsonb_typeof(details->'material') = 'string'\n AND jsonb_typeof(details->'resource_ids') = 'array'\n AND (details->'note' = 'null'::jsonb OR\n      (jsonb_typeof(details->'note') = 'string' AND btrim(details->>'note') <> ''))\n AND (details->>'material' = 'supplementary_book_lesson'\n      OR jsonb_array_length(details->'resource_ids') = 0))\nOR\n(kind = 'VIDEO'\n AND details ?& ARRAY['catalog_id', 'instructor_ids', 'note']\n AND details - ARRAY['catalog_id', 'instructor_ids', 'note'] = '{}'::jsonb\n AND jsonb_typeof(details->'catalog_id') = 'string'\n AND jsonb_typeof(details->'instructor_ids') = 'array'\n AND (details->'note' = 'null'::jsonb OR\n      (jsonb_typeof(details->'note') = 'string' AND btrim(details->>'note') <> '')))\nOR\n(kind = 'QUESTIONS'\n AND details ?& ARRAY['catalog_id', 'question_type', 'question_mode',\n                      'question_origin', 'suggested_question_count',\n                      'resource_ids', 'note']\n AND details - ARRAY['catalog_id', 'question_type', 'question_mode',\n                     'question_origin', 'suggested_question_count',\n                     'resource_ids', 'note'] = '{}'::jsonb\n AND jsonb_typeof(details->'catalog_id') = 'string'\n AND jsonb_typeof(details->'question_type') = 'string'\n AND jsonb_typeof(details->'question_mode') = 'string'\n AND jsonb_typeof(details->'question_origin') = 'string'\n AND (details->'suggested_question_count' = 'null'::jsonb OR\n      (jsonb_typeof(details->'suggested_question_count') = 'number'\n       AND (details->>'suggested_question_count')::bigint > 0))\n AND jsonb_typeof(details->'resource_ids') = 'array'\n AND (details->'note' = 'null'::jsonb OR\n      (jsonb_typeof(details->'note') = 'string' AND btrim(details->>'note') <> ''))\n AND (details->>'question_origin' = 'supplementary_book_lesson'\n      OR jsonb_array_length(details->'resource_ids') = 0))\n", name='ck_study_plan_blocks_semantics'),
+    sa.CheckConstraint("\nreport IS NULL OR\n(kind = 'ACTIVITY' AND (\n(jsonb_typeof(report) = 'object'\n AND report ?& ARRAY['completed', 'note', 'created_at', 'updated_at']\n AND report - ARRAY['completed', 'note', 'created_at', 'updated_at'] = '{}'::jsonb\n AND jsonb_typeof(report->'completed') = 'boolean'\n AND (report->'note' = 'null'::jsonb OR\n      (jsonb_typeof(report->'note') = 'string' AND btrim(report->>'note') <> ''))\n AND jsonb_typeof(report->'created_at') = 'string'\n AND jsonb_typeof(report->'updated_at') = 'string')\n))\nOR\n(kind IN ('STUDY', 'REVIEW', 'VIDEO') AND\n (\njsonb_typeof(report) = 'object'\n AND report ?& ARRAY['note', 'incomplete_reason',\n                       'incomplete_reason_other_note', 'created_at', 'updated_at']\n AND report - ARRAY['note', 'incomplete_reason',\n                     'incomplete_reason_other_note', 'created_at', 'updated_at'] = '{}'::jsonb\n AND (report->'note' = 'null'::jsonb OR\n      (jsonb_typeof(report->'note') = 'string' AND btrim(report->>'note') <> ''))\n AND (report->'incomplete_reason' = 'null'::jsonb OR\n      report->>'incomplete_reason' IN\n      ('time_shortage', 'topic_difficulty', 'distraction', 'fatigue',\n       'inappropriate_planning', 'personal_problem', 'other'))\n AND (report->'incomplete_reason_other_note' = 'null'::jsonb OR\n      (report->>'incomplete_reason' = 'other'\n       AND jsonb_typeof(report->'incomplete_reason_other_note') = 'string'\n       AND btrim(report->>'incomplete_reason_other_note') <> ''))\n AND jsonb_typeof(report->'created_at') = 'string'\n AND jsonb_typeof(report->'updated_at') = 'string'\n))\nOR\n(kind = 'QUESTIONS'\n AND jsonb_typeof(report) = 'object'\n AND report ?& ARRAY['learning', 'question_result']\n AND report - ARRAY['learning', 'question_result'] = '{}'::jsonb\n AND (report->'learning' <> 'null'::jsonb OR\n      report->'question_result' <> 'null'::jsonb)\n AND (report->'learning' = 'null'::jsonb OR\n      (\njsonb_typeof((report->'learning')) = 'object'\n AND (report->'learning') ?& ARRAY['note', 'incomplete_reason',\n                       'incomplete_reason_other_note', 'created_at', 'updated_at']\n AND (report->'learning') - ARRAY['note', 'incomplete_reason',\n                     'incomplete_reason_other_note', 'created_at', 'updated_at'] = '{}'::jsonb\n AND ((report->'learning')->'note' = 'null'::jsonb OR\n      (jsonb_typeof((report->'learning')->'note') = 'string' AND btrim((report->'learning')->>'note') <> ''))\n AND ((report->'learning')->'incomplete_reason' = 'null'::jsonb OR\n      (report->'learning')->>'incomplete_reason' IN\n      ('time_shortage', 'topic_difficulty', 'distraction', 'fatigue',\n       'inappropriate_planning', 'personal_problem', 'other'))\n AND ((report->'learning')->'incomplete_reason_other_note' = 'null'::jsonb OR\n      ((report->'learning')->>'incomplete_reason' = 'other'\n       AND jsonb_typeof((report->'learning')->'incomplete_reason_other_note') = 'string'\n       AND btrim((report->'learning')->>'incomplete_reason_other_note') <> ''))\n AND jsonb_typeof((report->'learning')->'created_at') = 'string'\n AND jsonb_typeof((report->'learning')->'updated_at') = 'string'\n))\n AND (report->'question_result' = 'null'::jsonb OR\n      (\njsonb_typeof((report->'question_result')) = 'object'\n AND (report->'question_result') ?& ARRAY['actual_question_count', 'wrong_question_count',\n                       'unanswered_question_count', 'wrong_reason',\n                       'unanswered_reason', 'wrong_reason_other_note',\n                       'unanswered_reason_other_note', 'note',\n                       'created_at', 'updated_at']\n AND (report->'question_result') - ARRAY['actual_question_count', 'wrong_question_count',\n                     'unanswered_question_count', 'wrong_reason',\n                     'unanswered_reason', 'wrong_reason_other_note',\n                     'unanswered_reason_other_note', 'note',\n                     'created_at', 'updated_at'] = '{}'::jsonb\n AND jsonb_typeof((report->'question_result')->'actual_question_count') = 'number'\n AND jsonb_typeof((report->'question_result')->'wrong_question_count') = 'number'\n AND jsonb_typeof((report->'question_result')->'unanswered_question_count') = 'number'\n AND ((report->'question_result')->>'actual_question_count')::bigint >= 0\n AND ((report->'question_result')->>'wrong_question_count')::bigint >= 0\n AND ((report->'question_result')->>'unanswered_question_count')::bigint >= 0\n AND ((report->'question_result')->>'wrong_question_count')::bigint\n     + ((report->'question_result')->>'unanswered_question_count')::bigint\n     <= ((report->'question_result')->>'actual_question_count')::bigint\n AND (((report->'question_result')->>'wrong_question_count')::bigint = 0\n      AND (report->'question_result')->'wrong_reason' = 'null'::jsonb\n      OR ((report->'question_result')->>'wrong_question_count')::bigint > 0\n      AND (report->'question_result')->>'wrong_reason' IN\n      ('carelessness', 'conceptual_weakness', 'forgetfulness',\n       'calculation_problem', 'time_shortage', 'option_hesitation', 'other'))\n AND (((report->'question_result')->>'unanswered_question_count')::bigint = 0\n      AND (report->'question_result')->'unanswered_reason' = 'null'::jsonb\n      OR ((report->'question_result')->>'unanswered_question_count')::bigint > 0\n      AND (report->'question_result')->>'unanswered_reason' IN\n      ('carelessness', 'conceptual_weakness', 'forgetfulness',\n       'calculation_problem', 'time_shortage', 'option_hesitation', 'other'))\n AND ((report->'question_result')->'wrong_reason_other_note' = 'null'::jsonb OR\n      ((report->'question_result')->>'wrong_reason' = 'other'\n       AND jsonb_typeof((report->'question_result')->'wrong_reason_other_note') = 'string'\n       AND btrim((report->'question_result')->>'wrong_reason_other_note') <> ''))\n AND ((report->'question_result')->'unanswered_reason_other_note' = 'null'::jsonb OR\n      ((report->'question_result')->>'unanswered_reason' = 'other'\n       AND jsonb_typeof((report->'question_result')->'unanswered_reason_other_note') = 'string'\n       AND btrim((report->'question_result')->>'unanswered_reason_other_note') <> ''))\n AND ((report->'question_result')->'note' = 'null'::jsonb OR\n      (jsonb_typeof((report->'question_result')->'note') = 'string' AND btrim((report->'question_result')->>'note') <> ''))\n AND jsonb_typeof((report->'question_result')->'created_at') = 'string'\n AND jsonb_typeof((report->'question_result')->'updated_at') = 'string'\n)))\n", name='ck_study_plan_blocks_report'),
+    sa.CheckConstraint("jsonb_typeof(details) = 'object'", name='ck_study_plan_blocks_details_object'),
     sa.CheckConstraint('starts_at < ends_at', name='ck_study_plan_blocks_time_order'),
     sa.ForeignKeyConstraint(['plan_id'], ['study_plans.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id'),
@@ -466,7 +536,9 @@ def upgrade() -> None:
     sa.Column('scheduled_at', sa.DateTime(timezone=True), nullable=True),
     sa.Column('text', sa.Text(), nullable=True),
     sa.Column('position', sa.Integer(), nullable=False),
+    sa.Column('report', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
     sa.CheckConstraint("(kind IN ('WAKE_UP', 'SLEEP') AND scheduled_at IS NOT NULL AND text IS NULL) OR (kind = 'OTHER' AND text IS NOT NULL AND btrim(text) <> '')", name='ck_study_plan_todos_content'),
+    sa.CheckConstraint("\nreport IS NULL OR\n(jsonb_typeof(report) = 'object'\n AND report ?& ARRAY['completed', 'note', 'created_at', 'updated_at']\n AND report - ARRAY['completed', 'note', 'created_at', 'updated_at'] = '{}'::jsonb\n AND jsonb_typeof(report->'completed') = 'boolean'\n AND (report->'note' = 'null'::jsonb OR\n      (jsonb_typeof(report->'note') = 'string' AND btrim(report->>'note') <> ''))\n AND jsonb_typeof(report->'created_at') = 'string'\n AND jsonb_typeof(report->'updated_at') = 'string')\n", name='ck_study_plan_todos_report'),
     sa.CheckConstraint('position >= 0', name='ck_study_plan_todos_position_nonnegative'),
     sa.ForeignKeyConstraint(['plan_id'], ['study_plans.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id'),
@@ -477,11 +549,11 @@ def upgrade() -> None:
     sa.Column('room_id', sa.Uuid(), nullable=False),
     sa.Column('revision', sa.Integer(), nullable=False),
     sa.Column('name', sa.String(length=255), nullable=False),
+    sa.Column('image', sa.String(length=255), nullable=False),
     sa.Column('description', sa.Text(), nullable=True),
     sa.Column('visibility', sa.Enum('VISIBLE', 'HIDDEN', name='roomvisibility'), nullable=False),
     sa.Column('join_policy', sa.Enum('OPEN', 'APPROVAL_REQUIRED', name='roomjoinpolicy'), nullable=False),
     sa.Column('capacity', sa.Integer(), nullable=True),
-    sa.Column('closes_at', sa.DateTime(timezone=True), nullable=True),
     sa.Column('changed_by', sa.Uuid(), nullable=False),
     sa.Column('changed_at', sa.DateTime(timezone=True), nullable=False),
     sa.CheckConstraint('capacity IS NULL OR capacity > 0', name='ck_study_room_configuration_history_capacity_positive'),
@@ -529,9 +601,13 @@ def upgrade() -> None:
     sa.Column('catalog_id', sa.Uuid(), nullable=True),
     sa.Column('plan_block_id', sa.Uuid(), nullable=True),
     sa.Column('started_at', sa.DateTime(timezone=True), nullable=False),
-    sa.Column('status', sa.Enum('ACTIVE', 'COMPLETED', name='studysessionstatus'), nullable=False),
+    sa.Column('mode', sa.Enum('TIMER', 'OPEN_ENDED', name='studysessionmode'), nullable=False),
+    sa.Column('planned_duration_minutes', sa.Integer(), nullable=True),
+    sa.Column('status', sa.Enum('ACTIVE', 'COMPLETED', 'STALE', name='studysessionstatus'), nullable=False),
     sa.Column('completed_at', sa.DateTime(timezone=True), nullable=True),
-    sa.CheckConstraint("(status = 'ACTIVE' AND completed_at IS NULL) OR (status = 'COMPLETED' AND completed_at IS NOT NULL)", name='ck_study_session_lifecycle'),
+    sa.Column('staled_at', sa.DateTime(timezone=True), nullable=True),
+    sa.CheckConstraint("(mode = 'TIMER' AND planned_duration_minutes IS NOT NULL AND planned_duration_minutes > 0) OR (mode = 'OPEN_ENDED' AND planned_duration_minutes IS NULL)", name='ck_study_session_timing'),
+    sa.CheckConstraint("(status = 'ACTIVE' AND completed_at IS NULL AND staled_at IS NULL) OR (status = 'COMPLETED' AND completed_at IS NOT NULL AND staled_at IS NULL) OR (status = 'STALE' AND completed_at IS NULL AND staled_at IS NOT NULL)", name='ck_study_session_lifecycle'),
     sa.ForeignKeyConstraint(['room_id'], ['study_rooms.id'], ondelete='RESTRICT'),
     sa.PrimaryKeyConstraint('id')
     )
@@ -559,28 +635,6 @@ def upgrade() -> None:
     sa.PrimaryKeyConstraint('campaign_id', 'channel')
     )
     op.create_index('ix_notification_campaign_channel', 'notification_campaign_channels', ['channel', 'campaign_id'], unique=False)
-    op.create_table('study_plan_activity_blocks',
-    sa.Column('block_id', sa.Uuid(), nullable=False),
-    sa.Column('activity_type', sa.Enum('SCHOOL', 'CLASS', 'BREAKFAST', 'LUNCH', 'DINNER', 'REST', 'OTHER', name='activitytype'), nullable=False),
-    sa.ForeignKeyConstraint(['block_id'], ['study_plan_blocks.id'], ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('block_id')
-    )
-    op.create_table('study_plan_learning_blocks',
-    sa.Column('block_id', sa.Uuid(), nullable=False),
-    sa.Column('catalog_id', sa.Uuid(), nullable=False),
-    sa.ForeignKeyConstraint(['block_id'], ['study_plan_blocks.id'], ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('block_id')
-    )
-    op.create_table('study_plan_todo_reports',
-    sa.Column('todo_id', sa.Uuid(), nullable=False),
-    sa.Column('completed', sa.Boolean(), nullable=False),
-    sa.Column('note', sa.Text(), nullable=True),
-    sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
-    sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
-    sa.CheckConstraint("note IS NULL OR btrim(note) <> ''", name='ck_study_plan_todo_reports_note_not_blank'),
-    sa.ForeignKeyConstraint(['todo_id'], ['study_plan_todos.id'], ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('todo_id')
-    )
     op.create_table('study_session_reflections',
     sa.Column('id', sa.Uuid(), nullable=False),
     sa.Column('session_id', sa.Uuid(), nullable=False),
@@ -600,96 +654,11 @@ def upgrade() -> None:
     )
     op.create_index('ix_study_reflection_question_balance', 'study_session_reflections', ['user_id', 'lesson_context', 'question_key'], unique=False)
     op.create_index(op.f('ix_study_session_reflections_user_id'), 'study_session_reflections', ['user_id'], unique=False)
-    op.create_table('study_plan_activity_block_reports',
-    sa.Column('block_id', sa.Uuid(), nullable=False),
-    sa.Column('completed', sa.Boolean(), nullable=False),
-    sa.Column('note', sa.Text(), nullable=True),
-    sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
-    sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
-    sa.CheckConstraint("note IS NULL OR btrim(note) <> ''", name='ck_study_plan_activity_reports_note_not_blank'),
-    sa.ForeignKeyConstraint(['block_id'], ['study_plan_activity_blocks.block_id'], ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('block_id')
-    )
-    op.create_table('study_plan_learning_block_reports',
-    sa.Column('block_id', sa.Uuid(), nullable=False),
-    sa.Column('note', sa.Text(), nullable=True),
-    sa.Column('incomplete_reason', sa.Enum('TIME_SHORTAGE', 'TOPIC_DIFFICULTY', 'DISTRACTION', 'FATIGUE', 'INAPPROPRIATE_PLANNING', 'PERSONAL_PROBLEM', 'OTHER', name='learningincompletereason'), nullable=True),
-    sa.Column('incomplete_reason_other_note', sa.Text(), nullable=True),
-    sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
-    sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
-    sa.CheckConstraint("incomplete_reason_other_note IS NULL OR (incomplete_reason = 'OTHER' AND btrim(incomplete_reason_other_note) <> '')", name='ck_study_plan_learning_reports_other_note'),
-    sa.CheckConstraint("note IS NULL OR btrim(note) <> ''", name='ck_study_plan_learning_reports_note_not_blank'),
-    sa.ForeignKeyConstraint(['block_id'], ['study_plan_learning_blocks.block_id'], ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('block_id')
-    )
-    op.create_table('study_plan_material_blocks',
-    sa.Column('block_id', sa.Uuid(), nullable=False),
-    sa.Column('material', sa.Enum('TEXTBOOK', 'SUPPLEMENTARY_BOOK_LESSON', 'CLASS_NOTES', name='studymaterial'), nullable=False),
-    sa.ForeignKeyConstraint(['block_id'], ['study_plan_learning_blocks.block_id'], ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('block_id')
-    )
-    op.create_table('study_plan_question_blocks',
-    sa.Column('block_id', sa.Uuid(), nullable=False),
-    sa.Column('question_type', sa.Enum('TEST', 'DESCRIPTIVE', name='questiontype'), nullable=False),
-    sa.Column('question_mode', sa.Enum('EDUCATIONAL', 'PRACTICE', 'TIMED', 'EXAM', name='questionmode'), nullable=False),
-    sa.Column('question_origin', sa.Enum('SUPPLEMENTARY_BOOK_LESSON', 'EXAM_QUESTIONS', name='questionorigin'), nullable=False),
-    sa.Column('suggested_question_count', sa.BIGINT(), nullable=True),
-    sa.CheckConstraint('suggested_question_count IS NULL OR suggested_question_count > 0', name='ck_study_plan_question_blocks_count_positive'),
-    sa.ForeignKeyConstraint(['block_id'], ['study_plan_learning_blocks.block_id'], ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('block_id')
-    )
-    op.create_table('study_plan_video_block_instructors',
-    sa.Column('block_id', sa.Uuid(), nullable=False),
-    sa.Column('instructor_id', sa.Uuid(), nullable=False),
-    sa.ForeignKeyConstraint(['block_id'], ['study_plan_learning_blocks.block_id'], ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('block_id', 'instructor_id')
-    )
     op.create_table('study_session_reflection_subjects',
     sa.Column('reflection_id', sa.Uuid(), nullable=False),
     sa.Column('subject_key', sa.String(length=64), nullable=False),
     sa.ForeignKeyConstraint(['reflection_id'], ['study_session_reflections.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('reflection_id', 'subject_key')
-    )
-    op.create_table('study_plan_material_block_resources',
-    sa.Column('block_id', sa.Uuid(), nullable=False),
-    sa.Column('resource_id', sa.Uuid(), nullable=False),
-    sa.ForeignKeyConstraint(['block_id'], ['study_plan_material_blocks.block_id'], ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('block_id', 'resource_id')
-    )
-    op.create_table('study_plan_question_block_resources',
-    sa.Column('block_id', sa.Uuid(), nullable=False),
-    sa.Column('resource_id', sa.Uuid(), nullable=False),
-    sa.ForeignKeyConstraint(['block_id'], ['study_plan_question_blocks.block_id'], ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('block_id', 'resource_id')
-    )
-    op.create_table('study_plan_question_report_blocks',
-    sa.Column('block_id', sa.Uuid(), nullable=False),
-    sa.Column('questions_block_id', sa.Uuid(), nullable=False),
-    sa.ForeignKeyConstraint(['block_id'], ['study_plan_blocks.id'], ondelete='CASCADE'),
-    sa.ForeignKeyConstraint(['questions_block_id'], ['study_plan_question_blocks.block_id'], ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('block_id'),
-    sa.UniqueConstraint('questions_block_id')
-    )
-    op.create_table('study_plan_question_results',
-    sa.Column('report_block_id', sa.Uuid(), nullable=False),
-    sa.Column('actual_question_count', sa.BIGINT(), nullable=False),
-    sa.Column('wrong_question_count', sa.BIGINT(), nullable=False),
-    sa.Column('unanswered_question_count', sa.BIGINT(), nullable=False),
-    sa.Column('wrong_reason', sa.Enum('CARELESSNESS', 'CONCEPTUAL_WEAKNESS', 'FORGETFULNESS', 'CALCULATION_PROBLEM', 'TIME_SHORTAGE', 'OPTION_HESITATION', 'OTHER', name='questionoutcomereason'), nullable=True),
-    sa.Column('unanswered_reason', sa.Enum('CARELESSNESS', 'CONCEPTUAL_WEAKNESS', 'FORGETFULNESS', 'CALCULATION_PROBLEM', 'TIME_SHORTAGE', 'OPTION_HESITATION', 'OTHER', name='questionoutcomereason'), nullable=True),
-    sa.Column('wrong_reason_other_note', sa.Text(), nullable=True),
-    sa.Column('unanswered_reason_other_note', sa.Text(), nullable=True),
-    sa.Column('note', sa.Text(), nullable=True),
-    sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
-    sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
-    sa.CheckConstraint("note IS NULL OR btrim(note) <> ''", name='ck_study_plan_question_results_note_not_blank'),
-    sa.CheckConstraint("unanswered_reason_other_note IS NULL OR (unanswered_reason = 'OTHER' AND btrim(unanswered_reason_other_note) <> '')", name='ck_study_plan_question_results_unanswered_other_note'),
-    sa.CheckConstraint("wrong_reason_other_note IS NULL OR (wrong_reason = 'OTHER' AND btrim(wrong_reason_other_note) <> '')", name='ck_study_plan_question_results_wrong_other_note'),
-    sa.CheckConstraint('(unanswered_question_count = 0 AND unanswered_reason IS NULL) OR (unanswered_question_count > 0 AND unanswered_reason IS NOT NULL)', name='ck_study_plan_question_results_unanswered_reason'),
-    sa.CheckConstraint('(wrong_question_count = 0 AND wrong_reason IS NULL) OR (wrong_question_count > 0 AND wrong_reason IS NOT NULL)', name='ck_study_plan_question_results_wrong_reason'),
-    sa.CheckConstraint('actual_question_count >= 0 AND wrong_question_count >= 0 AND unanswered_question_count >= 0 AND wrong_question_count + unanswered_question_count <= actual_question_count', name='ck_study_plan_question_results_counts'),
-    sa.ForeignKeyConstraint(['report_block_id'], ['study_plan_question_report_blocks.block_id'], ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('report_block_id')
     )
     # ### end Alembic commands ###
 
@@ -697,22 +666,10 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Downgrade schema."""
     # ### commands auto generated by Alembic - please adjust! ###
-    op.drop_table('study_plan_question_results')
-    op.drop_table('study_plan_question_report_blocks')
-    op.drop_table('study_plan_question_block_resources')
-    op.drop_table('study_plan_material_block_resources')
     op.drop_table('study_session_reflection_subjects')
-    op.drop_table('study_plan_video_block_instructors')
-    op.drop_table('study_plan_question_blocks')
-    op.drop_table('study_plan_material_blocks')
-    op.drop_table('study_plan_learning_block_reports')
-    op.drop_table('study_plan_activity_block_reports')
     op.drop_index(op.f('ix_study_session_reflections_user_id'), table_name='study_session_reflections')
     op.drop_index('ix_study_reflection_question_balance', table_name='study_session_reflections')
     op.drop_table('study_session_reflections')
-    op.drop_table('study_plan_todo_reports')
-    op.drop_table('study_plan_learning_blocks')
-    op.drop_table('study_plan_activity_blocks')
     op.drop_index('ix_notification_campaign_channel', table_name='notification_campaign_channels')
     op.drop_table('notification_campaign_channels')
     op.drop_table('gamification_recovery_sessions')
@@ -743,6 +700,9 @@ def downgrade() -> None:
     op.drop_table('study_plan_todos')
     op.drop_index('ix_study_plan_blocks_plan_time', table_name='study_plan_blocks')
     op.drop_table('study_plan_blocks')
+    op.drop_index('uq_study_favorite_plan_todos_fixed_kind', table_name='study_favorite_plan_todos', postgresql_where=sa.text("kind IN ('WAKE_UP', 'SLEEP')"))
+    op.drop_table('study_favorite_plan_todos')
+    op.drop_table('study_favorite_plan_blocks')
     op.drop_index('ix_ranking_contributions_room_user', table_name='ranking_study_contributions')
     op.drop_index('ix_ranking_contributions_room_completed', table_name='ranking_study_contributions')
     op.drop_table('ranking_study_contributions')
@@ -787,13 +747,18 @@ def downgrade() -> None:
     op.drop_index(op.f('ix_study_rooms_owner_id'), table_name='study_rooms')
     op.drop_index('ix_study_rooms_name_trgm', table_name='study_rooms', postgresql_using='gin', postgresql_ops={'name': 'gin_trgm_ops'})
     op.drop_index(op.f('ix_study_rooms_join_policy'), table_name='study_rooms')
+    op.drop_index('ix_study_rooms_discovery_member_count', table_name='study_rooms', postgresql_where=sa.text("status = 'ACTIVE' AND visibility = 'VISIBLE'"))
     op.drop_index('ix_study_rooms_discovery', table_name='study_rooms', postgresql_where=sa.text("status = 'ACTIVE' AND visibility = 'VISIBLE'"))
     op.drop_table('study_rooms')
     op.drop_index('ix_study_plans_student_date', table_name='study_plans')
     op.drop_index('ix_study_plans_creator_date', table_name='study_plans')
     op.drop_table('study_plans')
+    op.drop_index('ix_study_favorite_plans_owner_updated', table_name='study_favorite_plans')
+    op.drop_table('study_favorite_plans')
+    op.drop_table('study_favorite_plan_owners')
     op.drop_index(op.f('ix_ranking_rooms_status'), table_name='ranking_rooms')
     op.drop_table('ranking_rooms')
+    op.drop_table('ranking_progression_metrics')
     op.drop_table('ranking_event_receipts')
     op.drop_table('ranking_consistency_contributions')
     op.drop_index('ix_outbox_events_pending_preparation', table_name='outbox_events', postgresql_where=sa.text("preparation_status = 'PENDING'"))
@@ -814,6 +779,39 @@ def downgrade() -> None:
     op.drop_index(op.f('ix_gamification_activated_referrals_inviter_user_id'), table_name='gamification_activated_referrals')
     op.drop_table('gamification_activated_referrals')
     op.drop_table('gamification_achievement_definitions')
+    op.drop_index('ix_feedback_submission_page', table_name='feedback_submissions')
+    op.drop_table('feedback_submissions')
     op.drop_index('ix_counselor_relation_students_counselor', table_name='counselor_relation_students', postgresql_where=sa.text('assigned_counselor_id IS NOT NULL'))
     op.drop_table('counselor_relation_students')
+    for enum_name in (
+        'accountstatus',
+        'achievementcode',
+        'audiencekind',
+        'blockkind',
+        'campaignstatus',
+        'eventhandlerdeliverystatus',
+        'eventpreparationstatus',
+        'invitationstatus',
+        'joinrequeststatus',
+        'leaderboardkind',
+        'membershiprole',
+        'membershipstatus',
+        'notificationchannel',
+        'notificationorigin',
+        'plansource',
+        'platformrole',
+        'rankingmembershipstatus',
+        'rankingroomstatus',
+        'recoverychallengecode',
+        'recoverystatus',
+        'reststatus',
+        'roomjoinpolicy',
+        'roomstatus',
+        'roomvisibility',
+        'streakdaystatus',
+        'studysessionmode',
+        'studysessionstatus',
+        'todokind',
+    ):
+        postgresql.ENUM(name=enum_name).drop(op.get_bind(), checkfirst=True)
     # ### end Alembic commands ###

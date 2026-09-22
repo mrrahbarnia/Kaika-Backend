@@ -65,13 +65,17 @@ def test_room_image_must_be_nonblank_and_at_most_255_characters(image: str) -> N
 
 
 def test_hidden_open_room_admits_immediately_without_code() -> None:
-    aggregate = room(visibility=domain.RoomVisibility.HIDDEN)
+    owner = uid()
+    aggregate = room(owner=owner, visibility=domain.RoomVisibility.HIDDEN)
     aggregate.collect_events()
     member = uid()
 
     aggregate.join_open(user_id=member, at=NOW + timedelta(minutes=1))
     assert aggregate.active_membership(member)
-    assert isinstance(aggregate.events[-1], domain.UserJoinedStudyRoom)
+    event = aggregate.events[-1]
+    assert isinstance(event, domain.UserJoinedStudyRoom)
+    assert event.owner_id == owner
+    assert event.accepted_by is None
 
 
 def test_hidden_approval_room_creates_request_without_code() -> None:
@@ -143,6 +147,69 @@ def test_join_request_captures_owner_after_ownership_transfer() -> None:
     event = aggregate.events[-1]
     assert isinstance(event, domain.StudyRoomJoinRequested)
     assert event.owner_id == new_owner
+
+
+def test_join_event_captures_owner_and_accepting_moderator() -> None:
+    owner = uid()
+    admin = uid()
+    owner_accepted_user = uid()
+    admin_accepted_user = uid()
+    aggregate = room(
+        owner=owner,
+        capacity=4,
+        policy=domain.RoomJoinPolicy.APPROVAL_REQUIRED,
+    )
+
+    admin_request_id = domain.JoinRequestId(uuid4())
+    aggregate.request_join(
+        request_id=admin_request_id,
+        user_id=admin,
+        at=NOW + timedelta(minutes=1),
+    )
+    aggregate.accept_join_request(
+        request_id=admin_request_id,
+        decided_by=owner,
+        at=NOW + timedelta(minutes=2),
+    )
+    aggregate.assign_admin(
+        user_id=admin,
+        assigned_by=owner,
+        at=NOW + timedelta(minutes=3),
+    )
+    aggregate.collect_events()
+
+    owner_decided_request_id = domain.JoinRequestId(uuid4())
+    aggregate.request_join(
+        request_id=owner_decided_request_id,
+        user_id=owner_accepted_user,
+        at=NOW + timedelta(minutes=4),
+    )
+    aggregate.accept_join_request(
+        request_id=owner_decided_request_id,
+        decided_by=owner,
+        at=NOW + timedelta(minutes=5),
+    )
+    owner_event = aggregate.events[-1]
+
+    admin_decided_request_id = domain.JoinRequestId(uuid4())
+    aggregate.request_join(
+        request_id=admin_decided_request_id,
+        user_id=admin_accepted_user,
+        at=NOW + timedelta(minutes=6),
+    )
+    aggregate.accept_join_request(
+        request_id=admin_decided_request_id,
+        decided_by=admin,
+        at=NOW + timedelta(minutes=7),
+    )
+    admin_event = aggregate.events[-1]
+
+    assert isinstance(owner_event, domain.UserJoinedStudyRoom)
+    assert owner_event.owner_id == owner
+    assert owner_event.accepted_by == owner
+    assert isinstance(admin_event, domain.UserJoinedStudyRoom)
+    assert admin_event.owner_id == owner
+    assert admin_event.accepted_by == admin
 
 
 def test_join_request_rejection_captures_owner_and_actual_moderator() -> None:
@@ -331,6 +398,21 @@ def test_only_owner_leaving_preserves_history_and_soft_deletes() -> None:
         "StudyRoomSoftDeleted",
         "UserLeftStudyRoom",
     ]
+    event = aggregate.events[-1]
+    assert isinstance(event, domain.UserLeftStudyRoom)
+    assert event.owner_id == owner
+
+
+def test_member_leave_captures_current_owner() -> None:
+    owner = uid()
+    member = uid()
+    aggregate = room(owner=owner)
+    aggregate.join_open(user_id=member, at=NOW + timedelta(minutes=1))
+    aggregate.leave(user_id=member, at=NOW + timedelta(minutes=2))
+
+    event = aggregate.events[-1]
+    assert isinstance(event, domain.UserLeftStudyRoom)
+    assert event.owner_id == owner
 
 
 def test_member_can_leave_and_rejoin_without_erasing_history() -> None:
@@ -613,10 +695,16 @@ def test_capacity_cannot_be_lowered_below_active_membership() -> None:
         )
 
 
-def test_non_owner_cannot_edit_or_remove_members() -> None:
-    aggregate = room()
+def test_non_moderator_cannot_edit_or_remove_members() -> None:
+    owner = uid()
+    admin = uid()
     member = uid()
-    aggregate.join_open(user_id=member, at=NOW + timedelta(minutes=1))
+    aggregate = room(owner=owner)
+    aggregate.join_open(user_id=admin, at=NOW + timedelta(minutes=1))
+    aggregate.assign_admin(
+        user_id=admin, assigned_by=owner, at=NOW + timedelta(minutes=2)
+    )
+    aggregate.join_open(user_id=member, at=NOW + timedelta(minutes=3))
 
     with pytest.raises(domain.RoomOwnerRequired):
         aggregate.update_configuration(
@@ -627,12 +715,49 @@ def test_non_owner_cannot_edit_or_remove_members() -> None:
             visibility=aggregate.visibility,
             join_policy=aggregate.join_policy,
             capacity=aggregate.capacity,
-            at=NOW + timedelta(minutes=2),
+            at=NOW + timedelta(minutes=4),
         )
-    with pytest.raises(domain.RoomOwnerRequired):
+    with pytest.raises(domain.RoomModeratorRequired):
         aggregate.remove_member(
-            user_id=member, removed_by=member, at=NOW + timedelta(minutes=2)
+            user_id=member, removed_by=member, at=NOW + timedelta(minutes=4)
         )
+
+
+def test_admin_can_remove_member_but_not_owner_or_peer_admin() -> None:
+    owner = uid()
+    admin = uid()
+    peer_admin = uid()
+    member = uid()
+    aggregate = room(owner=owner, capacity=5)
+    for index, user_id in enumerate((admin, peer_admin, member), start=1):
+        aggregate.join_open(user_id=user_id, at=NOW + timedelta(minutes=index))
+    aggregate.assign_admin(
+        user_id=admin, assigned_by=owner, at=NOW + timedelta(minutes=4)
+    )
+    aggregate.assign_admin(
+        user_id=peer_admin, assigned_by=owner, at=NOW + timedelta(minutes=5)
+    )
+
+    with pytest.raises(domain.MemberRemovalNotAllowed):
+        aggregate.remove_member(
+            user_id=owner, removed_by=admin, at=NOW + timedelta(minutes=6)
+        )
+    with pytest.raises(domain.MemberRemovalNotAllowed):
+        aggregate.remove_member(
+            user_id=peer_admin, removed_by=admin, at=NOW + timedelta(minutes=6)
+        )
+    with pytest.raises(domain.MemberRemovalNotAllowed):
+        aggregate.remove_member(
+            user_id=admin, removed_by=admin, at=NOW + timedelta(minutes=6)
+        )
+
+    aggregate.remove_member(
+        user_id=member, removed_by=admin, at=NOW + timedelta(minutes=6)
+    )
+    event = aggregate.events[-1]
+    assert isinstance(event, domain.UserRemovedFromStudyRoom)
+    assert event.owner_id == owner
+    assert event.removed_by == admin
 
 
 def test_owner_removes_member_and_preserves_ended_membership() -> None:
@@ -650,6 +775,10 @@ def test_owner_removes_member_and_preserves_ended_membership() -> None:
     assert membership.status is domain.MembershipStatus.LEFT
     assert membership.left_at == NOW + timedelta(minutes=2)
     assert isinstance(aggregate.events[-1], domain.UserRemovedFromStudyRoom)
+    event = aggregate.events[-1]
+    assert isinstance(event, domain.UserRemovedFromStudyRoom)
+    assert event.owner_id == owner
+    assert event.removed_by == owner
 
 
 def test_archived_room_configuration_is_immutable() -> None:

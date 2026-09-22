@@ -430,7 +430,7 @@ async def leave_room(
     responses=documented_errors(
         {
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_403_FORBIDDEN: "Room-owner permission is required.",
+            status.HTTP_403_FORBIDDEN: "Room-moderator permission is required.",
             status.HTTP_404_NOT_FOUND: "The room or membership was not found.",
             status.HTTP_409_CONFLICT: "The member cannot be removed.",
         }

@@ -17,7 +17,11 @@ from src.modules.events import EventConsumer, OutboxWriter, RetryPolicy, event_t
 from src.modules.events.application import DEFAULT_REGISTRY
 from src.modules.events.entrypoint.worker import load_handler_modules
 from src.modules.events.infrastructure import PostgresEventRepo
-from src.modules.events.infrastructure.db_models import OutboxEvent
+from src.modules.events.infrastructure.db_models import (
+    EventHandlerDelivery,
+    OutboxEvent,
+)
+from src.modules.events.types import EventHandlerDeliveryStatus, EventId
 from src.modules.identity import domain as identity_domain
 from src.modules.identity.application import TokenIdentity
 from src.modules.identity.entrypoint.api.v1.dependencies import (
@@ -102,8 +106,39 @@ async def _seed_user(
         )
 
 
+async def _requeue_completed_delivery(
+    session_maker: async_sessionmaker[AsyncSession],
+    *,
+    event_id: EventId,
+    handler_name: str | None = None,
+) -> None:
+    now = datetime.now(UTC)
+    statement = sa.update(EventHandlerDelivery).where(
+        EventHandlerDelivery.event_id == event_id,
+        EventHandlerDelivery.status == EventHandlerDeliveryStatus.COMPLETED,
+    )
+    if handler_name is not None:
+        statement = statement.where(EventHandlerDelivery.handler_name == handler_name)
+    async with session_maker.begin() as session:
+        delivery_id = await session.scalar(
+            statement.values(
+                {
+                    EventHandlerDelivery.status: EventHandlerDeliveryStatus.RETRY,
+                    EventHandlerDelivery.attempt_count: 0,
+                    EventHandlerDelivery.next_attempt_at: now,
+                    EventHandlerDelivery.completed_at: None,
+                    EventHandlerDelivery.last_error: None,
+                    EventHandlerDelivery.last_error_at: None,
+                    EventHandlerDelivery.updated_at: now,
+                }
+            )
+            .returning(EventHandlerDelivery.id)
+        )
+    assert delivery_id is not None
+
+
 @pytest.mark.e2e
-def test_room_join_request_notifies_only_owner_through_outbox(
+def test_study_room_join_notifications_route_through_outbox(
     notifications_containers: ContainerEndpoints,
 ) -> None:
     session_maker = _configure(notifications_containers)
@@ -120,13 +155,23 @@ def test_room_join_request_notifies_only_owner_through_outbox(
         admin_id = uuid4()
         requester_id = uuid4()
         second_requester_id = uuid4()
+        admin_accepted_user_id = uuid4()
+        direct_joiner_id = uuid4()
+        leaving_member_id = uuid4()
+        admin_removed_member_id = uuid4()
+        owner_removed_member_id = uuid4()
         outsider_id = uuid4()
         users: tuple[tuple[UUID, str], ...] = (
             (owner_id, "+989120000011"),
             (admin_id, "+989120000012"),
             (requester_id, "+989120000013"),
             (second_requester_id, "+989120000014"),
-            (outsider_id, "+989120000015"),
+            (admin_accepted_user_id, "+989120000015"),
+            (direct_joiner_id, "+989120000016"),
+            (leaving_member_id, "+989120000017"),
+            (admin_removed_member_id, "+989120000018"),
+            (owner_removed_member_id, "+989120000019"),
+            (outsider_id, "+989120000020"),
         )
         for user_id, phone_number in users:
             await _seed_user(
@@ -140,6 +185,15 @@ def test_room_join_request_notifies_only_owner_through_outbox(
         admin_headers: dict[str, str] = _headers(admin_id)
         requester_headers: dict[str, str] = _headers(requester_id)
         second_requester_headers: dict[str, str] = _headers(second_requester_id)
+        admin_accepted_user_headers: dict[str, str] = _headers(
+            admin_accepted_user_id
+        )
+        direct_joiner_headers: dict[str, str] = _headers(direct_joiner_id)
+        leaving_member_headers: dict[str, str] = _headers(leaving_member_id)
+        admin_removed_member_headers: dict[str, str] = _headers(
+            admin_removed_member_id
+        )
+        owner_removed_member_headers: dict[str, str] = _headers(owner_removed_member_id)
         outsider_headers: dict[str, str] = _headers(outsider_id)
         load_handler_modules()
         consumer = EventConsumer(
@@ -231,7 +285,7 @@ def test_room_join_request_notifies_only_owner_through_outbox(
                         .limit(1)
                     )
                 assert event_id is not None
-                assert await consumer.replay_deliveries(event_id=event_id) == 1
+                await _requeue_completed_delivery(session_maker, event_id=event_id)
                 replayed = await consumer.run_once()
                 assert replayed.completed_deliveries == 1
 
@@ -258,6 +312,99 @@ def test_room_join_request_notifies_only_owner_through_outbox(
                     json={"role": "admin"},
                 )
                 assert admin_assigned.status_code == 200
+
+                admin_accepted_join = await client.post(
+                    f"/v1/study/rooms/{room_id}/join",
+                    headers=admin_accepted_user_headers,
+                )
+                assert admin_accepted_join.status_code == 201
+                admin_accepted_request_id = admin_accepted_join.json()["data"][
+                    "request_id"
+                ]
+                accepted_by_admin = await client.patch(
+                    f"/v1/study/rooms/{room_id}/join-requests/"
+                    f"{admin_accepted_request_id}",
+                    headers=admin_headers,
+                    json={"decision": "accepted"},
+                )
+                assert accepted_by_admin.status_code == 200
+
+                open_room = await client.post(
+                    "/v1/study/rooms",
+                    headers=owner_headers,
+                    json={
+                        "name": "Direct join notification room",
+                        "image": "open-room-image",
+                        "description": None,
+                        "visibility": "visible",
+                        "join_policy": "open",
+                        "capacity": 10,
+                    },
+                )
+                assert open_room.status_code == 201, open_room.text
+                open_room_id = open_room.json()["data"]["room_id"]
+                directly_joined = await client.post(
+                    f"/v1/study/rooms/{open_room_id}/join",
+                    headers=direct_joiner_headers,
+                )
+                assert directly_joined.status_code == 201, directly_joined.text
+
+                for member_headers in (
+                    leaving_member_headers,
+                    admin_removed_member_headers,
+                    owner_removed_member_headers,
+                ):
+                    member_joined = await client.post(
+                        f"/v1/study/rooms/{room_id}/join",
+                        headers=member_headers,
+                    )
+                    assert member_joined.status_code == 201
+                    member_request_id = member_joined.json()["data"]["request_id"]
+                    member_accepted = await client.patch(
+                        f"/v1/study/rooms/{room_id}/join-requests/"
+                        f"{member_request_id}",
+                        headers=owner_headers,
+                        json={"decision": "accepted"},
+                    )
+                    assert member_accepted.status_code == 200
+
+                member_left = await client.delete(
+                    f"/v1/study/rooms/{room_id}/memberships/me",
+                    headers=leaving_member_headers,
+                )
+                assert member_left.status_code == 200
+                admin_removed = await client.delete(
+                    f"/v1/study/rooms/{room_id}/memberships/{admin_removed_member_id}",
+                    headers=admin_headers,
+                )
+                assert admin_removed.status_code == 200
+                owner_removed = await client.delete(
+                    f"/v1/study/rooms/{room_id}/memberships/{owner_removed_member_id}",
+                    headers=owner_headers,
+                )
+                assert owner_removed.status_code == 200
+
+                self_departure_room = await client.post(
+                    "/v1/study/rooms",
+                    headers=owner_headers,
+                    json={
+                        "name": "Owner departure room",
+                        "image": "owner-departure-image",
+                        "description": None,
+                        "visibility": "visible",
+                        "join_policy": "open",
+                        "capacity": 10,
+                    },
+                )
+                assert self_departure_room.status_code == 201
+                self_departure_room_id = self_departure_room.json()["data"][
+                    "room_id"
+                ]
+                owner_left = await client.delete(
+                    f"/v1/study/rooms/{self_departure_room_id}/memberships/me",
+                    headers=owner_headers,
+                )
+                assert owner_left.status_code == 200
 
                 owner_rejected = await client.patch(
                     f"/v1/study/rooms/{room_id}/join-requests/{request_id}",
@@ -337,7 +484,60 @@ def test_room_join_request_notifies_only_owner_through_outbox(
                     for item in owner_rejections
                 )
 
-                for headers in (admin_headers, outsider_headers):
+                owner_joined_notifications = [
+                    item
+                    for item in owner_rejection_items
+                    if item["kind"] == "study_room_user_joined"
+                ]
+                assert len(owner_joined_notifications) == 2
+                assert {
+                    (
+                        item["metadata"]["room_id"],
+                        item["metadata"]["user_id"],
+                        item["metadata"].get("accepted_by"),
+                    )
+                    for item in owner_joined_notifications
+                } == {
+                    (room_id, str(admin_accepted_user_id), str(admin_id)),
+                    (open_room_id, str(direct_joiner_id), None),
+                }
+                assert all(
+                    item["metadata"]["user_id"] != str(admin_id)
+                    for item in owner_joined_notifications
+                )
+
+                owner_left_notifications = [
+                    item
+                    for item in owner_rejection_items
+                    if item["kind"] == "study_room_user_left"
+                ]
+                assert len(owner_left_notifications) == 1
+                assert owner_left_notifications[0]["metadata"] == {
+                    "room_id": room_id,
+                    "user_id": str(leaving_member_id),
+                }
+
+                owner_removed_notifications = [
+                    item
+                    for item in owner_rejection_items
+                    if item["kind"] == "study_room_user_removed_by_admin"
+                ]
+                assert len(owner_removed_notifications) == 1
+                assert owner_removed_notifications[0]["metadata"] == {
+                    "room_id": room_id,
+                    "user_id": str(admin_removed_member_id),
+                    "removed_by": str(admin_id),
+                }
+
+                for headers in (
+                    admin_headers,
+                    admin_accepted_user_headers,
+                    direct_joiner_headers,
+                    leaving_member_headers,
+                    admin_removed_member_headers,
+                    owner_removed_member_headers,
+                    outsider_headers,
+                ):
                     page = await client.get("/v1/notifications", headers=headers)
                     assert page.status_code == 200
                     assert page.json()["data"]["items"] == []
@@ -355,8 +555,9 @@ def test_room_join_request_notifies_only_owner_through_outbox(
                         .limit(1)
                     )
                 assert rejection_event_id is not None
-                assert (
-                    await consumer.replay_deliveries(event_id=rejection_event_id) == 1
+                await _requeue_completed_delivery(
+                    session_maker,
+                    event_id=rejection_event_id,
                 )
                 rejection_replay = await consumer.run_once()
                 assert rejection_replay.completed_deliveries == 1
@@ -387,6 +588,81 @@ def test_room_join_request_notifies_only_owner_through_outbox(
                     sum(
                         item["kind"] == "study_room_join_request_rejected"
                         for item in replayed_requester_items
+                    )
+                    == 1
+                )
+
+                async with session_maker() as session:
+                    joined_event_id = await session.scalar(
+                        sa.select(OutboxEvent.id)
+                        .where(
+                            OutboxEvent.event_type
+                            == event_type_for(study_domain.UserJoinedStudyRoom)
+                        )
+                        .order_by(OutboxEvent.id.desc())
+                        .limit(1)
+                    )
+                assert joined_event_id is not None
+                await _requeue_completed_delivery(
+                    session_maker,
+                    event_id=joined_event_id,
+                    handler_name=(
+                        "src.modules.notifications.application.event_handlers:"
+                        "notify_study_room_user_joined"
+                    ),
+                )
+                joined_replay = await consumer.run_once()
+                assert joined_replay.completed_deliveries == 1
+                replayed_join_page = await client.get(
+                    "/v1/notifications", headers=owner_headers
+                )
+                replayed_join_items = cast(
+                    list[dict[str, Any]],
+                    replayed_join_page.json()["data"]["items"],
+                )
+                assert (
+                    sum(
+                        item["kind"] == "study_room_user_joined"
+                        for item in replayed_join_items
+                    )
+                    == 2
+                )
+
+                async with session_maker() as session:
+                    removed_event_id = await session.scalar(
+                        sa.select(OutboxEvent.id)
+                        .where(
+                            OutboxEvent.event_type
+                            == event_type_for(
+                                study_domain.UserRemovedFromStudyRoom
+                            )
+                        )
+                        .order_by(OutboxEvent.id.desc())
+                        .offset(1)
+                        .limit(1)
+                    )
+                assert removed_event_id is not None
+                await _requeue_completed_delivery(
+                    session_maker,
+                    event_id=removed_event_id,
+                    handler_name=(
+                        "src.modules.notifications.application.event_handlers:"
+                        "notify_study_room_user_removed_by_admin"
+                    ),
+                )
+                removed_replay = await consumer.run_once()
+                assert removed_replay.completed_deliveries == 1
+                replayed_removed_owner_page = await client.get(
+                    "/v1/notifications", headers=owner_headers
+                )
+                replayed_removed_owner_items = cast(
+                    list[dict[str, Any]],
+                    replayed_removed_owner_page.json()["data"]["items"],
+                )
+                assert (
+                    sum(
+                        item["kind"] == "study_room_user_removed_by_admin"
+                        for item in replayed_removed_owner_items
                     )
                     == 1
                 )
@@ -436,6 +712,74 @@ def test_room_join_request_notifies_only_owner_through_outbox(
                     == 1
                 )
 
+                legacy_left_event = study_domain.UserLeftStudyRoom(
+                    room_id=study_domain.RoomId(UUID(room_id)),
+                    user_id=study_domain.UserId(outsider_id),
+                    owner_id=None,
+                )
+                legacy_removed_event = study_domain.UserRemovedFromStudyRoom(
+                    room_id=study_domain.RoomId(UUID(room_id)),
+                    user_id=study_domain.UserId(outsider_id),
+                    removed_by=study_domain.UserId(admin_id),
+                    owner_id=None,
+                )
+                async with session_maker.begin() as session:
+                    await OutboxWriter(PostgresEventRepo()).write(
+                        session=session,
+                        events=(legacy_left_event, legacy_removed_event),
+                        schema_version=1,
+                    )
+                legacy_membership_result = await consumer.run_once()
+                assert legacy_membership_result.dead_lettered_events == 0
+                legacy_membership_owner_page = await client.get(
+                    "/v1/notifications", headers=owner_headers
+                )
+                legacy_membership_owner_items = cast(
+                    list[dict[str, Any]],
+                    legacy_membership_owner_page.json()["data"]["items"],
+                )
+                assert (
+                    sum(
+                        item["kind"] == "study_room_user_left"
+                        for item in legacy_membership_owner_items
+                    )
+                    == 1
+                )
+                assert (
+                    sum(
+                        item["kind"] == "study_room_user_removed_by_admin"
+                        for item in legacy_membership_owner_items
+                    )
+                    == 1
+                )
+
+                legacy_joined_event = study_domain.UserJoinedStudyRoom(
+                    room_id=study_domain.RoomId(UUID(room_id)),
+                    user_id=study_domain.UserId(outsider_id),
+                )
+                async with session_maker.begin() as session:
+                    await OutboxWriter(PostgresEventRepo()).write(
+                        session=session,
+                        events=(legacy_joined_event,),
+                        schema_version=1,
+                    )
+                legacy_joined_result = await consumer.run_once()
+                assert legacy_joined_result.dead_lettered_events == 0
+                owner_after_legacy_join = await client.get(
+                    "/v1/notifications", headers=owner_headers
+                )
+                owner_after_legacy_join_items = cast(
+                    list[dict[str, Any]],
+                    owner_after_legacy_join.json()["data"]["items"],
+                )
+                assert (
+                    sum(
+                        item["kind"] == "study_room_user_joined"
+                        for item in owner_after_legacy_join_items
+                    )
+                    == 2
+                )
+
                 properties = cast(
                     dict[str, Any],
                     app.openapi()["components"]["schemas"]["NotificationOut"][
@@ -451,6 +795,9 @@ def test_room_join_request_notifies_only_owner_through_outbox(
                     ],
                 )
                 assert {
+                    "study_room_user_joined",
+                    "study_room_user_left",
+                    "study_room_user_removed_by_admin",
                     "study_room_join_request_rejected",
                     "study_room_join_request_rejected_by_admin",
                 } <= set(kind_values)
