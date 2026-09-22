@@ -106,6 +106,12 @@ class SessionStartRoomProjection:
     has_active_membership: bool
 
 
+@dataclass(frozen=True)
+class RoomNameProjection:
+    room_id: domain.RoomId
+    name: str
+
+
 class StudyRoomRepo:
     async def add(self, session: AsyncSession, room: domain.StudyRoom) -> None:
         await session.execute(
@@ -735,6 +741,22 @@ class StudyReflectionRepo:
 
 
 class StudyReadRepo:
+    async def room_names(
+        self,
+        session: AsyncSession,
+        *,
+        room_ids: tuple[domain.RoomId, ...],
+    ) -> list[RoomNameProjection]:
+        statement = sa.select(StudyRoomModel.id, StudyRoomModel.name).where(
+            StudyRoomModel.id.in_(room_ids),
+            StudyRoomModel.status != domain.RoomStatus.SOFT_DELETED,
+        )
+        rows = (await session.execute(statement)).tuples().all()
+        return [
+            RoomNameProjection(room_id=domain.RoomId(room_id), name=name)
+            for room_id, name in rows
+        ]
+
     async def active_room_session_summary(
         self,
         session: AsyncSession,

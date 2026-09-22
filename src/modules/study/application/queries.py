@@ -24,6 +24,8 @@ from .models import (
     RoomCallerStatus,
     RoomDetail,
     RoomDetailView,
+    RoomNameView,
+    RoomNamesResult,
     RoomPage,
     RoomSort,
 )
@@ -222,6 +224,25 @@ class StudyQueryService:
                 limit=limit,
                 total_count=total_count,
             )
+
+    async def get_room_names(
+        self, room_ids: tuple[domain.RoomId, ...]
+    ) -> RoomNamesResult:
+        async with self._session_maker.begin() as session:
+            rows = await self._read_repo.room_names(session, room_ids=room_ids)
+
+        names_by_id: dict[domain.RoomId, str] = {
+            row.room_id: row.name for row in rows
+        }
+        if len(names_by_id) != len(room_ids):
+            raise errors.StudyRoomNotFound()
+
+        return RoomNamesResult(
+            items=tuple(
+                RoomNameView(room_id=room_id, name=names_by_id[room_id])
+                for room_id in room_ids
+            )
+        )
 
     async def _room_page(
         self,

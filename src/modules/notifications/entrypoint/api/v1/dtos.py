@@ -24,15 +24,35 @@ class NotificationOut(BaseModel):
     metadata: Annotated[
         dict[str, str | int],
         Field(
-            description=(
-                "Stable kind-specific values used by clients to render copy and "
-                "navigate to the referenced resource."
-            )
+            description="""
+            Stable kind-specific metadata. Use `kind` to select the shape:
+
+            - `counselor_invitation_received`: `invitation_id` (string UUID),
+              `counselor_id` (string UUID).
+            - `counselor_invitation_answered`: `invitation_id` (string UUID),
+              `student_id` (string UUID), `decision` (string: `accepted` or
+              `rejected`).
+            - `study_room_join_requested`: `room_id` (string UUID),
+              `request_id` (string UUID), `requester_id` (string UUID).
+            - `study_room_user_joined`: `room_id` (string UUID), `user_id`
+              (string UUID), and optional `accepted_by` (string UUID).
+            - `study_room_user_left`: `room_id` (string UUID), `user_id`
+              (string UUID).
+            - `study_room_user_removed_by_admin`: `room_id` (string UUID),
+              `user_id` (string UUID), `removed_by` (string UUID).
+            - `study_room_join_request_rejected`: `room_id` (string UUID),
+              `request_id` (string UUID).
+            - `study_room_join_request_rejected_by_admin`: `room_id` (string
+              UUID), `request_id` (string UUID), `requester_id` (string UUID),
+              `rejected_by` (string UUID).
+
+            Automated notification metadata is intended for client-side copy and
+            navigation. UUID values are serialized as strings.
+            """
         ),
     ]
     published_at: datetime
     is_read: bool
-    read_at: datetime | None
 
 
 class NotificationPageOut(BaseModel):

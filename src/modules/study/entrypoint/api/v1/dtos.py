@@ -156,6 +156,25 @@ class RoomSummaryOut(BaseModel):
     created_at: datetime
 
 
+class RoomNamesQueryIn(BaseModel):
+    room_ids: Annotated[list[domain.RoomId], Field(min_length=1, max_length=100)]
+
+    @model_validator(mode="after")
+    def validate_unique_ids(self) -> Self:
+        if len(self.room_ids) != len(set(self.room_ids)):
+            raise ValueError("room_ids must be unique")
+        return self
+
+
+class RoomNameOut(BaseModel):
+    room_id: domain.RoomId
+    name: str
+
+
+class RoomNamesQueryOut(BaseModel):
+    items: tuple[RoomNameOut, ...]
+
+
 class _RoomListSummaryBaseOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

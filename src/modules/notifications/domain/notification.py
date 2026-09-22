@@ -21,8 +21,9 @@ class NotificationOrigin(StrEnum):
 
 
 class NotificationKind(StrEnum):
-    ACHIEVEMENT_EARNED = auto()
-    FROZEN_DAYS_REFILLED = auto()
+    # ACHIEVEMENT_EARNED = auto()
+    # FROZEN_DAYS_REFILLED = auto()
+    # ADMIN_BROADCAST = auto()
     COUNSELOR_INVITATION_RECEIVED = auto()
     COUNSELOR_INVITATION_ANSWERED = auto()
     STUDY_ROOM_JOIN_REQUESTED = auto()
@@ -31,7 +32,6 @@ class NotificationKind(StrEnum):
     STUDY_ROOM_USER_REMOVED_BY_ADMIN = auto()
     STUDY_ROOM_JOIN_REQUEST_REJECTED = auto()
     STUDY_ROOM_JOIN_REQUEST_REJECTED_BY_ADMIN = auto()
-    ADMIN_BROADCAST = auto()
 
 
 class AudienceKind(StrEnum):

@@ -156,6 +156,39 @@ async def discover_rooms(
     )
 
 
+@router.post(
+    "/rooms/names/query",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.RoomNamesQueryOut],
+    response_description="Study room names retrieved.",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_404_NOT_FOUND: "At least one study room was not found.",
+            status.HTTP_422_UNPROCESSABLE_CONTENT: "The room ID list is invalid.",
+        }
+    ),
+)
+async def query_room_names(
+    payload: dtos.RoomNamesQueryIn,
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    query: Annotated[
+        application.StudyQueryService,
+        Depends(dependencies.get_study_query_service),
+    ],
+) -> HTTPResponse[dtos.RoomNamesQueryOut]:
+    try:
+        result = await query.get_room_names(tuple(payload.room_ids))
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse(
+        success=True,
+        message="Study room names retrieved.",
+        data=dtos.RoomNamesQueryOut.model_validate(result, from_attributes=True),
+    )
+
+
 @router.get(
     "/rooms/mine",
     status_code=status.HTTP_200_OK,

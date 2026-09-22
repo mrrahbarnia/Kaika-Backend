@@ -1329,6 +1329,74 @@ def test_study_room_search_sort_projections_and_cursors(
                 ] == [str(archived_id)]
                 assert mine_name_search.json()["data"]["total_count"] == 1
 
+                room_names = await client.post(
+                    "/v1/study/rooms/names/query",
+                    json={
+                        "room_ids": [
+                            str(archived_id),
+                            str(hidden_id),
+                            str(alpha_id),
+                        ]
+                    },
+                    headers=viewer_headers,
+                )
+                assert room_names.status_code == 200
+                assert room_names.json()["data"] == {
+                    "items": [
+                        {"room_id": str(archived_id), "name": "Archived Focus"},
+                        {"room_id": str(hidden_id), "name": "Hidden Focus"},
+                        {"room_id": str(alpha_id), "name": "Alpha Focus"},
+                    ]
+                }
+                assert (
+                    await client.post(
+                        "/v1/study/rooms/names/query",
+                        json={"room_ids": [str(deleted_id)]},
+                        headers=viewer_headers,
+                    )
+                ).status_code == 404
+                assert (
+                    await client.post(
+                        "/v1/study/rooms/names/query",
+                        json={"room_ids": [str(uuid7())]},
+                        headers=viewer_headers,
+                    )
+                ).status_code == 404
+                assert (
+                    await client.post(
+                        "/v1/study/rooms/names/query",
+                        json={"room_ids": [str(alpha_id), str(alpha_id)]},
+                        headers=viewer_headers,
+                    )
+                ).status_code == 422
+                assert (
+                    await client.post(
+                        "/v1/study/rooms/names/query",
+                        json={"room_ids": []},
+                        headers=viewer_headers,
+                    )
+                ).status_code == 422
+                assert (
+                    await client.post(
+                        "/v1/study/rooms/names/query",
+                        json={"room_ids": [str(uuid7()) for _ in range(101)]},
+                        headers=viewer_headers,
+                    )
+                ).status_code == 422
+                assert (
+                    await client.post(
+                        "/v1/study/rooms/names/query",
+                        json={"room_ids": ["not-a-uuid"]},
+                        headers=viewer_headers,
+                    )
+                ).status_code == 422
+                assert (
+                    await client.post(
+                        "/v1/study/rooms/names/query",
+                        json={"room_ids": [str(alpha_id)]},
+                    )
+                ).status_code == 401
+
                 for sort in ("newest", "members", "online_members"):
                     mine_sorted = await client.get(
                         "/v1/study/rooms/mine",
@@ -1426,6 +1494,22 @@ def test_study_room_search_sort_projections_and_cursors(
                     assert {"text", "sort", "cursor", "limit"} <= parameter_names
                     expected_responses: set[str] = {"200", "400", "401", "422"}
                     assert set(operation["responses"]) == expected_responses
+                names_operation = schema["paths"][
+                    "/v1/study/rooms/names/query"
+                ]["post"]
+                assert set(names_operation["responses"]) == {
+                    "200",
+                    "401",
+                    "404",
+                    "422",
+                }
+                assert names_operation["requestBody"]["required"] is True
+                assert set(schemas["RoomNamesQueryIn"]["properties"]) == {"room_ids"}
+                assert set(schemas["RoomNamesQueryOut"]["properties"]) == {"items"}
+                assert set(schemas["RoomNameOut"]["properties"]) == {
+                    "room_id",
+                    "name",
+                }
                 assert schema["components"]["schemas"]["RoomSort"]["enum"] == [
                     "newest",
                     "members",

@@ -29,6 +29,7 @@ from src.modules.identity.entrypoint.api.v1.dependencies import (
 )
 from src.modules.identity.infra import JWT
 from src.modules.identity.infra.db_models import AccountModel, ProfileModel
+from src.modules.notifications.infra.db_models import NotificationReadReceiptModel
 from src.modules.study import domain as study_domain
 from src.shared.entrypoint.dependencies import get_redis_client, get_session_maker
 
@@ -780,6 +781,87 @@ def test_study_room_join_notifications_route_through_outbox(
                     == 2
                 )
 
+                unauthenticated_bulk_read = await client.put(
+                    "/v1/notifications/read-all"
+                )
+                assert unauthenticated_bulk_read.status_code == 401
+                unavailable_recipient_bulk_read = await client.put(
+                    "/v1/notifications/read-all", headers=_headers(uuid4())
+                )
+                assert unavailable_recipient_bulk_read.status_code == 404
+
+                async with session_maker() as session:
+                    original_read_at = await session.scalar(
+                        sa.select(NotificationReadReceiptModel.read_at).where(
+                            NotificationReadReceiptModel.notification_id
+                            == UUID(notification_id),
+                            NotificationReadReceiptModel.recipient_id == owner_id,
+                        )
+                    )
+                assert original_read_at is not None
+
+                requester_before_bulk = await client.get(
+                    "/v1/notifications", headers=second_requester_headers
+                )
+                requester_before_bulk_items = requester_before_bulk.json()["data"][
+                    "items"
+                ]
+                assert requester_before_bulk_items
+
+                bulk_read = await client.put(
+                    "/v1/notifications/read-all", headers=owner_headers
+                )
+                assert bulk_read.status_code == 200
+                assert bulk_read.json()["data"] is None
+                repeated_bulk_read = await client.put(
+                    "/v1/notifications/read-all", headers=owner_headers
+                )
+                assert repeated_bulk_read.status_code == 200
+
+                owner_after_bulk = await client.get(
+                    "/v1/notifications", headers=owner_headers
+                )
+                owner_after_bulk_items = owner_after_bulk.json()["data"]["items"]
+                assert owner_after_bulk_items
+                assert all(item["is_read"] for item in owner_after_bulk_items)
+                requester_after_bulk = await client.get(
+                    "/v1/notifications", headers=second_requester_headers
+                )
+                assert (
+                    requester_after_bulk.json()["data"]["items"]
+                    == requester_before_bulk_items
+                )
+
+                async with session_maker() as session:
+                    preserved_read_at = await session.scalar(
+                        sa.select(NotificationReadReceiptModel.read_at).where(
+                            NotificationReadReceiptModel.notification_id
+                            == UUID(notification_id),
+                            NotificationReadReceiptModel.recipient_id == owner_id,
+                        )
+                    )
+                assert preserved_read_at == original_read_at
+
+                new_after_bulk_event = study_domain.UserJoinedStudyRoom(
+                    room_id=study_domain.RoomId(UUID(room_id)),
+                    user_id=study_domain.UserId(outsider_id),
+                    owner_id=study_domain.UserId(owner_id),
+                )
+                async with session_maker.begin() as session:
+                    await OutboxWriter(PostgresEventRepo()).write(
+                        session=session,
+                        events=(new_after_bulk_event,),
+                        schema_version=1,
+                    )
+                new_after_bulk_result = await consumer.run_once()
+                assert new_after_bulk_result.dead_lettered_events == 0
+                after_bulk_page = await client.get(
+                    "/v1/notifications", headers=owner_headers
+                )
+                after_bulk_items = after_bulk_page.json()["data"]["items"]
+                assert after_bulk_items[0]["kind"] == "study_room_user_joined"
+                assert after_bulk_items[0]["is_read"] is False
+
                 properties = cast(
                     dict[str, Any],
                     app.openapi()["components"]["schemas"]["NotificationOut"][
@@ -801,6 +883,10 @@ def test_study_room_join_notifications_route_through_outbox(
                     "study_room_join_request_rejected",
                     "study_room_join_request_rejected_by_admin",
                 } <= set(kind_values)
+                bulk_operation = app.openapi()["paths"][
+                    "/v1/notifications/read-all"
+                ]["put"]
+                assert set(bulk_operation["responses"]) == {"200", "401", "404"}
         finally:
             app.dependency_overrides.clear()
             await redis_client.aclose()

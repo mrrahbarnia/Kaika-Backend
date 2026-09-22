@@ -129,6 +129,21 @@ class NotificationService:
             read_at=record.read_at or read_at,
         )
 
+    async def mark_all_read(self, *, recipient_id: domain.RecipientId) -> None:
+        read_at = _now()
+        async with self._session_maker.begin() as session:
+            recipient = await self._recipient_directory.get_active_recipient(
+                session, UUID(str(recipient_id))
+            )
+            if recipient is None:
+                raise errors.NotificationNotFound()
+            await self._repo.mark_all_read(
+                session,
+                recipient_id=recipient_id,
+                activated_at=recipient.activated_at,
+                read_at=read_at,
+            )
+
 
 class AutomatedNotificationService:
     def __init__(self, *, repo: NotificationRepository) -> None:

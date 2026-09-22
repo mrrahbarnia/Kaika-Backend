@@ -332,6 +332,12 @@ room states. All mutations, membership/request lists, and personal session reads
 require authentication; the room active-session summary is public for active
 rooms.
 
+Authenticated callers may also use `POST /rooms/names/query` to resolve a batch of
+1–100 unique room IDs to `{room_id, name}` pairs. This is a deliberately narrow
+name-only lookup exception: active, hidden, and archived rooms may be resolved by
+any authenticated caller. Soft-deleted or unknown IDs cause the whole request to
+return not found, and successful items preserve the request order.
+
 Room discovery accepts one optional text input for both room-name search and exact
 invitation-code lookup. A case-sensitive exact code match takes precedence over name
 search and may reveal its single active room regardless of visibility;

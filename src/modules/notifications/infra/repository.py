@@ -197,6 +197,54 @@ class NotificationRepository:
             .on_conflict_do_nothing()
         )
 
+    async def mark_all_read(
+        self,
+        session: AsyncSession,
+        *,
+        recipient_id: domain.RecipientId,
+        activated_at: datetime,
+        read_at: datetime,
+    ) -> None:
+        system_channel = sa.exists().where(
+            NotificationCampaignChannelModel.campaign_id
+            == NotificationCampaignModel.id,
+            NotificationCampaignChannelModel.channel
+            == domain.NotificationChannel.SYSTEM,
+        )
+        system_campaign = sa.exists().where(
+            NotificationCampaignModel.id == NotificationMessageModel.id,
+            NotificationCampaignModel.snapshot_at >= activated_at,
+            system_channel,
+        )
+        visible_unread = sa.and_(
+            sa.or_(
+                NotificationMessageModel.recipient_id == recipient_id,
+                sa.and_(
+                    NotificationMessageModel.origin
+                    == domain.NotificationOrigin.ADMIN,
+                    system_campaign,
+                ),
+            ),
+            ~sa.exists().where(
+                NotificationReadReceiptModel.notification_id
+                == NotificationMessageModel.id,
+                NotificationReadReceiptModel.recipient_id == recipient_id,
+            ),
+        )
+        statement = pg_insert(NotificationReadReceiptModel).from_select(
+            [
+                NotificationReadReceiptModel.notification_id,
+                NotificationReadReceiptModel.recipient_id,
+                NotificationReadReceiptModel.read_at,
+            ],
+            sa.select(
+                NotificationMessageModel.id,
+                sa.literal(recipient_id),
+                sa.literal(read_at),
+            ).where(visible_unread),
+        )
+        await session.execute(statement.on_conflict_do_nothing())
+
     async def get_campaign(
         self, session: AsyncSession, campaign_id: domain.CampaignId
     ) -> CampaignRecord | None:

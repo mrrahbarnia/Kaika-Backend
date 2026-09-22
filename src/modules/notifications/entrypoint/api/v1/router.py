@@ -176,6 +176,39 @@ async def mark_notification_read(
     )
 
 
+@router.put(
+    "/read-all",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[None],
+    response_description="All visible notifications marked as read.",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_404_NOT_FOUND: "The active notification recipient was not found.",
+        },
+        validation=False,
+    ),
+)
+async def mark_all_notifications_read(
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.NotificationService, Depends(dependencies.get_service)
+    ],
+) -> HTTPResponse[None]:
+    try:
+        await service.mark_all_read(
+            recipient_id=domain.RecipientId(identity.user_id),
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse(
+        success=True,
+        message="All notifications marked as read.",
+        data=None,
+    )
+
+
 @router.get(
     "/{notification_id}",
     status_code=status.HTTP_200_OK,

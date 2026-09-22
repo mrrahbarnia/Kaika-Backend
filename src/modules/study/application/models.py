@@ -179,6 +179,17 @@ class RoomSummary:
 
 
 @dataclass(frozen=True)
+class RoomNameView:
+    room_id: domain.RoomId
+    name: str
+
+
+@dataclass(frozen=True)
+class RoomNamesResult:
+    items: tuple[RoomNameView, ...]
+
+
+@dataclass(frozen=True)
 class NewestRoomSummary:
     room_id: domain.RoomId
     name: str

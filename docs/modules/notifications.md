@@ -37,6 +37,15 @@ PostgreSQL enum because this discriminator expands whenever a notification is ad
 The Python `NotificationKind` remains the validated application and API contract;
 lifecycle enums with genuinely closed state sets continue using native enums.
 
+The `NotificationOut.metadata` field in
+`src/modules/notifications/entrypoint/api/v1/dtos.py` is the frontend-facing
+metadata contract. Whenever a new `NotificationKind` or a new metadata field is
+added, update that DTO's OpenAPI field description in the same change. The DTO
+documentation must identify the serialized notification kind value, every
+required metadata key, each value type, and any optional or conditional key.
+Do not add a notification kind without updating both the domain metadata list
+above and the response DTO documentation.
+
 Stable automated metadata is:
 
 - `ACHIEVEMENT_EARNED`: `achievement_code`, `achievement_level`.
@@ -110,4 +119,6 @@ identifiers are reported as not found. Automated notification responses expose
 `kind` and `metadata`, not `title` or `body`; clients own copy rendering. Platform
 administrators create campaigns and read campaign delivery status. SMS-only
 campaigns never appear in user notification reads. There is no deletion, expiry,
-scheduling, unread-count endpoint, or read reversal in MVP.
+scheduling, or read reversal in MVP. Authenticated accounts may also idempotently
+mark all currently visible unread notifications as read in one request; the bulk
+operation returns no notification data or affected-row count.
