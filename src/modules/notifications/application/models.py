@@ -34,6 +34,7 @@ class NotificationView:
 @dataclass(frozen=True, kw_only=True)
 class NotificationPage:
     items: tuple[NotificationView, ...]
+    unread_count: int
     next_cursor: str | None
 
 

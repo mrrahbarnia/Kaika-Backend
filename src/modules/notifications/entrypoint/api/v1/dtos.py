@@ -64,6 +64,16 @@ class NotificationOut(BaseModel):
 
 class NotificationPageOut(BaseModel):
     items: tuple[NotificationOut, ...]
+    unread_count: Annotated[
+        int,
+        Field(
+            ge=0,
+            description=(
+                "Total visible unread notifications before pagination, independent "
+                "of the unread-only filter."
+            ),
+        ),
+    ]
     next_cursor: Annotated[
         str | None,
         Field(

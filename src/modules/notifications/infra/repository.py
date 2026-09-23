@@ -188,6 +188,23 @@ class NotificationRepository:
 
         return [self._message_record(message, read_at) for message, read_at in rows]
 
+    async def count_visible_unread(
+        self,
+        session: AsyncSession,
+        *,
+        recipient_id: domain.RecipientId,
+        activated_at: datetime,
+    ) -> int:
+        statement = (
+            self._visible_statement(
+                recipient_id=recipient_id,
+                activated_at=activated_at,
+            )
+            .where(NotificationReadReceiptModel.notification_id.is_(None))
+            .with_only_columns(sa.func.count(NotificationMessageModel.id))
+        )
+        return int(await session.scalar(statement) or 0)
+
     async def get_visible(
         self,
         session: AsyncSession,

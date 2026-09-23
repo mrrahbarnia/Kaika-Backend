@@ -81,6 +81,11 @@ class NotificationQueryService:
             if recipient is None:
                 raise errors.NotificationNotFound()
 
+            unread_count = await self._repo.count_visible_unread(
+                session,
+                recipient_id=recipient_id,
+                activated_at=recipient.activated_at,
+            )
             records = await self._repo.list_visible(
                 session,
                 recipient_id=recipient_id,
@@ -99,6 +104,7 @@ class NotificationQueryService:
 
         return NotificationPage(
             items=tuple(_view(record) for record in visible),
+            unread_count=unread_count,
             next_cursor=next_cursor,
         )
 

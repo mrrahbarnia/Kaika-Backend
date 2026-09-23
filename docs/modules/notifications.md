@@ -136,8 +136,10 @@ administrator inspection.
 ## HTTP API
 
 Authenticated accounts list newest-first in-app notifications with cursor and limit,
-optionally filtering to unread notifications, read one visible detail, and
-idempotently mark it read. Inaccessible notification
+optionally filtering to unread notifications. The list response includes the total
+number of currently visible unread notifications independently of pagination and
+the unread filter. Authenticated accounts read one visible detail and idempotently
+mark it read. Inaccessible notification
 identifiers are reported as not found. Automated notification responses expose
 `kind` and `metadata`, not `title` or `body`; clients own copy rendering. Platform
 administrators create campaigns and read campaign delivery status. SMS-only
