@@ -861,6 +861,44 @@ def test_study_room_join_notifications_route_through_outbox(
                 after_bulk_items = after_bulk_page.json()["data"]["items"]
                 assert after_bulk_items[0]["kind"] == "study_room_user_joined"
                 assert after_bulk_items[0]["is_read"] is False
+                unread_only_page = await client.get(
+                    "/v1/notifications?unread_only=true&limit=1",
+                    headers=owner_headers,
+                )
+                unread_only_data = unread_only_page.json()["data"]
+                assert len(unread_only_data["items"]) == 1
+                assert unread_only_data["items"][0]["is_read"] is False
+                assert unread_only_data["next_cursor"] is None
+
+                second_after_bulk_event = study_domain.UserJoinedStudyRoom(
+                    room_id=study_domain.RoomId(UUID(room_id)),
+                    user_id=study_domain.UserId(outsider_id),
+                    owner_id=study_domain.UserId(owner_id),
+                )
+                async with session_maker.begin() as session:
+                    await OutboxWriter(PostgresEventRepo()).write(
+                        session=session,
+                        events=(second_after_bulk_event,),
+                        schema_version=1,
+                    )
+                second_after_bulk_result = await consumer.run_once()
+                assert second_after_bulk_result.dead_lettered_events == 0
+                unread_only_page = await client.get(
+                    "/v1/notifications?unread_only=true&limit=1",
+                    headers=owner_headers,
+                )
+                unread_only_data = unread_only_page.json()["data"]
+                assert unread_only_data["next_cursor"] is not None
+                unread_only_next_page = await client.get(
+                    "/v1/notifications"
+                    f"?unread_only=true&limit=1&cursor={unread_only_data['next_cursor']}",
+                    headers=owner_headers,
+                )
+                unread_only_next_items = unread_only_next_page.json()["data"][
+                    "items"
+                ]
+                assert unread_only_next_items
+                assert all(not item["is_read"] for item in unread_only_next_items)
 
                 properties = cast(
                     dict[str, Any],
@@ -887,6 +925,12 @@ def test_study_room_join_notifications_route_through_outbox(
                     "/v1/notifications/read-all"
                 ]["put"]
                 assert set(bulk_operation["responses"]) == {"200", "401", "404"}
+                list_operation = app.openapi()["paths"]["/v1/notifications"]["get"]
+                list_parameters = {
+                    parameter["name"]: parameter
+                    for parameter in list_operation["parameters"]
+                }
+                assert list_parameters["unread_only"]["schema"]["default"] is False
         finally:
             app.dependency_overrides.clear()
             await redis_client.aclose()

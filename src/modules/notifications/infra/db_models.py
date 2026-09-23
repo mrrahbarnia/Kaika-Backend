@@ -55,6 +55,18 @@ class NotificationMessageModel(BaseModel):
     published_at: so.Mapped[datetime]
 
 
+class NotificationReadReceiptModel(BaseModel):
+    __tablename__ = "notification_read_receipts"
+
+    notification_id: so.Mapped[domain.NotificationId] = so.mapped_column(
+        sa.ForeignKey("notification_messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    recipient_id: so.Mapped[domain.RecipientId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), primary_key=True
+    )
+    read_at: so.Mapped[datetime]
+
+
 class NotificationCampaignModel(BaseModel):
     __tablename__ = "notification_campaigns"
     __table_args__ = (
@@ -105,7 +117,9 @@ class NotificationCampaignModel(BaseModel):
 
 class NotificationCampaignChannelModel(BaseModel):
     __tablename__ = "notification_campaign_channels"
-    __table_args__ = (sa.Index("ix_notification_campaign_channel", "channel", "campaign_id"),)
+    __table_args__ = (
+        sa.Index("ix_notification_campaign_channel", "channel", "campaign_id"),
+    )
 
     campaign_id: so.Mapped[domain.CampaignId] = so.mapped_column(
         sa.ForeignKey("notification_campaigns.id", ondelete="CASCADE"), primary_key=True
@@ -113,15 +127,3 @@ class NotificationCampaignChannelModel(BaseModel):
     channel: so.Mapped[domain.NotificationChannel] = so.mapped_column(
         sa.Enum(domain.NotificationChannel), primary_key=True
     )
-
-
-class NotificationReadReceiptModel(BaseModel):
-    __tablename__ = "notification_read_receipts"
-
-    notification_id: so.Mapped[domain.NotificationId] = so.mapped_column(
-        sa.ForeignKey("notification_messages.id", ondelete="CASCADE"), primary_key=True
-    )
-    recipient_id: so.Mapped[domain.RecipientId] = so.mapped_column(
-        sa.Uuid(as_uuid=True), primary_key=True
-    )
-    read_at: so.Mapped[datetime]

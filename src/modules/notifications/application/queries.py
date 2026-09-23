@@ -64,6 +64,7 @@ class NotificationQueryService:
         *,
         cursor: str | None,
         limit: int,
+        unread_only: bool = False,
     ) -> NotificationPage:
         decoded = _decode_cursor(cursor)
         typed_cursor = (
@@ -77,12 +78,14 @@ class NotificationQueryService:
             )
             if recipient is None:
                 raise errors.NotificationNotFound()
+
             records = await self._repo.list_visible(
                 session,
                 recipient_id=recipient_id,
                 activated_at=recipient.activated_at,
                 cursor=typed_cursor,
                 limit=limit + 1,
+                unread_only=unread_only,
             )
         has_more = len(records) > limit
         visible = records[:limit]
@@ -91,6 +94,7 @@ class NotificationQueryService:
             if has_more
             else None
         )
+
         return NotificationPage(
             items=tuple(_view(record) for record in visible),
             next_cursor=next_cursor,

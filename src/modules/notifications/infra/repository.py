@@ -136,10 +136,15 @@ class NotificationRepository:
         activated_at: datetime,
         cursor: tuple[datetime, domain.NotificationId] | None,
         limit: int,
+        unread_only: bool = False,
     ) -> list[MessageRecord]:
         statement = self._visible_statement(
             recipient_id=recipient_id, activated_at=activated_at
         )
+        if unread_only:
+            statement = statement.where(
+                NotificationReadReceiptModel.notification_id.is_(None)
+            )
         if cursor is not None:
             statement = statement.where(
                 sa.tuple_(
@@ -149,13 +154,18 @@ class NotificationRepository:
                 < cursor
             )
         rows = (
-            await session.execute(
-                statement.order_by(
-                    NotificationMessageModel.published_at.desc(),
-                    NotificationMessageModel.id.desc(),
-                ).limit(limit)
+            (
+                await session.execute(
+                    statement.order_by(
+                        NotificationMessageModel.published_at.desc(),
+                        NotificationMessageModel.id.desc(),
+                    ).limit(limit)
+                )
             )
-        ).tuples().all()
+            .tuples()
+            .all()
+        )
+
         return [self._message_record(message, read_at) for message, read_at in rows]
 
     async def get_visible(
@@ -167,14 +177,18 @@ class NotificationRepository:
         activated_at: datetime,
     ) -> MessageRecord | None:
         row = (
-            await session.execute(
-                self._visible_statement(
-                    recipient_id=recipient_id, activated_at=activated_at
+            (
+                await session.execute(
+                    self._visible_statement(
+                        recipient_id=recipient_id, activated_at=activated_at
+                    )
+                    .where(NotificationMessageModel.id == notification_id)
+                    .limit(1)
                 )
-                .where(NotificationMessageModel.id == notification_id)
-                .limit(1)
             )
-        ).tuples().one_or_none()
+            .tuples()
+            .one_or_none()
+        )
         return self._message_record(*row) if row is not None else None
 
     async def mark_read(
@@ -220,8 +234,7 @@ class NotificationRepository:
             sa.or_(
                 NotificationMessageModel.recipient_id == recipient_id,
                 sa.and_(
-                    NotificationMessageModel.origin
-                    == domain.NotificationOrigin.ADMIN,
+                    NotificationMessageModel.origin == domain.NotificationOrigin.ADMIN,
                     system_campaign,
                 ),
             ),
@@ -249,16 +262,20 @@ class NotificationRepository:
         self, session: AsyncSession, campaign_id: domain.CampaignId
     ) -> CampaignRecord | None:
         row = (
-            await session.execute(
-                sa.select(NotificationCampaignModel, NotificationMessageModel)
-                .join(
-                    NotificationMessageModel,
-                    NotificationMessageModel.id == NotificationCampaignModel.id,
+            (
+                await session.execute(
+                    sa.select(NotificationCampaignModel, NotificationMessageModel)
+                    .join(
+                        NotificationMessageModel,
+                        NotificationMessageModel.id == NotificationCampaignModel.id,
+                    )
+                    .where(NotificationCampaignModel.id == campaign_id)
+                    .limit(1)
                 )
-                .where(NotificationCampaignModel.id == campaign_id)
-                .limit(1)
             )
-        ).tuples().one_or_none()
+            .tuples()
+            .one_or_none()
+        )
         if row is None:
             return None
         campaign, message = row
@@ -285,8 +302,7 @@ class NotificationRepository:
         sms_campaign = sa.exists().where(
             NotificationCampaignChannelModel.campaign_id
             == NotificationCampaignModel.id,
-            NotificationCampaignChannelModel.channel
-            == domain.NotificationChannel.SMS,
+            NotificationCampaignChannelModel.channel == domain.NotificationChannel.SMS,
         )
         candidate = (
             sa.select(NotificationCampaignModel.id)
@@ -294,7 +310,9 @@ class NotificationRepository:
                 sms_campaign,
                 sa.or_(ready, stale),
             )
-            .order_by(NotificationCampaignModel.next_attempt_at, NotificationCampaignModel.id)
+            .order_by(
+                NotificationCampaignModel.next_attempt_at, NotificationCampaignModel.id
+            )
             .limit(1)
             .with_for_update(skip_locked=True)
         )

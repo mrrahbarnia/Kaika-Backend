@@ -466,9 +466,11 @@ class PostgresNotificationRecipientDirectory:
         )
         if row is None:
             return None
+
         recipient_id, role, phone_number, activated_at = row
         if role is None:
             raise ValueError("active identity account has no role")
+
         return NotificationRecipientRecord(
             user_id=domain.UserId(recipient_id),
             role=role,

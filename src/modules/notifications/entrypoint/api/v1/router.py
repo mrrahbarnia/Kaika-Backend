@@ -127,10 +127,17 @@ async def list_notifications(
     ],
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    unread_only: Annotated[
+        bool,
+        Query(description="Return only notifications that have not been read."),
+    ] = False,
 ) -> HTTPResponse[dtos.NotificationPageOut]:
     try:
         page = await query.list_notifications(
-            domain.RecipientId(identity.user_id), cursor=cursor, limit=limit
+            domain.RecipientId(identity.user_id),
+            cursor=cursor,
+            limit=limit,
+            unread_only=unread_only,
         )
     except Exception as error:
         _raise_http(error)
