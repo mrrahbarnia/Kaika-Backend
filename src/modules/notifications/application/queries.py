@@ -40,6 +40,8 @@ def _view(record: MessageRecord) -> NotificationView:
         kind=record.kind,
         origin=record.origin,
         metadata=record.metadata,
+        action_status=record.action_status,
+        action_entity_id=record.action_entity_id,
         published_at=record.published_at,
         is_read=record.read_at is not None,
         read_at=record.read_at,

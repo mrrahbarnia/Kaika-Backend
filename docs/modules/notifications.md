@@ -37,9 +37,26 @@ PostgreSQL enum because this discriminator expands whenever a notification is ad
 The Python `NotificationKind` remains the validated application and API contract;
 lifecycle enums with genuinely closed state sets continue using native enums.
 
-The `NotificationOut.metadata` field in
-`src/modules/notifications/entrypoint/api/v1/dtos.py` is the frontend-facing
-metadata contract. Whenever a new `NotificationKind` or a new metadata field is
+Actionable notifications expose nullable `action_status` and `action_entity_id`
+projection fields. Both are null for notifications without a frontend action.
+`COUNSELOR_INVITATION_RECEIVED` and `STUDY_ROOM_JOIN_REQUESTED` are created with
+`PENDING`, correlated by the invitation ID and join-request ID respectively.
+Action status is persisted as a bounded string rather than a PostgreSQL enum so
+additional states can be added without a database enum migration. The correlation
+UUID is internal projection data; the same identifier remains in kind-specific
+metadata for client navigation. When a counselor invitation is accepted or
+rejected, Notifications creates the actionless counselor answer notification,
+transitions the student's matching invitation notification to `ACCEPTED` or
+`REJECTED`, and marks it read in one transaction. When a competing invitation is
+canceled, Notifications transitions and reads the matching student notification to
+`CANCELED` without sending a counselor notification. These handlers are idempotent
+and retry atomically when the original projection is not yet available.
+
+The `NotificationOut.action_status` and `NotificationOut.metadata` fields in
+`src/modules/notifications/entrypoint/api/v1/dtos.py` are the frontend-facing
+action and metadata contract. `action_status` is null for actionless notifications
+and otherwise uses the serialized `NotificationActionStatus` value. Whenever a new
+`NotificationKind` or a new metadata field is
 added, update that DTO's OpenAPI field description in the same change. The DTO
 documentation must identify the serialized notification kind value, every
 required metadata key, each value type, and any optional or conditional key.
@@ -80,7 +97,8 @@ Identity repositories, ORM mappings, or unrestricted account queries.
 
 Notifications consumes `AchievementEarned`, `FrozenDaysRefilled`,
 `StudentInvitedByCounselor`, `CounselorInvitationAccepted`, and
-`CounselorInvitationRejected`, plus `StudyRoomJoinRequested`,
+`CounselorInvitationRejected`, `CounselorInvitationCancelled`, plus
+`StudyRoomJoinRequested`,
 `UserJoinedStudyRoom`, `UserLeftStudyRoom`, `UserRemovedFromStudyRoom`, and
 `StudyRoomJoinRequestRejected`. A room join request
 targets the `owner_id` captured by Study when the request occurred; a legacy event
@@ -96,9 +114,8 @@ produce no notification. A
 rejection always notifies the requester. It also notifies the owner captured at
 rejection time when a different moderator rejected the request, including that
 moderator's ID; legacy rejection events without an owner notify only the requester.
-Notifications does not consume
-`CounselorInvitationCancelled`. The source event UUID is a durable natural
-idempotency key committed with the message. Delivery remains safe under the Events
+The source event UUID is a durable natural idempotency key committed with the
+message. Delivery remains safe under the Events
 module's at-least-once semantics.
 
 ## Campaign Delivery

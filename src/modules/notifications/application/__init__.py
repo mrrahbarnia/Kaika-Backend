@@ -1,4 +1,5 @@
 from .errors import (
+    ActionableNotificationNotFound,
     CampaignNotFound,
     NotificationNotFound,
     NotificationsAccessDenied,
@@ -17,6 +18,7 @@ from .services import AutomatedNotificationService, NotificationService
 from .worker import CampaignProcessor
 
 __all__ = [
+    "ActionableNotificationNotFound",
     "AudienceSelector",
     "AutomatedNotificationService",
     "CampaignNotFound",

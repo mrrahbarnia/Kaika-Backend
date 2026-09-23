@@ -124,6 +124,8 @@ class NotificationService:
             kind=record.kind,
             origin=record.origin,
             metadata=record.metadata,
+            action_status=record.action_status,
+            action_entity_id=record.action_entity_id,
             published_at=record.published_at,
             is_read=True,
             read_at=record.read_at or read_at,
@@ -158,7 +160,13 @@ class AutomatedNotificationService:
         kind: domain.NotificationKind,
         metadata: domain.NotificationMetadata,
         published_at: datetime,
+        action_entity_id: UUID | None = None,
     ) -> bool:
+        action_status = (
+            domain.NotificationActionStatus.PENDING
+            if action_entity_id is not None
+            else None
+        )
         message = domain.NotificationMessage(
             notification_id=domain.NotificationId(uuid7()),
             kind=kind,
@@ -169,5 +177,33 @@ class AutomatedNotificationService:
             body=None,
             metadata=metadata,
             published_at=published_at,
+            action_status=action_status,
+            action_entity_id=action_entity_id,
         )
         return await self._repo.add_automated(session, message)
+
+    async def finalize_action(
+        self,
+        session: AsyncSession,
+        *,
+        action_entity_id: UUID,
+        recipient_id: domain.RecipientId,
+        status: domain.NotificationActionStatus,
+        read_at: datetime,
+    ) -> None:
+        notification_id = await self._repo.finalize_action(
+            session,
+            kind=domain.NotificationKind.COUNSELOR_INVITATION_RECEIVED,
+            action_entity_id=action_entity_id,
+            recipient_id=recipient_id,
+            status=status,
+        )
+        if notification_id is None:
+            raise errors.ActionableNotificationNotFound()
+
+        await self._repo.mark_read(
+            session,
+            notification_id=notification_id,
+            recipient_id=recipient_id,
+            read_at=read_at,
+        )

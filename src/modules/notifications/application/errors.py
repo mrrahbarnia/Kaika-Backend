@@ -15,3 +15,7 @@ class CampaignNotFound(NotificationsApplicationError):
 
 class NotificationsAccessDenied(NotificationsApplicationError):
     default_message = "notification access denied"
+
+
+class ActionableNotificationNotFound(NotificationsApplicationError):
+    default_message = "actionable notification could not be finalized"

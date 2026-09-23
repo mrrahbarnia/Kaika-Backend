@@ -2,6 +2,7 @@ from .errors import InvalidCampaignState, InvalidNotification, NotificationError
 from .notification import (
     AudienceKind,
     CampaignStatus,
+    NotificationActionStatus,
     NotificationCampaign,
     NotificationChannel,
     NotificationKind,
@@ -18,6 +19,7 @@ __all__ = [
     "CampaignStatus",
     "InvalidCampaignState",
     "InvalidNotification",
+    "NotificationActionStatus",
     "NotificationCampaign",
     "NotificationChannel",
     "NotificationError",

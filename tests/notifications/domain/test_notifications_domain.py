@@ -1,5 +1,5 @@
 from datetime import UTC, datetime, timedelta, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -8,6 +8,27 @@ from src.modules.notifications import domain
 
 def _now() -> datetime:
     return datetime(2026, 8, 26, 12, tzinfo=UTC)
+
+
+def _automated_message(
+    *,
+    kind: domain.NotificationKind,
+    action_status: domain.NotificationActionStatus | None = None,
+    action_entity_id: UUID | None = None,
+) -> domain.NotificationMessage:
+    return domain.NotificationMessage(
+        notification_id=domain.NotificationId(uuid4()),
+        kind=kind,
+        origin=domain.NotificationOrigin.AUTOMATED,
+        recipient_id=domain.RecipientId(uuid4()),
+        source_event_id=uuid4(),
+        title=None,
+        body=None,
+        metadata={},
+        published_at=_now(),
+        action_status=action_status,
+        action_entity_id=action_entity_id,
+    )
 
 
 @pytest.mark.domain
@@ -29,6 +50,8 @@ def test_automated_message_requires_metadata_only_content() -> None:
         body=None,
         metadata=metadata,
         published_at=_now(),
+        action_status=domain.NotificationActionStatus.PENDING,
+        action_entity_id=uuid4(),
     )
 
     assert message.metadata == metadata
@@ -46,7 +69,31 @@ def test_automated_message_requires_metadata_only_content() -> None:
             body=None,
             metadata=metadata,
             published_at=_now(),
+            action_status=domain.NotificationActionStatus.PENDING,
+            action_entity_id=uuid4(),
         )
+
+
+@pytest.mark.domain
+def test_notification_action_fields_match_notification_kind() -> None:
+    with pytest.raises(domain.InvalidNotification):
+        _automated_message(
+            kind=domain.NotificationKind.STUDY_ROOM_JOIN_REQUESTED,
+            action_entity_id=uuid4(),
+        )
+
+    with pytest.raises(domain.InvalidNotification):
+        _automated_message(
+            kind=domain.NotificationKind.STUDY_ROOM_USER_LEFT,
+            action_status=domain.NotificationActionStatus.PENDING,
+            action_entity_id=uuid4(),
+        )
+
+    actionless = _automated_message(
+        kind=domain.NotificationKind.STUDY_ROOM_USER_LEFT,
+    )
+    assert actionless.action_status is None
+    assert actionless.action_entity_id is None
 
 
 @pytest.mark.domain

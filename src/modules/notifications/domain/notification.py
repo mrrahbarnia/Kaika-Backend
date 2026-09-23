@@ -20,6 +20,13 @@ class NotificationOrigin(StrEnum):
     ADMIN = auto()
 
 
+class NotificationActionStatus(StrEnum):
+    PENDING = auto()
+    ACCEPTED = auto()
+    REJECTED = auto()
+    CANCELED = auto()
+
+
 class NotificationKind(StrEnum):
     # ACHIEVEMENT_EARNED = auto()
     # FROZEN_DAYS_REFILLED = auto()
@@ -46,6 +53,14 @@ class CampaignStatus(StrEnum):
     FAILED = auto()
 
 
+_ACTIONABLE_NOTIFICATION_KINDS = frozenset(
+    {
+        NotificationKind.COUNSELOR_INVITATION_RECEIVED,
+        NotificationKind.STUDY_ROOM_JOIN_REQUESTED,
+    }
+)
+
+
 def validate_utc(value: datetime) -> None:
     offset = value.utcoffset()
     if (offset is None) or (offset.total_seconds() != 0):
@@ -58,8 +73,10 @@ def normalize_content(value: str, *, field: str, maximum: int) -> str:
     normalized = value.strip()
     if not normalized:
         raise errors.InvalidNotification(f"{field} is required")
+
     if len(normalized) > maximum:
         raise errors.InvalidNotification(f"{field} is too long")
+
     return normalized
 
 
@@ -74,6 +91,8 @@ class NotificationMessage:
     body: str | None
     metadata: NotificationMetadata
     published_at: datetime
+    action_status: NotificationActionStatus | None = None
+    action_entity_id: UUID | None = None
 
     def __post_init__(self) -> None:
         validate_utc(self.published_at)
@@ -83,18 +102,36 @@ class NotificationMessage:
                 raise errors.InvalidNotification(
                     "automated notifications require a recipient and source event"
                 )
+
             if self.title is not None or self.body is not None:
                 raise errors.InvalidNotification(
                     "automated notification copy is rendered by the client"
                 )
+
+            actionable = self.kind in _ACTIONABLE_NOTIFICATION_KINDS
+            if actionable != (self.action_status is not None):
+                raise errors.InvalidNotification(
+                    "actionable notifications require an action status"
+                )
+
+            if actionable != (self.action_entity_id is not None):
+                raise errors.InvalidNotification(
+                    "actionable notifications require an action entity"
+                )
+
             return
 
         if self.recipient_id is not None or self.source_event_id is not None:
             raise errors.InvalidNotification(
                 "admin broadcasts cannot have a direct recipient or source event"
             )
+
         if self.title is None or self.body is None:
             raise errors.InvalidNotification("admin broadcasts require title and body")
+
+        if self.action_status is not None or self.action_entity_id is not None:
+            raise errors.InvalidNotification("admin broadcasts cannot have an action")
+
         object.__setattr__(
             self, "title", normalize_content(self.title, field="title", maximum=120)
         )

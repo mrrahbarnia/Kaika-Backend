@@ -24,6 +24,11 @@ class NotificationMessageModel(BaseModel):
             "AND body IS NOT NULL)",
             name="ck_notification_message_origin",
         ),
+        sa.CheckConstraint(
+            "(action_status IS NULL AND action_entity_id IS NULL) OR "
+            "(action_status IS NOT NULL AND action_entity_id IS NOT NULL)",
+            name="ck_notification_message_action_pair",
+        ),
         sa.UniqueConstraint(
             "source_event_id",
             "recipient_id",
@@ -35,6 +40,12 @@ class NotificationMessageModel(BaseModel):
             sa.column("published_at", sa.DateTime(timezone=True)).desc(),
             sa.column("id", sa.Uuid(as_uuid=True)).desc(),
             postgresql_where=sa.text("recipient_id IS NOT NULL"),
+        ),
+        sa.Index(
+            "ix_notification_action_lookup",
+            "action_entity_id",
+            "kind",
+            postgresql_where=sa.text("action_entity_id IS NOT NULL"),
         ),
     )
 
@@ -53,6 +64,10 @@ class NotificationMessageModel(BaseModel):
     body: so.Mapped[str | None] = so.mapped_column(sa.Text)
     metadata_: so.Mapped[dict[str, Any]] = so.mapped_column("metadata", JSONB)
     published_at: so.Mapped[datetime]
+    action_status: so.Mapped[str | None] = so.mapped_column(sa.String(50))
+    action_entity_id: so.Mapped[UUID | None] = so.mapped_column(
+        sa.Uuid(as_uuid=True)
+    )
 
 
 class NotificationReadReceiptModel(BaseModel):

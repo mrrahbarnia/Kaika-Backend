@@ -21,6 +21,13 @@ class NotificationOut(BaseModel):
     notification_id: domain.NotificationId
     kind: domain.NotificationKind
     origin: domain.NotificationOrigin
+    action_status: domain.NotificationActionStatus | None = Field(
+        default=None,
+        description=(
+            "Current action state for actionable notifications; null when the "
+            "notification has no frontend action."
+        ),
+    )
     metadata: Annotated[
         dict[str, str | int],
         Field(

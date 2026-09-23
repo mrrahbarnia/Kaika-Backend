@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime
+from uuid import UUID
 
 from .. import domain
 
@@ -23,6 +24,8 @@ class NotificationView:
     kind: domain.NotificationKind
     origin: domain.NotificationOrigin
     metadata: domain.NotificationMetadata
+    action_status: domain.NotificationActionStatus | None
+    action_entity_id: UUID | None
     published_at: datetime
     is_read: bool
     read_at: datetime | None

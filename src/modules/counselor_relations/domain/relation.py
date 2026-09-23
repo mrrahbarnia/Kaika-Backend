@@ -147,6 +147,7 @@ class StudentCounselorRelation(AggregateRoot):
         for competing in self.invitations:
             if competing.status is not InvitationStatus.PENDING:
                 continue
+
             competing.status = InvitationStatus.CANCELLED
             competing.decided_at = at
             self._record(

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from alembic import command
 from src.core.config import ENVS
 from src.core.setup import application as app
+from src.modules.counselor_relations import domain as counselor_domain
 from src.modules.events import EventConsumer, OutboxWriter, RetryPolicy, event_type_for
 from src.modules.events.application import DEFAULT_REGISTRY
 from src.modules.events.entrypoint.worker import load_handler_modules
@@ -29,7 +30,10 @@ from src.modules.identity.entrypoint.api.v1.dependencies import (
 )
 from src.modules.identity.infra import JWT
 from src.modules.identity.infra.db_models import AccountModel, ProfileModel
-from src.modules.notifications.infra.db_models import NotificationReadReceiptModel
+from src.modules.notifications.infra.db_models import (
+    NotificationMessageModel,
+    NotificationReadReceiptModel,
+)
 from src.modules.study import domain as study_domain
 from src.shared.entrypoint.dependencies import get_redis_client, get_session_maker
 
@@ -252,6 +256,7 @@ def test_study_room_join_notifications_route_through_outbox(
                 notification: dict[str, Any] = items[0]
                 assert notification["kind"] == "study_room_join_requested"
                 assert notification["origin"] == "automated"
+                assert notification["action_status"] == "pending"
                 assert notification["metadata"] == {
                     "room_id": room_id,
                     "request_id": request_id,
@@ -266,12 +271,25 @@ def test_study_room_join_notifications_route_through_outbox(
                     assert page.json()["data"]["items"] == []
 
                 notification_id = notification["notification_id"]
+                async with session_maker() as session:
+                    action_projection = (
+                        await session.execute(
+                            sa.select(
+                                NotificationMessageModel.action_status,
+                                NotificationMessageModel.action_entity_id,
+                            ).where(
+                                NotificationMessageModel.id == UUID(notification_id)
+                            )
+                        )
+                    ).tuples().one()
+                assert action_projection == ("pending", UUID(request_id))
                 marked = await client.post(
                     f"/v1/notifications/{notification_id}/read",
                     headers=owner_headers,
                 )
                 assert marked.status_code == 200
                 assert marked.json()["data"]["is_read"] is True
+                assert marked.json()["data"]["action_status"] == "pending"
                 assert "title" not in marked.json()["data"]
                 assert "body" not in marked.json()["data"]
 
@@ -517,6 +535,8 @@ def test_study_room_join_notifications_route_through_outbox(
                     "room_id": room_id,
                     "user_id": str(leaving_member_id),
                 }
+                assert owner_left_notifications[0]["action_status"] is None
+                assert owner_left_notifications[0].get("action_entity_id") is None
 
                 owner_removed_notifications = [
                     item
@@ -900,19 +920,135 @@ def test_study_room_join_notifications_route_through_outbox(
                 assert unread_only_next_items
                 assert all(not item["is_read"] for item in unread_only_next_items)
 
+                async def deliver_counselor_event(
+                    event: counselor_domain.StudentInvitedByCounselor
+                    | counselor_domain.CounselorInvitationAccepted
+                    | counselor_domain.CounselorInvitationRejected
+                    | counselor_domain.CounselorInvitationCancelled,
+                ) -> None:
+                    async with session_maker.begin() as session:
+                        await OutboxWriter(PostgresEventRepo()).write(
+                            session=session,
+                            events=(event,),
+                            schema_version=1,
+                        )
+                    result = await consumer.run_once()
+                    assert result.dead_lettered_events == 0
+                    assert result.dead_lettered_deliveries == 0
+
+                invitation_id = counselor_domain.InvitationId(uuid4())
+                invited_event = counselor_domain.StudentInvitedByCounselor(
+                    invitation_id=invitation_id,
+                    counselor_id=counselor_domain.CounselorId(owner_id),
+                    student_id=counselor_domain.StudentId(requester_id),
+                )
+                accepted_event = counselor_domain.CounselorInvitationAccepted(
+                    invitation_id=invitation_id,
+                    counselor_id=counselor_domain.CounselorId(owner_id),
+                    student_id=counselor_domain.StudentId(requester_id),
+                )
+                await deliver_counselor_event(invited_event)
+                await deliver_counselor_event(accepted_event)
+                await deliver_counselor_event(accepted_event)
+                requester_page = await client.get(
+                    "/v1/notifications", headers=requester_headers
+                )
+                accepted_items = requester_page.json()["data"]["items"]
+                accepted_item = next(
+                    item
+                    for item in accepted_items
+                    if item["metadata"].get("invitation_id") == str(invitation_id)
+                )
+                assert accepted_item["action_status"] == "accepted"
+                assert accepted_item["is_read"] is True
+                owner_page = await client.get("/v1/notifications", headers=owner_headers)
+                answered_item = next(
+                    item
+                    for item in owner_page.json()["data"]["items"]
+                    if item["metadata"].get("invitation_id") == str(invitation_id)
+                )
+                assert answered_item["kind"] == "counselor_invitation_answered"
+                assert answered_item["action_status"] is None
+
+                rejected_id = counselor_domain.InvitationId(uuid4())
+                await deliver_counselor_event(
+                    counselor_domain.StudentInvitedByCounselor(
+                        invitation_id=rejected_id,
+                        counselor_id=counselor_domain.CounselorId(owner_id),
+                        student_id=counselor_domain.StudentId(requester_id),
+                    )
+                )
+                await deliver_counselor_event(
+                    counselor_domain.CounselorInvitationRejected(
+                        invitation_id=rejected_id,
+                        counselor_id=counselor_domain.CounselorId(owner_id),
+                        student_id=counselor_domain.StudentId(requester_id),
+                    )
+                )
+                requester_page = await client.get(
+                    "/v1/notifications", headers=requester_headers
+                )
+                rejected_item = next(
+                    item
+                    for item in requester_page.json()["data"]["items"]
+                    if item["metadata"].get("invitation_id") == str(rejected_id)
+                )
+                assert rejected_item["action_status"] == "rejected"
+                assert rejected_item["is_read"] is True
+
+                canceled_id = counselor_domain.InvitationId(uuid4())
+                await deliver_counselor_event(
+                    counselor_domain.StudentInvitedByCounselor(
+                        invitation_id=canceled_id,
+                        counselor_id=counselor_domain.CounselorId(owner_id),
+                        student_id=counselor_domain.StudentId(requester_id),
+                    )
+                )
+                await deliver_counselor_event(
+                    counselor_domain.CounselorInvitationCancelled(
+                        invitation_id=canceled_id,
+                        counselor_id=counselor_domain.CounselorId(owner_id),
+                        student_id=counselor_domain.StudentId(requester_id),
+                    )
+                )
+                requester_page = await client.get(
+                    "/v1/notifications", headers=requester_headers
+                )
+                canceled_item = next(
+                    item
+                    for item in requester_page.json()["data"]["items"]
+                    if item["metadata"].get("invitation_id") == str(canceled_id)
+                )
+                assert canceled_item["action_status"] == "canceled"
+                assert canceled_item["is_read"] is True
+                owner_page = await client.get("/v1/notifications", headers=owner_headers)
+                assert all(
+                    item["metadata"].get("invitation_id") != str(canceled_id)
+                    for item in owner_page.json()["data"]["items"]
+                )
+
+                schema = app.openapi()
                 properties = cast(
                     dict[str, Any],
-                    app.openapi()["components"]["schemas"]["NotificationOut"][
-                        "properties"
-                    ],
+                    schema["components"]["schemas"]["NotificationOut"]["properties"],
                 )
                 assert "title" not in properties
                 assert "body" not in properties
+                assert "action_status" in properties
+                action_status_schema = cast(
+                    dict[str, Any], properties["action_status"]
+                )
+                assert action_status_schema["anyOf"][0]["$ref"].endswith(
+                    "/NotificationActionStatus"
+                )
+                assert set(
+                    schema["components"]["schemas"]["NotificationActionStatus"][
+                        "enum"
+                    ]
+                ) == {"pending", "accepted", "rejected", "canceled"}
                 kind_values = cast(
                     list[str],
-                    app.openapi()["components"]["schemas"]["NotificationKind"][
-                        "enum"
-                    ],
+                    schema["components"]["schemas"]["NotificationKind"]["enum"],
                 )
                 assert {
                     "study_room_user_joined",

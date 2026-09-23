@@ -21,6 +21,8 @@ class MessageRecord:
     kind: domain.NotificationKind
     origin: domain.NotificationOrigin
     metadata: domain.NotificationMetadata
+    action_status: domain.NotificationActionStatus | None
+    action_entity_id: UUID | None
     published_at: datetime
     read_at: datetime | None
 
@@ -60,6 +62,12 @@ class NotificationRepository:
                     NotificationMessageModel.body: message.body,
                     NotificationMessageModel.metadata_: message.metadata,
                     NotificationMessageModel.published_at: message.published_at,
+                    NotificationMessageModel.action_status: (
+                        message.action_status.value
+                        if message.action_status is not None
+                        else None
+                    ),
+                    NotificationMessageModel.action_entity_id: message.action_entity_id,
                 }
             )
             .on_conflict_do_nothing(
@@ -91,6 +99,12 @@ class NotificationRepository:
                     NotificationMessageModel.body: message.body,
                     NotificationMessageModel.metadata_: message.metadata,
                     NotificationMessageModel.published_at: message.published_at,
+                    NotificationMessageModel.action_status: (
+                        message.action_status.value
+                        if message.action_status is not None
+                        else None
+                    ),
+                    NotificationMessageModel.action_entity_id: message.action_entity_id,
                 }
             )
         )
@@ -209,6 +223,29 @@ class NotificationRepository:
                 }
             )
             .on_conflict_do_nothing()
+        )
+
+    async def finalize_action(
+        self,
+        session: AsyncSession,
+        *,
+        kind: domain.NotificationKind,
+        action_entity_id: UUID,
+        recipient_id: domain.RecipientId,
+        status: domain.NotificationActionStatus,
+    ) -> domain.NotificationId | None:
+        return await session.scalar(
+            sa.update(NotificationMessageModel)
+            .where(
+                NotificationMessageModel.kind == kind.value,
+                NotificationMessageModel.action_entity_id == action_entity_id,
+                NotificationMessageModel.recipient_id == recipient_id,
+                NotificationMessageModel.action_status.in_(
+                    (domain.NotificationActionStatus.PENDING.value, status.value)
+                ),
+            )
+            .values({NotificationMessageModel.action_status: status.value})
+            .returning(NotificationMessageModel.id)
         )
 
     async def mark_all_read(
@@ -434,6 +471,12 @@ class NotificationRepository:
             kind=domain.NotificationKind(message.kind),
             origin=message.origin,
             metadata=metadata,
+            action_status=(
+                domain.NotificationActionStatus(message.action_status)
+                if message.action_status is not None
+                else None
+            ),
+            action_entity_id=message.action_entity_id,
             published_at=message.published_at,
             read_at=read_at,
         )

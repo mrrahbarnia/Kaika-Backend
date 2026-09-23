@@ -1,5 +1,6 @@
 from src.modules.counselor_relations.domain import (
     CounselorInvitationAccepted,
+    CounselorInvitationCancelled,
     CounselorInvitationRejected,
     StudentInvitedByCounselor,
 )
@@ -73,6 +74,7 @@ async def notify_counselor_invitation_received(
             kind=domain.NotificationKind.COUNSELOR_INVITATION_RECEIVED,
             metadata=metadata,
             published_at=event.occurred_at,
+            action_entity_id=event.invitation_id,
         )
 
 
@@ -80,29 +82,48 @@ async def notify_counselor_invitation_received(
 async def notify_counselor_invitation_accepted(
     event: CounselorInvitationAccepted, context: EventHandlerContext
 ) -> None:
-    await _notify_counselor_answer(event, context, decision="accepted")
+    await _notify_counselor_answer(
+        event, context, status=domain.NotificationActionStatus.ACCEPTED
+    )
 
 
 @register_handler(CounselorInvitationRejected)
 async def notify_counselor_invitation_rejected(
     event: CounselorInvitationRejected, context: EventHandlerContext
 ) -> None:
-    await _notify_counselor_answer(event, context, decision="rejected")
+    await _notify_counselor_answer(
+        event, context, status=domain.NotificationActionStatus.REJECTED
+    )
+
+
+@register_handler(CounselorInvitationCancelled)
+async def finalize_counselor_invitation_cancellation(
+    event: CounselorInvitationCancelled, context: EventHandlerContext
+) -> None:
+    async with context.session_maker.begin() as session:
+        await _service().finalize_action(
+            session,
+            action_entity_id=event.invitation_id,
+            recipient_id=domain.RecipientId(event.student_id),
+            status=domain.NotificationActionStatus.CANCELED,
+            read_at=event.occurred_at,
+        )
 
 
 async def _notify_counselor_answer(
     event: CounselorInvitationAccepted | CounselorInvitationRejected,
     context: EventHandlerContext,
     *,
-    decision: str,
+    status: domain.NotificationActionStatus,
 ) -> None:
     metadata: domain.NotificationMetadata = {
         "invitation_id": str(event.invitation_id),
         "student_id": str(event.student_id),
-        "decision": decision,
+        "decision": status.value,
     }
     async with context.session_maker.begin() as session:
-        await _service().create(
+        service = _service()
+        await service.create(
             session,
             source_event_id=event.event_id,
             recipient_id=domain.RecipientId(event.counselor_id),
@@ -110,12 +131,20 @@ async def _notify_counselor_answer(
             metadata=metadata,
             published_at=event.occurred_at,
         )
+        await service.finalize_action(
+            session,
+            action_entity_id=event.invitation_id,
+            recipient_id=domain.RecipientId(event.student_id),
+            status=status,
+            read_at=event.occurred_at,
+        )
 
 
 @register_handler(StudyRoomJoinRequested)
 async def notify_study_room_join_requested(
     event: StudyRoomJoinRequested, context: EventHandlerContext
 ) -> None:
+    # First if statement is for backward compatibility
     if event.owner_id is None:
         return
 
@@ -132,6 +161,7 @@ async def notify_study_room_join_requested(
             kind=domain.NotificationKind.STUDY_ROOM_JOIN_REQUESTED,
             metadata=metadata,
             published_at=event.occurred_at,
+            action_entity_id=event.request_id,
         )
 
 
