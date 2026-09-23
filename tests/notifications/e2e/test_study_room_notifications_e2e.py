@@ -485,6 +485,23 @@ def test_study_room_join_notifications_route_through_outbox(
                     list[dict[str, Any]],
                     owner_rejection_page.json()["data"]["items"],
                 )
+                owner_action_items = {
+                    item["metadata"]["request_id"]: item
+                    for item in owner_rejection_items
+                    if item["kind"] == "study_room_join_requested"
+                }
+                assert owner_action_items[request_id]["action_status"] == "rejected"
+                assert owner_action_items[request_id]["is_read"] is True
+                assert (
+                    owner_action_items[admin_accepted_request_id]["action_status"]
+                    == "accepted"
+                )
+                assert owner_action_items[admin_accepted_request_id]["is_read"] is True
+                assert (
+                    owner_action_items[second_request_id]["action_status"]
+                    == "rejected"
+                )
+                assert owner_action_items[second_request_id]["is_read"] is True
                 owner_rejections = [
                     item
                     for item in owner_rejection_items

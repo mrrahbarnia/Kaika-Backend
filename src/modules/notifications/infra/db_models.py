@@ -42,9 +42,10 @@ class NotificationMessageModel(BaseModel):
             postgresql_where=sa.text("recipient_id IS NOT NULL"),
         ),
         sa.Index(
-            "ix_notification_action_lookup",
+            "uq_notification_action_lookup",
             "action_entity_id",
             "kind",
+            unique=True,
             postgresql_where=sa.text("action_entity_id IS NOT NULL"),
         ),
     )

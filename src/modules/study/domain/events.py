@@ -50,6 +50,7 @@ class StudyRoomJoinRequested(DomainEvent):
 class UserJoinedStudyRoom(DomainEvent):
     room_id: types.RoomId
     user_id: types.UserId
+    request_id: types.JoinRequestId | None = None
     owner_id: types.UserId | None = None
     accepted_by: types.UserId | None = None
 

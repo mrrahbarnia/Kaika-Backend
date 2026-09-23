@@ -103,8 +103,8 @@ async def finalize_counselor_invitation_cancellation(
     async with context.session_maker.begin() as session:
         await _service().finalize_action(
             session,
+            kind=domain.NotificationKind.COUNSELOR_INVITATION_RECEIVED,
             action_entity_id=event.invitation_id,
-            recipient_id=domain.RecipientId(event.student_id),
             status=domain.NotificationActionStatus.CANCELED,
             read_at=event.occurred_at,
         )
@@ -133,8 +133,8 @@ async def _notify_counselor_answer(
         )
         await service.finalize_action(
             session,
+            kind=domain.NotificationKind.COUNSELOR_INVITATION_RECEIVED,
             action_entity_id=event.invitation_id,
-            recipient_id=domain.RecipientId(event.student_id),
             status=status,
             read_at=event.occurred_at,
         )
@@ -169,7 +169,11 @@ async def notify_study_room_join_requested(
 async def notify_study_room_user_joined(
     event: UserJoinedStudyRoom, context: EventHandlerContext
 ) -> None:
-    if (event.owner_id is None) or (event.accepted_by == event.owner_id):
+    # This if statement check if room is private and the owner of room
+    # accepted the request there is no need to send him a notification
+    if event.request_id is None and (
+        (event.owner_id is None) or (event.accepted_by == event.owner_id)
+    ):
         return
 
     metadata: domain.NotificationMetadata = {
@@ -180,7 +184,20 @@ async def notify_study_room_user_joined(
         metadata["accepted_by"] = str(event.accepted_by)
 
     async with context.session_maker.begin() as session:
-        await _service().create(
+        service = _service()
+        if event.request_id is not None:
+            await service.finalize_action(
+                session,
+                kind=domain.NotificationKind.STUDY_ROOM_JOIN_REQUESTED,
+                action_entity_id=event.request_id,
+                status=domain.NotificationActionStatus.ACCEPTED,
+                read_at=event.occurred_at,
+            )
+
+        if (event.owner_id is None) or (event.accepted_by == event.owner_id):
+            return
+
+        await service.create(
             session,
             source_event_id=event.event_id,
             recipient_id=domain.RecipientId(event.owner_id),
@@ -253,7 +270,18 @@ async def notify_study_room_join_request_rejected(
             metadata=requester_metadata,
             published_at=event.occurred_at,
         )
-        if (event.owner_id is None) or (event.rejected_by == event.owner_id):
+        if event.owner_id is None:
+            return
+
+        await service.finalize_action(
+            session,
+            kind=domain.NotificationKind.STUDY_ROOM_JOIN_REQUESTED,
+            action_entity_id=event.request_id,
+            status=domain.NotificationActionStatus.REJECTED,
+            read_at=event.occurred_at,
+        )
+
+        if event.rejected_by == event.owner_id:
             return
 
         owner_metadata: domain.NotificationMetadata = {

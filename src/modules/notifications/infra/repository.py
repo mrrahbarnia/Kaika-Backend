@@ -28,6 +28,12 @@ class MessageRecord:
 
 
 @dataclass(frozen=True, kw_only=True)
+class FinalizedActionRecord:
+    id: domain.NotificationId
+    recipient_id: domain.RecipientId
+
+
+@dataclass(frozen=True, kw_only=True)
 class CampaignRecord:
     id: domain.CampaignId
     title: str
@@ -231,21 +237,41 @@ class NotificationRepository:
         *,
         kind: domain.NotificationKind,
         action_entity_id: UUID,
-        recipient_id: domain.RecipientId,
         status: domain.NotificationActionStatus,
-    ) -> domain.NotificationId | None:
-        return await session.scalar(
-            sa.update(NotificationMessageModel)
-            .where(
-                NotificationMessageModel.kind == kind.value,
-                NotificationMessageModel.action_entity_id == action_entity_id,
-                NotificationMessageModel.recipient_id == recipient_id,
-                NotificationMessageModel.action_status.in_(
-                    (domain.NotificationActionStatus.PENDING.value, status.value)
-                ),
+    ) -> FinalizedActionRecord | None:
+        row = (
+            (
+                await session.execute(
+                    sa.update(NotificationMessageModel)
+                    .where(
+                        NotificationMessageModel.kind == kind.value,
+                        NotificationMessageModel.action_entity_id == action_entity_id,
+                        NotificationMessageModel.action_status.in_(
+                            (
+                                domain.NotificationActionStatus.PENDING.value,
+                                status.value,
+                            )
+                        ),
+                    )
+                    .values({NotificationMessageModel.action_status: status.value})
+                    .returning(
+                        NotificationMessageModel.id,
+                        NotificationMessageModel.recipient_id,
+                    )
+                )
             )
-            .values({NotificationMessageModel.action_status: status.value})
-            .returning(NotificationMessageModel.id)
+            .tuples()
+            .one_or_none()
+        )
+        if row is None:
+            return None
+
+        if row[1] is None:
+            return None
+
+        return FinalizedActionRecord(
+            id=domain.NotificationId(row[0]),
+            recipient_id=domain.RecipientId(row[1]),
         )
 
     async def mark_all_read(

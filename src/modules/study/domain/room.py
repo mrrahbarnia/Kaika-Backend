@@ -348,7 +348,7 @@ class StudyRoom(AggregateRoot):
         if self.join_policy is not RoomJoinPolicy.OPEN:
             raise errors.JoinApprovalNotAllowed("approval is required")
 
-        self._add_member(user_id, at, accepted_by=None)
+        self._add_member(user_id, at, accepted_by=None, request_id=None)
 
     def accept_join_request(
         self, *, request_id: types.JoinRequestId, decided_by: types.UserId, at: datetime
@@ -369,7 +369,12 @@ class StudyRoom(AggregateRoot):
         request.status = JoinRequestStatus.ACCEPTED
         request.decided_at = at
         request.decided_by = decided_by
-        self._add_member(request.user_id, at, accepted_by=decided_by)
+        self._add_member(
+            request.user_id,
+            at,
+            accepted_by=decided_by,
+            request_id=request_id,
+        )
 
     def reject_join_request(
         self, *, request_id: types.JoinRequestId, decided_by: types.UserId, at: datetime
@@ -744,6 +749,7 @@ class StudyRoom(AggregateRoot):
         at: datetime,
         *,
         accepted_by: types.UserId | None,
+        request_id: types.JoinRequestId | None,
     ) -> None:
         if self.capacity is not None and self.active_member_count >= self.capacity:
             raise errors.RoomCapacityReached()
@@ -754,6 +760,7 @@ class StudyRoom(AggregateRoot):
             events.UserJoinedStudyRoom(
                 room_id=self.room_id,
                 user_id=user_id,
+                request_id=request_id,
                 owner_id=self.owner_id,
                 accepted_by=accepted_by,
                 occurred_at=at,

@@ -51,6 +51,11 @@ transitions the student's matching invitation notification to `ACCEPTED` or
 canceled, Notifications transitions and reads the matching student notification to
 `CANCELED` without sending a counselor notification. These handlers are idempotent
 and retry atomically when the original projection is not yet available.
+When a study-room join request is accepted, `UserJoinedStudyRoom` carries its
+request ID; Notifications transitions the matching request projection to
+`ACCEPTED` and marks it read. Rejection events similarly transition it to
+`REJECTED` and mark it read. Direct joins have no request ID and do not finalize
+an action. Action correlation IDs are unique within each notification kind.
 
 The `NotificationOut.action_status` and `NotificationOut.metadata` fields in
 `src/modules/notifications/entrypoint/api/v1/dtos.py` are the frontend-facing

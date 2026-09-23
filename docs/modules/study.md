@@ -155,9 +155,11 @@ For MVP, each room's invitation code is constant and does not expire or rotate a
   always include `owner_id`; consumers must tolerate legacy schema-version-1 events
   where it is absent.
 - `UserJoinedStudyRoom` captures the room owner at admission time and the accepting
-  moderator when admission came from a join request. `accepted_by` is absent for a
-  direct open-room join. Newly produced events always include `owner_id`; consumers
-  must tolerate legacy schema-version-1 events where both additive fields are absent.
+  moderator when admission came from a join request. `request_id` identifies the
+  accepted join request and is absent for direct open-room joins. `accepted_by` is
+  absent for a direct open-room join. Newly produced events include `request_id`
+  for request admissions and `owner_id`; consumers must tolerate legacy
+  schema-version-1 events where these additive fields are absent.
 - `StudyRoomJoinRequestRejected` preserves the rejecting moderator in `rejected_by`
   and captures the room owner at rejection time in `owner_id`. Newly produced events
   always include the owner; consumers must tolerate legacy schema-version-1 events

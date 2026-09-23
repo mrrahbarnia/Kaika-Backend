@@ -76,6 +76,7 @@ def test_hidden_open_room_admits_immediately_without_code() -> None:
     assert isinstance(event, domain.UserJoinedStudyRoom)
     assert event.owner_id == owner
     assert event.accepted_by is None
+    assert event.request_id is None
 
 
 def test_hidden_approval_room_creates_request_without_code() -> None:
@@ -207,9 +208,11 @@ def test_join_event_captures_owner_and_accepting_moderator() -> None:
     assert isinstance(owner_event, domain.UserJoinedStudyRoom)
     assert owner_event.owner_id == owner
     assert owner_event.accepted_by == owner
+    assert owner_event.request_id == owner_decided_request_id
     assert isinstance(admin_event, domain.UserJoinedStudyRoom)
     assert admin_event.owner_id == owner
     assert admin_event.accepted_by == admin
+    assert admin_event.request_id == admin_decided_request_id
 
 
 def test_join_request_rejection_captures_owner_and_actual_moderator() -> None:

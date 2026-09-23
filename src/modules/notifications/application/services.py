@@ -186,24 +186,23 @@ class AutomatedNotificationService:
         self,
         session: AsyncSession,
         *,
+        kind: domain.NotificationKind,
         action_entity_id: UUID,
-        recipient_id: domain.RecipientId,
         status: domain.NotificationActionStatus,
         read_at: datetime,
     ) -> None:
-        notification_id = await self._repo.finalize_action(
+        finalized = await self._repo.finalize_action(
             session,
-            kind=domain.NotificationKind.COUNSELOR_INVITATION_RECEIVED,
+            kind=kind,
             action_entity_id=action_entity_id,
-            recipient_id=recipient_id,
             status=status,
         )
-        if notification_id is None:
+        if finalized is None:
             raise errors.ActionableNotificationNotFound()
 
         await self._repo.mark_read(
             session,
-            notification_id=notification_id,
-            recipient_id=recipient_id,
+            notification_id=finalized.id,
+            recipient_id=finalized.recipient_id,
             read_at=read_at,
         )
