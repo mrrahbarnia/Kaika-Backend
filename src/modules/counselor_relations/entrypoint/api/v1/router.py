@@ -39,8 +39,10 @@ def _raise_http(error: Exception) -> NoReturn:
     ) from error
 
 
-def _require_role(identity: TokenIdentity, role: identity_domain.PlatformRole) -> None:
-    if identity.role is not role:
+def _require_any_role(
+    identity: TokenIdentity, *roles: identity_domain.PlatformRole
+) -> None:
+    if identity.role not in roles:
         _raise_http(application.CounselorRelationsAccessDenied())
 
 
@@ -53,7 +55,7 @@ def _require_role(identity: TokenIdentity, role: identity_domain.PlatformRole) -
         {
             status.HTTP_400_BAD_REQUEST: "The invitation data is invalid.",
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_403_FORBIDDEN: "A counselor account is required.",
+            status.HTTP_403_FORBIDDEN: "A counselor or administrator account is required.",
             status.HTTP_404_NOT_FOUND: "The student is not eligible for invitation.",
             status.HTTP_409_CONFLICT: "The student is assigned or already has a pending invitation.",
         }
@@ -66,7 +68,11 @@ async def invite_student(
         application.CounselorRelationService, Depends(dependencies.get_service)
     ],
 ) -> HTTPResponse[dtos.InvitationOut]:
-    _require_role(identity, identity_domain.PlatformRole.COUNSELOR)
+    _require_any_role(
+        identity,
+        identity_domain.PlatformRole.COUNSELOR,
+        identity_domain.PlatformRole.ADMIN,
+    )
     try:
         invitation = await service.invite(
             domain.CounselorId(identity.user_id),
@@ -76,6 +82,7 @@ async def invite_student(
         )
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(
         success=True,
         message="Student invitation created.",
@@ -92,7 +99,7 @@ async def invite_student(
         {
             status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid.",
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_403_FORBIDDEN: "A counselor account is required.",
+            status.HTTP_403_FORBIDDEN: "A counselor or administrator account is required.",
         }
     ),
 )
@@ -105,7 +112,11 @@ async def list_sent_invitations(
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> HTTPResponse[dtos.InvitationPageOut]:
-    _require_role(identity, identity_domain.PlatformRole.COUNSELOR)
+    _require_any_role(
+        identity,
+        identity_domain.PlatformRole.COUNSELOR,
+        identity_domain.PlatformRole.ADMIN,
+    )
     try:
         page = await query.list_sent(
             domain.CounselorId(identity.user_id), cursor=cursor, limit=limit
@@ -141,7 +152,7 @@ async def list_received_invitations(
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> HTTPResponse[dtos.InvitationPageOut]:
-    _require_role(identity, identity_domain.PlatformRole.USER)
+    _require_any_role(identity, identity_domain.PlatformRole.USER)
     try:
         page = await query.list_received(
             domain.StudentId(identity.user_id), cursor=cursor, limit=limit
@@ -177,7 +188,7 @@ async def accept_invitation(
         application.CounselorRelationService, Depends(dependencies.get_service)
     ],
 ) -> HTTPResponse[dtos.InvitationOut]:
-    _require_role(identity, identity_domain.PlatformRole.USER)
+    _require_any_role(identity, identity_domain.PlatformRole.USER)
     try:
         invitation = await service.accept(
             domain.StudentId(identity.user_id), invitation_id
@@ -213,7 +224,7 @@ async def reject_invitation(
         application.CounselorRelationService, Depends(dependencies.get_service)
     ],
 ) -> HTTPResponse[dtos.InvitationOut]:
-    _require_role(identity, identity_domain.PlatformRole.USER)
+    _require_any_role(identity, identity_domain.PlatformRole.USER)
     try:
         invitation = await service.reject(
             domain.StudentId(identity.user_id), invitation_id
@@ -249,11 +260,11 @@ async def list_students(
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> HTTPResponse[dtos.AssignmentPageOut]:
-    if identity.role not in (
+    _require_any_role(
+        identity,
         identity_domain.PlatformRole.COUNSELOR,
         identity_domain.PlatformRole.ADMIN,
-    ):
-        _raise_http(application.CounselorRelationsAccessDenied())
+    )
     try:
         page = await query.list_students(
             domain.CounselorId(identity.user_id), cursor=cursor, limit=limit
@@ -287,7 +298,7 @@ async def get_counselor(
         Depends(dependencies.get_query_service),
     ],
 ) -> HTTPResponse[dtos.StudentCounselorOut]:
-    _require_role(identity, identity_domain.PlatformRole.USER)
+    _require_any_role(identity, identity_domain.PlatformRole.USER)
     try:
         view = await query.get_student_counselor(domain.StudentId(identity.user_id))
     except Exception as error:

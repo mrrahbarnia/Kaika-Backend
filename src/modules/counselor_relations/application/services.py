@@ -52,6 +52,7 @@ class CounselorRelationService:
                 session, command.student_id
             ):
                 raise errors.StudentNotEligible()
+
             relation = await self._repo.get_or_create_locked(
                 session,
                 student_id=command.student_id,

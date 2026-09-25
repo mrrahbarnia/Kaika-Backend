@@ -110,6 +110,7 @@ def test_identity_lookup_and_counselor_relation_workflows(
 
         counselor_one, counselor_two, admin = uuid4(), uuid4(), uuid4()
         student, rejected_student, race_student = uuid4(), uuid4(), uuid4()
+        admin_student = uuid4()
         pending_student = uuid4()
         users = (
             (counselor_one, "+989120000001", identity_domain.PlatformRole.COUNSELOR),
@@ -118,6 +119,7 @@ def test_identity_lookup_and_counselor_relation_workflows(
             (student, "+989120000004", identity_domain.PlatformRole.USER),
             (rejected_student, "+989120000005", identity_domain.PlatformRole.USER),
             (race_student, "+989120000006", identity_domain.PlatformRole.USER),
+            (admin_student, "+989120000008", identity_domain.PlatformRole.USER),
         )
         for user_id, phone_number, role in users:
             await _seed_user(
@@ -144,6 +146,9 @@ def test_identity_lookup_and_counselor_relation_workflows(
         student_headers = _headers(student, identity_domain.PlatformRole.USER)
         rejected_headers = _headers(rejected_student, identity_domain.PlatformRole.USER)
         race_headers = _headers(race_student, identity_domain.PlatformRole.USER)
+        admin_student_headers = _headers(
+            admin_student, identity_domain.PlatformRole.USER
+        )
 
         try:
             async with AsyncClient(
@@ -209,6 +214,66 @@ def test_identity_lookup_and_counselor_relation_workflows(
                     "/v1/counselor-relations/counselor",
                 )
                 assert unauthorized_counselor.status_code == 401
+
+                assert (
+                    await client.post(
+                        "/v1/counselor-relations/invitations",
+                        headers=student_headers,
+                        json={"student_user_id": str(admin_student)},
+                    )
+                ).status_code == 403
+                assert (
+                    await client.get(
+                        "/v1/counselor-relations/invitations/sent",
+                        headers=student_headers,
+                    )
+                ).status_code == 403
+
+                admin_invitation = await client.post(
+                    "/v1/counselor-relations/invitations",
+                    headers=admin_headers,
+                    json={"student_user_id": str(admin_student)},
+                )
+                assert admin_invitation.status_code == 201
+                assert admin_invitation.json()["data"]["counselor_id"] == str(admin)
+                admin_invitation_id = admin_invitation.json()["data"]["invitation_id"]
+
+                admin_sent = await client.get(
+                    "/v1/counselor-relations/invitations/sent",
+                    headers=admin_headers,
+                )
+                assert admin_sent.status_code == 200
+                assert [
+                    item["invitation_id"] for item in admin_sent.json()["data"]["items"]
+                ] == [admin_invitation_id]
+
+                assert (
+                    await client.post(
+                        f"/v1/counselor-relations/invitations/{admin_invitation_id}/accept",
+                        headers=admin_student_headers,
+                    )
+                ).status_code == 200
+                admin_students = await client.get(
+                    "/v1/counselor-relations/students", headers=admin_headers
+                )
+                assert admin_students.status_code == 200
+                assert [
+                    item["student_id"]
+                    for item in admin_students.json()["data"]["items"]
+                ] == [str(admin_student)]
+
+                assert (
+                    app.openapi()["paths"]["/v1/counselor-relations/invitations"][
+                        "post"
+                    ]["responses"]["403"]["description"]
+                    == "A counselor or administrator account is required."
+                )
+                assert (
+                    app.openapi()["paths"]["/v1/counselor-relations/invitations/sent"][
+                        "get"
+                    ]["responses"]["403"]["description"]
+                    == "A counselor or administrator account is required."
+                )
 
                 first = await client.post(
                     "/v1/counselor-relations/invitations",
