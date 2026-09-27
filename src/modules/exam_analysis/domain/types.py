@@ -1,0 +1,79 @@
+from enum import StrEnum, auto
+from typing import NewType
+from uuid import UUID
+
+ExamAnalysisId = NewType("ExamAnalysisId", UUID)
+SubjectResultId = NewType("SubjectResultId", UUID)
+QuestionAnalysisId = NewType("QuestionAnalysisId", UUID)
+UserId = NewType("UserId", UUID)
+SubjectId = NewType("SubjectId", UUID)
+TopicId = NewType("TopicId", UUID)
+
+
+class ExamAnalysisStatus(StrEnum):
+    DRAFT = auto()
+    COMPLETED = auto()
+
+
+class ResponseStatus(StrEnum):
+    WRONG = auto()
+    UNANSWERED = auto()
+    CORRECT_UNCERTAIN = auto()
+
+
+class ReasonCategory(StrEnum):
+    KNOWLEDGE = auto()
+    SKILL = auto()
+    PHYSICAL_PSYCHOLOGICAL_ENVIRONMENTAL = auto()
+
+
+class QuestionReason(StrEnum):
+    # Knowledge related
+    NOT_STUDIED = auto()
+    INCOMPLETE_LEARNING = auto()
+    FORGOTTEN = auto()
+    INSUFFICIENT_TEST_MASTERY = auto()
+
+    # Skill related
+    TIME_SHORTAGE = auto()
+    POOR_TIME_MANAGEMENT = auto()
+    QUESTION_READING_OR_COMPREHENSION_ERROR = auto()
+    SOLVING_OR_CALCULATION_ERROR = auto()
+    HESITATION_BETWEEN_OPTIONS = auto()
+
+    # Physical / psychological / environmental
+    STRESS_OR_ANXIETY = auto()
+    DISTRACTION_OR_LOW_FOCUS = auto()
+    POOR_PHYSICAL_CONDITION = auto()
+
+    @property
+    def category(self) -> ReasonCategory:
+        return REASON_TO_CATEGORY[self]
+
+
+class SolutionUnderstanding(StrEnum):
+    SELF_UNDERSTOOD = auto()
+    UNDERSTOOD_WITH_SOLUTION = auto()
+    STILL_NOT_UNDERSTOOD = auto()
+
+
+REASON_TO_CATEGORY: dict[QuestionReason, ReasonCategory] = {
+    QuestionReason.NOT_STUDIED: ReasonCategory.KNOWLEDGE,
+    QuestionReason.INCOMPLETE_LEARNING: ReasonCategory.KNOWLEDGE,
+    QuestionReason.FORGOTTEN: ReasonCategory.KNOWLEDGE,
+    QuestionReason.INSUFFICIENT_TEST_MASTERY: ReasonCategory.KNOWLEDGE,
+    QuestionReason.TIME_SHORTAGE: ReasonCategory.SKILL,
+    QuestionReason.POOR_TIME_MANAGEMENT: ReasonCategory.SKILL,
+    QuestionReason.QUESTION_READING_OR_COMPREHENSION_ERROR: ReasonCategory.SKILL,
+    QuestionReason.SOLVING_OR_CALCULATION_ERROR: ReasonCategory.SKILL,
+    QuestionReason.HESITATION_BETWEEN_OPTIONS: ReasonCategory.SKILL,
+    QuestionReason.STRESS_OR_ANXIETY: (
+        ReasonCategory.PHYSICAL_PSYCHOLOGICAL_ENVIRONMENTAL
+    ),
+    QuestionReason.DISTRACTION_OR_LOW_FOCUS: (
+        ReasonCategory.PHYSICAL_PSYCHOLOGICAL_ENVIRONMENTAL
+    ),
+    QuestionReason.POOR_PHYSICAL_CONDITION: (
+        ReasonCategory.PHYSICAL_PSYCHOLOGICAL_ENVIRONMENTAL
+    ),
+}

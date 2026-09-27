@@ -1,0 +1,169 @@
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Any
+
+from .. import domain
+
+
+@dataclass(frozen=True, kw_only=True)
+class ActorContext:
+    user_id: domain.UserId
+    is_platform_admin: bool = False
+    is_student: bool = True
+    is_counselor: bool = False
+
+
+# ============================== Commands ==============================
+
+
+@dataclass(frozen=True, kw_only=True)
+class CreateExamAnalysisCommand:
+    title: str
+    exam_date: date
+
+
+@dataclass(frozen=True, kw_only=True)
+class UpsertSubjectResultCommand:
+    exam_analysis_id: domain.ExamAnalysisId
+    subject_id: domain.SubjectId
+    total_questions: int
+    correct: int
+    wrong: int
+    unanswered: int
+    uncertain_correct: int
+    version: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class QuestionAnalysisInput:
+    question_number: int
+    topic_id: domain.TopicId
+    response_status: domain.ResponseStatus
+    reason: domain.QuestionReason
+    solution_understanding: domain.SolutionUnderstanding
+
+
+@dataclass(frozen=True, kw_only=True)
+class UpsertQuestionAnalysesCommand:
+    exam_analysis_id: domain.ExamAnalysisId
+    subject_id: domain.SubjectId
+    version: int
+    questions: list[QuestionAnalysisInput]
+
+
+@dataclass(frozen=True, kw_only=True)
+class CompleteExamAnalysisCommand:
+    exam_analysis_id: domain.ExamAnalysisId
+    version: int | None = None
+
+
+# ============================== Views ==============================
+
+
+@dataclass(frozen=True, kw_only=True)
+class QuestionAnalysisView:
+    id: domain.QuestionAnalysisId
+    question_number: int
+    topic_id: domain.TopicId
+    response_status: domain.ResponseStatus
+    reason: domain.QuestionReason
+    solution_understanding: domain.SolutionUnderstanding
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, kw_only=True)
+class SubjectResultView:
+    id: domain.SubjectResultId
+    subject_id: domain.SubjectId
+    total_questions: int
+    correct: int
+    wrong: int
+    unanswered: int
+    uncertain_correct: int
+    created_at: datetime
+    updated_at: datetime
+    questions: list[QuestionAnalysisView]
+
+
+@dataclass(frozen=True, kw_only=True)
+class ExamAnalysisDetailView:
+    id: domain.ExamAnalysisId
+    student_id: domain.UserId
+    title: str
+    exam_date: date
+    status: domain.ExamAnalysisStatus
+    version: int
+    completed_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    subjects: list[SubjectResultView]
+    report: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class ExamAnalysisReportView:
+    exam_analysis_id: domain.ExamAnalysisId
+    student_id: domain.UserId
+    exam_date: date
+    report_data: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
+def to_exam_analysis_detail_view(
+    analysis: domain.ExamAnalysis,
+    *,
+    report: dict[str, Any] | None = None,
+) -> ExamAnalysisDetailView:
+    subject_views: list[SubjectResultView] = []
+    # Deterministic order: sort subjects by subject_id
+    sorted_subjects = sorted(
+        analysis.subjects.values(), key=lambda s: str(s.subject_id)
+    )
+
+    for subj in sorted_subjects:
+        sorted_questions = sorted(
+            subj.questions.values(), key=lambda q: q.question_number
+        )
+        q_views = [
+            QuestionAnalysisView(
+                id=q.id,
+                question_number=q.question_number,
+                topic_id=q.topic_id,
+                response_status=q.response_status,
+                reason=q.reason,
+                solution_understanding=q.solution_understanding,
+                created_at=q.created_at,
+                updated_at=q.updated_at,
+            )
+            for q in sorted_questions
+        ]
+        subject_views.append(
+            SubjectResultView(
+                id=subj.id,
+                subject_id=subj.subject_id,
+                total_questions=subj.total_questions,
+                correct=subj.correct,
+                wrong=subj.wrong,
+                unanswered=subj.unanswered,
+                uncertain_correct=subj.uncertain_correct,
+                created_at=subj.created_at,
+                updated_at=subj.updated_at,
+                questions=q_views,
+            )
+        )
+
+    return ExamAnalysisDetailView(
+        id=analysis.id,
+        student_id=analysis.student_id,
+        title=analysis.title,
+        exam_date=analysis.exam_date,
+        status=analysis.status,
+        version=analysis.version,
+        completed_at=analysis.completed_at,
+        created_at=analysis.created_at,
+        updated_at=analysis.updated_at,
+        subjects=subject_views,
+        report=report,
+    )

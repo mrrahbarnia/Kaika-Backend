@@ -1,0 +1,52 @@
+from typing import Annotated
+
+from fastapi import Depends
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from src.modules.events import OutboxWriter
+from src.modules.events.infrastructure import PostgresEventRepo
+from src.modules.learning_directory.application import CatalogItemLookup
+from src.modules.learning_directory.entrypoint.api.v1.dependencies import (
+    get_catalog_item_lookup,
+)
+from src.shared.entrypoint.dependencies import get_session_maker
+
+from .... import application, domain
+from ....infra import ExamAnalysisRepo
+
+
+def get_exam_analysis_repo() -> ExamAnalysisRepo:
+    return ExamAnalysisRepo()
+
+
+def get_scoring_policy() -> domain.ExamScoringPolicy:
+    return domain.NegativeMarkingScoringPolicy()
+
+
+def get_exam_analysis_service(
+    session_maker: Annotated[
+        async_sessionmaker[AsyncSession], Depends(get_session_maker)
+    ],
+    repo: Annotated[ExamAnalysisRepo, Depends(get_exam_analysis_repo)],
+    scoring_policy: Annotated[domain.ExamScoringPolicy, Depends(get_scoring_policy)],
+    catalog_lookup: Annotated[CatalogItemLookup, Depends(get_catalog_item_lookup)],
+) -> application.ExamAnalysisService:
+    return application.ExamAnalysisService(
+        session_maker=session_maker,
+        repo=repo,
+        outbox_writer=OutboxWriter(PostgresEventRepo()),
+        scoring_policy=scoring_policy,
+        catalog_lookup=catalog_lookup,
+    )
+
+
+def get_exam_analysis_query_service(
+    session_maker: Annotated[
+        async_sessionmaker[AsyncSession], Depends(get_session_maker)
+    ],
+    repo: Annotated[ExamAnalysisRepo, Depends(get_exam_analysis_repo)],
+) -> application.ExamAnalysisQueryService:
+    return application.ExamAnalysisQueryService(
+        session_maker=session_maker,
+        repo=repo,
+    )

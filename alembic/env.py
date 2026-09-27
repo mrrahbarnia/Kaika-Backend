@@ -13,6 +13,9 @@ from src.modules.counselor_relations.infra import (
 from src.modules.events.infrastructure import (
     db_models as events_db_models,  # noqa: F401 # type: ignore
 )
+from src.modules.exam_analysis.infra import (
+    db_models as exam_analysis_db_models,  # noqa: F401 # type: ignore
+)
 from src.modules.feedback.infra import (
     db_models as feedback_db_models,  # noqa: F401 # type: ignore
 )

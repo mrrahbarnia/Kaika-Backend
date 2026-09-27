@@ -1,0 +1,15 @@
+from dataclasses import dataclass
+
+from src.shared.const import DomainEvent
+
+from . import types
+
+
+@dataclass(frozen=True, kw_only=True)
+class ExamAnalysisCompleted(DomainEvent):
+    exam_analysis_id: types.ExamAnalysisId
+
+
+@dataclass(frozen=True, kw_only=True)
+class ExamAnalysisUpdated(DomainEvent):
+    exam_analysis_id: types.ExamAnalysisId

@@ -1,0 +1,1 @@
+"""Exam analysis domain tests."""
