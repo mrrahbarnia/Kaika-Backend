@@ -3,7 +3,7 @@ from uuid import UUID
 from .catalog import CatalogManifestItem
 from .instructor import InstructorManifestItem
 from .resource import ResourceManifestItem
-from .types import CatalogItemId, InstructorId, ResourceId
+from .types import CatalogItemId, CatalogItemType, InstructorId, ResourceId
 
 MATHEMATICS_ID = CatalogItemId(UUID("01a03939-58c4-7305-9dba-dea380ee961d"))
 GRADE_ELEVEN_MATHEMATICS_ID = CatalogItemId(
@@ -17,41 +17,53 @@ DERIVATIVE_RULES_ID = CatalogItemId(UUID("01a03939-58ca-7a31-9d81-db70b1da5cdd")
 DERIVATIVE_APPLICATION_ID = CatalogItemId(UUID("01a03939-58cb-7c7d-a041-b041f644d108"))
 
 CATALOG_ITEM_MANIFEST: tuple[CatalogManifestItem, ...] = (
-    CatalogManifestItem(item_id=MATHEMATICS_ID, parent_id=None, name="ریاضی"),
+    CatalogManifestItem(
+        item_id=MATHEMATICS_ID,
+        parent_id=None,
+        name="ریاضی",
+        item_type=CatalogItemType.SUBJECT,
+    ),
     CatalogManifestItem(
         item_id=GRADE_ELEVEN_MATHEMATICS_ID,
         parent_id=MATHEMATICS_ID,
         name="ریاضی یازدهم",
+        item_type=CatalogItemType.COURSE,
     ),
     CatalogManifestItem(
         item_id=FUNCTION_ID,
         parent_id=GRADE_ELEVEN_MATHEMATICS_ID,
         name="تابع",
+        item_type=CatalogItemType.SECTION,
     ),
     CatalogManifestItem(
         item_id=TRIGONOMETRY_ID,
         parent_id=GRADE_ELEVEN_MATHEMATICS_ID,
         name="مثلثات",
+        item_type=CatalogItemType.SECTION,
     ),
     CatalogManifestItem(
         item_id=DERIVATIVE_ID,
         parent_id=GRADE_ELEVEN_MATHEMATICS_ID,
         name="مشتق",
+        item_type=CatalogItemType.SECTION,
     ),
     CatalogManifestItem(
         item_id=DERIVATIVE_DEFINITION_ID,
         parent_id=DERIVATIVE_ID,
         name="تعریف مشتق",
+        item_type=CatalogItemType.SUBTOPIC,
     ),
     CatalogManifestItem(
         item_id=DERIVATIVE_RULES_ID,
         parent_id=DERIVATIVE_ID,
         name="قواعد مشتق",
+        item_type=CatalogItemType.SUBTOPIC,
     ),
     CatalogManifestItem(
         item_id=DERIVATIVE_APPLICATION_ID,
         parent_id=DERIVATIVE_ID,
         name="کاربرد مشتق",
+        item_type=CatalogItemType.SUBTOPIC,
     ),
 )
 

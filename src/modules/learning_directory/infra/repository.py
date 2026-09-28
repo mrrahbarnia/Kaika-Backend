@@ -30,6 +30,7 @@ class CatalogItemRecord:
     item_id: domain.CatalogItemId
     parent_id: domain.CatalogItemId | None
     name: str
+    item_type: domain.CatalogItemType
     is_active: bool
 
 
@@ -173,6 +174,7 @@ class LearningDirectoryRepository:
                     CatalogItemModel.id: item.item_id,
                     CatalogItemModel.parent_id: item.parent_id,
                     CatalogItemModel.name: item.name,
+                    CatalogItemModel.item_type: item.item_type,
                     CatalogItemModel.is_active: True,
                     CatalogItemModel.created_at: at,
                     CatalogItemModel.updated_at: at,
@@ -185,6 +187,7 @@ class LearningDirectoryRepository:
             index_elements=[CatalogItemModel.id],
             set_={
                 CatalogItemModel.name: statement.excluded.name,
+                CatalogItemModel.item_type: statement.excluded.item_type,
                 CatalogItemModel.is_active: True,
                 CatalogItemModel.updated_at: at,
                 CatalogItemModel.deleted_at: None,
@@ -421,6 +424,7 @@ class LearningDirectoryRepository:
                 else None
             ),
             name=model.name,
+            item_type=model.item_type,
             is_active=model.is_active,
         )
 
@@ -433,8 +437,25 @@ class LearningDirectoryRepository:
         )
 
 
+def _to_catalog_item_type(
+    val: str | domain.CatalogItemType,
+) -> domain.CatalogItemType:
+    if isinstance(val, domain.CatalogItemType):
+        return val
+    try:
+        return domain.CatalogItemType[val.upper()]
+    except KeyError:
+        return domain.CatalogItemType(val.lower())
+
+
 class PostgresCatalogItemLookup:
-    async def is_active(self, session: AsyncSession, item_id: UUID) -> bool:
+    async def is_active(
+        self,
+        session: AsyncSession,
+        item_id: UUID,
+        *,
+        expected_type: str | None = None,
+    ) -> bool:
         statement = (
             sa.select(CatalogItemModel.id)
             .where(
@@ -443,10 +464,17 @@ class PostgresCatalogItemLookup:
             )
             .with_for_update(read=True, key_share=True)
         )
+        if expected_type is not None:
+            resolved_type = _to_catalog_item_type(expected_type)
+            statement = statement.where(CatalogItemModel.item_type == resolved_type)
         return (await session.scalar(statement)) is not None
 
     async def active_ids(
-        self, session: AsyncSession, item_ids: frozenset[UUID]
+        self,
+        session: AsyncSession,
+        item_ids: frozenset[UUID],
+        *,
+        allowed_types: frozenset[str] | None = None,
     ) -> frozenset[UUID]:
         if not item_ids:
             return frozenset()
@@ -458,6 +486,9 @@ class PostgresCatalogItemLookup:
             )
             .with_for_update(read=True, key_share=True)
         )
+        if allowed_types is not None:
+            resolved_types = {_to_catalog_item_type(t) for t in allowed_types}
+            statement = statement.where(CatalogItemModel.item_type.in_(resolved_types))
         return frozenset((await session.scalars(statement)).all())
 
 

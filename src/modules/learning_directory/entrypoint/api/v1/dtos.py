@@ -12,6 +12,8 @@ class CatalogItemOut(BaseModel):
         Field(description="Parent node ID; null identifies a root catalog node."),
     ]
     name: str
+    item_type: domain.CatalogItemType
+
 
 
 class InstructorOut(BaseModel):

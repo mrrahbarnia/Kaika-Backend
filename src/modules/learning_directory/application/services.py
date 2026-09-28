@@ -112,7 +112,7 @@ class LearningDirectoryBootstrapService:
             item
             for item in desired
             if (stored := existing_by_id.get(item.item_id)) is not None
-            and stored.name != item.name
+            and (stored.name != item.name or stored.item_type is not item.item_type)
         )
         restored = tuple(
             item

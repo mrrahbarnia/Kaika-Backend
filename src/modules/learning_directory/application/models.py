@@ -8,6 +8,8 @@ class CatalogItemView:
     item_id: domain.CatalogItemId
     parent_id: domain.CatalogItemId | None
     name: str
+    item_type: domain.CatalogItemType
+
 
 
 @dataclass(frozen=True)

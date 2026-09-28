@@ -5,11 +5,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class CatalogItemLookup(Protocol):
-    async def is_active(self, session: AsyncSession, item_id: UUID) -> bool: ...
+    async def is_active(
+        self,
+        session: AsyncSession,
+        item_id: UUID,
+        *,
+        expected_type: str | None = None,
+    ) -> bool: ...
 
     async def active_ids(
-        self, session: AsyncSession, item_ids: frozenset[UUID]
+        self,
+        session: AsyncSession,
+        item_ids: frozenset[UUID],
+        *,
+        allowed_types: frozenset[str] | None = None,
     ) -> frozenset[UUID]: ...
+
 
 
 class DirectoryReferenceLookup(Protocol):

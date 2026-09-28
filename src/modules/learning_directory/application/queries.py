@@ -39,6 +39,7 @@ class LearningDirectoryQueryService:
                     item_id=item.item_id,
                     parent_id=item.parent_id,
                     name=item.name,
+                    item_type=item.item_type,
                 )
                 for item in records
             ),

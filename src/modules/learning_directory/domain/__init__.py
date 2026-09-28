@@ -13,13 +13,14 @@ from .instructor import (
 )
 from .manifest import CATALOG_ITEM_MANIFEST, INSTRUCTOR_MANIFEST, RESOURCE_MANIFEST
 from .resource import ResourceManifestItem, ResourceRevision, validate_resource_manifest
-from .types import CatalogItemId, InstructorId, ResourceId
+from .types import CatalogItemId, CatalogItemType, InstructorId, ResourceId
 
 __all__ = [
     "CATALOG_ITEM_MANIFEST",
     "INSTRUCTOR_MANIFEST",
     "RESOURCE_MANIFEST",
     "CatalogItemId",
+    "CatalogItemType",
     "CatalogItemsReconciled",
     "CatalogManifestItem",
     "CatalogRevision",
@@ -39,3 +40,4 @@ __all__ = [
     "validate_instructor_manifest",
     "validate_resource_manifest",
 ]
+

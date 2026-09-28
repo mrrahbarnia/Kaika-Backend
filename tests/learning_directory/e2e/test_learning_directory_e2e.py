@@ -17,7 +17,10 @@ from src.modules.events.entrypoint.worker import load_handler_modules
 from src.modules.events.infrastructure import PostgresEventRepo
 from src.modules.learning_directory import domain
 from src.modules.learning_directory.application import LearningDirectoryBootstrapService
-from src.modules.learning_directory.infra import LearningDirectoryRepository
+from src.modules.learning_directory.infra import (
+    LearningDirectoryRepository,
+    PostgresCatalogItemLookup,
+)
 from src.shared.entrypoint.dependencies import get_redis_client, get_session_maker
 
 from .support import ContainerEndpoints
@@ -64,6 +67,7 @@ def test_directory_reconciliation_etags_and_outbox(
         app.dependency_overrides[get_session_maker] = lambda: session_maker
         app.dependency_overrides[get_redis_client] = lambda: redis_client
         bootstrap = _service(session_maker)
+        await bootstrap.seed_required_data()
 
         try:
             initial = await bootstrap.reconcile()
@@ -88,7 +92,13 @@ def test_directory_reconciliation_etags_and_outbox(
                 assert catalog.headers["etag"] == '"catalog-items-v1"'
                 assert catalog.headers["cache-control"] == "no-cache"
                 assert len(catalog.json()) == len(domain.CATALOG_ITEM_MANIFEST)
-                assert set(catalog.json()[0]) == {"id", "parent_id", "name"}
+                assert set(catalog.json()[0]) == {
+                    "id",
+                    "parent_id",
+                    "name",
+                    "item_type",
+                }
+                assert catalog.json()[0]["item_type"] == domain.CatalogItemType.SUBJECT
 
                 instructors = await client.get("/v1/learning-directory/instructors")
                 assert instructors.status_code == 200
@@ -96,7 +106,7 @@ def test_directory_reconciliation_etags_and_outbox(
                 assert instructors.json() == [
                     {
                         "id": str(domain.INSTRUCTOR_MANIFEST[0].instructor_id),
-                        "name": "John Doe",
+                        "name": domain.INSTRUCTOR_MANIFEST[0].name,
                         "catalog_ids": sorted(
                             (
                                 str(domain.CATALOG_ITEM_MANIFEST[0].item_id),
@@ -109,12 +119,16 @@ def test_directory_reconciliation_etags_and_outbox(
                 resources = await client.get("/v1/learning-directory/resources")
                 assert resources.status_code == 200
                 assert resources.headers["etag"] == '"resources-v1"'
-                assert resources.json() == [
-                    {
-                        "id": str(domain.RESOURCE_MANIFEST[0].resource_id),
-                        "name": "MIT",
-                    }
-                ]
+                assert resources.json() == sorted(
+                    [
+                        {
+                            "id": str(r.resource_id),
+                            "name": r.name,
+                        }
+                        for r in domain.RESOURCE_MANIFEST
+                    ],
+                    key=lambda x: x["id"],
+                )
 
                 not_modified = await client.get(
                     "/v1/learning-directory/catalog-items",
@@ -274,6 +288,43 @@ def test_directory_reconciliation_etags_and_outbox(
                     )
                     == 0
                 )
+
+                lookup = PostgresCatalogItemLookup()
+                math_id = domain.CATALOG_ITEM_MANIFEST[0].item_id
+                subtopic_id = domain.CATALOG_ITEM_MANIFEST[5].item_id
+
+                assert await lookup.is_active(session, math_id)
+                assert await lookup.is_active(session, math_id, expected_type="SUBJECT")
+                assert not await lookup.is_active(
+                    session, math_id, expected_type="SUBTOPIC"
+                )
+                assert await lookup.is_active(session, subtopic_id)
+                assert await lookup.is_active(
+                    session, subtopic_id, expected_type="SUBTOPIC"
+                )
+                assert not await lookup.is_active(
+                    session, subtopic_id, expected_type="SUBJECT"
+                )
+
+                active_all = await lookup.active_ids(
+                    session, frozenset({math_id, subtopic_id})
+                )
+                assert active_all == frozenset({math_id, subtopic_id})
+
+                active_subjects = await lookup.active_ids(
+                    session,
+                    frozenset({math_id, subtopic_id}),
+                    allowed_types=frozenset({"SUBJECT"}),
+                )
+                assert active_subjects == frozenset({math_id})
+
+                active_subtopics = await lookup.active_ids(
+                    session,
+                    frozenset({math_id, subtopic_id}),
+                    allowed_types=frozenset({"SUBTOPIC"}),
+                )
+                assert active_subtopics == frozenset({subtopic_id})
+
 
             load_handler_modules()
             consumer = EventConsumer(

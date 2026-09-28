@@ -27,7 +27,9 @@ _ETAG_PATTERNS: EtagPatternsDictType = {
 def _etag(
     dataset: Literal["catalog_items", "instructors", "resources"], version: int
 ) -> str:
-    return f'"{dataset}-v{version}"'
+    name = dataset.replace("_", "-")
+    return f'"{name}-v{version}"'
+
 
 
 def _conditional_versions(
@@ -120,6 +122,7 @@ async def get_catalog_items(
             id=item.item_id,
             parent_id=item.parent_id,
             name=item.name,
+            item_type=item.item_type,
         )
         for item in result.items
     ]

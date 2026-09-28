@@ -39,6 +39,11 @@ class CatalogItemModel(BaseModel):
             "(NOT is_active AND deleted_at IS NOT NULL)",
             name="ck_learning_directory_catalog_item_lifecycle",
         ),
+        sa.Index(
+            "ix_learning_directory_catalog_items_type_active",
+            "item_type",
+            "is_active",
+        ),
     )
 
     id: so.Mapped[domain.CatalogItemId] = so.mapped_column(
@@ -50,6 +55,10 @@ class CatalogItemModel(BaseModel):
         index=True,
     )
     name: so.Mapped[str] = so.mapped_column(sa.String(255))
+    item_type: so.Mapped[domain.CatalogItemType] = so.mapped_column(
+        sa.Enum(domain.CatalogItemType),
+        index=True,
+    )
     is_active: so.Mapped[bool]
     created_at: so.Mapped[datetime]
     updated_at: so.Mapped[datetime]

@@ -14,11 +14,19 @@ def catalog_item(
     *,
     item_id: domain.CatalogItemId | None = None,
     parent_id: domain.CatalogItemId | None = None,
+    item_type: domain.CatalogItemType | None = None,
 ) -> domain.CatalogManifestItem:
+    if item_type is None:
+        item_type = (
+            domain.CatalogItemType.SUBJECT
+            if parent_id is None
+            else domain.CatalogItemType.CHAPTER
+        )
     return domain.CatalogManifestItem(
         item_id=item_id or domain.CatalogItemId(uuid4()),
         parent_id=parent_id,
         name=name,
+        item_type=item_type,
     )
 
 
@@ -44,15 +52,208 @@ def resource_item(
 
 
 def test_catalog_manifest_accepts_an_arbitrary_depth_tree() -> None:
-    root = catalog_item("root")
-    middle = catalog_item("middle", parent_id=root.item_id)
-    leaf = catalog_item("leaf", parent_id=middle.item_id)
+    root = catalog_item("root", item_type=domain.CatalogItemType.SUBJECT)
+    course = catalog_item(
+        "course", parent_id=root.item_id, item_type=domain.CatalogItemType.COURSE
+    )
+    section = catalog_item(
+        "section", parent_id=course.item_id, item_type=domain.CatalogItemType.SECTION
+    )
+    leaf = catalog_item(
+        "leaf", parent_id=section.item_id, item_type=domain.CatalogItemType.SUBTOPIC
+    )
 
-    assert domain.validate_catalog_manifest((root, middle, leaf)) == (
+    assert domain.validate_catalog_manifest((root, course, section, leaf)) == (
         root,
-        middle,
+        course,
+        section,
         leaf,
     )
+
+
+def test_catalog_manifest_accepts_math_and_biology_curriculum_hierarchies() -> None:
+    # Math: SUBJECT -> COURSE -> SECTION -> SUBTOPIC
+    math_root = catalog_item("ریاضی", item_type=domain.CatalogItemType.SUBJECT)
+    math_course = catalog_item(
+        "ریاضی یازدهم",
+        parent_id=math_root.item_id,
+        item_type=domain.CatalogItemType.COURSE,
+    )
+    math_section = catalog_item(
+        "مشتق",
+        parent_id=math_course.item_id,
+        item_type=domain.CatalogItemType.SECTION,
+    )
+    math_subtopic = catalog_item(
+        "تعریف مشتق",
+        parent_id=math_section.item_id,
+        item_type=domain.CatalogItemType.SUBTOPIC,
+    )
+
+    # Biology: SUBJECT -> COURSE -> CHAPTER -> DISCOURSE -> SUBTOPIC
+    bio_root = catalog_item("زیست‌شناسی", item_type=domain.CatalogItemType.SUBJECT)
+    bio_course = catalog_item(
+        "زیست دهم",
+        parent_id=bio_root.item_id,
+        item_type=domain.CatalogItemType.COURSE,
+    )
+    bio_chapter = catalog_item(
+        "تنظیم عصبی",
+        parent_id=bio_course.item_id,
+        item_type=domain.CatalogItemType.CHAPTER,
+    )
+    bio_discourse = catalog_item(
+        "گفتار ۱",
+        parent_id=bio_chapter.item_id,
+        item_type=domain.CatalogItemType.DISCOURSE,
+    )
+    bio_subtopic = catalog_item(
+        "یاخته‌های عصبی",
+        parent_id=bio_discourse.item_id,
+        item_type=domain.CatalogItemType.SUBTOPIC,
+    )
+
+    # Direct: SUBJECT -> CHAPTER -> DISCOURSE -> SUBTOPIC
+    direct_root = catalog_item("علوم", item_type=domain.CatalogItemType.SUBJECT)
+    direct_chapter = catalog_item(
+        "فصل اول",
+        parent_id=direct_root.item_id,
+        item_type=domain.CatalogItemType.CHAPTER,
+    )
+    direct_discourse = catalog_item(
+        "گفتار اول",
+        parent_id=direct_chapter.item_id,
+        item_type=domain.CatalogItemType.DISCOURSE,
+    )
+    direct_subtopic = catalog_item(
+        "زیرمبحث اول",
+        parent_id=direct_discourse.item_id,
+        item_type=domain.CatalogItemType.SUBTOPIC,
+    )
+
+    items = (
+        math_root,
+        math_course,
+        math_section,
+        math_subtopic,
+        bio_root,
+        bio_course,
+        bio_chapter,
+        bio_discourse,
+        bio_subtopic,
+        direct_root,
+        direct_chapter,
+        direct_discourse,
+        direct_subtopic,
+    )
+    assert domain.validate_catalog_manifest(items) == items
+
+
+def test_catalog_manifest_rejects_subject_with_parent() -> None:
+    root = catalog_item("root", item_type=domain.CatalogItemType.SUBJECT)
+    invalid_subject = catalog_item(
+        "child_subject",
+        parent_id=root.item_id,
+        item_type=domain.CatalogItemType.SUBJECT,
+    )
+    with pytest.raises(domain.InvalidCatalogManifest, match="cannot have a parent"):
+        domain.validate_catalog_manifest((root, invalid_subject))
+
+
+@pytest.mark.parametrize(
+    "item_type",
+    [
+        domain.CatalogItemType.COURSE,
+        domain.CatalogItemType.CHAPTER,
+        domain.CatalogItemType.SECTION,
+        domain.CatalogItemType.DISCOURSE,
+        domain.CatalogItemType.SUBTOPIC,
+    ],
+)
+def test_catalog_manifest_rejects_non_subject_without_parent(
+    item_type: domain.CatalogItemType,
+) -> None:
+    item = catalog_item("orphan_type", parent_id=None, item_type=item_type)
+    with pytest.raises(domain.InvalidCatalogManifest, match="must have a parent"):
+        domain.validate_catalog_manifest((item,))
+
+
+@pytest.mark.parametrize(
+    ("parent_type", "child_type"),
+    [
+        (domain.CatalogItemType.SUBJECT, domain.CatalogItemType.DISCOURSE),
+        (domain.CatalogItemType.SUBJECT, domain.CatalogItemType.SUBTOPIC),
+        (domain.CatalogItemType.COURSE, domain.CatalogItemType.DISCOURSE),
+        (domain.CatalogItemType.CHAPTER, domain.CatalogItemType.COURSE),
+        (domain.CatalogItemType.SECTION, domain.CatalogItemType.COURSE),
+        (domain.CatalogItemType.DISCOURSE, domain.CatalogItemType.COURSE),
+        (domain.CatalogItemType.DISCOURSE, domain.CatalogItemType.SECTION),
+        (domain.CatalogItemType.SUBTOPIC, domain.CatalogItemType.COURSE),
+        (domain.CatalogItemType.SUBTOPIC, domain.CatalogItemType.CHAPTER),
+    ],
+)
+def test_catalog_manifest_rejects_invalid_parent_type_transitions(
+    parent_type: domain.CatalogItemType,
+    child_type: domain.CatalogItemType,
+) -> None:
+    root = catalog_item("root", item_type=domain.CatalogItemType.SUBJECT)
+    items: tuple[domain.CatalogManifestItem, ...]
+    if parent_type is domain.CatalogItemType.SUBJECT:
+        parent = root
+        child = catalog_item(
+            "child", parent_id=parent.item_id, item_type=child_type
+        )
+        items = (root, child)
+    else:
+        chain: list[domain.CatalogManifestItem] = [root]
+        course = catalog_item(
+            "course", parent_id=root.item_id, item_type=domain.CatalogItemType.COURSE
+        )
+        chain.append(course)
+        if parent_type is domain.CatalogItemType.COURSE:
+            parent = course
+        elif parent_type in (
+            domain.CatalogItemType.CHAPTER,
+            domain.CatalogItemType.DISCOURSE,
+        ):
+            chapter = catalog_item(
+                "chapter", parent_id=course.item_id, item_type=domain.CatalogItemType.CHAPTER
+            )
+            chain.append(chapter)
+            if parent_type is domain.CatalogItemType.CHAPTER:
+                parent = chapter
+            else:
+                discourse = catalog_item(
+                    "discourse",
+                    parent_id=chapter.item_id,
+                    item_type=domain.CatalogItemType.DISCOURSE,
+                )
+                chain.append(discourse)
+                parent = discourse
+        elif parent_type is domain.CatalogItemType.SECTION:
+            section = catalog_item(
+                "section", parent_id=course.item_id, item_type=domain.CatalogItemType.SECTION
+            )
+            chain.append(section)
+            parent = section
+        else:
+            section = catalog_item(
+                "section", parent_id=course.item_id, item_type=domain.CatalogItemType.SECTION
+            )
+            chain.append(section)
+            subtopic = catalog_item(
+                "subtopic", parent_id=section.item_id, item_type=domain.CatalogItemType.SUBTOPIC
+            )
+            chain.append(subtopic)
+            parent = subtopic
+
+        child = catalog_item(
+            "child", parent_id=parent.item_id, item_type=child_type
+        )
+        items = (*chain, child)
+
+    with pytest.raises(domain.InvalidCatalogManifest, match="cannot have a parent"):
+        domain.validate_catalog_manifest(items)
 
 
 def test_catalog_manifest_rejects_duplicate_missing_parent_and_cycle() -> None:
@@ -63,7 +264,13 @@ def test_catalog_manifest_rejects_duplicate_missing_parent_and_cycle() -> None:
 
     with pytest.raises(domain.InvalidCatalogManifest, match="missing"):
         domain.validate_catalog_manifest(
-            (catalog_item("orphan", parent_id=domain.CatalogItemId(uuid4())),)
+            (
+                catalog_item(
+                    "orphan",
+                    parent_id=domain.CatalogItemId(uuid4()),
+                    item_type=domain.CatalogItemType.COURSE,
+                ),
+            )
         )
 
     first_id = domain.CatalogItemId(uuid4())
@@ -71,8 +278,18 @@ def test_catalog_manifest_rejects_duplicate_missing_parent_and_cycle() -> None:
     with pytest.raises(domain.InvalidCatalogManifest, match="cycle"):
         domain.validate_catalog_manifest(
             (
-                catalog_item("first", item_id=first_id, parent_id=second_id),
-                catalog_item("second", item_id=second_id, parent_id=first_id),
+                catalog_item(
+                    "first",
+                    item_id=first_id,
+                    parent_id=second_id,
+                    item_type=domain.CatalogItemType.COURSE,
+                ),
+                catalog_item(
+                    "second",
+                    item_id=second_id,
+                    parent_id=first_id,
+                    item_type=domain.CatalogItemType.COURSE,
+                ),
             )
         )
 

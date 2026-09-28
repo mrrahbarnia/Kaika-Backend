@@ -11,6 +11,27 @@ class CatalogManifestItem:
     item_id: types.CatalogItemId
     parent_id: types.CatalogItemId | None
     name: str
+    item_type: types.CatalogItemType
+
+
+ALLOWED_PARENT_TYPES: dict[types.CatalogItemType, frozenset[types.CatalogItemType]] = {
+    types.CatalogItemType.SUBJECT: frozenset(),
+    types.CatalogItemType.COURSE: frozenset({types.CatalogItemType.SUBJECT}),
+    types.CatalogItemType.CHAPTER: frozenset({
+        types.CatalogItemType.SUBJECT,
+        types.CatalogItemType.COURSE,
+    }),
+    types.CatalogItemType.SECTION: frozenset({
+        types.CatalogItemType.CHAPTER,
+        types.CatalogItemType.COURSE,
+    }),
+    types.CatalogItemType.DISCOURSE: frozenset({types.CatalogItemType.CHAPTER}),
+    types.CatalogItemType.SUBTOPIC: frozenset({
+        types.CatalogItemType.SECTION,
+        types.CatalogItemType.DISCOURSE,
+        types.CatalogItemType.CHAPTER,
+    }),
+}
 
 
 def validate_catalog_manifest(
@@ -33,6 +54,23 @@ def validate_catalog_manifest(
         if item.parent_id == item.item_id:
             raise errors.InvalidCatalogManifest("a catalog item cannot parent itself")
 
+        if not isinstance(item.item_type, types.CatalogItemType):
+            raise errors.InvalidCatalogManifest(
+                f"catalog item {item.item_id} has invalid type {item.item_type}"
+            )
+
+        if item.item_type is types.CatalogItemType.SUBJECT:
+            if item.parent_id is not None:
+                raise errors.InvalidCatalogManifest(
+                    f"subject catalog item {item.item_id} cannot have a parent"
+                )
+
+        else:
+            if item.parent_id is None:
+                raise errors.InvalidCatalogManifest(
+                    f"catalog item {item.item_id} of type {item.item_type} must have a parent"
+                )
+
         by_id[item.item_id] = item
 
     for item in items:
@@ -52,6 +90,16 @@ def validate_catalog_manifest(
                 )
             visited.add(current.item_id)
             current = by_id.get(current.parent_id) if current.parent_id else None
+
+    for item in items:
+        if item.parent_id is not None:
+            parent = by_id[item.parent_id]
+            allowed = ALLOWED_PARENT_TYPES[item.item_type]
+            if parent.item_type not in allowed:
+                raise errors.InvalidCatalogManifest(
+                    f"catalog item {item.item_id} of type {item.item_type} "
+                    f"cannot have a parent of type {parent.item_type}"
+                )
 
     return items
 
