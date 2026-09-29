@@ -25,6 +25,7 @@ def calculate_study_xp_half_units(
     half_units_per_minute: int,
     maximum_minutes: int,
 ) -> int:
+    """Calculate study XP in fixed-point half-units, floored to completed minutes and capped per session."""
     if duration_seconds < 0:
         raise ValueError("study duration cannot be negative")
 

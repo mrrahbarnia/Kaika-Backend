@@ -10,10 +10,10 @@ class LevelDefinition:
 
 LEVELS: tuple[LevelDefinition, ...] = (
     LevelDefinition(level=1, required_xp=0),
-    LevelDefinition(level=2, required_xp=100),
-    LevelDefinition(level=3, required_xp=300),
-    LevelDefinition(level=4, required_xp=600),
-    LevelDefinition(level=5, required_xp=1000),
+    LevelDefinition(level=2, required_xp=50),
+    LevelDefinition(level=3, required_xp=100),
+    LevelDefinition(level=4, required_xp=300),
+    LevelDefinition(level=5, required_xp=600),
 )
 
 
