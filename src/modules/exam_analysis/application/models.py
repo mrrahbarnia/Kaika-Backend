@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 from .. import domain
 
@@ -55,6 +55,27 @@ class UpsertQuestionAnalysesCommand:
 class CompleteExamAnalysisCommand:
     exam_analysis_id: domain.ExamAnalysisId
     version: int | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class UpdateExamAnalysisDraftCommand:
+    exam_analysis_id: domain.ExamAnalysisId
+    version: int
+    title: str | None = None
+    exam_date: date | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class DeleteExamAnalysisDraftCommand:
+    exam_analysis_id: domain.ExamAnalysisId
+
+
+@dataclass(frozen=True, kw_only=True)
+class CreatePeriodWindowCommand:
+    start_date: date
+    end_date: date
+    max_exams: int
+
 
 
 # ============================== Views ==============================
@@ -167,3 +188,35 @@ def to_exam_analysis_detail_view(
         subjects=subject_views,
         report=report,
     )
+
+
+@dataclass(frozen=True, kw_only=True)
+class PeriodWindowView:
+    id: domain.PeriodWindowId
+    start_date: date
+    end_date: date
+    max_exams: int
+    created_at: datetime
+    updated_at: datetime
+
+
+def to_period_window_view(window: domain.PeriodWindow) -> PeriodWindowView:
+    return PeriodWindowView(
+        id=window.id,
+        start_date=window.start_date,
+        end_date=window.end_date,
+        max_exams=window.max_exams,
+        created_at=window.created_at,
+        updated_at=window.updated_at,
+    )
+
+
+T = TypeVar("T")
+
+
+@dataclass(frozen=True)
+class CursorPage(Generic[T]):
+    items: tuple[T, ...]
+    next_cursor: str | None
+
+

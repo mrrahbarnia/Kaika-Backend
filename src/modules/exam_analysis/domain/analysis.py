@@ -267,6 +267,32 @@ class ExamAnalysis(AggregateRoot):
         if exam_date > current_date:
             raise errors.InvalidExamDate("exam date cannot be in the future")
 
+    def update_header(
+        self,
+        *,
+        title: str | None = None,
+        exam_date: date | None = None,
+        at: datetime | None = None,
+    ) -> None:
+        if self.status is not types.ExamAnalysisStatus.DRAFT:
+            raise errors.ExamAnalysisCannotBeModified(
+                "only draft exam analyses can be updated"
+            )
+        now = at or _now()
+        if title is not None:
+            self.title = self._validate_title(title)
+        if exam_date is not None:
+            self._validate_exam_date(exam_date, now.date())
+            self.exam_date = exam_date
+        self.version += 1
+        self.updated_at = now
+
+    def assert_can_delete(self) -> None:
+        if self.status is not types.ExamAnalysisStatus.DRAFT:
+            raise errors.ExamAnalysisCannotBeModified(
+                "only draft exam analyses can be deleted"
+            )
+
     def upsert_subject(
         self,
         *,
@@ -278,6 +304,10 @@ class ExamAnalysis(AggregateRoot):
         uncertain_correct: int,
         at: datetime | None = None,
     ) -> SubjectResult:
+        if self.status is not types.ExamAnalysisStatus.DRAFT:
+            raise errors.ExamAnalysisCannotBeModified(
+                "only draft exam analyses can be updated"
+            )
         now = at or _now()
         SubjectResult.validate_counts(
             total_questions=total_questions,
@@ -296,23 +326,11 @@ class ExamAnalysis(AggregateRoot):
                         f"Existing question #{q_num} exceeds new total_questions ({total_questions})"
                     )
 
-            if self.status is types.ExamAnalysisStatus.DRAFT:
-                existing_subject.check_draft_limits(
-                    proposed_wrong=wrong,
-                    proposed_unanswered=unanswered,
-                    proposed_uncertain_correct=uncertain_correct,
-                )
-            else:
-                mismatches = existing_subject.check_completed_equality(
-                    proposed_wrong=wrong,
-                    proposed_unanswered=unanswered,
-                    proposed_uncertain_correct=uncertain_correct,
-                )
-                if mismatches:
-                    raise errors.CompletedAnalysisWouldBecomeInvalid(
-                        "Updating subject result would violate completed analysis invariants",
-                        details=mismatches,
-                    )
+            existing_subject.check_draft_limits(
+                proposed_wrong=wrong,
+                proposed_unanswered=unanswered,
+                proposed_uncertain_correct=uncertain_correct,
+            )
 
             existing_subject.total_questions = total_questions
             existing_subject.correct = correct
@@ -322,47 +340,6 @@ class ExamAnalysis(AggregateRoot):
             existing_subject.updated_at = now
             subject = existing_subject
         else:
-            # New subject result
-            if self.status is types.ExamAnalysisStatus.COMPLETED:
-                # Adding a new subject to a completed analysis without questions is immediately incomplete
-                missing_total = wrong + unanswered + uncertain_correct
-                if missing_total > 0:
-                    details: list[dict[str, Any]] = []
-                    if wrong > 0:
-                        details.append(
-                            {
-                                "subject_id": str(subject_id),
-                                "response_status": types.ResponseStatus.WRONG.value,
-                                "expected": wrong,
-                                "actual": 0,
-                                "missing": wrong,
-                            }
-                        )
-                    if unanswered > 0:
-                        details.append(
-                            {
-                                "subject_id": str(subject_id),
-                                "response_status": types.ResponseStatus.UNANSWERED.value,
-                                "expected": unanswered,
-                                "actual": 0,
-                                "missing": unanswered,
-                            }
-                        )
-                    if uncertain_correct > 0:
-                        details.append(
-                            {
-                                "subject_id": str(subject_id),
-                                "response_status": types.ResponseStatus.CORRECT_UNCERTAIN.value,
-                                "expected": uncertain_correct,
-                                "actual": 0,
-                                "missing": uncertain_correct,
-                            }
-                        )
-                    raise errors.CompletedAnalysisWouldBecomeInvalid(
-                        "Adding a subject without required question analyses would invalidate completed analysis",
-                        details=details,
-                    )
-
             subject = SubjectResult(
                 id=types.SubjectResultId(uuid7()),
                 exam_analysis_id=self.id,
@@ -381,9 +358,6 @@ class ExamAnalysis(AggregateRoot):
         self.version += 1
         self.updated_at = now
 
-        if self.status is types.ExamAnalysisStatus.COMPLETED:
-            self._record(events.ExamAnalysisUpdated(exam_analysis_id=self.id))
-
         return subject
 
     def upsert_questions(
@@ -393,6 +367,10 @@ class ExamAnalysis(AggregateRoot):
         incoming_questions: list[QuestionAnalysis],
         at: datetime | None = None,
     ) -> list[QuestionAnalysis]:
+        if self.status is not types.ExamAnalysisStatus.DRAFT:
+            raise errors.ExamAnalysisCannotBeModified(
+                "only draft exam analyses can be updated"
+            )
         now = at or _now()
         subject = self.subjects.get(subject_id)
         if subject is None:
@@ -460,84 +438,42 @@ class ExamAnalysis(AggregateRoot):
             if sq.response_status is types.ResponseStatus.CORRECT_UNCERTAIN
         )
 
-        if self.status is types.ExamAnalysisStatus.DRAFT:
-            if sim_wrong > subject.wrong:
-                raise errors.TooManyQuestionAnalysesForResponseState(
-                    f"WRONG analyses ({sim_wrong}) exceed subject total ({subject.wrong})",
-                    details={
-                        "subject_id": str(subject_id),
-                        "response_status": types.ResponseStatus.WRONG.value,
-                        "max_allowed": subject.wrong,
-                        "actual": sim_wrong,
-                    },
-                )
-            if sim_unanswered > subject.unanswered:
-                raise errors.TooManyQuestionAnalysesForResponseState(
-                    f"UNANSWERED analyses ({sim_unanswered}) exceed subject total ({subject.unanswered})",
-                    details={
-                        "subject_id": str(subject_id),
-                        "response_status": types.ResponseStatus.UNANSWERED.value,
-                        "max_allowed": subject.unanswered,
-                        "actual": sim_unanswered,
-                    },
-                )
-            if sim_uncertain > subject.uncertain_correct:
-                raise errors.TooManyQuestionAnalysesForResponseState(
-                    f"CORRECT_UNCERTAIN analyses ({sim_uncertain}) exceed subject total ({subject.uncertain_correct})",
-                    details={
-                        "subject_id": str(subject_id),
-                        "response_status": types.ResponseStatus.CORRECT_UNCERTAIN.value,
-                        "max_allowed": subject.uncertain_correct,
-                        "actual": sim_uncertain,
-                    },
-                )
-        else:
-            # COMPLETED status
-            mismatches: list[dict[str, Any]] = []
-            if sim_wrong != subject.wrong:
-                mismatches.append(
-                    {
-                        "subject_id": str(subject_id),
-                        "response_status": types.ResponseStatus.WRONG.value,
-                        "expected": subject.wrong,
-                        "actual": sim_wrong,
-                        "missing": subject.wrong - sim_wrong,
-                    }
-                )
-            if sim_unanswered != subject.unanswered:
-                mismatches.append(
-                    {
-                        "subject_id": str(subject_id),
-                        "response_status": types.ResponseStatus.UNANSWERED.value,
-                        "expected": subject.unanswered,
-                        "actual": sim_unanswered,
-                        "missing": subject.unanswered - sim_unanswered,
-                    }
-                )
-            if sim_uncertain != subject.uncertain_correct:
-                mismatches.append(
-                    {
-                        "subject_id": str(subject_id),
-                        "response_status": types.ResponseStatus.CORRECT_UNCERTAIN.value,
-                        "expected": subject.uncertain_correct,
-                        "actual": sim_uncertain,
-                        "missing": subject.uncertain_correct - sim_uncertain,
-                    }
-                )
-            if mismatches:
-                raise errors.CompletedAnalysisWouldBecomeInvalid(
-                    "Updating question analyses would violate completed analysis invariants",
-                    details=mismatches,
-                )
+        if sim_wrong > subject.wrong:
+            raise errors.TooManyQuestionAnalysesForResponseState(
+                f"WRONG analyses ({sim_wrong}) exceed subject total ({subject.wrong})",
+                details={
+                    "subject_id": str(subject_id),
+                    "response_status": types.ResponseStatus.WRONG.value,
+                    "max_allowed": subject.wrong,
+                    "actual": sim_wrong,
+                },
+            )
+        if sim_unanswered > subject.unanswered:
+            raise errors.TooManyQuestionAnalysesForResponseState(
+                f"UNANSWERED analyses ({sim_unanswered}) exceed subject total ({subject.unanswered})",
+                details={
+                    "subject_id": str(subject_id),
+                    "response_status": types.ResponseStatus.UNANSWERED.value,
+                    "max_allowed": subject.unanswered,
+                    "actual": sim_unanswered,
+                },
+            )
+        if sim_uncertain > subject.uncertain_correct:
+            raise errors.TooManyQuestionAnalysesForResponseState(
+                f"CORRECT_UNCERTAIN analyses ({sim_uncertain}) exceed subject total ({subject.uncertain_correct})",
+                details={
+                    "subject_id": str(subject_id),
+                    "response_status": types.ResponseStatus.CORRECT_UNCERTAIN.value,
+                    "max_allowed": subject.uncertain_correct,
+                    "actual": sim_uncertain,
+                },
+            )
 
         # Apply simulation
         subject.questions = simulated_questions
         subject.updated_at = now
         self.version += 1
         self.updated_at = now
-
-        if self.status is types.ExamAnalysisStatus.COMPLETED:
-            self._record(events.ExamAnalysisUpdated(exam_analysis_id=self.id))
 
         return [subject.questions[q.question_number] for q in incoming_questions]
 

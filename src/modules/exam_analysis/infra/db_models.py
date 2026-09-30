@@ -3,7 +3,7 @@ from typing import Any
 
 import sqlalchemy as sa
 import sqlalchemy.orm as so
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, ExcludeConstraint
 
 from src.shared.infra import BaseModel
 
@@ -22,11 +22,17 @@ class ExamAnalysisModel(BaseModel):
             name="ck_exam_analyses_version_positive",
         ),
         sa.CheckConstraint(
-            "(status = 'DRAFT' AND completed_at IS NULL) OR "
+            "(status IN ('DRAFT', 'PROCESSING', 'FAILED') AND completed_at IS NULL) OR "
             "(status = 'COMPLETED' AND completed_at IS NOT NULL)",
             name="ck_exam_analyses_lifecycle",
         ),
         sa.Index("ix_exam_analyses_student_status", "student_id", "status"),
+        sa.Index(
+            "uq_exam_analyses_student_draft",
+            "student_id",
+            unique=True,
+            postgresql_where=sa.text("status = 'DRAFT'"),
+        ),
     )
 
     id: so.Mapped[domain.ExamAnalysisId] = so.mapped_column(
@@ -148,3 +154,38 @@ class ExamAnalysisReportModel(BaseModel):
     report_data: so.Mapped[dict[str, Any]] = so.mapped_column(JSONB)
     created_at: so.Mapped[datetime]
     updated_at: so.Mapped[datetime]
+
+
+class ExamPeriodWindowModel(BaseModel):
+    __tablename__ = "exam_analysis_period_windows"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "start_date <= end_date",
+            name="ck_exam_period_windows_dates",
+        ),
+        sa.CheckConstraint(
+            "max_exams > 0",
+            name="ck_exam_period_windows_max_positive",
+        ),
+        ExcludeConstraint(
+            (
+                sa.func.daterange(
+                    sa.column("start_date"), sa.column("end_date"), "[]"
+                ),
+                "&&",
+            ),
+            name="exclude_overlapping_period_windows",
+            using="gist",
+        ),
+        sa.Index("ix_exam_period_windows_dates", "start_date", "end_date"),
+    )
+
+    id: so.Mapped[domain.PeriodWindowId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), primary_key=True
+    )
+    start_date: so.Mapped[date] = so.mapped_column(sa.Date())
+    end_date: so.Mapped[date] = so.mapped_column(sa.Date())
+    max_exams: so.Mapped[int] = so.mapped_column(sa.Integer())
+    created_at: so.Mapped[datetime]
+    updated_at: so.Mapped[datetime]
+

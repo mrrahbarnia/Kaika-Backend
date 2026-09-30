@@ -66,3 +66,31 @@ class CompletedAnalysisWouldBecomeInvalid(ExamAnalysisDomainError):
 
 class ExamAnalysisAlreadyCompleted(ExamAnalysisDomainError):
     default_message = "exam analysis is already completed"
+
+
+class ExamAnalysisCannotBeModified(ExamAnalysisDomainError):
+    default_message = "only draft exam analyses can be updated or deleted"
+
+
+class ExamAnalysisDraftAlreadyExists(ExamAnalysisDomainError):
+    default_message = "student already has an active draft exam analysis"
+
+
+class ExamAnalysisWindowNotFound(ExamAnalysisDomainError):
+    default_message = "no active period window configured for exam date"
+
+
+class ExamAnalysisQuotaExceeded(ExamAnalysisDomainError):
+    default_message = "exam creation limit for period has been reached"
+
+
+class InvalidPeriodWindow(ExamAnalysisDomainError):
+    default_message = (
+        "period window start_date must be less than or equal to end_date and "
+        "max_exams must be positive"
+    )
+
+
+class PeriodWindowOverlap(ExamAnalysisDomainError):
+    default_message = "period window overlaps with an existing window"
+

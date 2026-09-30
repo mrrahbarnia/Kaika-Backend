@@ -1,3 +1,4 @@
-from .router import router, unversioned_router
+from .router import router
 
-__all__ = ["router", "unversioned_router"]
+__all__ = ["router"]
+

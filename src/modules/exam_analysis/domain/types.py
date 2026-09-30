@@ -8,11 +8,14 @@ QuestionAnalysisId = NewType("QuestionAnalysisId", UUID)
 UserId = NewType("UserId", UUID)
 SubjectId = NewType("SubjectId", UUID)
 TopicId = NewType("TopicId", UUID)
+PeriodWindowId = NewType("PeriodWindowId", UUID)
 
 
 class ExamAnalysisStatus(StrEnum):
     DRAFT = auto()
+    PROCESSING = auto()
     COMPLETED = auto()
+    FAILED = auto()
 
 
 class ResponseStatus(StrEnum):

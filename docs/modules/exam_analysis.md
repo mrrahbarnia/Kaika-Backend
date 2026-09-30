@@ -10,12 +10,12 @@ The `exam_analysis` module owns a student's **retrospective analysis of an exam*
 
 1. Lifecycle management of resumable exam analysis drafts.
 2. Incremental recording of subject-level results and detailed question-level error analyses.
-3. Strict enforcement of draft vs. completed domain validity invariants.
+3. Strict enforcement of single active draft per student and draft-only updates and deletion by the student creator.
 4. Replaceable domain scoring policies (including negative marking).
-5. Generation of deterministic whole-exam and subject-level error/topic distribution reports.
+5. Generation of deterministic whole-exam and subject-level error/topic distribution reports upon completion.
 6. Maintenance of an optimized, atomic completed report read projection (`exam_analysis_reports`).
-7. Publishing thin transactional Outbox events upon completion (`ExamAnalysisCompleted`) and subsequent corrections (`ExamAnalysisUpdated`).
-8. Supporting post-completion corrections that preserve completed invariants and regenerate projections atomically.
+7. Publishing thin transactional Outbox events upon completion (`ExamAnalysisCompleted`). Completed analyses are strictly immutable.
+8. Dynamic period windows and quota enforcement managed by platform administrators.
 
 ## Domain Model and Terminology
 
@@ -25,11 +25,20 @@ The `exam_analysis` module owns a student's **retrospective analysis of an exam*
 - `student_id`: Owning student user identifier (`UserId`).
 - `title`: Non-empty, trimmed title (e.g., "آزمون آزمایشی ۳ مهر").
 - `exam_date`: Date the exam was taken. Must not be in the future (relative to UTC).
-- `status`: Lifecycle state (`DRAFT` or `COMPLETED`).
+- `status`: Lifecycle state (`DRAFT`, `PROCESSING`, `COMPLETED`, or `FAILED`).
 - `version`: Monotonically increasing aggregate revision used for optimistic concurrency control.
-- `completed_at`: UTC timestamp of completion; `None` while in draft.
+- `completed_at`: UTC timestamp of completion; `None` while not completed.
 - `created_at` / `updated_at`: UTC tracking timestamps.
 - `subjects`: Map of `SubjectId` to `SubjectResult` child entities.
+
+### Entity: `PeriodWindow`
+
+- `id`: Unique domain identifier (`PeriodWindowId`).
+- `start_date`: Start date of the period window (inclusive).
+- `end_date`: End date of the period window (inclusive, `start_date <= end_date`).
+- `max_exams`: Maximum number of exams a student may create in this window (`max_exams > 0`).
+- `created_at` / `updated_at`: UTC tracking timestamps.
+- Invariants: Period windows must not overlap with existing windows (`start_date <= other.end_date AND end_date >= other.start_date`).
 
 ### Child Entity: `SubjectResult`
 
@@ -57,12 +66,26 @@ The `exam_analysis` module owns a student's **retrospective analysis of an exam*
 
 ### 1. DRAFT State
 - Allows partial entries so students can leave and resume analysis.
+- **Single Active Draft**: A student can have at most one active `DRAFT` at any given time. Creating a second draft is rejected (`ExamAnalysisDraftAlreadyExists`) and guarded at the DB level by a partial unique index (`uq_exam_analyses_student_draft`).
+- **Creator-Only Draft Operations**: Only the student creator can update header info (`PATCH /v1/exam-analyses/{id}`), upsert subjects/questions, or delete the draft (`DELETE /v1/exam-analyses/{id}`).
+- **Draft Deletion**: Hard deletes the draft exam row and child records, releasing the quota slot and draft lock.
 - Maximum count invariants:
   - `count(WRONG questions) <= SubjectResult.wrong`
   - `count(UNANSWERED questions) <= SubjectResult.unanswered`
   - `count(CORRECT_UNCERTAIN questions) <= SubjectResult.uncertain_correct`
 
-### 2. COMPLETED State
+### 2. Period Quota Enforcement
+- Admin users create and delete period windows (`POST/GET/DELETE /v1/exam-analyses/windows`).
+- Windows must be strictly non-overlapping.
+- When creating a draft or updating `exam_date`, the system finds the window where `window.start_date <= exam_date <= window.end_date`.
+- If no window covers `exam_date`, creation/update is rejected (`ExamAnalysisWindowNotFound`).
+- If total exams taken by the student within `[window.start_date, window.end_date]` has reached `window.max_exams`, the request is rejected (`ExamAnalysisQuotaExceeded`).
+
+### 3. PROCESSING State
+- Aggregate is undergoing background data aggregation and report generation (e.g., external LLM calls).
+- State mutations are locked during processing.
+
+### 4. COMPLETED State (Immutable)
 - Represents a verified, complete dataset with an active report projection.
 - Completion requires:
   - At least one subject result.
@@ -71,11 +94,12 @@ The `exam_analysis` module owns a student's **retrospective analysis of an exam*
     - `count(UNANSWERED questions) == SubjectResult.unanswered`
     - `count(CORRECT_UNCERTAIN questions) == SubjectResult.uncertain_correct`
   - All question numbers unique and within `1 <= question_number <= total_questions`.
+- **Immutability**: Once completed, an exam analysis cannot be updated or deleted (`ExamAnalysisCannotBeModified`).
 
-### 3. Corrections After Completion
-- Completed analyses remain editable provided any mutation preserves all completion invariants.
-- If a proposed mutation would violate count equality or constraints, it is rejected and rolled back.
-- If valid, the aggregate version increments, report projection is rebuilt, and `ExamAnalysisUpdated` is emitted atomically in the same transaction.
+### 5. FAILED State
+- Background report generation or external processing encountered a failure.
+- Failure details are preserved in the event delivery records.
+- Allows retry of processing or reverting back to DRAFT for corrections.
 
 ## Scoring Policy
 
@@ -98,7 +122,6 @@ To provide ultra-fast reads without repeated joins, groupings, and scoring recal
 ## Outbox and Cross-Module Integration
 
 - Events:
-  - `ExamAnalysisCompleted(exam_analysis_id=...)`: Emitted only on `DRAFT -> COMPLETED`.
-  - `ExamAnalysisUpdated(exam_analysis_id=...)`: Emitted on valid post-completion updates.
+  - `ExamAnalysisCompleted(exam_analysis_id=...)`: Emitted on `DRAFT -> COMPLETED`.
 - Payload contains only `exam_analysis_id` as a thin synchronization signal.
 - Consuming modules retrieve latest authoritative state in-process via `ExamAnalysisReader` / application query services.

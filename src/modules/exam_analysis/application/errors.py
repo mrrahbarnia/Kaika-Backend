@@ -27,3 +27,8 @@ class ExamAnalysisCatalogItemNotFound(ExamAnalysisApplicationError):
 
 class ExamAnalysisReportNotFound(ExamAnalysisApplicationError):
     default_message = "exam analysis report not found"
+
+
+class PeriodWindowNotFound(ExamAnalysisApplicationError):
+    default_message = "period window not found"
+

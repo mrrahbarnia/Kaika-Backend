@@ -3,6 +3,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.shared.const import DBLock
@@ -12,6 +13,7 @@ from ..application import errors as app_errors
 from .db_models import (
     ExamAnalysisModel,
     ExamAnalysisReportModel,
+    ExamPeriodWindowModel,
     ExamQuestionAnalysisModel,
     ExamSubjectResultModel,
 )
@@ -36,7 +38,12 @@ class ExamAnalysisRepo:
                 ExamAnalysisModel.updated_at: analysis.updated_at,
             }
         )
-        await session.execute(statement)
+        try:
+            await session.execute(statement)
+        except IntegrityError as exc:
+            if "uq_exam_analyses_student_draft" in str(exc):
+                raise domain.ExamAnalysisDraftAlreadyExists() from exc
+            raise
 
     async def get_by_id(
         self,
@@ -371,3 +378,145 @@ class ExamAnalysisRepo:
             ExamAnalysisReportModel.exam_analysis_id == analysis_id
         )
         return (await session.scalars(statement)).one_or_none()
+
+    async def has_active_draft(
+        self,
+        session: AsyncSession,
+        student_id: domain.UserId,
+    ) -> bool:
+        statement = sa.select(
+            sa.exists().where(
+                ExamAnalysisModel.student_id == student_id,
+                ExamAnalysisModel.status == domain.ExamAnalysisStatus.DRAFT,
+            )
+        )
+        return bool(await session.scalar(statement))
+
+    async def count_exams_for_student_in_date_range(
+        self,
+        session: AsyncSession,
+        student_id: domain.UserId,
+        *,
+        start_date: date,
+        end_date: date,
+        exclude_id: domain.ExamAnalysisId | None = None,
+    ) -> int:
+        conditions = [
+            ExamAnalysisModel.student_id == student_id,
+            ExamAnalysisModel.exam_date >= start_date,
+            ExamAnalysisModel.exam_date <= end_date,
+        ]
+        if exclude_id is not None:
+            conditions.append(ExamAnalysisModel.id != exclude_id)
+        statement = (
+            sa.select(sa.func.count())
+            .select_from(ExamAnalysisModel)
+            .where(*conditions)
+        )
+        return (await session.scalar(statement)) or 0
+
+    async def delete(
+        self,
+        session: AsyncSession,
+        analysis_id: domain.ExamAnalysisId,
+    ) -> bool:
+        statement = (
+            sa.delete(ExamAnalysisModel)
+            .where(ExamAnalysisModel.id == analysis_id)
+            .returning(ExamAnalysisModel.id)
+        )
+        deleted_id = await session.scalar(statement)
+        return deleted_id is not None
+
+    async def add_period_window(
+        self,
+        session: AsyncSession,
+        window: domain.PeriodWindow,
+    ) -> None:
+        statement = pg_insert(ExamPeriodWindowModel).values(
+            {
+                ExamPeriodWindowModel.id: window.id,
+                ExamPeriodWindowModel.start_date: window.start_date,
+                ExamPeriodWindowModel.end_date: window.end_date,
+                ExamPeriodWindowModel.max_exams: window.max_exams,
+                ExamPeriodWindowModel.created_at: window.created_at,
+                ExamPeriodWindowModel.updated_at: window.updated_at,
+            }
+        )
+        try:
+            await session.execute(statement)
+        except IntegrityError as exc:
+            if "exclude_overlapping_period_windows" in str(exc) or "23P01" in str(exc):
+                raise domain.PeriodWindowOverlap() from exc
+            raise
+
+    async def find_window_for_date(
+        self,
+        session: AsyncSession,
+        target_date: date,
+    ) -> domain.PeriodWindow | None:
+        statement = sa.select(ExamPeriodWindowModel).where(
+            ExamPeriodWindowModel.start_date <= target_date,
+            ExamPeriodWindowModel.end_date >= target_date,
+        )
+        model = (await session.scalars(statement)).first()
+        if model is None:
+            return None
+
+        return domain.PeriodWindow(
+            id=model.id,
+            start_date=model.start_date,
+            end_date=model.end_date,
+            max_exams=model.max_exams,
+            created_at=model.created_at,
+            updated_at=model.updated_at,
+        )
+
+    async def list_period_windows(
+        self,
+        session: AsyncSession,
+        *,
+        cursor: tuple[date, domain.PeriodWindowId] | None = None,
+        limit: int | None = None,
+    ) -> list[domain.PeriodWindow]:
+        statement = sa.select(ExamPeriodWindowModel)
+        if cursor is not None:
+            statement = statement.where(
+                sa.tuple_(
+                    ExamPeriodWindowModel.start_date,
+                    ExamPeriodWindowModel.id,
+                )
+                < cursor
+            )
+        statement = statement.order_by(
+            ExamPeriodWindowModel.start_date.desc(),
+            ExamPeriodWindowModel.id.desc(),
+        )
+        if limit is not None:
+            statement = statement.limit(limit)
+        models = (await session.scalars(statement)).all()
+        return [
+            domain.PeriodWindow(
+                id=m.id,
+                start_date=m.start_date,
+                end_date=m.end_date,
+                max_exams=m.max_exams,
+                created_at=m.created_at,
+                updated_at=m.updated_at,
+            )
+            for m in models
+        ]
+
+    async def delete_period_window(
+        self,
+        session: AsyncSession,
+        window_id: domain.PeriodWindowId,
+    ) -> bool:
+        statement = (
+            sa.delete(ExamPeriodWindowModel)
+            .where(ExamPeriodWindowModel.id == window_id)
+            .returning(ExamPeriodWindowModel.id)
+        )
+        deleted_id = await session.scalar(statement)
+        return deleted_id is not None
+

@@ -1,5 +1,7 @@
-from datetime import UTC, datetime
-from typing import Any
+import base64
+import binascii
+from datetime import UTC, date, datetime
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from uuid6 import uuid7
@@ -14,15 +16,41 @@ from .models import (
     ActorContext,
     CompleteExamAnalysisCommand,
     CreateExamAnalysisCommand,
+    CreatePeriodWindowCommand,
+    CursorPage,
+    DeleteExamAnalysisDraftCommand,
     ExamAnalysisDetailView,
+    PeriodWindowView,
+    UpdateExamAnalysisDraftCommand,
     UpsertQuestionAnalysesCommand,
     UpsertSubjectResultCommand,
     to_exam_analysis_detail_view,
+    to_period_window_view,
 )
 
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _encode_cursor(start_date: date, identifier: domain.PeriodWindowId) -> str:
+    raw = f"{start_date.isoformat()}|{identifier}".encode()
+    return base64.urlsafe_b64encode(raw).decode()
+
+
+def _decode_cursor(
+    value: str | None,
+) -> tuple[date, domain.PeriodWindowId] | None:
+    if value is None:
+        return None
+    try:
+        raw = base64.urlsafe_b64decode(value.encode()).decode()
+        date_text, identifier_text = raw.split("|", maxsplit=1)
+        start_date = date.fromisoformat(date_text)
+        identifier = domain.PeriodWindowId(UUID(identifier_text))
+    except (binascii.Error, ValueError, UnicodeDecodeError) as error:
+        raise ValueError("invalid period window pagination cursor") from error
+    return start_date, identifier
 
 
 class ExamAnalysisService:
@@ -46,8 +74,34 @@ class ExamAnalysisService:
         actor: ActorContext,
         command: CreateExamAnalysisCommand,
     ) -> ExamAnalysisDetailView:
+        if not actor.is_student:
+            raise errors.ExamAnalysisAccessDenied(
+                "only students can create exam analysis drafts"
+            )
+
         async with self._session_maker.begin() as session:
             now = _now()
+            if await self._repo.has_active_draft(session, actor.user_id):
+                raise domain.ExamAnalysisDraftAlreadyExists()
+
+            window = await self._repo.find_window_for_date(session, command.exam_date)
+            if window is None:
+                raise domain.ExamAnalysisWindowNotFound(
+                    f"no active period window configured for exam date {command.exam_date}"
+                )
+
+            count = await self._repo.count_exams_for_student_in_date_range(
+                session,
+                actor.user_id,
+                start_date=window.start_date,
+                end_date=window.end_date,
+            )
+            if count >= window.max_exams:
+                raise domain.ExamAnalysisQuotaExceeded(
+                    f"exam creation limit of {window.max_exams} for period "
+                    f"{window.start_date} to {window.end_date} has been reached"
+                )
+
             analysis_id = domain.ExamAnalysisId(uuid7())
             analysis = domain.ExamAnalysis.create_draft(
                 id=analysis_id,
@@ -58,6 +112,81 @@ class ExamAnalysisService:
             )
             await self._repo.add(session, analysis)
             return to_exam_analysis_detail_view(analysis)
+
+    async def update_draft(
+        self,
+        actor: ActorContext,
+        command: UpdateExamAnalysisDraftCommand,
+    ) -> ExamAnalysisDetailView:
+        async with self._session_maker.begin() as session:
+            now = _now()
+            analysis = await self._repo.get_by_id(session, command.exam_analysis_id)
+            if analysis is None:
+                raise errors.ExamAnalysisNotFound(
+                    f"exam analysis {command.exam_analysis_id} not found"
+                )
+
+            if analysis.student_id != actor.user_id:
+                raise errors.ExamAnalysisAccessDenied("access denied to exam analysis")
+
+            if analysis.status is not domain.ExamAnalysisStatus.DRAFT:
+                raise domain.ExamAnalysisCannotBeModified(
+                    "only draft exam analyses can be updated"
+                )
+
+            if analysis.version != command.version:
+                raise errors.ExamAnalysisVersionConflict(
+                    f"version conflict: expected {command.version}, current {analysis.version}"
+                )
+
+            if command.exam_date is not None and command.exam_date != analysis.exam_date:
+                window = await self._repo.find_window_for_date(
+                    session, command.exam_date
+                )
+                if window is None:
+                    raise domain.ExamAnalysisWindowNotFound(
+                        f"no active period window configured for exam date {command.exam_date}"
+                    )
+                count = await self._repo.count_exams_for_student_in_date_range(
+                    session,
+                    actor.user_id,
+                    start_date=window.start_date,
+                    end_date=window.end_date,
+                    exclude_id=analysis.id,
+                )
+                if count >= window.max_exams:
+                    raise domain.ExamAnalysisQuotaExceeded(
+                        f"exam creation limit of {window.max_exams} for period "
+                        f"{window.start_date} to {window.end_date} has been reached"
+                    )
+
+            expected_version = analysis.version
+            analysis.update_header(
+                title=command.title,
+                exam_date=command.exam_date,
+                at=now,
+            )
+            await self._repo.update(session, analysis, expected_version=expected_version)
+            return to_exam_analysis_detail_view(analysis)
+
+    async def delete_draft(
+        self,
+        actor: ActorContext,
+        command: DeleteExamAnalysisDraftCommand,
+    ) -> None:
+        async with self._session_maker.begin() as session:
+            analysis = await self._repo.get_by_id(session, command.exam_analysis_id)
+            if analysis is None:
+                raise errors.ExamAnalysisNotFound(
+                    f"exam analysis {command.exam_analysis_id} not found"
+                )
+
+            if analysis.student_id != actor.user_id:
+                raise errors.ExamAnalysisAccessDenied("access denied to exam analysis")
+
+            analysis.assert_can_delete()
+            await self._repo.delete(session, analysis.id)
+
 
     async def upsert_subject_result(
         self,
@@ -76,6 +205,11 @@ class ExamAnalysisService:
 
             if analysis.student_id != actor.user_id:
                 raise errors.ExamAnalysisAccessDenied("access denied to exam analysis")
+
+            if analysis.status is not domain.ExamAnalysisStatus.DRAFT:
+                raise domain.ExamAnalysisCannotBeModified(
+                    "only draft exam analyses can be updated"
+                )
 
             if analysis.version != command.version:
                 raise errors.ExamAnalysisVersionConflict(
@@ -103,32 +237,10 @@ class ExamAnalysisService:
             )
 
             await self._repo.save_subject_result(session, subject)
-
-            report_data: dict[str, Any] | None = None
-            if analysis.status is domain.ExamAnalysisStatus.COMPLETED:
-                report_data = domain.generate_exam_report_data(
-                    analysis, self._scoring_policy
-                )
-                await self._repo.save_report_projection(
-                    session,
-                    analysis_id=analysis.id,
-                    student_id=analysis.student_id,
-                    exam_date=analysis.exam_date,
-                    report_data=report_data,
-                    now=now,
-                )
-
             await self._repo.update(
                 session, analysis, expected_version=expected_version
             )
-
-            events = analysis.collect_events()
-            if events:
-                await self._outbox_writer.write(
-                    session=session, events=events, schema_version=1
-                )
-
-            return to_exam_analysis_detail_view(analysis, report=report_data)
+            return to_exam_analysis_detail_view(analysis)
 
     async def batch_upsert_question_analyses(
         self,
@@ -147,6 +259,11 @@ class ExamAnalysisService:
 
             if analysis.student_id != actor.user_id:
                 raise errors.ExamAnalysisAccessDenied("access denied to exam analysis")
+
+            if analysis.status is not domain.ExamAnalysisStatus.DRAFT:
+                raise domain.ExamAnalysisCannotBeModified(
+                    "only draft exam analyses can be updated"
+                )
 
             if analysis.version != command.version:
                 raise errors.ExamAnalysisVersionConflict(
@@ -194,32 +311,10 @@ class ExamAnalysisService:
             )
 
             await self._repo.save_question_analyses(session, saved_questions)
-
-            report_data: dict[str, Any] | None = None
-            if analysis.status is domain.ExamAnalysisStatus.COMPLETED:
-                report_data = domain.generate_exam_report_data(
-                    analysis, self._scoring_policy
-                )
-                await self._repo.save_report_projection(
-                    session,
-                    analysis_id=analysis.id,
-                    student_id=analysis.student_id,
-                    exam_date=analysis.exam_date,
-                    report_data=report_data,
-                    now=now,
-                )
-
             await self._repo.update(
                 session, analysis, expected_version=expected_version
             )
-
-            events = analysis.collect_events()
-            if events:
-                await self._outbox_writer.write(
-                    session=session, events=events, schema_version=1
-                )
-
-            return to_exam_analysis_detail_view(analysis, report=report_data)
+            return to_exam_analysis_detail_view(analysis)
 
     async def complete(
         self,
@@ -240,6 +335,11 @@ class ExamAnalysisService:
             if analysis.status is domain.ExamAnalysisStatus.COMPLETED:
                 raise domain.ExamAnalysisAlreadyCompleted(
                     "exam analysis is already completed"
+                )
+
+            if analysis.status is not domain.ExamAnalysisStatus.DRAFT:
+                raise domain.ExamAnalysisCannotBeModified(
+                    "only draft exam analyses can be completed"
                 )
 
             if command.version is not None and analysis.version != command.version:
@@ -269,3 +369,72 @@ class ExamAnalysisService:
             )
 
             return to_exam_analysis_detail_view(analysis, report=report_data)
+
+    async def create_period_window(
+        self,
+        actor: ActorContext,
+        command: CreatePeriodWindowCommand,
+    ) -> PeriodWindowView:
+        if not actor.is_platform_admin:
+            raise errors.ExamAnalysisAccessDenied("administrator privileges required")
+
+        now = _now()
+        window_id = domain.PeriodWindowId(uuid7())
+        async with self._session_maker.begin() as session:
+            window = domain.PeriodWindow(
+                id=window_id,
+                start_date=command.start_date,
+                end_date=command.end_date,
+                max_exams=command.max_exams,
+                created_at=now,
+                updated_at=now,
+            )
+
+            await self._repo.add_period_window(session, window)
+            return to_period_window_view(window)
+
+    async def list_period_windows(
+        self,
+        actor: ActorContext,
+        *,
+        cursor: str | None = None,
+        limit: int = 20,
+    ) -> CursorPage[PeriodWindowView]:
+        if not actor.is_platform_admin:
+            raise errors.ExamAnalysisAccessDenied("administrator privileges required")
+        if limit < 1:
+            raise ValueError("limit must be greater than 0")
+
+        decoded = _decode_cursor(cursor)
+        async with self._session_maker.begin() as session:
+            windows = await self._repo.list_period_windows(
+                session,
+                cursor=decoded,
+                limit=limit + 1,
+            )
+
+        has_more = len(windows) > limit
+        visible = windows[:limit]
+        items = tuple(to_period_window_view(w) for w in visible)
+        next_cursor = (
+            _encode_cursor(visible[-1].start_date, visible[-1].id)
+            if has_more
+            else None
+        )
+        return CursorPage(items=items, next_cursor=next_cursor)
+
+    async def delete_period_window(
+        self,
+        actor: ActorContext,
+        window_id: domain.PeriodWindowId,
+    ) -> None:
+        if not actor.is_platform_admin:
+            raise errors.ExamAnalysisAccessDenied("administrator privileges required")
+
+        async with self._session_maker.begin() as session:
+            deleted = await self._repo.delete_period_window(session, window_id)
+            if not deleted:
+                raise errors.PeriodWindowNotFound(
+                    f"period window {window_id} not found"
+                )
+

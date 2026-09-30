@@ -1,6 +1,5 @@
 from datetime import date, datetime
-from typing import Any
-from uuid import UUID
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -12,6 +11,22 @@ class CreateExamAnalysisIn(BaseModel):
 
     title: str = Field(min_length=1, max_length=255)
     exam_date: date
+
+
+class UpdateExamAnalysisDraftIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    exam_date: date | None = None
+    version: int = Field(gt=0)
+
+
+class CreatePeriodWindowIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    start_date: date
+    end_date: date
+    max_exams: int = Field(gt=0)
 
 
 class UpsertSubjectResultIn(BaseModel):
@@ -29,7 +44,7 @@ class QuestionAnalysisIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     question_number: int = Field(gt=0)
-    topic_id: UUID
+    topic_id: domain.TopicId
     response_status: domain.ResponseStatus
     reason: domain.QuestionReason
     solution_understanding: domain.SolutionUnderstanding
@@ -54,9 +69,9 @@ class CompleteExamAnalysisIn(BaseModel):
 class QuestionAnalysisOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    id: UUID
+    id: domain.QuestionAnalysisId
     question_number: int
-    topic_id: UUID
+    topic_id: domain.TopicId
     response_status: domain.ResponseStatus
     reason: domain.QuestionReason
     solution_understanding: domain.SolutionUnderstanding
@@ -67,8 +82,8 @@ class QuestionAnalysisOut(BaseModel):
 class SubjectResultOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    id: UUID
-    subject_id: UUID
+    id: domain.SubjectResultId
+    subject_id: domain.SubjectId
     total_questions: int
     correct: int
     wrong: int
@@ -82,7 +97,7 @@ class SubjectResultOut(BaseModel):
 class ExamAnalysisDetailOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    id: UUID
+    id: domain.ExamAnalysisId
     title: str
     exam_date: date
     status: domain.ExamAnalysisStatus
@@ -97,9 +112,30 @@ class ExamAnalysisDetailOut(BaseModel):
 class ExamAnalysisReportOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    exam_analysis_id: UUID
-    student_id: UUID
+    exam_analysis_id: domain.ExamAnalysisId
+    student_id: domain.UserId
     exam_date: date
     report_data: dict[str, Any]
     created_at: datetime
     updated_at: datetime
+
+
+class PeriodWindowOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: domain.PeriodWindowId
+    start_date: date
+    end_date: date
+    max_exams: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class PeriodWindowPageOut(BaseModel):
+    items: tuple[PeriodWindowOut, ...]
+    next_cursor: Annotated[
+        str | None,
+        Field(
+            description="Opaque cursor for the next page; null on the last page."
+        ),
+    ]
