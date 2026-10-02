@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 from src.core.config import ENVS
 from src.shared.utils import StrippedStr
 
-from ....domain import UserId
+from ....domain import CurriculumId, UserId
 
 
 class StartRegistrationIn(BaseModel):
@@ -23,8 +23,18 @@ class CompleteRegistrationIn(BaseModel):
     first_name: Annotated[StrippedStr, Field(max_length=255)]
     last_name: Annotated[StrippedStr, Field(max_length=255)]
     role: Literal["student", "counselor"]
-    education_level: Annotated[StrippedStr, Field(max_length=100)] | None = None
-    grade_level: Annotated[StrippedStr, Field(max_length=100)] | None = None
+    curriculum_id: Annotated[
+        CurriculumId | None,
+        Field(
+            description=(
+                "For students, select this identifier from GET "
+                "/v1/learning-directory/academic-structure. Find the chosen grade "
+                "in stages[].grades[]; for grades 1–9 use its sole curricula[].id, "
+                "and for grades 10–12 use the curricula[].id whose track_id matches "
+                "the chosen entry in tracks[]. Counselors must omit this field."
+            )
+        ),
+    ] = None
     referral_code: (
         Annotated[
             StrippedStr,
@@ -107,3 +117,11 @@ class UserProfileOut(BaseModel):
 
 class UserProfilesResolveOut(BaseModel):
     items: list[UserProfileOut]
+
+
+class CurriculumSelectionIn(BaseModel):
+    curriculum_id: CurriculumId
+
+
+class CurriculumSelectionOut(BaseModel):
+    curriculum_id: CurriculumId

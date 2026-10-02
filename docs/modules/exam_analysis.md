@@ -44,7 +44,8 @@ The `exam_analysis` module owns a student's **retrospective analysis of an exam*
 
 - `id`: Unique identifier (`SubjectResultId`).
 - `exam_analysis_id`: Owning aggregate identifier.
-- `subject_id`: Reference to a Learning Catalog subject item.
+- `subject_id`: Reference to an active Learning Directory `SUBJECT` item relevant
+  to the student's current curriculum.
 - `total_questions`: Total questions in this subject (`total_questions > 0`).
 - `correct`: Confidently correct count (`>= 0`).
 - `wrong`: Incorrect answer count (`>= 0`).
@@ -57,7 +58,8 @@ The `exam_analysis` module owns a student's **retrospective analysis of an exam*
 - `id`: Unique identifier (`QuestionAnalysisId`).
 - `exam_subject_result_id`: Owning subject result identifier.
 - `question_number`: 1-based index (`1 <= question_number <= total_questions`). Unique per subject.
-- `topic_id`: Reference to a Learning Catalog topic item.
+- `topic_id`: Reference to an active, curriculum-relevant Learning Directory
+  `CHAPTER`, `SECTION`, `DISCOURSE`, or `SUBTOPIC` item.
 - `response_status`: One of `WRONG`, `UNANSWERED`, `CORRECT_UNCERTAIN`. Confidently correct questions are not analyzed.
 - `reason`: Specific error cause categorized under `KNOWLEDGE`, `SKILL`, or `PHYSICAL_PSYCHOLOGICAL_ENVIRONMENTAL`.
 - `solution_understanding`: Post-review comprehension state (`SELF_UNDERSTOOD`, `UNDERSTOOD_WITH_SOLUTION`, `STILL_NOT_UNDERSTOOD`).
@@ -66,6 +68,9 @@ The `exam_analysis` module owns a student's **retrospective analysis of an exam*
 
 ### 1. DRAFT State
 - Allows partial entries so students can leave and resume analysis.
+- Every subject and question-topic mutation is validated against the actor's current
+  curriculum. Completion validates the complete draft again, so changing curriculum
+  while a draft is open can make old selections ineligible until corrected.
 - **Single Active Draft**: A student can have at most one active `DRAFT` at any given time. Creating a second draft is rejected (`ExamAnalysisDraftAlreadyExists`) and guarded at the DB level by a partial unique index (`uq_exam_analyses_student_draft`).
 - **Creator-Only Draft Operations**: Only the student creator can update header info (`PATCH /v1/exam-analyses/{id}`), upsert subjects/questions, or delete the draft (`DELETE /v1/exam-analyses/{id}`).
 - **Draft Deletion**: Hard deletes the draft exam row and child records, releasing the quota slot and draft lock.
@@ -125,3 +130,11 @@ To provide ultra-fast reads without repeated joins, groupings, and scoring recal
   - `ExamAnalysisCompleted(exam_analysis_id=...)`: Emitted on `DRAFT -> COMPLETED`.
 - Payload contains only `exam_analysis_id` as a thin synchronization signal.
 - Consuming modules retrieve latest authoritative state in-process via `ExamAnalysisReader` / application query services.
+- Exam Analysis is explicitly approved to call Identity's application-owned
+  `StudentCurriculumLookup` and Learning Directory's application-owned
+  `CurriculumLookup` in the caller's transaction. It receives UUIDs and relevant
+  catalog records only, stores no cross-context foreign keys, and never reads either
+  module's tables directly.
+- Curriculum changes do not alter completed analyses. Completed analyses and their
+  report projections remain immutable and readable without a historical curriculum
+  snapshot.

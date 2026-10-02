@@ -51,3 +51,7 @@ class RegistrationAuthenticationRequired(IdentityApplicationError):
 
 class RegistrationStateConflict(IdentityApplicationError):
     default_message = "registration cannot continue from its current state"
+
+
+class InvalidCurriculumSelection(IdentityApplicationError):
+    default_message = "the selected curriculum is not available"

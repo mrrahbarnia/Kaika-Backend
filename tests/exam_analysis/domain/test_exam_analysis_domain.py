@@ -802,12 +802,12 @@ def test_report_generation_deterministic_distribution_and_tie_breaking() -> None
 
 
 # ---------------------------------------------------------------------------
-# 7. Post-Completion Corrections
+# 7. Post-Completion Immutability
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.domain
-def test_post_completion_correction_rejects_invalidation_of_complete_state() -> None:
+def test_completed_analysis_rejects_subject_mutations() -> None:
     analysis = _analysis()
     sub_id = _subject_id()
     subj = analysis.upsert_subject(
@@ -833,8 +833,7 @@ def test_post_completion_correction_rejects_invalidation_of_complete_state() -> 
     analysis.complete(DEFAULT_POLICY, at=NOW)
     analysis.collect_events()
 
-    # Attempt to change wrong count to 3 on completed analysis without adding questions -> invalidates!
-    with pytest.raises(domain.CompletedAnalysisWouldBecomeInvalid):
+    with pytest.raises(domain.ExamAnalysisCannotBeModified):
         analysis.upsert_subject(
             subject_id=sub_id,
             total_questions=5,
@@ -844,8 +843,7 @@ def test_post_completion_correction_rejects_invalidation_of_complete_state() -> 
             uncertain_correct=0,
         )
 
-    # Attempt to add a brand new subject to completed analysis without question analyses -> invalidates!
-    with pytest.raises(domain.CompletedAnalysisWouldBecomeInvalid):
+    with pytest.raises(domain.ExamAnalysisCannotBeModified):
         analysis.upsert_subject(
             subject_id=_subject_id(),
             total_questions=5,
@@ -857,7 +855,7 @@ def test_post_completion_correction_rejects_invalidation_of_complete_state() -> 
 
 
 @pytest.mark.domain
-def test_post_completion_correction_succeeds_when_invariants_preserved() -> None:
+def test_completed_analysis_rejects_question_mutations() -> None:
     analysis = _analysis()
     sub_id = _subject_id()
     subj = analysis.upsert_subject(
@@ -884,29 +882,21 @@ def test_post_completion_correction_succeeds_when_invariants_preserved() -> None
 
     analysis.complete(DEFAULT_POLICY, at=NOW)
     analysis.collect_events()
-    assert analysis.version == 4  # draft(1) -> upsert_subject(2) -> upsert_questions(3) -> complete(4)
+    assert analysis.version == 4
 
-    # Correct reason for q1 from SOLVING_OR_CALCULATION_ERROR to FORGOTTEN
     q1_corrected = _question_analysis(
         exam_subject_result_id=subj.id,
         question_number=1,
         response_status=domain.ResponseStatus.WRONG,
         reason=domain.QuestionReason.FORGOTTEN,
     )
-    correction_time = NOW + timedelta(days=1)
-    analysis.upsert_questions(
-        subject_id=sub_id,
-        incoming_questions=[q1_corrected],
-        at=correction_time,
-    )
+    with pytest.raises(domain.ExamAnalysisCannotBeModified):
+        analysis.upsert_questions(
+            subject_id=sub_id,
+            incoming_questions=[q1_corrected],
+            at=NOW + timedelta(days=1),
+        )
 
     assert analysis.status is domain.ExamAnalysisStatus.COMPLETED
-    assert analysis.version == 5
-    assert analysis.updated_at == correction_time
-
-    # Assert recorded ExamAnalysisUpdated event
-    events = analysis.collect_events()
-    assert len(events) == 1
-    updated_event = events[0]
-    assert isinstance(updated_event, domain.ExamAnalysisUpdated)
-    assert updated_event.exam_analysis_id == analysis.id
+    assert analysis.version == 4
+    assert analysis.collect_events() == []

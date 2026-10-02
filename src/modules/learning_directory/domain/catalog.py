@@ -3,7 +3,7 @@ from datetime import datetime
 
 from src.shared.const import AggregateRoot
 
-from . import errors, events, types
+from . import errors, types
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -17,20 +17,26 @@ class CatalogManifestItem:
 ALLOWED_PARENT_TYPES: dict[types.CatalogItemType, frozenset[types.CatalogItemType]] = {
     types.CatalogItemType.SUBJECT: frozenset(),
     types.CatalogItemType.COURSE: frozenset({types.CatalogItemType.SUBJECT}),
-    types.CatalogItemType.CHAPTER: frozenset({
-        types.CatalogItemType.SUBJECT,
-        types.CatalogItemType.COURSE,
-    }),
-    types.CatalogItemType.SECTION: frozenset({
-        types.CatalogItemType.CHAPTER,
-        types.CatalogItemType.COURSE,
-    }),
+    types.CatalogItemType.CHAPTER: frozenset(
+        {
+            types.CatalogItemType.SUBJECT,
+            types.CatalogItemType.COURSE,
+        }
+    ),
+    types.CatalogItemType.SECTION: frozenset(
+        {
+            types.CatalogItemType.CHAPTER,
+            types.CatalogItemType.COURSE,
+        }
+    ),
     types.CatalogItemType.DISCOURSE: frozenset({types.CatalogItemType.CHAPTER}),
-    types.CatalogItemType.SUBTOPIC: frozenset({
-        types.CatalogItemType.SECTION,
-        types.CatalogItemType.DISCOURSE,
-        types.CatalogItemType.CHAPTER,
-    }),
+    types.CatalogItemType.SUBTOPIC: frozenset(
+        {
+            types.CatalogItemType.SECTION,
+            types.CatalogItemType.DISCOURSE,
+            types.CatalogItemType.CHAPTER,
+        }
+    ),
 }
 
 
@@ -53,11 +59,6 @@ def validate_catalog_manifest(
 
         if item.parent_id == item.item_id:
             raise errors.InvalidCatalogManifest("a catalog item cannot parent itself")
-
-        if not isinstance(item.item_type, types.CatalogItemType):
-            raise errors.InvalidCatalogManifest(
-                f"catalog item {item.item_id} has invalid type {item.item_type}"
-            )
 
         if item.item_type is types.CatalogItemType.SUBJECT:
             if item.parent_id is not None:
@@ -88,6 +89,7 @@ def validate_catalog_manifest(
                 raise errors.InvalidCatalogManifest(
                     "catalog hierarchy contains a cycle"
                 )
+
             visited.add(current.item_id)
             current = by_id.get(current.parent_id) if current.parent_id else None
 
@@ -133,15 +135,15 @@ class CatalogRevision(AggregateRoot):
             raise ValueError("catalog timestamps must be timezone-aware UTC")
 
         self.version += 1
-        self._record(
-            events.CatalogItemsReconciled(
-                version=self.version,
-                inserted_count=inserted_count,
-                updated_count=updated_count,
-                restored_count=restored_count,
-                deleted_count=deleted_count,
-                occurred_at=at,
-            )
-        )
+        # self._record(
+        #     events.CatalogItemsReconciled(
+        #         version=self.version,
+        #         inserted_count=inserted_count,
+        #         updated_count=updated_count,
+        #         restored_count=restored_count,
+        #         deleted_count=deleted_count,
+        #         occurred_at=at,
+        #     )
+        # )
 
         return True

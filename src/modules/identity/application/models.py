@@ -31,8 +31,7 @@ class CompleteRegistrationCommand:
     first_name: str
     last_name: str
     role: domain.PlatformRole
-    education_level: str | None
-    grade_level: str | None
+    curriculum_id: domain.CurriculumId | None
     referral_code: str | None
 
 
@@ -78,3 +77,14 @@ class UserProfile:
     user_id: domain.UserId
     avatar: str
     full_name: str
+
+
+@dataclass(frozen=True)
+class CurriculumSelection:
+    curriculum_id: domain.CurriculumId
+
+
+@dataclass(frozen=True, kw_only=True)
+class ChangeCurriculumCommand:
+    actor: TokenIdentity
+    curriculum_id: domain.CurriculumId

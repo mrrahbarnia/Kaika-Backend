@@ -34,13 +34,13 @@ counselor assignments, the Learning Directory, study rooms, or study sessions.
   note.
 - Activity blocks use `SCHOOL`, `CLASS`, `BREAKFAST`, `LUNCH`, `DINNER`, `REST`,
   or `OTHER` and contain no learning classification.
-- `STUDY` and `REVIEW` require an active catalog ID and one of `TEXTBOOK`,
+- `STUDY` and `REVIEW` require an eligible catalog ID and one of `TEXTBOOK`,
   `SUPPLEMENTARY_BOOK_LESSON`, or `CLASS_NOTES`. Only supplementary-book material
   may select zero or more unique active Learning Directory resources.
-- `VIDEO` requires an active catalog ID and may select zero or more unique active
+- `VIDEO` requires an eligible catalog ID and may select zero or more unique active
   Learning Directory instructors. Instructor-to-catalog association is not
   required.
-- `QUESTIONS` requires an active catalog ID, `TEST` or `DESCRIPTIVE`, a mode of
+- `QUESTIONS` requires an eligible catalog ID, `TEST` or `DESCRIPTIVE`, a mode of
   `EDUCATIONAL`, `PRACTICE`, `TIMED`, or `EXAM`, and an optional positive
   `suggested_question_count`.
   Both question types use the same origins: `SUPPLEMENTARY_BOOK_LESSON` or
@@ -70,9 +70,18 @@ counselor assignments, the Learning Directory, study rooms, or study sessions.
 ## Cross-module contracts
 
 Study Planning synchronously calls CounselorRelations' application-owned
-`CounselorAssignmentLookup`, Learning Directory's bulk active catalog lookup, and
-its bulk active resource/instructor lookup using the caller's transaction. It
-stores external UUIDs without cross-context foreign keys.
+`CounselorAssignmentLookup`, Identity's `StudentCurriculumLookup`, Learning
+Directory's `CurriculumLookup`, and Learning Directory's bulk active
+resource/instructor lookup using the caller's transaction. It stores external UUIDs
+without cross-context foreign keys and never queries another context's tables.
+
+For a student self-plan or a counselor-created/replaced student plan, every learning
+block catalog ID must be active and relevant to the target student's current
+curriculum. A replacement validates the entire submitted plan against the current
+selection. Counselor and administrator self-plans remain curriculum-neutral and
+require only active catalog references; owner-only favorite templates are also
+curriculum-neutral. Existing plans remain readable after a curriculum change and
+are neither rewritten nor deleted.
 
 Study Planning exposes the application-owned `PlannedStudyBlockLookup`. Study uses
 it with the session transaction to resolve an owned `STUDY`, `REVIEW`, `VIDEO`, or

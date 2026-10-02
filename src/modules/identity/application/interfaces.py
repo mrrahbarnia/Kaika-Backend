@@ -25,6 +25,12 @@ class StudentEligibilityLookup(Protocol):
     async def is_active_student(self, session: AsyncSession, user_id: UUID) -> bool: ...
 
 
+class StudentCurriculumLookup(Protocol):
+    async def get_active_student_curriculum_id(
+        self, session: AsyncSession, user_id: UUID
+    ) -> UUID | None: ...
+
+
 class NotificationRecipientDirectory(Protocol):
     async def get_active_recipient(
         self, session: AsyncSession, user_id: UUID

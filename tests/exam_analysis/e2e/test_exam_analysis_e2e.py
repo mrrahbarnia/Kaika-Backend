@@ -17,9 +17,11 @@ from src.core.setup import application as app
 from src.modules.events import OutboxWriter, event_type_for
 from src.modules.events.infrastructure import PostgresEventRepo
 from src.modules.exam_analysis import domain as exam_domain
+from src.modules.exam_analysis.infra.db_models import ExamPeriodWindowModel
 from src.modules.identity import domain as identity_domain
 from src.modules.identity.application import TokenIdentity
 from src.modules.identity.infra import JWT
+from src.modules.identity.infra.db_models import AccountModel, ProfileModel
 from src.modules.learning_directory import domain as directory_domain
 from src.modules.learning_directory.application import LearningDirectoryBootstrapService
 from src.modules.learning_directory.infra import LearningDirectoryRepository
@@ -78,10 +80,87 @@ def test_exam_analysis_full_lifecycle_and_openapi(
 
         # Pick real catalog item UUIDs from the manifest
         subject_catalog_id = directory_domain.CATALOG_ITEM_MANIFEST[0].item_id
-        topic_catalog_id = directory_domain.CATALOG_ITEM_MANIFEST[1].item_id
+        topic_catalog_id = directory_domain.CATALOG_ITEM_MANIFEST[2].item_id
 
         student_a = uuid4()
         student_b = uuid4()
+        grade_eleven = next(
+            grade for grade in directory_domain.GRADE_MANIFEST if grade.ordinal == 11
+        )
+        mathematics_track_id = next(
+            track.track_id
+            for track in directory_domain.ACADEMIC_TRACK_MANIFEST
+            if track.code is directory_domain.AcademicTrackCode.MATHEMATICS
+        )
+        experimental_track_id = next(
+            track.track_id
+            for track in directory_domain.ACADEMIC_TRACK_MANIFEST
+            if track.code
+            is directory_domain.AcademicTrackCode.EXPERIMENTAL_SCIENCES
+        )
+        curriculum_id = next(
+            item.curriculum_id
+            for item in directory_domain.CURRICULUM_MANIFEST
+            if item.grade_id == grade_eleven.grade_id
+            and item.track_id == mathematics_track_id
+        )
+        unrelated_curriculum_id = next(
+            item.curriculum_id
+            for item in directory_domain.CURRICULUM_MANIFEST
+            if item.grade_id == grade_eleven.grade_id
+            and item.track_id == experimental_track_id
+        )
+        now = datetime.now(UTC)
+        async with session_maker.begin() as session:
+            await session.execute(
+                sa.insert(ExamPeriodWindowModel).values(
+                    {
+                        ExamPeriodWindowModel.id: exam_domain.PeriodWindowId(uuid4()),
+                        ExamPeriodWindowModel.start_date: datetime(
+                            2026, 1, 1, tzinfo=UTC
+                        ).date(),
+                        ExamPeriodWindowModel.end_date: datetime(
+                            2026, 12, 31, tzinfo=UTC
+                        ).date(),
+                        ExamPeriodWindowModel.max_exams: 10,
+                        ExamPeriodWindowModel.created_at: now,
+                        ExamPeriodWindowModel.updated_at: now,
+                    }
+                )
+            )
+            for index, student_id in enumerate((student_a, student_b), start=1):
+                await session.execute(
+                    sa.insert(AccountModel).values(
+                        {
+                            AccountModel.id: identity_domain.UserId(student_id),
+                            AccountModel.hashed_password: "seed-hash",
+                            AccountModel.pending_password_hash: None,
+                            AccountModel.phone_number: f"+9892000000{index:02d}",
+                            AccountModel.role: identity_domain.PlatformRole.USER,
+                            AccountModel.status: identity_domain.AccountStatus.ACTIVE,
+                            AccountModel.created_at: now,
+                            AccountModel.updated_at: now,
+                            AccountModel.activated_at: now,
+                        }
+                    )
+                )
+                await session.execute(
+                    sa.insert(ProfileModel).values(
+                        {
+                            ProfileModel.user_id: identity_domain.UserId(student_id),
+                            ProfileModel.first_name: "Student",
+                            ProfileModel.last_name: str(index),
+                            ProfileModel.avatar: "avatar",
+                            ProfileModel.curriculum_id: identity_domain.CurriculumId(
+                                curriculum_id
+                                if student_id == student_a
+                                else unrelated_curriculum_id
+                            ),
+                            ProfileModel.invitation_code: f"EXAMSTD{index:05d}",
+                            ProfileModel.invited_by_user_id: None,
+                        }
+                    )
+                )
         headers_a = _headers(student_a, identity_domain.PlatformRole.USER)
         headers_b = _headers(student_b, identity_domain.PlatformRole.USER)
 
@@ -154,7 +233,7 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                     },
                     headers=headers_a,
                 )
-                assert unversioned_create.status_code == 201
+                assert unversioned_create.status_code == 404
 
                 # -----------------------------------------------------------
                 # 2. Add Subject Result
@@ -327,7 +406,37 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 assert save_full_q.status_code == 200
                 assert save_full_q.json()["data"]["version"] == 4
 
-                # Complete analysis
+                async with session_maker.begin() as session:
+                    await session.execute(
+                        sa.update(ProfileModel)
+                        .where(ProfileModel.user_id == student_a)
+                        .values(
+                            {
+                                ProfileModel.curriculum_id: identity_domain.CurriculumId(
+                                    unrelated_curriculum_id
+                                )
+                            }
+                        )
+                    )
+                changed_curriculum_completion = await client.post(
+                    f"/v1/exam-analyses/{exam_id}/complete",
+                    json={"version": 4},
+                    headers=headers_a,
+                )
+                assert changed_curriculum_completion.status_code == 404
+                async with session_maker.begin() as session:
+                    await session.execute(
+                        sa.update(ProfileModel)
+                        .where(ProfileModel.user_id == student_a)
+                        .values(
+                            {
+                                ProfileModel.curriculum_id: identity_domain.CurriculumId(
+                                    curriculum_id
+                                )
+                            }
+                        )
+                    )
+
                 complete_resp = await client.post(
                     f"/v1/exam-analyses/{exam_id}/complete",
                     json={"version": 4},
@@ -401,7 +510,7 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                     f"/exam-analyses/{exam_id}",
                     headers=headers_a,
                 )
-                assert unversioned_get.status_code == 200
+                assert unversioned_get.status_code == 404
 
                 # -----------------------------------------------------------
                 # 7. Optimistic Concurrency Control (OCC)
@@ -453,8 +562,32 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 )
                 assert b_update.status_code == 403
 
+                b_create = await client.post(
+                    "/v1/exam-analyses",
+                    json={
+                        "title": "Irrelevant curriculum exam",
+                        "exam_date": "2026-09-21",
+                    },
+                    headers=headers_b,
+                )
+                assert b_create.status_code == 201
+                b_exam_id = b_create.json()["data"]["id"]
+                irrelevant_subject = await client.put(
+                    f"/v1/exam-analyses/{b_exam_id}/subjects/{subject_catalog_id}",
+                    json={
+                        "version": 1,
+                        "total_questions": 1,
+                        "correct": 1,
+                        "wrong": 0,
+                        "unanswered": 0,
+                        "uncertain_correct": 0,
+                    },
+                    headers=headers_b,
+                )
+                assert irrelevant_subject.status_code == 404
+
                 # -----------------------------------------------------------
-                # 9. Post-Completion Corrections
+                # 9. Post-Completion Immutability
                 # -----------------------------------------------------------
                 # Re-completing already completed exam -> 409
                 re_complete = await client.post(
@@ -464,7 +597,7 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 )
                 assert re_complete.status_code == 409
 
-                # Attempting update that invalidates completion invariants -> 409
+                # Any completed subject update is rejected -> 409
                 invalid_post_comp = await client.put(
                     f"/v1/exam-analyses/{exam_id}/subjects/{subject_catalog_id}",
                     json={
@@ -479,7 +612,7 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 )
                 assert invalid_post_comp.status_code == 409
 
-                # Valid post-completion correction (update question reason for question 1)
+                # Completed analyses are immutable, including question corrections.
                 corrected_questions_payload: dict[str, Any] = {
                     "version": 5,
                     "questions": [
@@ -497,43 +630,7 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                     json=corrected_questions_payload,
                     headers=headers_a,
                 )
-                assert correct_resp.status_code == 200
-                corrected_data = correct_resp.json()["data"]
-                assert corrected_data["status"] == "completed"
-                assert corrected_data["version"] == 6
-
-                # Verify outbox event ExamAnalysisUpdated was persisted
-                async with session_maker() as session:
-                    updated_outbox_count = await session.scalar(
-                        sa.text(
-                            "SELECT count(*) FROM outbox_events "
-                            "WHERE event_type = :event_type "
-                            "AND payload->'data'->>'exam_analysis_id' = :exam_id"
-                        ),
-                        {
-                            "event_type": event_type_for(
-                                exam_domain.ExamAnalysisUpdated
-                            ),
-                            "exam_id": exam_id,
-                        },
-                    )
-                    assert updated_outbox_count == 1
-
-                # Verify report projection is updated with the new reason
-                updated_rep = await client.get(
-                    f"/v1/exam-analyses/{exam_id}/report",
-                    headers=headers_a,
-                )
-                assert updated_rep.status_code == 200
-                updated_rep_data = updated_rep.json()["data"]
-                assert (
-                    updated_rep_data["report_data"]["reason_distribution"]["forgotten"]
-                    == 1
-                )
-                assert (
-                    "solving_or_calculation_error"
-                    not in updated_rep_data["report_data"]["reason_distribution"]
-                )
+                assert correct_resp.status_code == 409
 
                 # -----------------------------------------------------------
                 # 10. OpenAPI Schema Verification

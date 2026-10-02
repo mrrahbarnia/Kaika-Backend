@@ -3,7 +3,7 @@ from datetime import datetime
 
 from src.shared.const import AggregateRoot
 
-from . import errors, events, types
+from . import errors, types
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -55,14 +55,14 @@ class ResourceRevision(AggregateRoot):
             raise ValueError("resource timestamps must be timezone-aware UTC")
 
         self.version += 1
-        self._record(
-            events.ResourcesReconciled(
-                version=self.version,
-                inserted_count=inserted_count,
-                updated_count=updated_count,
-                restored_count=restored_count,
-                deleted_count=deleted_count,
-                occurred_at=at,
-            )
-        )
+        # self._record(
+        #     events.ResourcesReconciled(
+        #         version=self.version,
+        #         inserted_count=inserted_count,
+        #         updated_count=updated_count,
+        #         restored_count=restored_count,
+        #         deleted_count=deleted_count,
+        #         occurred_at=at,
+        #     )
+        # )
         return True

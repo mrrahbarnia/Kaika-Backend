@@ -59,6 +59,8 @@ async def lifespan(application: FastAPI) -> T.AsyncGenerator[None, None]:
             "learning_directory_resources_changed": (
                 directory_result.resources.changed
             ),
+            "learning_directory_academic_version": directory_result.academic.version,
+            "learning_directory_academic_changed": directory_result.academic.changed,
         },
     )
 

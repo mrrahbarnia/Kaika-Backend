@@ -8,6 +8,7 @@ from uuid6 import uuid7
 
 from src.core.config import ENVS
 from src.modules.events import OutboxWriter
+from src.modules.learning_directory.application import CurriculumLookup
 from src.shared.const import DBLock
 
 from .. import domain
@@ -21,7 +22,9 @@ from ..infra import (
 )
 from . import errors
 from .models import (
+    ChangeCurriculumCommand,
     CompleteRegistrationCommand,
+    CurriculumSelection,
     InvitationSummary,
     LoginCommand,
     RegistrationCompletionResult,
@@ -65,6 +68,7 @@ class AuthService:
         otp_store: RedisOTPStore,
         otp_code_codec: HMACOTPCodeCodec,
         outbox_writer: OutboxWriter,
+        curriculum_lookup: CurriculumLookup,
     ) -> None:
         self._repo = repo
         self._registration_repo = registration_repo
@@ -74,6 +78,7 @@ class AuthService:
         self._otp_store = otp_store
         self._otp_code_codec = otp_code_codec
         self._outbox_writer = outbox_writer
+        self._curriculum_lookup = curriculum_lookup
 
     async def start_registration(
         self, command: StartRegistrationCommand
@@ -276,6 +281,14 @@ class AuthService:
                             raise errors.InvalidInvitationCode()
 
                     completed_at = _now()
+                    if command.role is domain.PlatformRole.USER and (
+                        command.curriculum_id is None
+                        or not await self._curriculum_lookup.is_selectable(
+                            session, command.curriculum_id
+                        )
+                    ):
+                        raise errors.InvalidCurriculumSelection()
+
                     user = domain.User.from_verified_registration(
                         user_id=registration.user_id,
                         first_name=command.first_name,
@@ -286,8 +299,7 @@ class AuthService:
                         invitation_code=invitation_code,
                         invited_by_user_id=inviter_user_id,
                         avatar=command.avatar,
-                        education_level=command.education_level,
-                        grade_level=command.grade_level,
+                        curriculum_id=command.curriculum_id,
                         registered_at=registration.created_at,
                         completed_at=completed_at,
                     )
@@ -321,6 +333,26 @@ class AuthService:
             )
 
         raise errors.IdentityApplicationError("could not allocate an invitation code")
+
+    async def change_curriculum(
+        self, command: ChangeCurriculumCommand
+    ) -> CurriculumSelection:
+        if command.actor.role is not domain.PlatformRole.USER:
+            raise errors.IdentityAccessDenied()
+        async with self._session_maker.begin() as session:
+            if not await self._curriculum_lookup.is_selectable(
+                session, command.curriculum_id
+            ):
+                raise errors.InvalidCurriculumSelection()
+            user = await self._repo.get_by_id(
+                session, command.actor.user_id, DBLock(is_active=False)
+            )
+            if user is None or not user.is_active:
+                raise errors.AuthenticationFailed()
+            user.change_curriculum(command.curriculum_id, at=_now())
+            if not await self._repo.update_curriculum(session, user):
+                raise errors.AuthenticationFailed()
+        return CurriculumSelection(curriculum_id=command.curriculum_id)
 
     async def login(self, command: LoginCommand) -> TokenPair:
         try:
@@ -396,6 +428,17 @@ class IdentityQueryService:
             raise errors.AuthenticationFailed()
 
         return avatar
+
+    async def get_curriculum(self, *, identity: TokenIdentity) -> CurriculumSelection:
+        if identity.role is not domain.PlatformRole.USER:
+            raise errors.IdentityAccessDenied()
+        async with self._session_maker() as session:
+            curriculum_id = await self._repo.get_active_student_curriculum_id(
+                session, identity.user_id
+            )
+        if curriculum_id is None:
+            raise errors.AuthenticationFailed()
+        return CurriculumSelection(curriculum_id=curriculum_id)
 
     async def lookup_student_by_phone(
         self, *, requester: TokenIdentity, phone_number: str

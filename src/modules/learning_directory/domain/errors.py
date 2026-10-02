@@ -15,3 +15,7 @@ class InvalidInstructorManifest(DomainError):
 
 class InvalidResourceManifest(DomainError):
     default_message = "resource manifest is invalid"
+
+
+class InvalidCurriculumManifest(DomainError):
+    default_message = "academic curriculum manifest is invalid"

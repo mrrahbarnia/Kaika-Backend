@@ -1,9 +1,27 @@
 from uuid import UUID
 
 from .catalog import CatalogManifestItem
+from .curriculum import (
+    AcademicStructureManifest,
+    AcademicTrackManifestItem,
+    CurriculumManifestItem,
+    EducationStageManifestItem,
+    GradeManifestItem,
+)
 from .instructor import InstructorManifestItem
 from .resource import ResourceManifestItem
-from .types import CatalogItemId, CatalogItemType, InstructorId, ResourceId
+from .types import (
+    AcademicTrackCode,
+    AcademicTrackId,
+    CatalogItemId,
+    CatalogItemType,
+    CurriculumId,
+    EducationStageCode,
+    EducationStageId,
+    GradeId,
+    InstructorId,
+    ResourceId,
+)
 
 MATHEMATICS_ID = CatalogItemId(UUID("01a03939-58c4-7305-9dba-dea380ee961d"))
 GRADE_ELEVEN_MATHEMATICS_ID = CatalogItemId(
@@ -65,6 +83,144 @@ CATALOG_ITEM_MANIFEST: tuple[CatalogManifestItem, ...] = (
         name="کاربرد مشتق",
         item_type=CatalogItemType.SUBTOPIC,
     ),
+)
+
+
+ELEMENTARY_STAGE_ID = EducationStageId(UUID("0199a000-0000-7000-8000-000000000001"))
+LOWER_SECONDARY_STAGE_ID = EducationStageId(
+    UUID("0199a000-0000-7000-8000-000000000002")
+)
+UPPER_SECONDARY_STAGE_ID = EducationStageId(
+    UUID("0199a000-0000-7000-8000-000000000003")
+)
+
+MATHEMATICS_TRACK_ID = AcademicTrackId(UUID("0199a000-0000-7000-8000-000000000101"))
+EXPERIMENTAL_SCIENCES_TRACK_ID = AcademicTrackId(
+    UUID("0199a000-0000-7000-8000-000000000102")
+)
+HUMANITIES_TRACK_ID = AcademicTrackId(UUID("0199a000-0000-7000-8000-000000000103"))
+
+_GRADE_NAMES: tuple[str, ...] = (
+    "اول",
+    "دوم",
+    "سوم",
+    "چهارم",
+    "پنجم",
+    "ششم",
+    "هفتم",
+    "هشتم",
+    "نهم",
+    "دهم",
+    "یازدهم",
+    "دوازدهم",
+)
+GRADE_IDS: tuple[GradeId, ...] = tuple(
+    GradeId(UUID(f"0199a000-0000-7000-8000-{200 + ordinal:012d}"))
+    for ordinal in range(1, 13)
+)
+
+
+def _stage_id_for_grade(ordinal: int) -> EducationStageId:
+    if ordinal <= 6:
+        return ELEMENTARY_STAGE_ID
+
+    if ordinal <= 9:
+        return LOWER_SECONDARY_STAGE_ID
+
+    return UPPER_SECONDARY_STAGE_ID
+
+
+EDUCATION_STAGE_MANIFEST: tuple[EducationStageManifestItem, ...] = (
+    EducationStageManifestItem(
+        stage_id=ELEMENTARY_STAGE_ID,
+        code=EducationStageCode.ELEMENTARY,
+        name="ابتدایی",
+        position=0,
+    ),
+    EducationStageManifestItem(
+        stage_id=LOWER_SECONDARY_STAGE_ID,
+        code=EducationStageCode.LOWER_SECONDARY,
+        name="متوسطه اول",
+        position=1,
+    ),
+    EducationStageManifestItem(
+        stage_id=UPPER_SECONDARY_STAGE_ID,
+        code=EducationStageCode.UPPER_SECONDARY,
+        name="متوسطه دوم",
+        position=2,
+    ),
+)
+
+GRADE_MANIFEST: tuple[GradeManifestItem, ...] = tuple(
+    GradeManifestItem(
+        grade_id=GRADE_IDS[ordinal - 1],
+        stage_id=_stage_id_for_grade(ordinal),
+        code=f"grade_{ordinal}",
+        name=name,
+        ordinal=ordinal,
+        position=ordinal - 1,
+    )
+    for ordinal, name in enumerate(_GRADE_NAMES, start=1)
+)
+
+ACADEMIC_TRACK_MANIFEST: tuple[AcademicTrackManifestItem, ...] = (
+    AcademicTrackManifestItem(
+        track_id=MATHEMATICS_TRACK_ID,
+        code=AcademicTrackCode.MATHEMATICS,
+        name="ریاضی",
+        position=0,
+    ),
+    AcademicTrackManifestItem(
+        track_id=EXPERIMENTAL_SCIENCES_TRACK_ID,
+        code=AcademicTrackCode.EXPERIMENTAL_SCIENCES,
+        name="تجربی",
+        position=1,
+    ),
+    AcademicTrackManifestItem(
+        track_id=HUMANITIES_TRACK_ID,
+        code=AcademicTrackCode.HUMANITIES,
+        name="انسانی",
+        position=2,
+    ),
+)
+
+_TRACK_IDS: tuple[AcademicTrackId, ...] = tuple(
+    item.track_id for item in ACADEMIC_TRACK_MANIFEST
+)
+
+CURRICULUM_MANIFEST: tuple[CurriculumManifestItem, ...] = tuple(
+    # This block builds the static list of all valid school curricula.
+    # It produces 18 CurriculumManifestItem objects:
+    # - Grades 1–9: one curriculum per grade, with no academic track → 9 curricula.
+    # - Grades 10–12: three curricula per grade—Mathematics, Experimental Sciences, and Humanities → 9 curricula.
+    # Total: 18 curricula.
+    CurriculumManifestItem(
+        curriculum_id=CurriculumId(
+            UUID(
+                f"0199a000-0000-7000-8000-{300 + ordinal:012d}"
+                if track_id is None
+                else f"0199a000-0000-7000-8000-"
+                f"{400 + ((ordinal - 10) * 3) + _TRACK_IDS.index(track_id):012d}"
+            )
+        ),
+        grade_id=GRADE_IDS[ordinal - 1],
+        track_id=track_id,
+        catalog_ids=(GRADE_ELEVEN_MATHEMATICS_ID,)
+        if ordinal == 11 and track_id == MATHEMATICS_TRACK_ID
+        else (),
+    )
+    for ordinal in range(1, 13)
+    for track_id in ((_TRACK_IDS) if ordinal >= 10 else (None,))
+)
+
+# Increment when the bundled academic structure changes so clients can detect drift.
+ACADEMIC_STRUCTURE_MANIFEST_REVISION = 1
+ACADEMIC_STRUCTURE_MANIFEST = AcademicStructureManifest(
+    revision=ACADEMIC_STRUCTURE_MANIFEST_REVISION,
+    stages=EDUCATION_STAGE_MANIFEST,
+    grades=GRADE_MANIFEST,
+    tracks=ACADEMIC_TRACK_MANIFEST,
+    curricula=CURRICULUM_MANIFEST,
 )
 
 SAMPLE_TEACHER_ID = InstructorId(UUID("01a048d1-b2dc-7192-9f1f-dbb249392980"))

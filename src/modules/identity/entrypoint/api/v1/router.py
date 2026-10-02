@@ -41,7 +41,7 @@ def _set_refresh_cookie(response: Response, token: str) -> None:
         secure=ENVS.JWT.REFRESH_TOKEN_SECURE,
         samesite=ENVS.JWT.REFRESH_TOKEN_SAME_SITE,
         max_age=ENVS.JWT.REFRESH_TOKEN_EXPIRES_DAY * 24 * 60 * 60,
-        path=_cookie_path("/auth"),
+        path=_cookie_path("/v1/auth"),
     )
 
 
@@ -55,7 +55,7 @@ def _set_registration_challenge_cookie(
         secure=ENVS.OTP.CHALLENGE_COOKIE_SECURE,
         samesite=ENVS.OTP.CHALLENGE_COOKIE_SAME_SITE,
         max_age=ENVS.OTP.TTL_SECONDS,
-        path=_cookie_path("/auth/registration"),
+        path=_cookie_path("/v1/auth/registration"),
     )
 
 
@@ -67,7 +67,7 @@ def _set_registration_cookie(response: Response, token: str) -> None:
         secure=ENVS.JWT.REFRESH_TOKEN_SECURE,
         samesite=ENVS.JWT.REFRESH_TOKEN_SAME_SITE,
         max_age=ENVS.JWT.REFRESH_TOKEN_EXPIRES_DAY * 24 * 60 * 60,
-        path=_cookie_path("/auth/registration"),
+        path=_cookie_path("/v1/auth/registration"),
     )
 
 
@@ -79,7 +79,10 @@ def _raise_http(error: Exception) -> NoReturn:
         code = status.HTTP_400_BAD_REQUEST
     elif isinstance(error, application.UserAlreadyExists):
         code = status.HTTP_409_CONFLICT
-    elif isinstance(error, application.InvalidInvitationCode):
+    elif isinstance(
+        error,
+        (application.InvalidInvitationCode, application.InvalidCurriculumSelection),
+    ):
         code = status.HTTP_400_BAD_REQUEST
     elif isinstance(error, application.AuthenticationFailed):
         code = status.HTTP_401_UNAUTHORIZED
@@ -196,7 +199,7 @@ async def verify_registration_otp(
 
     response.delete_cookie(
         key=_REGISTRATION_CHALLENGE_COOKIE,
-        path=_cookie_path("/auth/registration"),
+        path=_cookie_path("/v1/auth/registration"),
         httponly=True,
         secure=ENVS.OTP.CHALLENGE_COOKIE_SECURE,
         samesite=ENVS.OTP.CHALLENGE_COOKIE_SAME_SITE,
@@ -250,6 +253,7 @@ async def current_registration(
     status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.CompleteRegistrationOut],
     response_description="Profile completed, account activated, and tokens issued.",
+    summary="Complete registration profile",
     responses=documented_errors(
         {
             status.HTTP_400_BAD_REQUEST: "The profile or referral data is invalid.",
@@ -282,8 +286,7 @@ async def complete_registration(
                 first_name=payload.first_name,
                 last_name=payload.last_name,
                 role=role,
-                education_level=payload.education_level,
-                grade_level=payload.grade_level,
+                curriculum_id=payload.curriculum_id,
                 referral_code=payload.referral_code,
             )
         )
@@ -294,7 +297,7 @@ async def complete_registration(
 
     response.delete_cookie(
         key=_REGISTRATION_COOKIE,
-        path=_cookie_path("/auth/registration"),
+        path=_cookie_path("/v1/auth/registration"),
         httponly=True,
         secure=ENVS.JWT.REFRESH_TOKEN_SECURE,
         samesite=ENVS.JWT.REFRESH_TOKEN_SAME_SITE,
@@ -397,7 +400,7 @@ async def logout(
 ) -> HTTPResponse[None]:
     response.delete_cookie(
         key=_REFRESH_COOKIE,
-        path=_cookie_path("/auth"),
+        path=_cookie_path("/v1/auth"),
         httponly=True,
         secure=ENVS.JWT.REFRESH_TOKEN_SECURE,
         samesite=ENVS.JWT.REFRESH_TOKEN_SAME_SITE,
@@ -436,6 +439,73 @@ async def get_my_avatar(
         success=True,
         message="Avatar retrieved.",
         data=avatar,
+    )
+
+
+@user_router.get(
+    "/me/curriculum",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.CurriculumSelectionOut],
+    response_description="Current student curriculum retrieved.",
+    summary="Get my curriculum",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The access token or account is invalid.",
+            status.HTTP_403_FORBIDDEN: "Only students have a curriculum.",
+        },
+        validation=False,
+    ),
+)
+async def get_my_curriculum(
+    identity: Annotated[application.TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.IdentityQueryService,
+        Depends(dependencies.get_identity_query_service),
+    ],
+) -> HTTPResponse[dtos.CurriculumSelectionOut]:
+    try:
+        selection = await service.get_curriculum(identity=identity)
+    except Exception as error:
+        _raise_http(error)
+    return HTTPResponse(
+        success=True,
+        message="Curriculum retrieved.",
+        data=dtos.CurriculumSelectionOut(curriculum_id=selection.curriculum_id),
+    )
+
+
+@user_router.put(
+    "/me/curriculum",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.CurriculumSelectionOut],
+    response_description="Student curriculum updated.",
+    summary="Update my curriculum",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The selected curriculum is unavailable.",
+            status.HTTP_401_UNAUTHORIZED: "The access token or account is invalid.",
+            status.HTTP_403_FORBIDDEN: "Only students can update a curriculum.",
+        }
+    ),
+)
+async def update_my_curriculum(
+    payload: dtos.CurriculumSelectionIn,
+    identity: Annotated[application.TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[application.AuthService, Depends(dependencies.get_auth_service)],
+) -> HTTPResponse[dtos.CurriculumSelectionOut]:
+    try:
+        selection = await service.change_curriculum(
+            application.ChangeCurriculumCommand(
+                actor=identity,
+                curriculum_id=payload.curriculum_id,
+            )
+        )
+    except Exception as error:
+        _raise_http(error)
+    return HTTPResponse(
+        success=True,
+        message="Curriculum updated.",
+        data=dtos.CurriculumSelectionOut(curriculum_id=selection.curriculum_id),
     )
 
 

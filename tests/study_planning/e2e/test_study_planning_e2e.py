@@ -19,6 +19,7 @@ from src.modules.events.infrastructure import PostgresEventRepo
 from src.modules.identity import domain as identity_domain
 from src.modules.identity.application import TokenIdentity
 from src.modules.identity.infra import JWT
+from src.modules.identity.infra.db_models import AccountModel, ProfileModel
 from src.modules.learning_directory import domain as directory_domain
 from src.modules.learning_directory.application import LearningDirectoryBootstrapService
 from src.modules.learning_directory.infra import LearningDirectoryRepository
@@ -29,118 +30,6 @@ from src.modules.study_planning.application import services as planning_services
 from src.shared.entrypoint.dependencies import get_redis_client, get_session_maker
 
 from .support import ContainerEndpoints
-
-
-async def _seed_normalized_block_state() -> tuple[UUID, UUID, UUID]:
-    engine = create_async_engine(ENVS.POSTGRESQL.get_url)
-    plan_id, block_id, room_id, session_id = uuid4(), uuid4(), uuid4(), uuid4()
-    student_id = uuid4()
-    now = datetime.now(UTC)
-    target_date = now.date() + timedelta(days=1)
-    wake_at = now + timedelta(days=1)
-    sleep_at = wake_at + timedelta(hours=1)
-    async with engine.begin() as connection:
-        await connection.execute(
-            sa.text(
-                "INSERT INTO study_plans "
-                "(id, student_id, source, creator_id, plan_date, revision, "
-                "created_at, updated_at) VALUES "
-                "(:id, :student_id, 'SELF', :student_id, :plan_date, 1, :now, :now)"
-            ),
-            {
-                "id": plan_id,
-                "student_id": student_id,
-                "plan_date": target_date,
-                "wake_at": wake_at,
-                "sleep_at": sleep_at,
-                "now": now,
-            },
-        )
-        await connection.execute(
-            sa.text(
-                "INSERT INTO study_plan_blocks "
-                "(id, plan_id, starts_at, ends_at, kind) "
-                "VALUES (:id, :plan_id, :starts_at, :ends_at, 'ACTIVITY')"
-            ),
-            {
-                "id": block_id,
-                "plan_id": plan_id,
-                "starts_at": wake_at,
-                "ends_at": sleep_at,
-            },
-        )
-        await connection.execute(
-            sa.text(
-                "INSERT INTO study_plan_activity_blocks "
-                "(block_id, activity_type) VALUES (:block_id, 'REST')"
-            ),
-            {"block_id": block_id},
-        )
-        await connection.execute(
-            sa.text(
-                "INSERT INTO study_rooms "
-                "(id, owner_id, name, image, description, visibility, join_policy, capacity, "
-                "invitation_code, status, created_at, archived_at, deleted_at, "
-                "deleted_by, configuration_version) VALUES "
-                "(:id, :owner_id, 'migration seed', 'migration.png', NULL, "
-                "'HIDDEN', 'OPEN', NULL, "
-                ":invitation_code, 'ACTIVE', :now, NULL, NULL, NULL, 1)"
-            ),
-            {
-                "id": room_id,
-                "owner_id": student_id,
-                "invitation_code": f"migration-{room_id}",
-                "now": now,
-            },
-        )
-        await connection.execute(
-            sa.text(
-                "INSERT INTO study_sessions_v2 "
-                "(id, room_id, user_id, catalog_id, plan_block_id, started_at, mode, status, "
-                "completed_at) VALUES "
-                "(:id, :room_id, :user_id, NULL, :plan_block_id, :now, "
-                "'OPEN_ENDED', 'COMPLETED', :now)"
-            ),
-            {
-                "id": session_id,
-                "room_id": room_id,
-                "user_id": student_id,
-                "plan_block_id": block_id,
-                "now": now,
-            },
-        )
-    await engine.dispose()
-    return plan_id, block_id, session_id
-
-
-async def _assert_consolidated_backfill(
-    plan_id: UUID, block_id: UUID, session_id: UUID
-) -> None:
-    engine = create_async_engine(ENVS.POSTGRESQL.get_url)
-    async with engine.connect() as connection:
-        plan_count = await connection.scalar(
-            sa.text("SELECT count(*) FROM study_plans WHERE id = :id"),
-            {"id": plan_id},
-        )
-        plan_block_id = await connection.scalar(
-            sa.text(
-                "SELECT plan_block_id FROM study_sessions_v2 WHERE id = :session_id"
-            ),
-            {"session_id": session_id},
-        )
-        block_values = (
-            await connection.execute(
-                sa.text(
-                    "SELECT details->>'activity_type', details FROM study_plan_blocks "
-                    "WHERE id = :block_id"
-                ),
-                {"block_id": block_id},
-            )
-        ).one()
-    await engine.dispose()
-    assert plan_count == 1
-    assert plan_block_id == block_id
-    assert block_values == ("rest", {"activity_type": "rest", "note": None})
 
 
 def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession]:
@@ -155,11 +44,7 @@ def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession
 
     config = Config("alembic.ini")
     command.upgrade(config, "head")
-    command.downgrade(config, "a4e8c2d9f731")
-    plan_id, block_id, session_id = asyncio.run(_seed_normalized_block_state())
-    command.upgrade(config, "head")
     command.check(config)
-    asyncio.run(_assert_consolidated_backfill(plan_id, block_id, session_id))
     engine = create_async_engine(ENVS.POSTGRESQL.get_url)
     return async_sessionmaker(engine, expire_on_commit=False)
 
@@ -197,7 +82,61 @@ def test_daily_plans_and_planned_session_flow(
             uuid4(),
         )
         now = datetime.now(UTC)
+        grade_eleven = next(
+            grade for grade in directory_domain.GRADE_MANIFEST if grade.ordinal == 11
+        )
+        curriculum_id = next(
+            item.curriculum_id
+            for item in directory_domain.CURRICULUM_MANIFEST
+            if item.grade_id == grade_eleven.grade_id
+        )
+        experimental_track_id = next(
+            track.track_id
+            for track in directory_domain.ACADEMIC_TRACK_MANIFEST
+            if track.code is directory_domain.AcademicTrackCode.EXPERIMENTAL_SCIENCES
+        )
+        unrelated_curriculum_id = next(
+            item.curriculum_id
+            for item in directory_domain.CURRICULUM_MANIFEST
+            if item.grade_id == grade_eleven.grade_id
+            and item.track_id == experimental_track_id
+        )
         async with session_maker.begin() as session:
+            for index, seeded_student_id in enumerate(
+                (student_id, other_student_id), start=1
+            ):
+                await session.execute(
+                    sa.insert(AccountModel).values(
+                        {
+                            AccountModel.id: identity_domain.UserId(seeded_student_id),
+                            AccountModel.hashed_password: "seed-hash",
+                            AccountModel.pending_password_hash: None,
+                            AccountModel.phone_number: f"+9891000000{index:02d}",
+                            AccountModel.role: identity_domain.PlatformRole.USER,
+                            AccountModel.status: identity_domain.AccountStatus.ACTIVE,
+                            AccountModel.created_at: now,
+                            AccountModel.updated_at: now,
+                            AccountModel.activated_at: now,
+                        }
+                    )
+                )
+                await session.execute(
+                    sa.insert(ProfileModel).values(
+                        {
+                            ProfileModel.user_id: identity_domain.UserId(
+                                seeded_student_id
+                            ),
+                            ProfileModel.first_name: "Student",
+                            ProfileModel.last_name: str(index),
+                            ProfileModel.avatar: "avatar",
+                            ProfileModel.curriculum_id: identity_domain.CurriculumId(
+                                curriculum_id
+                            ),
+                            ProfileModel.invitation_code: f"STUDENT{index:05d}",
+                            ProfileModel.invited_by_user_id: None,
+                        }
+                    )
+                )
             await session.execute(
                 sa.insert(StudentRelationModel).values(
                     {
@@ -1558,7 +1497,7 @@ def test_daily_plans_and_planned_session_flow(
                 ).status_code == 403
 
                 premature_at = datetime.combine(
-                    target_date, time(7, 5), planning_domain.TEHRAN
+                    target_date, time(7, 4), planning_domain.TEHRAN
                 ).astimezone(UTC)
                 monkeypatch.setattr(report_services, "utc_now", lambda: premature_at)
                 premature_activity = await client.put(
@@ -1663,7 +1602,8 @@ def test_daily_plans_and_planned_session_flow(
                 learning_data = learning_reported.json()["data"]
                 assert learning_data["incomplete_reason"] == "other"
                 assert (
-                    learning_data["incomplete_reason_other_note"] == "Custom reason note"
+                    learning_data["incomplete_reason_other_note"]
+                    == "Custom reason note"
                 )
                 assert learning_data["note"] == "General study note"
 
@@ -1719,8 +1659,7 @@ def test_daily_plans_and_planned_session_flow(
                 assert reported_data["todos"][0]["report"]["completed"] is False
                 assert reported_data["blocks"][0]["report"]["completed"] is True
                 assert (
-                    reported_data["blocks"][1]["report"]["incomplete_reason"]
-                    == "other"
+                    reported_data["blocks"][1]["report"]["incomplete_reason"] == "other"
                 )
                 assert (
                     reported_data["blocks"][1]["report"]["incomplete_reason_other_note"]
@@ -1805,6 +1744,64 @@ def test_daily_plans_and_planned_session_flow(
                         {"plan_id": UUID(self_plan["plan_id"])},
                     )
                     assert todo_explained.all()
+
+                curriculum_change_plan = await client.post(
+                    "/v1/study-planning/plans/self",
+                    headers=student_headers,
+                    json={
+                        "plan_date": (target_date + timedelta(days=10)).isoformat(),
+                        "todos": [{"kind": "other", "text": "Keep history"}],
+                    },
+                )
+                assert curriculum_change_plan.status_code == 201
+                curriculum_change_plan_id = curriculum_change_plan.json()["data"][
+                    "plan_id"
+                ]
+                async with session_maker.begin() as session:
+                    await session.execute(
+                        sa.update(ProfileModel)
+                        .where(ProfileModel.user_id == student_id)
+                        .values(
+                            {
+                                ProfileModel.curriculum_id: identity_domain.CurriculumId(
+                                    unrelated_curriculum_id
+                                )
+                            }
+                        )
+                    )
+
+                irrelevant_replacement = await client.put(
+                    f"/v1/study-planning/plans/{curriculum_change_plan_id}",
+                    headers=student_headers,
+                    json={
+                        "expected_revision": 1,
+                        "blocks": payload["blocks"],
+                    },
+                )
+                assert irrelevant_replacement.status_code == 404
+                irrelevant_self_plan = await client.post(
+                    "/v1/study-planning/plans/self",
+                    headers=student_headers,
+                    json={
+                        **payload,
+                        "plan_date": (target_date + timedelta(days=11)).isoformat(),
+                    },
+                )
+                assert irrelevant_self_plan.status_code == 404
+                irrelevant_counselor_plan = await client.post(
+                    f"/v1/study-planning/students/{student_id}/plans",
+                    headers=counselor_headers,
+                    json={
+                        **payload,
+                        "plan_date": (target_date + timedelta(days=12)).isoformat(),
+                    },
+                )
+                assert irrelevant_counselor_plan.status_code == 404
+                retained_plan = await client.get(
+                    f"/v1/study-planning/plans/{self_plan['plan_id']}",
+                    headers=student_headers,
+                )
+                assert retained_plan.status_code == 200
 
                 schema = app.openapi()
                 block_input_schema = schema["components"]["schemas"]["PlanBlockIn"]

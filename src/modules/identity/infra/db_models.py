@@ -5,7 +5,7 @@ import sqlalchemy.orm as so
 
 from src.shared.infra import BaseModel
 
-from ..domain import AccountStatus, PlatformRole, UserId
+from ..domain import AccountStatus, CurriculumId, PlatformRole, UserId
 
 
 class AccountModel(BaseModel):
@@ -45,8 +45,9 @@ class ProfileModel(BaseModel):
     last_name: so.Mapped[str] = so.mapped_column(sa.String(255))
     first_name: so.Mapped[str] = so.mapped_column(sa.String(255))
     avatar: so.Mapped[str | None] = so.mapped_column(sa.String(100))
-    education_level: so.Mapped[str | None] = so.mapped_column(sa.String(100))
-    grade_level: so.Mapped[str | None] = so.mapped_column(sa.String(100))
+    curriculum_id: so.Mapped[CurriculumId | None] = so.mapped_column(
+        sa.Uuid(as_uuid=True)
+    )
     invitation_code: so.Mapped[str] = so.mapped_column(sa.String(12))
     invited_by_user_id: so.Mapped[UserId | None] = so.mapped_column(
         sa.ForeignKey("identity_accounts.id"), index=True

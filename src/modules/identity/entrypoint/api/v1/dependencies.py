@@ -7,6 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.core.config import ENVS
 from src.modules.events import OutboxWriter
 from src.modules.events.infrastructure import PostgresEventRepo
+from src.modules.learning_directory.application import CurriculumLookup
+from src.modules.learning_directory.entrypoint.api.v1.dependencies import (
+    get_curriculum_lookup,
+)
 from src.shared.entrypoint.dependencies import get_redis_client
 from src.shared.infra import SESSION_MAKER
 
@@ -14,6 +18,7 @@ from ....application import (
     AuthService,
     IdentityQueryService,
     NotificationRecipientDirectory,
+    StudentCurriculumLookup,
     StudentEligibilityLookup,
 )
 from ....infra import (
@@ -22,6 +27,7 @@ from ....infra import (
     PasswordEncryptor,
     PostgresNotificationRecipientDirectory,
     PostgresRegistrationRepository,
+    PostgresStudentCurriculumLookup,
     PostgresStudentEligibilityLookup,
     PostgresUserRepository,
     RedisOTPStore,
@@ -64,6 +70,7 @@ def get_auth_service(
     password_hasher: Annotated[PasswordEncryptor, Depends(get_password_encryptor)],
     token_codec: Annotated[JWT, Depends(get_jwt_service)],
     redis_client: Annotated[Redis, Depends(get_redis_client)],
+    curriculum_lookup: Annotated[CurriculumLookup, Depends(get_curriculum_lookup)],
 ) -> AuthService:
     otp_codec = HMACOTPCodeCodec(
         secret_key=ENVS.OTP.SECRET_KEY,
@@ -86,6 +93,7 @@ def get_auth_service(
         otp_store=otp_store,
         otp_code_codec=otp_codec,
         outbox_writer=OutboxWriter(PostgresEventRepo()),
+        curriculum_lookup=curriculum_lookup,
     )
 
 
@@ -100,6 +108,10 @@ def get_identity_query_service(
 
 def get_student_eligibility_lookup() -> StudentEligibilityLookup:
     return PostgresStudentEligibilityLookup()
+
+
+def get_student_curriculum_lookup() -> StudentCurriculumLookup:
+    return PostgresStudentCurriculumLookup()
 
 
 def get_notification_recipient_directory() -> NotificationRecipientDirectory:

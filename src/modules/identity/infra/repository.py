@@ -60,8 +60,11 @@ def _user_from_row(row: tuple[AccountModel, ProfileModel]) -> domain.User:
             else None
         ),
         avatar=profile.avatar,
-        education_level=profile.education_level,
-        grade_level=profile.grade_level,
+        curriculum_id=(
+            domain.CurriculumId(profile.curriculum_id)
+            if profile.curriculum_id is not None
+            else None
+        ),
         status=account.status,
         activated_at=(
             account.activated_at
@@ -260,6 +263,44 @@ class PostgresUserRepository:
             .limit(1)
         )
 
+    async def get_active_student_curriculum_id(
+        self, session: AsyncSession, user_id: domain.UserId
+    ) -> domain.CurriculumId | None:
+        value = await session.scalar(
+            sa.select(ProfileModel.curriculum_id)
+            .select_from(AccountModel)
+            .join(ProfileModel, AccountModel.id == ProfileModel.user_id)
+            .where(
+                AccountModel.id == user_id,
+                AccountModel.status == domain.AccountStatus.ACTIVE,
+                AccountModel.role == domain.PlatformRole.USER,
+            )
+        )
+        return domain.CurriculumId(value) if value is not None else None
+
+    async def update_curriculum(
+        self, session: AsyncSession, user: domain.User
+    ) -> bool:
+        account_id = await session.scalar(
+            sa.update(AccountModel)
+            .where(
+                AccountModel.id == user.user_id,
+                AccountModel.status == domain.AccountStatus.ACTIVE,
+                AccountModel.role == domain.PlatformRole.USER,
+            )
+            .values({AccountModel.updated_at: user.updated_at})
+            .returning(AccountModel.id)
+        )
+        if account_id is None:
+            return False
+        profile_id = await session.scalar(
+            sa.update(ProfileModel)
+            .where(ProfileModel.user_id == user.user_id)
+            .values({ProfileModel.curriculum_id: user.curriculum_id})
+            .returning(ProfileModel.user_id)
+        )
+        return profile_id is not None
+
     @staticmethod
     def _user_statement() -> sa.Select[tuple[AccountModel, ProfileModel]]:
         return (
@@ -411,8 +452,7 @@ class PostgresRegistrationRepository:
                     ProfileModel.first_name: user.first_name,
                     ProfileModel.last_name: user.last_name,
                     ProfileModel.avatar: user.avatar,
-                    ProfileModel.education_level: user.education_level,
-                    ProfileModel.grade_level: user.grade_level,
+                    ProfileModel.curriculum_id: user.curriculum_id,
                     ProfileModel.invitation_code: str(user.invitation_code),
                     ProfileModel.invited_by_user_id: user.invited_by_user_id,
                 }
@@ -434,9 +474,26 @@ class PostgresStudentEligibilityLookup:
                 AccountModel.status == domain.AccountStatus.ACTIVE,
                 AccountModel.role == domain.PlatformRole.USER,
             )
-            .with_for_update(read=True, key_share=True)
         )
         return value is not None
+
+
+class PostgresStudentCurriculumLookup:
+    async def get_active_student_curriculum_id(
+        self, session: AsyncSession, user_id: UUID
+    ) -> UUID | None:
+        value = await session.scalar(
+            sa.select(ProfileModel.curriculum_id)
+            .select_from(AccountModel)
+            .join(ProfileModel, AccountModel.id == ProfileModel.user_id)
+            .where(
+                AccountModel.id == user_id,
+                AccountModel.status == domain.AccountStatus.ACTIVE,
+                AccountModel.role == domain.PlatformRole.USER,
+            )
+            .with_for_update(read=True, key_share=True)
+        )
+        return UUID(str(value)) if value is not None else None
 
 
 class PostgresNotificationRecipientDirectory:

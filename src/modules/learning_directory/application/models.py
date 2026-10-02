@@ -26,6 +26,54 @@ class ResourceView:
 
 
 @dataclass(frozen=True)
+class CurriculumOptionView:
+    curriculum_id: domain.CurriculumId
+    track_id: domain.AcademicTrackId | None
+
+
+@dataclass(frozen=True)
+class GradeView:
+    grade_id: domain.GradeId
+    code: str
+    name: str
+    ordinal: int
+    curricula: tuple[CurriculumOptionView, ...]
+
+
+@dataclass(frozen=True)
+class EducationStageView:
+    stage_id: domain.EducationStageId
+    code: domain.EducationStageCode
+    name: str
+    grades: tuple[GradeView, ...]
+
+
+@dataclass(frozen=True)
+class AcademicTrackView:
+    track_id: domain.AcademicTrackId
+    code: domain.AcademicTrackCode
+    name: str
+
+
+@dataclass(frozen=True)
+class AcademicStructureView:
+    manifest_revision: int
+    stages: tuple[EducationStageView, ...]
+    tracks: tuple[AcademicTrackView, ...]
+
+
+@dataclass(frozen=True)
+class CurriculumCatalogReadResult:
+    catalog_version: int
+    academic_version: int
+    items: tuple[CatalogItemView, ...] | None
+
+    @property
+    def not_modified(self) -> bool:
+        return self.items is None
+
+
+@dataclass(frozen=True)
 class DatasetReadResult[T]:
     version: int
     items: tuple[T, ...] | None
@@ -60,6 +108,7 @@ class DirectoryReconciliationResult:
     catalog: DatasetReconciliationResult
     instructors: DatasetReconciliationResult
     resources: DatasetReconciliationResult
+    academic: DatasetReconciliationResult
 
     @property
     def changed(self) -> bool:
@@ -68,5 +117,6 @@ class DirectoryReconciliationResult:
                 self.catalog.changed,
                 self.instructors.changed,
                 self.resources.changed,
+                self.academic.changed,
             )
         )

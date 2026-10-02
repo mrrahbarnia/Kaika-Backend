@@ -1,6 +1,7 @@
 import asyncio
 import re
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from uuid import UUID
@@ -16,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from alembic import command
 from src.core.config import ENVS
 from src.core.setup import application as app
-from src.modules.events import EventConsumer, RetryPolicy
+from src.modules.events import EventConsumer, OutboxWriter, RetryPolicy
 from src.modules.events.application import DEFAULT_REGISTRY
 from src.modules.events.entrypoint.worker import load_handler_modules
 from src.modules.events.infrastructure import PostgresEventRepo
@@ -26,11 +27,14 @@ from src.modules.identity.entrypoint.api.v1.dependencies import (
     get_identity_session_maker,
 )
 from src.modules.identity.infra import JWT
+from src.modules.learning_directory import domain as directory_domain
+from src.modules.learning_directory.application import LearningDirectoryBootstrapService
+from src.modules.learning_directory.infra import LearningDirectoryRepository
 from src.shared.entrypoint.dependencies import get_redis_client
 
 from .support import ContainerEndpoints
 
-OTP_PATTERN = re.compile(r"Identity OTP for \+989121234567: (\d+)")
+OTP_PATTERN = re.compile(r"Identity OTP for \+989\d{9}: (\d+)")
 INVITER_ID = UUID("0198d36d-11d0-7000-8000-000000000001")
 INVITATION_CODE = "ABCDEFGH2345"
 PROFILE_RESOLVE_FIRST_ID = UUID("0198d36d-11d0-7000-8000-000000000011")
@@ -238,52 +242,43 @@ async def _client_and_consumer(
 
 
 @pytest.mark.e2e
-def test_existing_identity_rows_are_split_by_migration(
+def test_academic_migration_rejects_nonempty_legacy_strings(
     identity_containers: ContainerEndpoints,
 ) -> None:
     session_maker = _configure(identity_containers)
     alembic_config = Config("alembic.ini")
-    command.downgrade(alembic_config, "e5c7a2b4d810")
+    command.downgrade(alembic_config, "d2f4b6e8a013")
 
-    async def seed_legacy_user() -> None:
+    async def seed_legacy_academic_values() -> None:
         now = datetime.now(UTC)
         async with session_maker.begin() as session:
             await session.execute(
                 text(
-                    "INSERT INTO users "
-                    "(id, hashed_password, phone_number, first_name, last_name, "
-                    "role, status, created_at, updated_at) VALUES "
-                    "(:id, 'legacy-hash', '+989000000002', 'Legacy', 'User', "
-                    "'USER', 'ACTIVE', :now, :now)"
+                    "INSERT INTO identity_accounts "
+                    "(id, hashed_password, phone_number, role, status, created_at, "
+                    "updated_at, activated_at) VALUES "
+                    "(:id, 'legacy-hash', '+989000000002', 'USER', 'ACTIVE', "
+                    ":now, :now, :now)"
                 ),
                 {
                     "id": UUID("0198d36d-11d0-7000-8000-000000000002"),
                     "now": now,
                 },
             )
+            await session.execute(
+                text(
+                    "INSERT INTO identity_profiles "
+                    "(user_id, first_name, last_name, invitation_code, "
+                    "education_level, grade_level) VALUES "
+                    "(:id, 'Legacy', 'Student', 'LEGACY000001', "
+                    "'متوسطه دوم', 'یازدهم')"
+                ),
+                {"id": UUID("0198d36d-11d0-7000-8000-000000000002")},
+            )
 
-    asyncio.run(seed_legacy_user())
-    command.upgrade(alembic_config, "head")
-
-    async def verify_split() -> None:
-        async with session_maker() as session:
-            row = (
-                await session.execute(
-                    text(
-                        "SELECT account.phone_number, profile.first_name, "
-                        "profile.last_name, profile.invitation_code, "
-                        "profile.invited_by_user_id FROM identity_accounts account "
-                        "JOIN identity_profiles profile ON profile.user_id = account.id "
-                        "WHERE account.phone_number = '+989000000002'"
-                    )
-                )
-            ).one()
-            assert row.phone_number == "+989000000002"
-            assert (row.first_name, row.last_name) == ("Legacy", "User")
-            assert len(row.invitation_code) == 12
-            assert row.invited_by_user_id is None
-
-    asyncio.run(verify_split())
+    asyncio.run(seed_legacy_academic_values())
+    with pytest.raises(RuntimeError, match="legacy education fields to be empty"):
+        command.upgrade(alembic_config, "head")
 
 
 @pytest.mark.e2e
@@ -607,5 +602,169 @@ def test_otp_attempt_and_resend_limits_end_to_end(
 
             finally:
                 await redis.aclose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.e2e
+def test_stepper_registration_and_curriculum_update_end_to_end(
+    identity_containers: ContainerEndpoints,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    session_maker = _configure(identity_containers)
+
+    async def scenario() -> None:
+        bootstrap = LearningDirectoryBootstrapService(
+            repo=LearningDirectoryRepository(),
+            session_maker=session_maker,
+            outbox_writer=OutboxWriter(PostgresEventRepo()),
+        )
+        await bootstrap.seed_required_data()
+        await bootstrap.reconcile()
+        grade_eleven = next(
+            grade for grade in directory_domain.GRADE_MANIFEST if grade.ordinal == 11
+        )
+        curricula = tuple(
+            item
+            for item in directory_domain.CURRICULUM_MANIFEST
+            if item.grade_id == grade_eleven.grade_id
+        )
+
+        async for client, consumer in _client_and_consumer(session_maker):
+            started = await client.post(
+                _url("/v1/auth/registration/start"),
+                json={"phone_number": "09121234567", "password": "password"},
+            )
+            assert started.status_code == 202
+            await consumer.run_once()
+            match = OTP_PATTERN.search(capsys.readouterr().out)
+            assert match is not None
+
+            verified = await client.post(
+                _url("/v1/auth/registration/otp/verify"),
+                json={"code": match.group(1)},
+            )
+            assert verified.status_code == 200
+
+            unavailable = await client.put(
+                _url("/v1/auth/registration/profile"),
+                json={
+                    "avatar": "avatar-1",
+                    "first_name": "Ali",
+                    "last_name": "Ahmadi",
+                    "role": "student",
+                    "curriculum_id": str(UUID(int=1)),
+                },
+            )
+            assert unavailable.status_code == 400
+
+            completed = await client.put(
+                _url("/v1/auth/registration/profile"),
+                json={
+                    "avatar": "avatar-1",
+                    "first_name": "Ali",
+                    "last_name": "Ahmadi",
+                    "role": "student",
+                    "curriculum_id": str(curricula[0].curriculum_id),
+                },
+            )
+            assert completed.status_code == 200
+            access_token = completed.json()["data"]["access_token"]
+            headers: dict[str, str] = {"Authorization": f"Bearer {access_token}"}
+
+            current = await client.get(
+                _url("/v1/users/me/curriculum"), headers=headers
+            )
+            assert current.status_code == 200
+            assert current.json()["data"]["curriculum_id"] == str(
+                curricula[0].curriculum_id
+            )
+
+            updated = await client.put(
+                _url("/v1/users/me/curriculum"),
+                headers=headers,
+                json={"curriculum_id": str(curricula[1].curriculum_id)},
+            )
+            assert updated.status_code == 200
+            assert updated.json()["data"]["curriculum_id"] == str(
+                curricula[1].curriculum_id
+            )
+
+            retired_manifest = replace(
+                directory_domain.ACADEMIC_STRUCTURE_MANIFEST,
+                curricula=tuple(
+                    item
+                    for item in directory_domain.CURRICULUM_MANIFEST
+                    if item.curriculum_id != curricula[2].curriculum_id
+                ),
+            )
+            await bootstrap.reconcile(academic_manifest=retired_manifest)
+            retired_update = await client.put(
+                _url("/v1/users/me/curriculum"),
+                headers=headers,
+                json={"curriculum_id": str(curricula[2].curriculum_id)},
+            )
+            assert retired_update.status_code == 400
+            async with session_maker() as session:
+                persisted_curriculum_id = await session.scalar(
+                    text(
+                        "SELECT curriculum_id FROM identity_profiles "
+                        "WHERE user_id = :user_id"
+                    ),
+                    {"user_id": UUID(completed.json()["data"]["user_id"])},
+                )
+            assert persisted_curriculum_id == curricula[1].curriculum_id
+
+            counselor_started = await client.post(
+                _url("/v1/auth/registration/start"),
+                json={"phone_number": "09121111111", "password": "password"},
+            )
+            assert counselor_started.status_code == 202
+            await consumer.run_once()
+            counselor_match = OTP_PATTERN.search(capsys.readouterr().out)
+            assert counselor_match is not None
+            counselor_verified = await client.post(
+                _url("/v1/auth/registration/otp/verify"),
+                json={"code": counselor_match.group(1)},
+            )
+            assert counselor_verified.status_code == 200
+            counselor_with_curriculum = await client.put(
+                _url("/v1/auth/registration/profile"),
+                json={
+                    "avatar": "avatar-2",
+                    "first_name": "Sara",
+                    "last_name": "Counselor",
+                    "role": "counselor",
+                    "curriculum_id": str(curricula[0].curriculum_id),
+                },
+            )
+            assert counselor_with_curriculum.status_code == 400
+            counselor_completed = await client.put(
+                _url("/v1/auth/registration/profile"),
+                json={
+                    "avatar": "avatar-2",
+                    "first_name": "Sara",
+                    "last_name": "Counselor",
+                    "role": "counselor",
+                },
+            )
+            assert counselor_completed.status_code == 200
+            counselor_headers: dict[str, str] = {
+                "Authorization": (
+                    f"Bearer {counselor_completed.json()['data']['access_token']}"
+                )
+            }
+            assert (
+                await client.get(
+                    _url("/v1/users/me/curriculum"), headers=counselor_headers
+                )
+            ).status_code == 403
+            assert (
+                await client.put(
+                    _url("/v1/users/me/curriculum"),
+                    headers=counselor_headers,
+                    json={"curriculum_id": str(curricula[0].curriculum_id)},
+                )
+            ).status_code == 403
 
     asyncio.run(scenario())

@@ -4,7 +4,7 @@ from enum import StrEnum, auto
 from src.shared.const import AggregateRoot
 
 from . import errors, events
-from .types import UserId
+from .types import CurriculumId, UserId
 from .value_objects import InvitationCode, PhoneNumber, normalize_name
 
 
@@ -37,8 +37,7 @@ class User(AggregateRoot):
     invitation_code: InvitationCode
     invited_by_user_id: UserId | None
     avatar: str | None
-    education_level: str | None
-    grade_level: str | None
+    curriculum_id: CurriculumId | None
     status: AccountStatus
     activated_at: datetime | None
     created_at: datetime
@@ -61,8 +60,7 @@ class User(AggregateRoot):
         created_at: datetime,
         updated_at: datetime,
         avatar: str | None = None,
-        education_level: str | None = None,
-        grade_level: str | None = None,
+        curriculum_id: CurriculumId | None = None,
     ) -> "User":
         _validate_utc(created_at)
         _validate_utc(updated_at)
@@ -88,8 +86,11 @@ class User(AggregateRoot):
         instance.invitation_code = invitation_code
         instance.invited_by_user_id = invited_by_user_id
         instance.avatar = avatar
-        instance.education_level = education_level
-        instance.grade_level = grade_level
+        if (role is PlatformRole.USER) is not (curriculum_id is not None):
+            raise errors.InvalidUserData(
+                "curriculum is required only for student profiles"
+            )
+        instance.curriculum_id = curriculum_id
         instance.status = status
         instance.activated_at = activated_at
         instance.created_at = created_at
@@ -113,29 +114,25 @@ class User(AggregateRoot):
         invitation_code: InvitationCode,
         invited_by_user_id: UserId | None,
         avatar: str,
-        education_level: str | None,
-        grade_level: str | None,
+        curriculum_id: CurriculumId | None,
         registered_at: datetime,
         completed_at: datetime,
     ) -> "User":
         if role not in (PlatformRole.USER, PlatformRole.COUNSELOR):
             raise errors.InvalidUserData("role is not available for registration")
+
         normalized_avatar = avatar.strip()
         if not normalized_avatar or len(normalized_avatar) > 100:
-            raise errors.InvalidUserData("avatar must contain between 1 and 100 characters")
-        normalized_education = cls._optional_profile_value(
-            education_level, field="education_level"
-        )
-        normalized_grade = cls._optional_profile_value(grade_level, field="grade_level")
-        if role is PlatformRole.USER:
-            if normalized_education is None or normalized_grade is None:
-                raise errors.InvalidUserData(
-                    "education_level and grade_level are required for students"
-                )
-        elif normalized_education is not None or normalized_grade is not None:
             raise errors.InvalidUserData(
-                "education_level and grade_level are only available for students"
+                "avatar must contain between 1 and 100 characters"
             )
+
+        if role is PlatformRole.USER:
+            if curriculum_id is None:
+                raise errors.InvalidUserData("curriculum is required for students")
+
+        elif curriculum_id is not None:
+            raise errors.InvalidUserData("curriculum is only available for students")
 
         instance = cls.rehydrate(
             user_id=user_id,
@@ -150,11 +147,12 @@ class User(AggregateRoot):
             activated_at=completed_at,
             created_at=registered_at,
             updated_at=completed_at,
+            curriculum_id=curriculum_id,
         )
         instance.avatar = normalized_avatar
-        instance.education_level = normalized_education
-        instance.grade_level = normalized_grade
-        instance._record(events.UserActivated(user_id=user_id, occurred_at=completed_at))
+        instance._record(
+            events.UserActivated(user_id=user_id, occurred_at=completed_at)
+        )
         if invited_by_user_id is not None:
             instance._record(
                 events.InvitedUserActivated(
@@ -165,13 +163,10 @@ class User(AggregateRoot):
             )
         return instance
 
-    @staticmethod
-    def _optional_profile_value(value: str | None, *, field: str) -> str | None:
-        if value is None:
-            return None
-        normalized = value.strip()
-        if not normalized or len(normalized) > 100:
-            raise errors.InvalidUserData(
-                f"{field} must contain between 1 and 100 characters"
-            )
-        return normalized
+    def change_curriculum(self, curriculum_id: CurriculumId, *, at: datetime) -> None:
+        _validate_utc(at)
+        if self.role is not PlatformRole.USER:
+            raise errors.InvalidUserData("curriculum is only available for students")
+
+        self.curriculum_id = curriculum_id
+        self.updated_at = at

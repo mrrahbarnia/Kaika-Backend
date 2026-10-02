@@ -5,6 +5,7 @@ from .password_encryptor import PasswordEncryptor
 from .repository import (
     PostgresNotificationRecipientDirectory,
     PostgresRegistrationRepository,
+    PostgresStudentCurriculumLookup,
     PostgresStudentEligibilityLookup,
     PostgresUserRepository,
 )
@@ -17,6 +18,7 @@ __all__ = [
     "PasswordEncryptor",
     "PostgresNotificationRecipientDirectory",
     "PostgresRegistrationRepository",
+    "PostgresStudentCurriculumLookup",
     "PostgresStudentEligibilityLookup",
     "PostgresUserRepository",
     "RedisOTPStore",

@@ -10,7 +10,12 @@ from src.shared.const import DBLock
 
 from .. import domain
 from .db_models import (
+    AcademicTrackModel,
     CatalogItemModel,
+    CurriculumCatalogItemModel,
+    CurriculumModel,
+    EducationStageModel,
+    GradeModel,
     InstructorCatalogItemModel,
     InstructorModel,
     LearningDirectoryStateModel,
@@ -23,6 +28,7 @@ class DirectoryVersions:
     catalog: int
     instructors: int
     resources: int
+    academic: int
 
 
 @dataclass(frozen=True)
@@ -49,6 +55,44 @@ class ResourceRecord:
     is_active: bool
 
 
+@dataclass(frozen=True)
+class EducationStageRecord:
+    stage_id: domain.EducationStageId
+    code: domain.EducationStageCode
+    name: str
+    position: int
+    is_active: bool
+
+
+@dataclass(frozen=True)
+class GradeRecord:
+    grade_id: domain.GradeId
+    stage_id: domain.EducationStageId
+    code: str
+    name: str
+    ordinal: int
+    position: int
+    is_active: bool
+
+
+@dataclass(frozen=True)
+class AcademicTrackRecord:
+    track_id: domain.AcademicTrackId
+    code: domain.AcademicTrackCode
+    name: str
+    position: int
+    is_active: bool
+
+
+@dataclass(frozen=True)
+class CurriculumRecord:
+    curriculum_id: domain.CurriculumId
+    grade_id: domain.GradeId
+    track_id: domain.AcademicTrackId | None
+    catalog_ids: tuple[domain.CatalogItemId, ...]
+    is_active: bool
+
+
 class LearningDirectoryRepository:
     async def add_state_if_missing(
         self, session: AsyncSession, *, at: datetime
@@ -61,6 +105,7 @@ class LearningDirectoryRepository:
                     LearningDirectoryStateModel.catalog_version: 0,
                     LearningDirectoryStateModel.instructor_version: 0,
                     LearningDirectoryStateModel.resource_version: 0,
+                    LearningDirectoryStateModel.academic_version: 0,
                     LearningDirectoryStateModel.updated_at: at,
                 }
             )
@@ -87,17 +132,19 @@ class LearningDirectoryRepository:
                 LearningDirectoryStateModel.catalog_version,
                 LearningDirectoryStateModel.instructor_version,
                 LearningDirectoryStateModel.resource_version,
+                LearningDirectoryStateModel.academic_version,
             )
             .where(LearningDirectoryStateModel.singleton_id == 1)
             .with_for_update()
         )
-        catalog_version, instructor_version, resource_version = (
+        catalog_version, instructor_version, resource_version, academic_version = (
             (await session.execute(statement)).tuples().one()
         )
         return DirectoryVersions(
             catalog=int(catalog_version),
             instructors=int(instructor_version),
             resources=int(resource_version),
+            academic=int(academic_version),
         )
 
     async def lock_versions_for_read(self, session: AsyncSession) -> DirectoryVersions:
@@ -106,6 +153,7 @@ class LearningDirectoryRepository:
                 LearningDirectoryStateModel.catalog_version,
                 LearningDirectoryStateModel.instructor_version,
                 LearningDirectoryStateModel.resource_version,
+                LearningDirectoryStateModel.academic_version,
             )
             .where(LearningDirectoryStateModel.singleton_id == 1)
             # Select for share
@@ -114,13 +162,14 @@ class LearningDirectoryRepository:
             # Read transaction must wait untill reconciliation finish its transaction
             .with_for_update(read=True)
         )
-        catalog_version, instructor_version, resource_version = (
+        catalog_version, instructor_version, resource_version, academic_version = (
             (await session.execute(statement)).tuples().one()
         )
         return DirectoryVersions(
             catalog=int(catalog_version),
             instructors=int(instructor_version),
             resources=int(resource_version),
+            academic=int(academic_version),
         )
 
     async def update_versions(
@@ -136,6 +185,7 @@ class LearningDirectoryRepository:
                         versions.instructors
                     ),
                     LearningDirectoryStateModel.resource_version: versions.resources,
+                    LearningDirectoryStateModel.academic_version: versions.academic,
                     LearningDirectoryStateModel.updated_at: at,
                 }
             )
@@ -372,6 +422,323 @@ class LearningDirectoryRepository:
             )
         )
 
+    async def all_education_stages(
+        self, session: AsyncSession
+    ) -> tuple[EducationStageRecord, ...]:
+        models = (await session.scalars(sa.select(EducationStageModel))).all()
+        return tuple(
+            EducationStageRecord(
+                stage_id=model.id,
+                code=model.code,
+                name=model.name,
+                position=model.position,
+                is_active=model.is_active,
+            )
+            for model in models
+        )
+
+    async def all_grades(self, session: AsyncSession) -> tuple[GradeRecord, ...]:
+        models = (await session.scalars(sa.select(GradeModel))).all()
+        return tuple(
+            GradeRecord(
+                grade_id=model.id,
+                stage_id=model.stage_id,
+                code=model.code,
+                name=model.name,
+                ordinal=model.ordinal,
+                position=model.position,
+                is_active=model.is_active,
+            )
+            for model in models
+        )
+
+    async def all_academic_tracks(
+        self, session: AsyncSession
+    ) -> tuple[AcademicTrackRecord, ...]:
+        models = (await session.scalars(sa.select(AcademicTrackModel))).all()
+        return tuple(
+            AcademicTrackRecord(
+                track_id=model.id,
+                code=model.code,
+                name=model.name,
+                position=model.position,
+                is_active=model.is_active,
+            )
+            for model in models
+        )
+
+    async def all_curricula(
+        self, session: AsyncSession
+    ) -> tuple[CurriculumRecord, ...]:
+        models = (await session.scalars(sa.select(CurriculumModel))).all()
+        if not models:
+            return ()
+        rows = (
+            (
+                await session.execute(
+                    sa.select(
+                        CurriculumCatalogItemModel.curriculum_id,
+                        CurriculumCatalogItemModel.catalog_id,
+                    ).where(
+                        CurriculumCatalogItemModel.curriculum_id.in_(
+                            tuple(model.id for model in models)
+                        )
+                    )
+                )
+            )
+            .tuples()
+            .all()
+        )
+        catalog_by_curriculum: dict[
+            domain.CurriculumId, list[domain.CatalogItemId]
+        ] = {}
+        for curriculum_id, catalog_id in rows:
+            catalog_by_curriculum.setdefault(curriculum_id, []).append(catalog_id)
+        return tuple(
+            CurriculumRecord(
+                curriculum_id=model.id,
+                grade_id=model.grade_id,
+                track_id=model.track_id,
+                catalog_ids=tuple(
+                    sorted(catalog_by_curriculum.get(model.id, []), key=str)
+                ),
+                is_active=model.is_active,
+            )
+            for model in models
+        )
+
+    async def upsert_education_stages(
+        self,
+        session: AsyncSession,
+        items: tuple[domain.EducationStageManifestItem, ...],
+        *,
+        at: datetime,
+    ) -> None:
+        if not items:
+            return
+        statement = postgresql_insert(EducationStageModel).values(
+            [
+                {
+                    EducationStageModel.id: item.stage_id,
+                    EducationStageModel.code: item.code,
+                    EducationStageModel.name: item.name,
+                    EducationStageModel.position: item.position,
+                    EducationStageModel.is_active: True,
+                    EducationStageModel.created_at: at,
+                    EducationStageModel.updated_at: at,
+                    EducationStageModel.deleted_at: None,
+                }
+                for item in items
+            ]
+        )
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[EducationStageModel.id],
+                set_={
+                    EducationStageModel.code: statement.excluded.code,
+                    EducationStageModel.name: statement.excluded.name,
+                    EducationStageModel.position: statement.excluded.position,
+                    EducationStageModel.is_active: True,
+                    EducationStageModel.updated_at: at,
+                    EducationStageModel.deleted_at: None,
+                },
+            )
+        )
+
+    async def upsert_grades(
+        self,
+        session: AsyncSession,
+        items: tuple[domain.GradeManifestItem, ...],
+        *,
+        at: datetime,
+    ) -> None:
+        if not items:
+            return
+        statement = postgresql_insert(GradeModel).values(
+            [
+                {
+                    GradeModel.id: item.grade_id,
+                    GradeModel.stage_id: item.stage_id,
+                    GradeModel.code: item.code,
+                    GradeModel.name: item.name,
+                    GradeModel.ordinal: item.ordinal,
+                    GradeModel.position: item.position,
+                    GradeModel.is_active: True,
+                    GradeModel.created_at: at,
+                    GradeModel.updated_at: at,
+                    GradeModel.deleted_at: None,
+                }
+                for item in items
+            ]
+        )
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[GradeModel.id],
+                set_={
+                    GradeModel.name: statement.excluded.name,
+                    GradeModel.position: statement.excluded.position,
+                    GradeModel.is_active: True,
+                    GradeModel.updated_at: at,
+                    GradeModel.deleted_at: None,
+                },
+            )
+        )
+
+    async def upsert_academic_tracks(
+        self,
+        session: AsyncSession,
+        items: tuple[domain.AcademicTrackManifestItem, ...],
+        *,
+        at: datetime,
+    ) -> None:
+        if not items:
+            return
+        statement = postgresql_insert(AcademicTrackModel).values(
+            [
+                {
+                    AcademicTrackModel.id: item.track_id,
+                    AcademicTrackModel.code: item.code,
+                    AcademicTrackModel.name: item.name,
+                    AcademicTrackModel.position: item.position,
+                    AcademicTrackModel.is_active: True,
+                    AcademicTrackModel.created_at: at,
+                    AcademicTrackModel.updated_at: at,
+                    AcademicTrackModel.deleted_at: None,
+                }
+                for item in items
+            ]
+        )
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[AcademicTrackModel.id],
+                set_={
+                    AcademicTrackModel.code: statement.excluded.code,
+                    AcademicTrackModel.name: statement.excluded.name,
+                    AcademicTrackModel.position: statement.excluded.position,
+                    AcademicTrackModel.is_active: True,
+                    AcademicTrackModel.updated_at: at,
+                    AcademicTrackModel.deleted_at: None,
+                },
+            )
+        )
+
+    async def upsert_curricula(
+        self,
+        session: AsyncSession,
+        items: tuple[domain.CurriculumManifestItem, ...],
+        *,
+        at: datetime,
+    ) -> None:
+        if not items:
+            return
+        statement = postgresql_insert(CurriculumModel).values(
+            [
+                {
+                    CurriculumModel.id: item.curriculum_id,
+                    CurriculumModel.grade_id: item.grade_id,
+                    CurriculumModel.track_id: item.track_id,
+                    CurriculumModel.is_active: True,
+                    CurriculumModel.created_at: at,
+                    CurriculumModel.updated_at: at,
+                    CurriculumModel.deleted_at: None,
+                }
+                for item in items
+            ]
+        )
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[CurriculumModel.id],
+                set_={
+                    CurriculumModel.is_active: True,
+                    CurriculumModel.updated_at: at,
+                    CurriculumModel.deleted_at: None,
+                },
+            )
+        )
+
+    async def replace_curriculum_catalog_items(
+        self,
+        session: AsyncSession,
+        items: tuple[domain.CurriculumManifestItem, ...],
+    ) -> None:
+        if not items:
+            return
+        curriculum_ids = tuple(item.curriculum_id for item in items)
+        await session.execute(
+            sa.delete(CurriculumCatalogItemModel).where(
+                CurriculumCatalogItemModel.curriculum_id.in_(curriculum_ids)
+            )
+        )
+        values: list[dict[object, object]] = [
+            {
+                CurriculumCatalogItemModel.curriculum_id: item.curriculum_id,
+                CurriculumCatalogItemModel.catalog_id: catalog_id,
+            }
+            for item in items
+            for catalog_id in item.catalog_ids
+        ]
+        if values:
+            await session.execute(sa.insert(CurriculumCatalogItemModel).values(values))
+
+    async def soft_delete_academic_items(
+        self,
+        session: AsyncSession,
+        *,
+        stage_ids: tuple[domain.EducationStageId, ...],
+        grade_ids: tuple[domain.GradeId, ...],
+        track_ids: tuple[domain.AcademicTrackId, ...],
+        curriculum_ids: tuple[domain.CurriculumId, ...],
+        at: datetime,
+    ) -> None:
+        if stage_ids:
+            await session.execute(
+                sa.update(EducationStageModel)
+                .where(EducationStageModel.id.in_(stage_ids))
+                .values(
+                    {
+                        EducationStageModel.is_active: False,
+                        EducationStageModel.updated_at: at,
+                        EducationStageModel.deleted_at: at,
+                    }
+                )
+            )
+        if grade_ids:
+            await session.execute(
+                sa.update(GradeModel)
+                .where(GradeModel.id.in_(grade_ids))
+                .values(
+                    {
+                        GradeModel.is_active: False,
+                        GradeModel.updated_at: at,
+                        GradeModel.deleted_at: at,
+                    }
+                )
+            )
+        if track_ids:
+            await session.execute(
+                sa.update(AcademicTrackModel)
+                .where(AcademicTrackModel.id.in_(track_ids))
+                .values(
+                    {
+                        AcademicTrackModel.is_active: False,
+                        AcademicTrackModel.updated_at: at,
+                        AcademicTrackModel.deleted_at: at,
+                    }
+                )
+            )
+        if curriculum_ids:
+            await session.execute(
+                sa.update(CurriculumModel)
+                .where(CurriculumModel.id.in_(curriculum_ids))
+                .values(
+                    {
+                        CurriculumModel.is_active: False,
+                        CurriculumModel.updated_at: at,
+                        CurriculumModel.deleted_at: at,
+                    }
+                )
+            )
+
     async def _instructor_records(
         self, session: AsyncSession, models: tuple[InstructorModel, ...]
     ) -> tuple[InstructorRecord, ...]:
@@ -490,6 +857,101 @@ class PostgresCatalogItemLookup:
             resolved_types = {_to_catalog_item_type(t) for t in allowed_types}
             statement = statement.where(CatalogItemModel.item_type.in_(resolved_types))
         return frozenset((await session.scalars(statement)).all())
+
+
+class PostgresCurriculumLookup:
+    async def is_selectable(
+        self, session: AsyncSession, curriculum_id: UUID
+    ) -> bool:
+        value = await session.scalar(
+            sa.select(CurriculumModel.id)
+            .where(
+                CurriculumModel.id == curriculum_id,
+                CurriculumModel.is_active.is_(True),
+            )
+        )
+        return value is not None
+
+    async def exists(self, session: AsyncSession, curriculum_id: UUID) -> bool:
+        value = await session.scalar(
+            sa.select(CurriculumModel.id)
+            .where(CurriculumModel.id == curriculum_id)
+        )
+        return value is not None
+
+    async def relevant_active_ids(
+        self,
+        session: AsyncSession,
+        curriculum_id: UUID,
+        item_ids: frozenset[UUID],
+        *,
+        allowed_types: frozenset[str] | None = None,
+    ) -> frozenset[UUID]:
+        if not item_ids or not await self.exists(session, curriculum_id):
+            return frozenset()
+        models, relevant_ids = await self._relevant_models(session, curriculum_id)
+        allowed = (
+            {_to_catalog_item_type(value) for value in allowed_types}
+            if allowed_types is not None
+            else None
+        )
+        return frozenset(
+            UUID(str(model.id))
+            for model in models
+            if UUID(str(model.id)) in item_ids
+            and model.id in relevant_ids
+            and (allowed is None or model.item_type in allowed)
+        )
+
+    async def relevant_active_catalog_items(
+        self, session: AsyncSession, curriculum_id: UUID
+    ) -> tuple[CatalogItemRecord, ...] | None:
+        if not await self.exists(session, curriculum_id):
+            return None
+        models, relevant_ids = await self._relevant_models(session, curriculum_id)
+        return tuple(
+            CatalogItemRecord(
+                item_id=domain.CatalogItemId(model.id),
+                parent_id=(
+                    domain.CatalogItemId(model.parent_id)
+                    if model.parent_id is not None
+                    else None
+                ),
+                name=model.name,
+                item_type=model.item_type,
+                is_active=model.is_active,
+            )
+            for model in sorted(models, key=lambda item: str(item.id))
+            if model.id in relevant_ids
+        )
+
+    async def _relevant_models(
+        self, session: AsyncSession, curriculum_id: UUID
+    ) -> tuple[tuple[CatalogItemModel, ...], frozenset[domain.CatalogItemId]]:
+        models = tuple(
+            (
+                await session.scalars(
+                    sa.select(CatalogItemModel).where(
+                        CatalogItemModel.is_active.is_(True)
+                    )
+                )
+            ).all()
+        )
+        direct_ids = frozenset(
+            await session.scalars(
+                sa.select(CurriculumCatalogItemModel.catalog_id).where(
+                    CurriculumCatalogItemModel.curriculum_id == curriculum_id
+                )
+            )
+        )
+        nodes = tuple(
+            domain.CurriculumCatalogNode(
+                item_id=model.id,
+                parent_id=model.parent_id,
+            )
+            for model in models
+        )
+        return models, domain.resolve_curriculum_catalog_ids(nodes, direct_ids)
 
 
 class PostgresDirectoryReferenceLookup:

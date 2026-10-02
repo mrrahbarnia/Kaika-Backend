@@ -7,7 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from uuid6 import uuid7
 
 from src.modules.events import OutboxWriter
-from src.modules.learning_directory.application import CatalogItemLookup
+from src.modules.identity.application import StudentCurriculumLookup
+from src.modules.learning_directory.application import CurriculumLookup
 
 from .. import domain
 from ..infra import ExamAnalysisRepo
@@ -61,13 +62,15 @@ class ExamAnalysisService:
         repo: ExamAnalysisRepo,
         outbox_writer: OutboxWriter,
         scoring_policy: domain.ExamScoringPolicy,
-        catalog_lookup: CatalogItemLookup | None = None,
+        curriculum_lookup: CurriculumLookup,
+        student_curriculum_lookup: StudentCurriculumLookup,
     ) -> None:
         self._session_maker = session_maker
         self._repo = repo
         self._outbox_writer = outbox_writer
         self._scoring_policy = scoring_policy
-        self._catalog_lookup = catalog_lookup
+        self._curriculum_lookup = curriculum_lookup
+        self._student_curriculum_lookup = student_curriculum_lookup
 
     async def create_draft(
         self,
@@ -216,14 +219,13 @@ class ExamAnalysisService:
                     f"version conflict: expected {command.version}, current {analysis.version}"
                 )
 
-            if self._catalog_lookup is not None:
-                is_active = await self._catalog_lookup.is_active(
-                    session, command.subject_id
-                )
-                if not is_active:
-                    raise errors.ExamAnalysisCatalogItemNotFound(
-                        f"learning directory subject {command.subject_id} not found"
-                    )
+            await self._validate_curriculum_catalog(
+                session,
+                actor.user_id,
+                frozenset({command.subject_id}),
+                allowed_types=frozenset({"subject"}),
+                label="subject",
+            )
 
             expected_version = analysis.version
             subject = analysis.upsert_subject(
@@ -276,17 +278,16 @@ class ExamAnalysisService:
                     f"subject result {command.subject_id} not found in this exam analysis"
                 )
 
-            if self._catalog_lookup is not None:
-                topic_ids = frozenset(q.topic_id for q in command.questions)
-                if topic_ids:
-                    active_topics = await self._catalog_lookup.active_ids(
-                        session, topic_ids
-                    )
-                    if active_topics != topic_ids:
-                        missing = topic_ids - active_topics
-                        raise errors.ExamAnalysisCatalogItemNotFound(
-                            f"learning directory topics not found: {missing}"
-                        )
+            topic_ids = frozenset(q.topic_id for q in command.questions)
+            await self._validate_curriculum_catalog(
+                session,
+                actor.user_id,
+                topic_ids,
+                allowed_types=frozenset(
+                    {"chapter", "section", "discourse", "subtopic"}
+                ),
+                label="topic",
+            )
 
             incoming_questions = [
                 domain.QuestionAnalysis(
@@ -347,6 +348,29 @@ class ExamAnalysisService:
                     f"version conflict: expected {command.version}, current {analysis.version}"
                 )
 
+            subject_ids = frozenset(analysis.subjects)
+            await self._validate_curriculum_catalog(
+                session,
+                actor.user_id,
+                subject_ids,
+                allowed_types=frozenset({"subject"}),
+                label="subject",
+            )
+            topic_ids = frozenset(
+                question.topic_id
+                for subject in analysis.subjects.values()
+                for question in subject.questions.values()
+            )
+            await self._validate_curriculum_catalog(
+                session,
+                actor.user_id,
+                topic_ids,
+                allowed_types=frozenset(
+                    {"chapter", "section", "discourse", "subtopic"}
+                ),
+                label="topic",
+            )
+
             expected_version = analysis.version
             report_data = analysis.complete(self._scoring_policy, at=now)
 
@@ -369,6 +393,38 @@ class ExamAnalysisService:
             )
 
             return to_exam_analysis_detail_view(analysis, report=report_data)
+
+    async def _validate_curriculum_catalog(
+        self,
+        session: AsyncSession,
+        student_id: domain.UserId,
+        item_ids: frozenset[UUID],
+        *,
+        allowed_types: frozenset[str],
+        label: str,
+    ) -> None:
+        if not item_ids:
+            return
+        curriculum_id = (
+            await self._student_curriculum_lookup.get_active_student_curriculum_id(
+                session, student_id
+            )
+        )
+        relevant = (
+            await self._curriculum_lookup.relevant_active_ids(
+                session,
+                curriculum_id,
+                item_ids,
+                allowed_types=allowed_types,
+            )
+            if curriculum_id is not None
+            else frozenset()
+        )
+        if relevant != item_ids:
+            missing = item_ids - relevant
+            raise errors.ExamAnalysisCatalogItemNotFound(
+                f"learning directory {label} items are unavailable: {missing}"
+            )
 
     async def create_period_window(
         self,
@@ -437,4 +493,3 @@ class ExamAnalysisService:
                 raise errors.PeriodWindowNotFound(
                     f"period window {window_id} not found"
                 )
-

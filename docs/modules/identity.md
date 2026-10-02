@@ -161,8 +161,9 @@ expanded into a second public surface.
 `User` is the aggregate root for completed identities, and `Registration` owns the
 incomplete onboarding lifecycle. Both use Identity-owned tables.
 `identity_accounts` stores credentials and lifecycle state;
-`identity_profiles` stores names, avatar selection, optional student education
-data, the user's invitation code, and the immutable inviter relationship. A
+`identity_profiles` stores names, avatar selection, the student's external
+curriculum ID when applicable, the user's invitation code, and the immutable
+inviter relationship. A
 completed user has a stable `UserId`, canonical Iranian mobile number, first and
 last name, password hash, fixed platform role, account status, and timezone-aware
 UTC timestamps. Before completion, the account row also acts as the unique phone
@@ -220,6 +221,11 @@ CounselorRelations is explicitly approved to call this contract in the caller's
 transaction when creating an invitation. The contract returns no phone or profile
 data and does not permit the consumer to access Identity persistence directly.
 
+Identity additionally exposes `StudentCurriculumLookup`. Given an active student
+UUID and the caller's transaction, it returns only the student's current curriculum
+UUID. Study Planning and Exam Analysis are explicitly approved consumers. The
+contract exposes no Identity aggregate, profile record, or persistence type.
+
 Identity exposes the public `POST /v1/users/profiles/resolve` endpoint for resolving
 active completed user profiles for display. The request accepts 1–100 user IDs and
 the response contains each resolved ID, avatar, and composed full name. Duplicate
@@ -262,15 +268,18 @@ challenge retryable.
 
 Profile completion requires avatar, first name, last name, and a public role of
 `student` or `counselor`; `student` maps to the internal `USER` platform role.
-Students must provide education level and grade level. Counselors must not provide
-those student-only values. Avatar, education level, and grade level are bounded
-strings. Completion creates the profile, marks the account active, records
+Students must provide a selectable `curriculum_id`. Counselors must omit it.
+Identity owns only its typed external UUID reference and has no foreign key to
+Learning Directory. It synchronously calls Learning Directory's application-owned
+`CurriculumLookup` in the registration transaction; unknown, inactive, or invalid
+selections are rejected before activation. Completion creates the profile, marks
+the account active, records
 `UserActivated` and, when applicable, `InvitedUserActivated`, and issues normal
 authentication tokens in the same application workflow. Consumers therefore never
 observe an activated user with an incomplete profile.
 
-`POST /auth/registration/start`, `POST /auth/registration/otp/verify`,
-`GET /auth/registration/current`, and `PUT /auth/registration/profile` are the sole
+`POST /v1/auth/registration/start`, `POST /v1/auth/registration/otp/verify`,
+`GET /v1/auth/registration/current`, and `PUT /v1/auth/registration/profile` are the sole
 registration HTTP flow. Repeating registration start performs the authenticated or
 OTP-backed resume and resend behavior; there is no separate resend endpoint.
 Verification attempts, resend cooldown, resend window, code length, and TTL are
@@ -280,6 +289,12 @@ The former `/auth/register`, `/auth/otp/verify`, and `/auth/otp/resend` endpoint
 retired and must not be exposed. Deployments must migrate or otherwise resolve any
 legacy pending accounts before removing the old HTTP flow so those accounts are not
 left unable to complete activation.
+
+An active student may read or replace the current selection through authenticated
+`GET /v1/users/me/curriculum` and `PUT /v1/users/me/curriculum`. Replacement is
+last-write-wins and idempotent, and the new curriculum must currently be selectable.
+Counselors and administrators cannot assign themselves a student curriculum.
+Changing a curriculum does not rewrite historical plans or exam analyses.
 
 ## Authentication
 

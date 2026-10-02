@@ -9,8 +9,10 @@ from uuid6 import uuid7
 
 from src.modules.counselor_relations.application import CounselorAssignmentLookup
 from src.modules.events import OutboxWriter
+from src.modules.identity.application import StudentCurriculumLookup
 from src.modules.learning_directory.application import (
     CatalogItemLookup,
+    CurriculumLookup,
     DirectoryReferenceLookup,
 )
 
@@ -58,6 +60,8 @@ class StudyPlanService:
         counselor_lookup: CounselorAssignmentLookup,
         catalog_lookup: CatalogItemLookup,
         reference_lookup: DirectoryReferenceLookup,
+        curriculum_lookup: CurriculumLookup,
+        student_curriculum_lookup: StudentCurriculumLookup,
         session_maker: async_sessionmaker[AsyncSession],
         outbox_writer: OutboxWriter,
         clock: Callable[[], datetime] | None = None,
@@ -66,6 +70,8 @@ class StudyPlanService:
         self._counselor_lookup = counselor_lookup
         self._catalog_lookup = catalog_lookup
         self._reference_lookup = reference_lookup
+        self._curriculum_lookup = curriculum_lookup
+        self._student_curriculum_lookup = student_curriculum_lookup
         self._session_maker = session_maker
         self._outbox_writer = outbox_writer
         self._clock = clock or utc_now
@@ -121,7 +127,14 @@ class StudyPlanService:
             todos = self._todos(candidate.plan_date, command.todos)
             blocks = self._blocks(candidate.plan_date, command.blocks)
             domain.StudyPlan.validate_content(candidate.plan_date, todos, blocks)
-            await self._validate_directory_references(session, blocks)
+            await self._validate_directory_references(
+                session,
+                blocks,
+                student_id=candidate.student_id,
+                enforce_curriculum=(
+                    candidate.source is domain.PlanSource.COUNSELOR or actor.is_student
+                ),
+            )
             plan = candidate.revise(
                 actor_id=domain.CreatorId(actor.user_id),
                 expected_revision=command.expected_revision,
@@ -205,7 +218,14 @@ class StudyPlanService:
             created_at=at,
         )
         plan.assert_can_be_created(at=at)
-        await self._validate_directory_references(session, blocks)
+        await self._validate_directory_references(
+            session,
+            blocks,
+            student_id=student_id,
+            enforce_curriculum=(
+                source is domain.PlanSource.COUNSELOR or actor.is_student
+            ),
+        )
         await self._repo.add(session, plan)
         await self._outbox_writer.write(
             session=session, events=plan.collect_events(), schema_version=1
@@ -336,7 +356,12 @@ class StudyPlanService:
         return tuple(todos)
 
     async def _validate_directory_references(
-        self, session: AsyncSession, blocks: tuple[domain.PlanBlock, ...]
+        self,
+        session: AsyncSession,
+        blocks: tuple[domain.PlanBlock, ...],
+        *,
+        student_id: domain.StudentId,
+        enforce_curriculum: bool,
     ) -> None:
         catalog_ids = frozenset(
             UUID(str(block.catalog_id))
@@ -351,7 +376,22 @@ class StudyPlanService:
                 ),
             )
         )
-        active = await self._catalog_lookup.active_ids(session, catalog_ids)
+        if enforce_curriculum:
+            curriculum_id = (
+                await self._student_curriculum_lookup.get_active_student_curriculum_id(
+                    session, student_id
+                )
+            )
+            active: frozenset[UUID] = (
+                await self._curriculum_lookup.relevant_active_ids(
+                    session, curriculum_id, catalog_ids
+                )
+                if curriculum_id is not None
+                else frozenset()
+            )
+        else:
+            active = await self._catalog_lookup.active_ids(session, catalog_ids)
+
         if active != catalog_ids:
             raise errors.StudyPlanCatalogNotFound()
 
