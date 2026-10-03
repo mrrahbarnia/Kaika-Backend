@@ -119,7 +119,23 @@ class ExamAnalysisDetailView:
     created_at: datetime
     updated_at: datetime
     subjects: list[SubjectResultView]
-    report: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class ExamAnalysisSummaryView:
+    id: domain.ExamAnalysisId
+    title: str
+    status: domain.ExamAnalysisStatus
+    exam_date: date
+
+
+@dataclass(frozen=True, kw_only=True)
+class CounselorExamAnalysisSummaryView:
+    id: domain.ExamAnalysisId
+    title: str
+    status: domain.ExamAnalysisStatus
+    exam_date: date
+    is_read: bool
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -132,10 +148,34 @@ class ExamAnalysisReportView:
     updated_at: datetime
 
 
+@dataclass(frozen=True, kw_only=True)
+class ExamComparisonExamView:
+    exam_analysis_id: domain.ExamAnalysisId
+    title: str
+    exam_date: date
+
+
+@dataclass(frozen=True, kw_only=True)
+class ExamComparisonPointView:
+    exam_analysis_id: domain.ExamAnalysisId
+    percentage: float
+
+
+@dataclass(frozen=True, kw_only=True)
+class ExamComparisonSeriesView:
+    subject_id: domain.SubjectId
+    points: tuple[ExamComparisonPointView, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class ExamComparisonView:
+    student_id: domain.UserId
+    exams: tuple[ExamComparisonExamView, ...]
+    series: tuple[ExamComparisonSeriesView, ...]
+
+
 def to_exam_analysis_detail_view(
     analysis: domain.ExamAnalysis,
-    *,
-    report: dict[str, Any] | None = None,
 ) -> ExamAnalysisDetailView:
     subject_views: list[SubjectResultView] = []
     # Deterministic order: sort subjects by subject_id
@@ -186,7 +226,6 @@ def to_exam_analysis_detail_view(
         created_at=analysis.created_at,
         updated_at=analysis.updated_at,
         subjects=subject_views,
-        report=report,
     )
 
 
@@ -218,5 +257,3 @@ T = TypeVar("T")
 class CursorPage(Generic[T]):
     items: tuple[T, ...]
     next_cursor: str | None
-
-

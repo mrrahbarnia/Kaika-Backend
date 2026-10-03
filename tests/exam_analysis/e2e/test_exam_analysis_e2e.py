@@ -1,7 +1,7 @@
 """Exam analysis end-to-end tests."""
 
 import asyncio
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -14,10 +14,18 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from alembic import command
 from src.core.config import ENVS
 from src.core.setup import application as app
+from src.modules.counselor_relations import domain as relations_domain
+from src.modules.counselor_relations.infra.db_models import StudentRelationModel
 from src.modules.events import OutboxWriter, event_type_for
 from src.modules.events.infrastructure import PostgresEventRepo
 from src.modules.exam_analysis import domain as exam_domain
-from src.modules.exam_analysis.infra.db_models import ExamPeriodWindowModel
+from src.modules.exam_analysis.infra.db_models import (
+    ExamAnalysisModel,
+    ExamAnalysisReportModel,
+    ExamPeriodWindowModel,
+    ExamQuestionAnalysisModel,
+    ExamSubjectResultModel,
+)
 from src.modules.identity import domain as identity_domain
 from src.modules.identity.application import TokenIdentity
 from src.modules.identity.infra import JWT
@@ -84,6 +92,9 @@ def test_exam_analysis_full_lifecycle_and_openapi(
 
         student_a = uuid4()
         student_b = uuid4()
+        counselor_id = uuid4()
+        unassigned_counselor_id = uuid4()
+        admin_id = uuid4()
         grade_eleven = next(
             grade for grade in directory_domain.GRADE_MANIFEST if grade.ordinal == 11
         )
@@ -161,8 +172,30 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                         }
                     )
                 )
+            await session.execute(
+                sa.insert(StudentRelationModel).values(
+                    {
+                        StudentRelationModel.student_id: relations_domain.StudentId(
+                            student_a
+                        ),
+                        StudentRelationModel.assigned_counselor_id: relations_domain.CounselorId(
+                            counselor_id
+                        ),
+                        StudentRelationModel.assigned_at: now,
+                        StudentRelationModel.created_at: now,
+                        StudentRelationModel.updated_at: now,
+                    }
+                )
+            )
         headers_a = _headers(student_a, identity_domain.PlatformRole.USER)
         headers_b = _headers(student_b, identity_domain.PlatformRole.USER)
+        counselor_headers = _headers(
+            counselor_id, identity_domain.PlatformRole.COUNSELOR
+        )
+        unassigned_counselor_headers = _headers(
+            unassigned_counselor_id, identity_domain.PlatformRole.COUNSELOR
+        )
+        admin_headers = _headers(admin_id, identity_domain.PlatformRole.ADMIN)
 
         app.dependency_overrides[get_session_maker] = lambda: session_maker
 
@@ -223,6 +256,27 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 assert exam_data["status"] == "draft"
                 assert exam_data["version"] == 1
                 assert exam_data["completed_at"] is None
+
+                missing_analysis_id = uuid4()
+                missing_analysis_report = await client.get(
+                    f"/v1/exam-analyses/{missing_analysis_id}/report",
+                    headers=headers_a,
+                )
+                assert missing_analysis_report.status_code == 404
+                assert (
+                    missing_analysis_report.json()["message"]
+                    == f"exam analysis {missing_analysis_id} not found"
+                )
+
+                draft_report = await client.get(
+                    f"/v1/exam-analyses/{exam_id}/report",
+                    headers=headers_a,
+                )
+                assert draft_report.status_code == 404
+                assert (
+                    draft_report.json()["message"]
+                    == f"completed report for exam analysis {exam_id} not found"
+                )
 
                 # Test unversioned alias endpoint
                 unversioned_create = await client.post(
@@ -447,24 +501,32 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 assert completed_data["status"] == "completed"
                 assert completed_data["completed_at"] is not None
                 assert completed_data["version"] == 5
-                assert completed_data["report"] is not None
+                assert "report" not in completed_data
 
                 # Verify outbox event was persisted in database
                 async with session_maker() as session:
+                    outbox_params: dict[str, str] = {
+                        "event_type": event_type_for(exam_domain.ExamAnalysisCompleted),
+                        "exam_id": exam_id,
+                    }
                     outbox_count = await session.scalar(
                         sa.text(
                             "SELECT count(*) FROM outbox_events "
                             "WHERE event_type = :event_type "
                             "AND payload->'data'->>'exam_analysis_id' = :exam_id"
                         ),
-                        {
-                            "event_type": event_type_for(
-                                exam_domain.ExamAnalysisCompleted
-                            ),
-                            "exam_id": exam_id,
-                        },
+                        outbox_params,
                     )
                     assert outbox_count == 1
+                    outbox_total_params: dict[str, str] = {"exam_id": exam_id}
+                    outbox_total = await session.scalar(
+                        sa.text(
+                            "SELECT count(*) FROM outbox_events "
+                            "WHERE payload->'data'->>'exam_analysis_id' = :exam_id"
+                        ),
+                        outbox_total_params,
+                    )
+                    assert outbox_total == 1
 
                 # -----------------------------------------------------------
                 # 6. Read Projection and Detail Views
@@ -480,6 +542,7 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 assert detail_data["status"] == "completed"
                 assert len(detail_data["subjects"]) == 1
                 assert len(detail_data["subjects"][0]["questions"]) == 4
+                assert "report" not in detail_data
 
                 # Report projection
                 report_resp = await client.get(
@@ -504,6 +567,425 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                     rep_data["report_data"]["reason_distribution"]["not_studied"]
                     == 1
                 )
+                async with session_maker() as session:
+                    student_read_at = await session.scalar(
+                        sa.select(ExamAnalysisModel.counselor_read_at).where(
+                            ExamAnalysisModel.id
+                            == exam_domain.ExamAnalysisId(UUID(exam_id))
+                        )
+                    )
+                    assert student_read_at is None
+
+                # -----------------------------------------------------------
+                # 7. Paginated Exam Analysis Lists
+                # -----------------------------------------------------------
+                second_create = await client.post(
+                    "/v1/exam-analyses",
+                    json={
+                        "title": "Earlier Draft Exam",
+                        "exam_date": "2026-09-19",
+                    },
+                    headers=headers_a,
+                )
+                assert second_create.status_code == 201
+                second_exam_id = second_create.json()["data"]["id"]
+
+                unauthenticated_list = await client.get("/v1/exam-analyses")
+                assert unauthenticated_list.status_code == 401
+
+                first_page = await client.get(
+                    "/v1/exam-analyses",
+                    params={"limit": 1},
+                    headers=headers_a,
+                )
+                assert first_page.status_code == 200
+                first_page_data = first_page.json()["data"]
+                first_page_items: list[dict[str, Any]] = first_page_data["items"]
+                assert first_page_items == [
+                    {
+                        "id": exam_id,
+                        "title": "Comprehensive Biology Exam",
+                        "status": "completed",
+                        "exam_date": "2026-09-20",
+                    }
+                ]
+                assert first_page_data["next_cursor"] is not None
+
+                second_page = await client.get(
+                    "/v1/exam-analyses",
+                    params={
+                        "limit": 1,
+                        "cursor": first_page_data["next_cursor"],
+                    },
+                    headers=headers_a,
+                )
+                assert second_page.status_code == 200
+                second_page_data = second_page.json()["data"]
+                assert second_page_data["items"] == [
+                    {
+                        "id": second_exam_id,
+                        "title": "Earlier Draft Exam",
+                        "status": "draft",
+                        "exam_date": "2026-09-19",
+                    }
+                ]
+                assert second_page_data["next_cursor"] is None
+
+                completed_list = await client.get(
+                    "/v1/exam-analyses",
+                    params={"status": "completed"},
+                    headers=headers_a,
+                )
+                assert completed_list.status_code == 200
+                assert [
+                    item["id"] for item in completed_list.json()["data"]["items"]
+                ] == [exam_id]
+
+                exact_date_list = await client.get(
+                    "/v1/exam-analyses",
+                    params={
+                        "exam_date_from": "2026-09-20",
+                        "exam_date_to": "2026-09-20",
+                    },
+                    headers=headers_a,
+                )
+                assert exact_date_list.status_code == 200
+                assert [
+                    item["id"] for item in exact_date_list.json()["data"]["items"]
+                ] == [exam_id]
+
+                upper_bound_list = await client.get(
+                    "/v1/exam-analyses",
+                    params={"exam_date_to": "2026-09-19"},
+                    headers=headers_a,
+                )
+                assert upper_bound_list.status_code == 200
+                assert [
+                    item["id"] for item in upper_bound_list.json()["data"]["items"]
+                ] == [second_exam_id]
+
+                deletion_subject = await client.put(
+                    f"/v1/exam-analyses/{second_exam_id}/subjects/{subject_catalog_id}",
+                    json={
+                        "version": 1,
+                        "total_questions": 1,
+                        "correct": 0,
+                        "wrong": 1,
+                        "unanswered": 0,
+                        "uncertain_correct": 0,
+                    },
+                    headers=headers_a,
+                )
+                assert deletion_subject.status_code == 200
+                deleted_subject_result_id = exam_domain.SubjectResultId(
+                    UUID(deletion_subject.json()["data"]["subjects"][0]["id"])
+                )
+                deletion_question = await client.put(
+                    f"/v1/exam-analyses/{second_exam_id}/subjects/{subject_catalog_id}/questions",
+                    json={
+                        "version": 2,
+                        "questions": [
+                            {
+                                "question_number": 1,
+                                "topic_id": str(topic_catalog_id),
+                                "response_status": "wrong",
+                                "reason": "not_studied",
+                                "solution_understanding": "self_understood",
+                            }
+                        ],
+                    },
+                    headers=headers_a,
+                )
+                assert deletion_question.status_code == 200
+
+                delete_draft = await client.delete(
+                    f"/v1/exam-analyses/{second_exam_id}",
+                    headers=headers_a,
+                )
+                assert delete_draft.status_code == 200
+                async with session_maker() as session:
+                    deleted_analysis_id = exam_domain.ExamAnalysisId(
+                        UUID(second_exam_id)
+                    )
+                    remaining_subjects = await session.scalar(
+                        sa.select(sa.func.count())
+                        .select_from(ExamSubjectResultModel)
+                        .where(
+                            ExamSubjectResultModel.exam_analysis_id
+                            == deleted_analysis_id
+                        )
+                    )
+                    remaining_questions = await session.scalar(
+                        sa.select(sa.func.count())
+                        .select_from(ExamQuestionAnalysisModel)
+                        .where(
+                            ExamQuestionAnalysisModel.exam_subject_result_id
+                            == deleted_subject_result_id
+                        )
+                    )
+                    assert remaining_subjects == 0
+                    assert remaining_questions == 0
+
+                empty_list = await client.get(
+                    "/v1/exam-analyses",
+                    headers=headers_b,
+                )
+                assert empty_list.status_code == 200
+                assert empty_list.json()["data"] == {
+                    "items": [],
+                    "next_cursor": None,
+                }
+
+                invalid_cursor = await client.get(
+                    "/v1/exam-analyses",
+                    params={"cursor": "not-a-cursor"},
+                    headers=headers_a,
+                )
+                assert invalid_cursor.status_code == 400
+                reversed_range = await client.get(
+                    "/v1/exam-analyses",
+                    params={
+                        "exam_date_from": "2026-09-21",
+                        "exam_date_to": "2026-09-20",
+                    },
+                    headers=headers_a,
+                )
+                assert reversed_range.status_code == 400
+                invalid_status = await client.get(
+                    "/v1/exam-analyses",
+                    params={"status": "unknown"},
+                    headers=headers_a,
+                )
+                assert invalid_status.status_code == 422
+
+                async with session_maker.begin() as session:
+                    await session.execute(sa.text("SET LOCAL enable_seqscan = off"))
+                    explain_params: dict[str, Any] = {"student_id": student_a}
+                    explain_rows = (
+                        (
+                            await session.execute(
+                                sa.text(
+                                    "EXPLAIN SELECT id, title, status, exam_date "
+                                    "FROM exam_analyses "
+                                    "WHERE student_id = :student_id "
+                                    "ORDER BY exam_date DESC, id DESC LIMIT 20"
+                                ),
+                                explain_params,
+                            )
+                        )
+                        .tuples()
+                        .all()
+                    )
+                    explain_plan = "\n".join(row[0] for row in explain_rows)
+                    assert "ix_exam_analyses_student_exam_date_page" in explain_plan
+
+                counselor_list = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    headers=counselor_headers,
+                )
+                assert counselor_list.status_code == 200
+                counselor_items: list[dict[str, Any]] = counselor_list.json()["data"][
+                    "items"
+                ]
+                assert [item["id"] for item in counselor_items] == [exam_id]
+                assert all(item["status"] == "completed" for item in counselor_items)
+                assert all(
+                    set(item)
+                    == {"id", "title", "status", "exam_date", "is_read"}
+                    for item in counselor_items
+                )
+                assert counselor_items[0]["is_read"] is False
+
+                counselor_date_filter = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    params={"exam_date_from": "2026-09-21"},
+                    headers=counselor_headers,
+                )
+                assert counselor_date_filter.status_code == 200
+                assert counselor_date_filter.json()["data"]["items"] == []
+
+                unassigned_counselor_list = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    headers=unassigned_counselor_headers,
+                )
+                assert unassigned_counselor_list.status_code == 403
+                student_list_for_student = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    headers=headers_a,
+                )
+                assert student_list_for_student.status_code == 403
+
+                unassigned_counselor_report = await client.get(
+                    f"/v1/exam-analyses/{exam_id}/report",
+                    headers=unassigned_counselor_headers,
+                )
+                assert unassigned_counselor_report.status_code == 403
+
+                unassigned_admin_report = await client.get(
+                    f"/v1/exam-analyses/{exam_id}/report",
+                    headers=admin_headers,
+                )
+                assert unassigned_admin_report.status_code == 403
+
+                async with session_maker() as session:
+                    denied_read_at = await session.scalar(
+                        sa.select(ExamAnalysisModel.counselor_read_at).where(
+                            ExamAnalysisModel.id
+                            == exam_domain.ExamAnalysisId(UUID(exam_id))
+                        )
+                    )
+                    assert denied_read_at is None
+                    unread_event_params: dict[str, str] = {
+                        "event_type": event_type_for(
+                            exam_domain.ExamAnalysisReadByCounselor
+                        ),
+                        "exam_id": exam_id,
+                    }
+                    unread_event_count = await session.scalar(
+                        sa.text(
+                            "SELECT count(*) FROM outbox_events "
+                            "WHERE event_type = :event_type "
+                            "AND payload->'data'->>'exam_analysis_id' = :exam_id"
+                        ),
+                        unread_event_params,
+                    )
+                    assert unread_event_count == 0
+
+                first_counselor_report, concurrent_counselor_report = (
+                    await asyncio.gather(
+                        client.get(
+                            f"/v1/exam-analyses/{exam_id}/report",
+                            headers=counselor_headers,
+                        ),
+                        client.get(
+                            f"/v1/exam-analyses/{exam_id}/report",
+                            headers=counselor_headers,
+                        ),
+                    )
+                )
+                assert first_counselor_report.status_code == 200
+                assert concurrent_counselor_report.status_code == 200
+
+                async with session_maker() as session:
+                    first_read_at = await session.scalar(
+                        sa.select(ExamAnalysisModel.counselor_read_at).where(
+                            ExamAnalysisModel.id
+                            == exam_domain.ExamAnalysisId(UUID(exam_id))
+                        )
+                    )
+                    assert first_read_at is not None
+                    first_read_event_params: dict[str, str] = {
+                        "event_type": event_type_for(
+                            exam_domain.ExamAnalysisReadByCounselor
+                        ),
+                        "exam_id": exam_id,
+                    }
+                    first_read_event_count = await session.scalar(
+                        sa.text(
+                            "SELECT count(*) FROM outbox_events "
+                            "WHERE event_type = :event_type "
+                            "AND payload->'data'->>'exam_analysis_id' = :exam_id"
+                        ),
+                        first_read_event_params,
+                    )
+                    assert first_read_event_count == 1
+
+                read_counselor_list = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    headers=counselor_headers,
+                )
+                assert read_counselor_list.status_code == 200
+                assert read_counselor_list.json()["data"]["items"][0]["is_read"]
+
+                repeated_counselor_report = await client.get(
+                    f"/v1/exam-analyses/{exam_id}/report",
+                    headers=counselor_headers,
+                )
+                assert repeated_counselor_report.status_code == 200
+                async with session_maker() as session:
+                    preserved_read_at = await session.scalar(
+                        sa.select(ExamAnalysisModel.counselor_read_at).where(
+                            ExamAnalysisModel.id
+                            == exam_domain.ExamAnalysisId(UUID(exam_id))
+                        )
+                    )
+                    assert preserved_read_at == first_read_at
+                    repeated_event_params: dict[str, str] = {
+                        "event_type": event_type_for(
+                            exam_domain.ExamAnalysisReadByCounselor
+                        ),
+                        "exam_id": exam_id,
+                    }
+                    repeated_event_count = await session.scalar(
+                        sa.text(
+                            "SELECT count(*) FROM outbox_events "
+                            "WHERE event_type = :event_type "
+                            "AND payload->'data'->>'exam_analysis_id' = :exam_id"
+                        ),
+                        repeated_event_params,
+                    )
+                    assert repeated_event_count == 1
+
+                unassigned_admin_list = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    headers=admin_headers,
+                )
+                assert unassigned_admin_list.status_code == 403
+
+                counselor_detail = await client.get(
+                    f"/v1/exam-analyses/{exam_id}",
+                    headers=counselor_headers,
+                )
+                assert counselor_detail.status_code == 403
+
+                async with session_maker.begin() as session:
+                    await session.execute(
+                        sa.update(StudentRelationModel)
+                        .where(StudentRelationModel.student_id == student_a)
+                        .values(
+                            {
+                                StudentRelationModel.assigned_counselor_id: relations_domain.CounselorId(
+                                    admin_id
+                                ),
+                                StudentRelationModel.assigned_at: now,
+                                StudentRelationModel.updated_at: now,
+                            }
+                        )
+                    )
+
+                assigned_admin_report = await client.get(
+                    f"/v1/exam-analyses/{exam_id}/report",
+                    headers=admin_headers,
+                )
+                assert assigned_admin_report.status_code == 200
+
+                assigned_admin_list = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    headers=admin_headers,
+                )
+                assert assigned_admin_list.status_code == 200
+                assert [
+                    item["id"]
+                    for item in assigned_admin_list.json()["data"]["items"]
+                ] == [exam_id]
+                assert assigned_admin_list.json()["data"]["items"][0]["is_read"]
+
+                former_counselor_report = await client.get(
+                    f"/v1/exam-analyses/{exam_id}/report",
+                    headers=counselor_headers,
+                )
+                assert former_counselor_report.status_code == 403
+                former_counselor_list = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    headers=counselor_headers,
+                )
+                assert former_counselor_list.status_code == 403
+
+                admin_detail = await client.get(
+                    f"/v1/exam-analyses/{exam_id}",
+                    headers=admin_headers,
+                )
+                assert admin_detail.status_code == 403
 
                 # Unversioned read endpoint
                 unversioned_get = await client.get(
@@ -513,7 +995,7 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 assert unversioned_get.status_code == 404
 
                 # -----------------------------------------------------------
-                # 7. Optimistic Concurrency Control (OCC)
+                # 8. Optimistic Concurrency Control (OCC)
                 # -----------------------------------------------------------
                 # Try update with stale version=4 (current is 5) -> 409 Conflict
                 stale_update = await client.put(
@@ -531,7 +1013,7 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 assert stale_update.status_code == 409
 
                 # -----------------------------------------------------------
-                # 8. Ownership / Authorization Isolation
+                # 9. Ownership / Authorization Isolation
                 # -----------------------------------------------------------
                 # Student B cannot view Student A's exam analysis -> 403
                 b_get = await client.get(
@@ -587,7 +1069,7 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 assert irrelevant_subject.status_code == 404
 
                 # -----------------------------------------------------------
-                # 9. Post-Completion Immutability
+                # 10. Post-Completion Immutability
                 # -----------------------------------------------------------
                 # Re-completing already completed exam -> 409
                 re_complete = await client.post(
@@ -632,11 +1114,25 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 )
                 assert correct_resp.status_code == 409
 
+                # Completed analyses reject header updates and deletion too.
+                header_update_resp = await client.patch(
+                    f"/v1/exam-analyses/{exam_id}",
+                    json={"version": 5, "title": "Forbidden update"},
+                    headers=headers_a,
+                )
+                assert header_update_resp.status_code == 409
+
+                delete_resp = await client.delete(
+                    f"/v1/exam-analyses/{exam_id}",
+                    headers=headers_a,
+                )
+                assert delete_resp.status_code == 409
+
                 # -----------------------------------------------------------
-                # 10. OpenAPI Schema Verification
+                # 11. OpenAPI Schema Verification
                 # -----------------------------------------------------------
                 openapi = (await client.get("/openapi.json")).json()
-                paths = openapi["paths"]
+                paths: dict[str, Any] = openapi["paths"]
                 assert "/v1/exam-analyses" in paths
                 assert "/v1/exam-analyses/{exam_analysis_id}" in paths
                 assert (
@@ -649,7 +1145,487 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 )
                 assert "/v1/exam-analyses/{exam_analysis_id}/complete" in paths
                 assert "/v1/exam-analyses/{exam_analysis_id}/report" in paths
+                assert "/v1/exam-analyses/students/{student_id}" in paths
 
+                own_list_operation: dict[str, Any] = paths["/v1/exam-analyses"][
+                    "get"
+                ]
+                own_list_parameters: list[dict[str, Any]] = own_list_operation[
+                    "parameters"
+                ]
+                assert {parameter["name"] for parameter in own_list_parameters} == {
+                    "status",
+                    "exam_date_from",
+                    "exam_date_to",
+                    "cursor",
+                    "limit",
+                }
+                assert set(own_list_operation["responses"]) >= {
+                    "200",
+                    "400",
+                    "401",
+                    "403",
+                    "422",
+                }
+                student_list_operation: dict[str, Any] = paths[
+                    "/v1/exam-analyses/students/{student_id}"
+                ]["get"]
+                student_list_parameters: list[dict[str, Any]] = (
+                    student_list_operation["parameters"]
+                )
+                assert "status" not in {
+                    parameter["name"] for parameter in student_list_parameters
+                }
+                assert set(student_list_operation["responses"]) >= {
+                    "200",
+                    "400",
+                    "401",
+                    "403",
+                    "422",
+                }
+                own_list_success_schema: dict[str, Any] = own_list_operation[
+                    "responses"
+                ]["200"]["content"]["application/json"]["schema"]
+                assert own_list_success_schema["$ref"].endswith(
+                    "HTTPResponse_ExamAnalysisSummaryPageOut_"
+                )
+                counselor_list_success_schema: dict[str, Any] = (
+                    student_list_operation["responses"]["200"]["content"][
+                        "application/json"
+                    ]["schema"]
+                )
+                assert counselor_list_success_schema["$ref"].endswith(
+                    "HTTPResponse_CounselorExamAnalysisSummaryPageOut_"
+                )
+
+                detail_operation: dict[str, Any] = paths[
+                    "/v1/exam-analyses/{exam_analysis_id}"
+                ]["get"]
+                detail_parameters: list[dict[str, Any]] = detail_operation[
+                    "parameters"
+                ]
+                assert all(
+                    parameter["name"] != "view" for parameter in detail_parameters
+                )
+                detail_success_schema: dict[str, Any] = detail_operation["responses"][
+                    "200"
+                ]["content"]["application/json"]["schema"]
+                report_success_schema: dict[str, Any] = paths[
+                    "/v1/exam-analyses/{exam_analysis_id}/report"
+                ]["get"]["responses"]["200"]["content"]["application/json"][
+                    "schema"
+                ]
+                assert detail_success_schema["$ref"].endswith(
+                    "HTTPResponse_ExamAnalysisDetailOut_"
+                )
+                assert report_success_schema["$ref"].endswith(
+                    "HTTPResponse_ExamAnalysisReportOut_"
+                )
+
+                subject_conflict: dict[str, Any] = paths[
+                    "/v1/exam-analyses/{exam_analysis_id}/subjects/{subject_id}"
+                ]["put"]["responses"]["409"]
+                question_conflict: dict[str, Any] = paths[
+                    "/v1/exam-analyses/{exam_analysis_id}/subjects/{subject_id}/questions"
+                ]["put"]["responses"]["409"]
+                completion_conflict: dict[str, Any] = paths[
+                    "/v1/exam-analyses/{exam_analysis_id}/complete"
+                ]["post"]["responses"]["409"]
+                assert "Only draft exam analyses" in subject_conflict["description"]
+                assert "Only draft exam analyses" in question_conflict["description"]
+                assert "Only draft exam analyses" in completion_conflict["description"]
+
+        finally:
+            app.dependency_overrides.pop(get_session_maker, None)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.e2e
+def test_completed_exam_comparison(
+    exam_analysis_containers: ContainerEndpoints,
+) -> None:
+    session_maker = _configure(exam_analysis_containers)
+
+    async def scenario() -> None:
+        student_id = exam_domain.UserId(uuid4())
+        other_student_id = exam_domain.UserId(uuid4())
+        counselor_id = uuid4()
+        unassigned_counselor_id = uuid4()
+        admin_id = uuid4()
+        first_exam_id = exam_domain.ExamAnalysisId(uuid4())
+        second_exam_id = exam_domain.ExamAnalysisId(uuid4())
+        draft_exam_id = exam_domain.ExamAnalysisId(uuid4())
+        other_student_exam_id = exam_domain.ExamAnalysisId(uuid4())
+        missing_report_exam_id = exam_domain.ExamAnalysisId(uuid4())
+        first_subject_id = exam_domain.SubjectId(uuid4())
+        second_subject_id = exam_domain.SubjectId(uuid4())
+        non_common_subject_id = exam_domain.SubjectId(uuid4())
+        now = datetime.now(UTC)
+
+        first_report: dict[str, Any] = {
+            "subjects": [
+                {
+                    "subject_id": str(first_subject_id),
+                    "percentage": 10.0,
+                },
+                {
+                    "subject_id": str(second_subject_id),
+                    "percentage": 20.0,
+                },
+                {
+                    "subject_id": str(non_common_subject_id),
+                    "percentage": 70.0,
+                },
+            ]
+        }
+        second_report: dict[str, Any] = {
+            "subjects": [
+                {
+                    "subject_id": str(first_subject_id),
+                    "percentage": 30.0,
+                },
+                {
+                    "subject_id": str(second_subject_id),
+                    "percentage": 40.0,
+                },
+            ]
+        }
+        other_student_report: dict[str, Any] = {
+            "subjects": [
+                {
+                    "subject_id": str(first_subject_id),
+                    "percentage": 50.0,
+                },
+                {
+                    "subject_id": str(second_subject_id),
+                    "percentage": 60.0,
+                },
+            ]
+        }
+        analysis_rows: list[dict[object, Any]] = [
+            {
+                ExamAnalysisModel.id: first_exam_id,
+                ExamAnalysisModel.student_id: student_id,
+                ExamAnalysisModel.title: "Later Exam",
+                ExamAnalysisModel.exam_date: date(2026, 9, 20),
+                ExamAnalysisModel.status: exam_domain.ExamAnalysisStatus.COMPLETED,
+                ExamAnalysisModel.version: 1,
+                ExamAnalysisModel.completed_at: now,
+                ExamAnalysisModel.created_at: now,
+                ExamAnalysisModel.updated_at: now,
+            },
+            {
+                ExamAnalysisModel.id: second_exam_id,
+                ExamAnalysisModel.student_id: student_id,
+                ExamAnalysisModel.title: "Earlier Exam",
+                ExamAnalysisModel.exam_date: date(2026, 9, 10),
+                ExamAnalysisModel.status: exam_domain.ExamAnalysisStatus.COMPLETED,
+                ExamAnalysisModel.version: 1,
+                ExamAnalysisModel.completed_at: now,
+                ExamAnalysisModel.created_at: now,
+                ExamAnalysisModel.updated_at: now,
+            },
+            {
+                ExamAnalysisModel.id: draft_exam_id,
+                ExamAnalysisModel.student_id: student_id,
+                ExamAnalysisModel.title: "Draft Exam",
+                ExamAnalysisModel.exam_date: date(2026, 9, 21),
+                ExamAnalysisModel.status: exam_domain.ExamAnalysisStatus.DRAFT,
+                ExamAnalysisModel.version: 1,
+                ExamAnalysisModel.completed_at: None,
+                ExamAnalysisModel.created_at: now,
+                ExamAnalysisModel.updated_at: now,
+            },
+            {
+                ExamAnalysisModel.id: other_student_exam_id,
+                ExamAnalysisModel.student_id: other_student_id,
+                ExamAnalysisModel.title: "Other Student Exam",
+                ExamAnalysisModel.exam_date: date(2026, 9, 15),
+                ExamAnalysisModel.status: exam_domain.ExamAnalysisStatus.COMPLETED,
+                ExamAnalysisModel.version: 1,
+                ExamAnalysisModel.completed_at: now,
+                ExamAnalysisModel.created_at: now,
+                ExamAnalysisModel.updated_at: now,
+            },
+            {
+                ExamAnalysisModel.id: missing_report_exam_id,
+                ExamAnalysisModel.student_id: student_id,
+                ExamAnalysisModel.title: "Missing Report Exam",
+                ExamAnalysisModel.exam_date: date(2026, 9, 25),
+                ExamAnalysisModel.status: exam_domain.ExamAnalysisStatus.COMPLETED,
+                ExamAnalysisModel.version: 1,
+                ExamAnalysisModel.completed_at: now,
+                ExamAnalysisModel.created_at: now,
+                ExamAnalysisModel.updated_at: now,
+            },
+        ]
+        report_rows: list[dict[object, Any]] = [
+            {
+                ExamAnalysisReportModel.exam_analysis_id: first_exam_id,
+                ExamAnalysisReportModel.student_id: student_id,
+                ExamAnalysisReportModel.exam_date: date(2026, 9, 20),
+                ExamAnalysisReportModel.report_data: first_report,
+                ExamAnalysisReportModel.created_at: now,
+                ExamAnalysisReportModel.updated_at: now,
+            },
+            {
+                ExamAnalysisReportModel.exam_analysis_id: second_exam_id,
+                ExamAnalysisReportModel.student_id: student_id,
+                ExamAnalysisReportModel.exam_date: date(2026, 9, 10),
+                ExamAnalysisReportModel.report_data: second_report,
+                ExamAnalysisReportModel.created_at: now,
+                ExamAnalysisReportModel.updated_at: now,
+            },
+            {
+                ExamAnalysisReportModel.exam_analysis_id: other_student_exam_id,
+                ExamAnalysisReportModel.student_id: other_student_id,
+                ExamAnalysisReportModel.exam_date: date(2026, 9, 15),
+                ExamAnalysisReportModel.report_data: other_student_report,
+                ExamAnalysisReportModel.created_at: now,
+                ExamAnalysisReportModel.updated_at: now,
+            },
+        ]
+        async with session_maker.begin() as session:
+            await session.execute(sa.insert(ExamAnalysisModel).values(analysis_rows))
+            await session.execute(
+                sa.insert(ExamAnalysisReportModel).values(report_rows)
+            )
+            await session.execute(
+                sa.insert(StudentRelationModel).values(
+                    {
+                        StudentRelationModel.student_id: relations_domain.StudentId(
+                            student_id
+                        ),
+                        StudentRelationModel.assigned_counselor_id: relations_domain.CounselorId(
+                            counselor_id
+                        ),
+                        StudentRelationModel.assigned_at: now,
+                        StudentRelationModel.created_at: now,
+                        StudentRelationModel.updated_at: now,
+                    }
+                )
+            )
+
+        student_headers = _headers(student_id, identity_domain.PlatformRole.USER)
+        other_student_headers = _headers(
+            other_student_id, identity_domain.PlatformRole.USER
+        )
+        counselor_headers = _headers(
+            counselor_id, identity_domain.PlatformRole.COUNSELOR
+        )
+        unassigned_counselor_headers = _headers(
+            unassigned_counselor_id, identity_domain.PlatformRole.COUNSELOR
+        )
+        admin_headers = _headers(admin_id, identity_domain.PlatformRole.ADMIN)
+        comparison_payload: dict[str, Any] = {
+            "exam_analysis_ids": [str(first_exam_id), str(second_exam_id)],
+            "subject_ids": [str(second_subject_id), str(first_subject_id)],
+        }
+
+        app.dependency_overrides[get_session_maker] = lambda: session_maker
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://testserver"
+            ) as client:
+                unauthenticated = await client.post(
+                    "/v1/exam-analyses/comparison",
+                    json=comparison_payload,
+                )
+                assert unauthenticated.status_code == 401
+
+                student_response = await client.post(
+                    "/v1/exam-analyses/comparison",
+                    json=comparison_payload,
+                    headers=student_headers,
+                )
+                assert student_response.status_code == 200
+                comparison_data = student_response.json()["data"]
+                assert comparison_data["student_id"] == str(student_id)
+                assert [
+                    exam["exam_analysis_id"] for exam in comparison_data["exams"]
+                ] == [str(second_exam_id), str(first_exam_id)]
+                assert [item["subject_id"] for item in comparison_data["series"]] == [
+                    str(second_subject_id),
+                    str(first_subject_id),
+                ]
+                assert [
+                    point["percentage"]
+                    for point in comparison_data["series"][0]["points"]
+                ] == [40.0, 20.0]
+                assert [
+                    point["exam_analysis_id"]
+                    for point in comparison_data["series"][0]["points"]
+                ] == [str(second_exam_id), str(first_exam_id)]
+
+                assigned_counselor = await client.post(
+                    "/v1/exam-analyses/comparison",
+                    json=comparison_payload,
+                    headers=counselor_headers,
+                )
+                assert assigned_counselor.status_code == 200
+                unassigned_counselor = await client.post(
+                    "/v1/exam-analyses/comparison",
+                    json=comparison_payload,
+                    headers=unassigned_counselor_headers,
+                )
+                assert unassigned_counselor.status_code == 403
+                unassigned_admin = await client.post(
+                    "/v1/exam-analyses/comparison",
+                    json=comparison_payload,
+                    headers=admin_headers,
+                )
+                assert unassigned_admin.status_code == 403
+                other_student = await client.post(
+                    "/v1/exam-analyses/comparison",
+                    json=comparison_payload,
+                    headers=other_student_headers,
+                )
+                assert other_student.status_code == 403
+
+                async with session_maker.begin() as session:
+                    await session.execute(
+                        sa.update(StudentRelationModel)
+                        .where(StudentRelationModel.student_id == student_id)
+                        .values(
+                            {
+                                StudentRelationModel.assigned_counselor_id: relations_domain.CounselorId(
+                                    admin_id
+                                ),
+                                StudentRelationModel.assigned_at: now,
+                                StudentRelationModel.updated_at: now,
+                            }
+                        )
+                    )
+                assigned_admin = await client.post(
+                    "/v1/exam-analyses/comparison",
+                    json=comparison_payload,
+                    headers=admin_headers,
+                )
+                assert assigned_admin.status_code == 200
+                former_counselor = await client.post(
+                    "/v1/exam-analyses/comparison",
+                    json=comparison_payload,
+                    headers=counselor_headers,
+                )
+                assert former_counselor.status_code == 403
+
+                missing_exam_payload: dict[str, Any] = {
+                    **comparison_payload,
+                    "exam_analysis_ids": [str(first_exam_id), str(uuid4())],
+                }
+                missing_exam = await client.post(
+                    "/v1/exam-analyses/comparison",
+                    json=missing_exam_payload,
+                    headers=student_headers,
+                )
+                assert missing_exam.status_code == 404
+                missing_report_payload: dict[str, Any] = {
+                    **comparison_payload,
+                    "exam_analysis_ids": [
+                        str(first_exam_id),
+                        str(missing_report_exam_id),
+                    ],
+                }
+                missing_report = await client.post(
+                    "/v1/exam-analyses/comparison",
+                    json=missing_report_payload,
+                    headers=student_headers,
+                )
+                assert missing_report.status_code == 404
+                draft_payload: dict[str, Any] = {
+                    **comparison_payload,
+                    "exam_analysis_ids": [str(first_exam_id), str(draft_exam_id)],
+                }
+                draft_response = await client.post(
+                    "/v1/exam-analyses/comparison",
+                    json=draft_payload,
+                    headers=student_headers,
+                )
+                assert draft_response.status_code == 409
+                mixed_student_payload: dict[str, Any] = {
+                    **comparison_payload,
+                    "exam_analysis_ids": [
+                        str(first_exam_id),
+                        str(other_student_exam_id),
+                    ],
+                }
+                mixed_student = await client.post(
+                    "/v1/exam-analyses/comparison",
+                    json=mixed_student_payload,
+                    headers=student_headers,
+                )
+                assert mixed_student.status_code == 400
+                non_common_subject_payload: dict[str, Any] = {
+                    **comparison_payload,
+                    "subject_ids": [
+                        str(first_subject_id),
+                        str(non_common_subject_id),
+                    ],
+                }
+                non_common_subject = await client.post(
+                    "/v1/exam-analyses/comparison",
+                    json=non_common_subject_payload,
+                    headers=student_headers,
+                )
+                assert non_common_subject.status_code == 400
+
+                duplicate_exams_payload: dict[str, Any] = {
+                    **comparison_payload,
+                    "exam_analysis_ids": [str(first_exam_id), str(first_exam_id)],
+                }
+                duplicate_exams = await client.post(
+                    "/v1/exam-analyses/comparison",
+                    json=duplicate_exams_payload,
+                    headers=student_headers,
+                )
+                assert duplicate_exams.status_code == 422
+                duplicate_subjects_payload: dict[str, Any] = {
+                    **comparison_payload,
+                    "subject_ids": [str(first_subject_id), str(first_subject_id)],
+                }
+                duplicate_subjects = await client.post(
+                    "/v1/exam-analyses/comparison",
+                    json=duplicate_subjects_payload,
+                    headers=student_headers,
+                )
+                assert duplicate_subjects.status_code == 422
+                one_exam_payload: dict[str, Any] = {
+                    **comparison_payload,
+                    "exam_analysis_ids": [str(first_exam_id)],
+                }
+                one_exam = await client.post(
+                    "/v1/exam-analyses/comparison",
+                    json=one_exam_payload,
+                    headers=student_headers,
+                )
+                assert one_exam.status_code == 422
+
+                openapi = (await client.get("/openapi.json")).json()
+                comparison_operation: dict[str, Any] = openapi["paths"][
+                    "/v1/exam-analyses/comparison"
+                ]["post"]
+                assert comparison_operation["summary"] == (
+                    "Compare completed exam analyses"
+                )
+                assert comparison_operation["responses"]["200"]["description"] == (
+                    "Exam analysis comparison retrieved."
+                )
+                assert set(comparison_operation["responses"]) >= {
+                    "200",
+                    "400",
+                    "401",
+                    "403",
+                    "404",
+                    "409",
+                    "422",
+                }
+                comparison_success_schema: dict[str, Any] = comparison_operation[
+                    "responses"
+                ]["200"]["content"]["application/json"]["schema"]
+                assert comparison_success_schema["$ref"].endswith(
+                    "HTTPResponse_ExamComparisonOut_"
+                )
         finally:
             app.dependency_overrides.pop(get_session_maker, None)
 

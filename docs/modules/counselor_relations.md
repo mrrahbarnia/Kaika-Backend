@@ -26,9 +26,10 @@ Identity domain or persistence models, query Identity tables, or create an Ident
 foreign key.
 
 CounselorRelations also exposes the application-owned `CounselorAssignmentLookup`.
-Study Planning and Study's assigned-student planned-block progress query are
-approved to call it with the caller's transaction when current assignment is
-required for authorization. The result contains no relation model.
+Study Planning, Study's assigned-student planned-block progress query, and Exam
+Analysis' completed-report and completed-analysis list queries are approved to call
+it with the caller's transaction when current assignment is required for
+authorization. The result contains no relation model.
 
 ## Model and Invariants
 

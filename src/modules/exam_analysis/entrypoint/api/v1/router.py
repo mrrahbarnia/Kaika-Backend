@@ -1,4 +1,5 @@
-from typing import Annotated, Literal, NoReturn
+from datetime import date
+from typing import Annotated, NoReturn
 
 from fastapi import APIRouter, Depends, Query, status
 
@@ -27,6 +28,7 @@ def _raise_http(error: Exception) -> NoReturn:
             domain.ExamAnalysisIncomplete,
             domain.InvalidPeriodWindow,
             domain.ExamAnalysisWindowNotFound,
+            domain.InvalidExamComparison,
             ValueError,
         ),
     ):
@@ -52,8 +54,8 @@ def _raise_http(error: Exception) -> NoReturn:
             domain.ExamAnalysisDraftAlreadyExists,
             domain.ExamAnalysisQuotaExceeded,
             domain.PeriodWindowOverlap,
-            domain.CompletedAnalysisWouldBecomeInvalid,
             domain.ExamAnalysisAlreadyCompleted,
+            domain.ExamComparisonRequiresCompletedAnalyses,
             DomainError,
         ),
     ):
@@ -117,7 +119,7 @@ async def create_period_window(
     except Exception as error:
         _raise_http(error)
 
-    return HTTPResponse(
+    return HTTPResponse[dtos.PeriodWindowOut](
         success=True,
         message="Exam period window created.",
         data=dtos.PeriodWindowOut.model_validate(result, from_attributes=True),
@@ -204,7 +206,7 @@ async def delete_period_window(
     except Exception as error:
         _raise_http(error)
 
-    return HTTPResponse(
+    return HTTPResponse[None](
         success=True,
         message="Exam period window deleted.",
         data=None,
@@ -212,6 +214,156 @@ async def delete_period_window(
 
 
 # ============================== Exam Analysis Endpoints ==============================
+
+
+@router.get(
+    "",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.ExamAnalysisSummaryPageOut],
+    response_description="The student's exam analyses were retrieved.",
+    summary="List own exam analyses",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: (
+                "The pagination cursor or exam date range is invalid."
+            ),
+            status.HTTP_401_UNAUTHORIZED: (
+                "Authentication credentials were not provided."
+            ),
+            status.HTTP_403_FORBIDDEN: "A student account is required.",
+            status.HTTP_422_UNPROCESSABLE_CONTENT: (
+                "The query parameters are invalid."
+            ),
+        }
+    ),
+)
+async def list_own_exam_analyses(
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    query_service: Annotated[
+        application.ExamAnalysisQueryService,
+        Depends(dependencies.get_exam_analysis_query_service),
+    ],
+    exam_status: Annotated[
+        domain.ExamAnalysisStatus | None,
+        Query(
+            alias="status",
+            description="Optional lifecycle status to include.",
+        ),
+    ] = None,
+    exam_date_from: Annotated[
+        date | None,
+        Query(description="Inclusive lower exam-date bound."),
+    ] = None,
+    exam_date_to: Annotated[
+        date | None,
+        Query(description="Inclusive upper exam-date bound."),
+    ] = None,
+    cursor: Annotated[
+        str | None,
+        Query(description="Opaque cursor returned by the previous page."),
+    ] = None,
+    limit: Annotated[
+        int,
+        Query(ge=1, le=100, description="Maximum number of exams to return."),
+    ] = 20,
+) -> HTTPResponse[dtos.ExamAnalysisSummaryPageOut]:
+    try:
+        page = await query_service.list_own_exam_analyses(
+            _actor(identity),
+            status=exam_status,
+            exam_date_from=exam_date_from,
+            exam_date_to=exam_date_to,
+            cursor=cursor,
+            limit=limit,
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse[dtos.ExamAnalysisSummaryPageOut](
+        success=True,
+        message="Exam analyses retrieved.",
+        data=dtos.ExamAnalysisSummaryPageOut(
+            items=tuple(
+                dtos.ExamAnalysisSummaryOut.model_validate(item)
+                for item in page.items
+            ),
+            next_cursor=page.next_cursor,
+        ),
+    )
+
+
+@router.get(
+    "/students/{student_id}",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.CounselorExamAnalysisSummaryPageOut],
+    response_description="The assigned student's completed exam analyses were retrieved.",
+    summary="List an assigned student's completed exam analyses",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: (
+                "The pagination cursor or exam date range is invalid."
+            ),
+            status.HTTP_401_UNAUTHORIZED: (
+                "Authentication credentials were not provided."
+            ),
+            status.HTTP_403_FORBIDDEN: (
+                "A counselor or administrator currently assigned to the student "
+                "is required."
+            ),
+            status.HTTP_422_UNPROCESSABLE_CONTENT: (
+                "The path or query parameters are invalid."
+            ),
+        }
+    ),
+)
+async def list_student_exam_analyses(
+    student_id: domain.UserId,
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    query_service: Annotated[
+        application.ExamAnalysisQueryService,
+        Depends(dependencies.get_exam_analysis_query_service),
+    ],
+    exam_date_from: Annotated[
+        date | None,
+        Query(description="Inclusive lower exam-date bound."),
+    ] = None,
+    exam_date_to: Annotated[
+        date | None,
+        Query(description="Inclusive upper exam-date bound."),
+    ] = None,
+    cursor: Annotated[
+        str | None,
+        Query(description="Opaque cursor returned by the previous page."),
+    ] = None,
+    limit: Annotated[
+        int,
+        Query(ge=1, le=100, description="Maximum number of exams to return."),
+    ] = 20,
+) -> HTTPResponse[dtos.CounselorExamAnalysisSummaryPageOut]:
+    try:
+        page = await query_service.list_student_exam_analyses(
+            _actor(identity),
+            student_id,
+            exam_date_from=exam_date_from,
+            exam_date_to=exam_date_to,
+            cursor=cursor,
+            limit=limit,
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse[dtos.CounselorExamAnalysisSummaryPageOut](
+        success=True,
+        message="Completed exam analyses retrieved.",
+        data=dtos.CounselorExamAnalysisSummaryPageOut(
+            items=tuple(
+                dtos.CounselorExamAnalysisSummaryOut.model_validate(item)
+                for item in page.items
+            ),
+            next_cursor=page.next_cursor,
+        ),
+    )
+
 
 @router.post(
     "",
@@ -248,26 +400,83 @@ async def create_exam_analysis(
     except Exception as error:
         _raise_http(error)
 
-    return HTTPResponse(
+    return HTTPResponse[dtos.ExamAnalysisDetailOut](
         success=True,
         message="Exam analysis draft created.",
         data=dtos.ExamAnalysisDetailOut.model_validate(result, from_attributes=True),
     )
 
 
+@router.post(
+    "/comparison",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.ExamComparisonOut],
+    response_description="Exam analysis comparison retrieved.",
+    summary="Compare completed exam analyses",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: (
+                "The exams do not belong to one student or a selected subject "
+                "is not common to every exam."
+            ),
+            status.HTTP_401_UNAUTHORIZED: (
+                "Authentication credentials were not provided."
+            ),
+            status.HTTP_403_FORBIDDEN: (
+                "The student does not own the exams, the counselor or "
+                "administrator is not assigned to the student, or the role is "
+                "unsupported."
+            ),
+            status.HTTP_404_NOT_FOUND: (
+                "A selected exam analysis or its completed report was not found."
+            ),
+            status.HTTP_409_CONFLICT: (
+                "One or more selected exam analyses are not completed."
+            ),
+            status.HTTP_422_UNPROCESSABLE_CONTENT: (
+                "The request identifiers, selection counts, or uniqueness "
+                "constraints are invalid."
+            ),
+        }
+    ),
+)
+async def compare_exam_analyses(
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    payload: dtos.CompareExamAnalysesIn,
+    query_service: Annotated[
+        application.ExamAnalysisQueryService,
+        Depends(dependencies.get_exam_analysis_query_service),
+    ],
+) -> HTTPResponse[dtos.ExamComparisonOut]:
+    try:
+        comparison = await query_service.compare_exam_analyses(
+            _actor(identity),
+            exam_analysis_ids=tuple(payload.exam_analysis_ids),
+            subject_ids=tuple(payload.subject_ids),
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse[dtos.ExamComparisonOut](
+        success=True,
+        message="Exam analyses compared.",
+        data=dtos.ExamComparisonOut.model_validate(
+            comparison, from_attributes=True
+        ),
+    )
+
+
 @router.get(
     "/{exam_analysis_id}",
     status_code=status.HTTP_200_OK,
-    response_model=HTTPResponse[
-        dtos.ExamAnalysisDetailOut | dtos.ExamAnalysisReportOut
-    ],
-    response_description="Exam analysis or report retrieved.",
-    summary="Get/resume exam analysis or report",
+    response_model=HTTPResponse[dtos.ExamAnalysisDetailOut],
+    response_description="Exam analysis detail retrieved.",
+    summary="Get/resume exam analysis detail",
     responses=documented_errors(
         {
             status.HTTP_401_UNAUTHORIZED: "Authentication credentials were not provided.",
             status.HTTP_403_FORBIDDEN: "Access denied to exam analysis.",
-            status.HTTP_404_NOT_FOUND: "Exam analysis or report not found.",
+            status.HTTP_404_NOT_FOUND: "Exam analysis not found.",
         }
     ),
 )
@@ -278,37 +487,20 @@ async def get_exam_analysis(
         application.ExamAnalysisQueryService,
         Depends(dependencies.get_exam_analysis_query_service),
     ],
-    view: Annotated[
-        Literal["detail", "report"],
-        Query(description="View mode: full detail or report projection"),
-    ] = "detail",
-) -> HTTPResponse[dtos.ExamAnalysisDetailOut | dtos.ExamAnalysisReportOut]:
+) -> HTTPResponse[dtos.ExamAnalysisDetailOut]:
     actor = _actor(identity)
     try:
-        if view == "report":
-            report_result = await query_service.get_completed_exam_report(
-                actor, exam_analysis_id
-            )
-            return HTTPResponse(
-                success=True,
-                message="Exam analysis report retrieved.",
-                data=dtos.ExamAnalysisReportOut.model_validate(
-                    report_result, from_attributes=True
-                ),
-            )
-        else:
-            detail_result = await query_service.get_exam_analysis(
-                actor, exam_analysis_id
-            )
-            return HTTPResponse(
-                success=True,
-                message="Exam analysis retrieved.",
-                data=dtos.ExamAnalysisDetailOut.model_validate(
-                    detail_result, from_attributes=True
-                ),
-            )
+        detail_result = await query_service.get_exam_analysis(actor, exam_analysis_id)
     except Exception as error:
         _raise_http(error)
+
+    return HTTPResponse[dtos.ExamAnalysisDetailOut](
+        success=True,
+        message="Exam analysis retrieved.",
+        data=dtos.ExamAnalysisDetailOut.model_validate(
+            detail_result, from_attributes=True
+        ),
+    )
 
 
 @router.patch(
@@ -350,7 +542,7 @@ async def update_exam_analysis_draft(
     except Exception as error:
         _raise_http(error)
 
-    return HTTPResponse(
+    return HTTPResponse[dtos.ExamAnalysisDetailOut](
         success=True,
         message="Exam analysis draft updated.",
         data=dtos.ExamAnalysisDetailOut.model_validate(result, from_attributes=True),
@@ -391,7 +583,7 @@ async def delete_exam_analysis_draft(
     except Exception as error:
         _raise_http(error)
 
-    return HTTPResponse(
+    return HTTPResponse[None](
         success=True,
         message="Exam analysis draft deleted.",
         data=None,
@@ -402,7 +594,10 @@ async def delete_exam_analysis_draft(
     "/{exam_analysis_id}/report",
     status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.ExamAnalysisReportOut],
-    response_description="Exam analysis report retrieved.",
+    response_description=(
+        "Exam analysis report retrieved. Assigned counselor or administrator "
+        "access marks the exam as read."
+    ),
     summary="Get completed exam analysis report projection",
     responses=documented_errors(
         {
@@ -428,7 +623,7 @@ async def get_exam_report(
     except Exception as error:
         _raise_http(error)
 
-    return HTTPResponse(
+    return HTTPResponse[dtos.ExamAnalysisReportOut](
         success=True,
         message="Exam analysis report retrieved.",
         data=dtos.ExamAnalysisReportOut.model_validate(
@@ -449,7 +644,7 @@ async def get_exam_report(
             status.HTTP_401_UNAUTHORIZED: "Authentication credentials were not provided.",
             status.HTTP_403_FORBIDDEN: "Access denied to exam analysis.",
             status.HTTP_404_NOT_FOUND: "Exam analysis or catalog subject not found.",
-            status.HTTP_409_CONFLICT: "Version conflict or would violate completed invariants.",
+            status.HTTP_409_CONFLICT: "Only draft exam analyses can be updated, or the version conflicts.",
         }
     ),
 )
@@ -481,7 +676,7 @@ async def upsert_subject_result(
     except Exception as error:
         _raise_http(error)
 
-    return HTTPResponse(
+    return HTTPResponse[dtos.ExamAnalysisDetailOut](
         success=True,
         message="Subject result saved.",
         data=dtos.ExamAnalysisDetailOut.model_validate(result, from_attributes=True),
@@ -500,7 +695,7 @@ async def upsert_subject_result(
             status.HTTP_401_UNAUTHORIZED: "Authentication credentials were not provided.",
             status.HTTP_403_FORBIDDEN: "Access denied to exam analysis.",
             status.HTTP_404_NOT_FOUND: "Exam analysis, subject result, or topic not found.",
-            status.HTTP_409_CONFLICT: "Version conflict or would violate completed invariants.",
+            status.HTTP_409_CONFLICT: "Only draft exam analyses can be updated, or the version conflicts.",
         }
     ),
 )
@@ -538,7 +733,7 @@ async def batch_upsert_questions(
     except Exception as error:
         _raise_http(error)
 
-    return HTTPResponse(
+    return HTTPResponse[dtos.ExamAnalysisDetailOut](
         success=True,
         message="Question analyses saved.",
         data=dtos.ExamAnalysisDetailOut.model_validate(result, from_attributes=True),
@@ -557,7 +752,7 @@ async def batch_upsert_questions(
             status.HTTP_401_UNAUTHORIZED: "Authentication credentials were not provided.",
             status.HTTP_403_FORBIDDEN: "Access denied to exam analysis.",
             status.HTTP_404_NOT_FOUND: "Exam analysis not found.",
-            status.HTTP_409_CONFLICT: "Exam analysis already completed or version conflict.",
+            status.HTTP_409_CONFLICT: "Only draft exam analyses can be completed, the analysis is already completed, or the version conflicts.",
         }
     ),
 )
@@ -582,9 +777,8 @@ async def complete_exam_analysis(
     except Exception as error:
         _raise_http(error)
 
-    return HTTPResponse(
+    return HTTPResponse[dtos.ExamAnalysisDetailOut](
         success=True,
         message="Exam analysis completed.",
         data=dtos.ExamAnalysisDetailOut.model_validate(result, from_attributes=True),
     )
-

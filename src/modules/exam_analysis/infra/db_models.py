@@ -28,6 +28,12 @@ class ExamAnalysisModel(BaseModel):
         ),
         sa.Index("ix_exam_analyses_student_status", "student_id", "status"),
         sa.Index(
+            "ix_exam_analyses_student_exam_date_page",
+            "student_id",
+            sa.column("exam_date", sa.Date()).desc(),
+            sa.column("id", sa.Uuid(as_uuid=True)).desc(),
+        ),
+        sa.Index(
             "uq_exam_analyses_student_draft",
             "student_id",
             unique=True,
@@ -50,6 +56,7 @@ class ExamAnalysisModel(BaseModel):
     created_at: so.Mapped[datetime]
     updated_at: so.Mapped[datetime]
     completed_at: so.Mapped[datetime | None] = so.mapped_column(default=None)
+    counselor_read_at: so.Mapped[datetime | None] = so.mapped_column(default=None)
 
 
 class ExamSubjectResultModel(BaseModel):
@@ -188,4 +195,3 @@ class ExamPeriodWindowModel(BaseModel):
     max_exams: so.Mapped[int] = so.mapped_column(sa.Integer())
     created_at: so.Mapped[datetime]
     updated_at: so.Mapped[datetime]
-

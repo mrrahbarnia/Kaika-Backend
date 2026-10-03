@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 
@@ -19,6 +20,33 @@ from .db_models import (
 )
 
 
+@dataclass(frozen=True, kw_only=True)
+class ExamAnalysisSummaryRecord:
+    id: domain.ExamAnalysisId
+    title: str
+    status: domain.ExamAnalysisStatus
+    exam_date: date
+
+
+@dataclass(frozen=True, kw_only=True)
+class CounselorExamAnalysisSummaryRecord:
+    id: domain.ExamAnalysisId
+    title: str
+    status: domain.ExamAnalysisStatus
+    exam_date: date
+    is_read: bool
+
+
+@dataclass(frozen=True, kw_only=True)
+class ExamComparisonRecord:
+    id: domain.ExamAnalysisId
+    student_id: domain.UserId
+    title: str
+    status: domain.ExamAnalysisStatus
+    exam_date: date
+    report_data: dict[str, Any] | None
+
+
 class ExamAnalysisRepo:
     async def add(
         self,
@@ -34,6 +62,7 @@ class ExamAnalysisRepo:
                 ExamAnalysisModel.status: analysis.status,
                 ExamAnalysisModel.version: analysis.version,
                 ExamAnalysisModel.completed_at: analysis.completed_at,
+                ExamAnalysisModel.counselor_read_at: analysis.counselor_read_at,
                 ExamAnalysisModel.created_at: analysis.created_at,
                 ExamAnalysisModel.updated_at: analysis.updated_at,
             }
@@ -59,6 +88,58 @@ class ExamAnalysisRepo:
         model = (await session.scalars(query)).one_or_none()
         if model is None:
             return None
+
+        return await self._hydrate_analysis(session, model)
+
+    async def exists_by_id(
+        self,
+        session: AsyncSession,
+        analysis_id: domain.ExamAnalysisId,
+    ) -> bool:
+        statement = sa.select(
+            sa.exists().where(ExamAnalysisModel.id == analysis_id)
+        )
+        return bool(await session.scalar(statement))
+
+    async def get_for_deletion(
+        self,
+        session: AsyncSession,
+        analysis_id: domain.ExamAnalysisId,
+    ) -> domain.ExamAnalysis | None:
+        model = await session.scalar(
+            sa.select(ExamAnalysisModel).where(ExamAnalysisModel.id == analysis_id)
+        )
+        if model is None:
+            return None
+        return self._to_analysis(model, subjects={})
+
+    async def get_for_completion(
+        self,
+        session: AsyncSession,
+        analysis_id: domain.ExamAnalysisId,
+        *,
+        owner_id: domain.UserId,
+        expected_version: int | None,
+    ) -> domain.ExamAnalysis | None:
+        model = await session.scalar(
+            sa.select(ExamAnalysisModel).where(ExamAnalysisModel.id == analysis_id)
+        )
+        if model is None:
+            return None
+        if (
+            model.student_id != owner_id
+            or model.status is not domain.ExamAnalysisStatus.DRAFT
+            or (expected_version is not None and model.version != expected_version)
+        ):
+            return self._to_analysis(model, subjects={})
+        return await self._hydrate_analysis(session, model)
+
+    async def _hydrate_analysis(
+        self,
+        session: AsyncSession,
+        model: ExamAnalysisModel,
+    ) -> domain.ExamAnalysis:
+        analysis_id = model.id
 
         # Load all subject results for this exam analysis
         subject_query = (
@@ -115,6 +196,14 @@ class ExamAnalysisRepo:
             )
             domain_subjects[s_m.subject_id] = s_domain
 
+        return self._to_analysis(model, subjects=domain_subjects)
+
+    @staticmethod
+    def _to_analysis(
+        model: ExamAnalysisModel,
+        *,
+        subjects: dict[domain.SubjectId, domain.SubjectResult],
+    ) -> domain.ExamAnalysis:
         return domain.ExamAnalysis(
             id=model.id,
             student_id=model.student_id,
@@ -123,9 +212,10 @@ class ExamAnalysisRepo:
             status=model.status,
             version=model.version,
             completed_at=model.completed_at,
+            counselor_read_at=model.counselor_read_at,
             created_at=model.created_at,
             updated_at=model.updated_at,
-            subjects=domain_subjects,
+            subjects=subjects,
         )
 
     async def get_for_subject_mutation(
@@ -207,6 +297,7 @@ class ExamAnalysisRepo:
             status=header.status,
             version=header.version,
             completed_at=header.completed_at,
+            counselor_read_at=header.counselor_read_at,
             created_at=header.created_at,
             updated_at=header.updated_at,
             subjects=domain_subjects,
@@ -379,6 +470,180 @@ class ExamAnalysisRepo:
         )
         return (await session.scalars(statement)).one_or_none()
 
+    async def get_for_counselor_read(
+        self,
+        session: AsyncSession,
+        analysis_id: domain.ExamAnalysisId,
+    ) -> domain.ExamAnalysis | None:
+        model = await session.scalar(
+            sa.select(ExamAnalysisModel).where(ExamAnalysisModel.id == analysis_id)
+        )
+        if model is None:
+            return None
+        return domain.ExamAnalysis(
+            id=model.id,
+            student_id=model.student_id,
+            title=model.title,
+            exam_date=model.exam_date,
+            status=model.status,
+            version=model.version,
+            completed_at=model.completed_at,
+            counselor_read_at=model.counselor_read_at,
+            created_at=model.created_at,
+            updated_at=model.updated_at,
+            subjects={},
+        )
+
+    async def mark_counselor_read(
+        self,
+        session: AsyncSession,
+        analysis: domain.ExamAnalysis,
+    ) -> bool:
+        if analysis.counselor_read_at is None:
+            raise ValueError("counselor_read_at must be set before persistence")
+        statement = (
+            sa.update(ExamAnalysisModel)
+            .where(
+                ExamAnalysisModel.id == analysis.id,
+                ExamAnalysisModel.status == domain.ExamAnalysisStatus.COMPLETED,
+                ExamAnalysisModel.counselor_read_at.is_(None),
+            )
+            .values({ExamAnalysisModel.counselor_read_at: (analysis.counselor_read_at)})
+            .returning(ExamAnalysisModel.id)
+        )
+        return (await session.scalar(statement)) is not None
+
+    async def get_comparison_records(
+        self,
+        session: AsyncSession,
+        analysis_ids: tuple[domain.ExamAnalysisId, ...],
+    ) -> list[ExamComparisonRecord]:
+        statement = (
+            sa.select(ExamAnalysisModel, sa.Nullable(ExamAnalysisReportModel))
+            .outerjoin(
+                ExamAnalysisReportModel,
+                ExamAnalysisReportModel.exam_analysis_id == ExamAnalysisModel.id,
+            )
+            .where(ExamAnalysisModel.id.in_(analysis_ids))
+        )
+        rows = (await session.execute(statement)).tuples().all()
+
+        return [
+            ExamComparisonRecord(
+                id=analysis.id,
+                student_id=analysis.student_id,
+                title=analysis.title,
+                status=analysis.status,
+                exam_date=analysis.exam_date,
+                report_data=(
+                    projection.report_data if projection is not None else None
+                ),
+            )
+            for analysis, projection in rows
+        ]
+
+    async def list_summaries(
+        self,
+        session: AsyncSession,
+        *,
+        student_id: domain.UserId,
+        status: domain.ExamAnalysisStatus | None,
+        exam_date_from: date | None,
+        exam_date_to: date | None,
+        cursor: tuple[date, domain.ExamAnalysisId] | None,
+        limit: int,
+    ) -> list[ExamAnalysisSummaryRecord]:
+        statement = sa.select(
+            ExamAnalysisModel.id,
+            ExamAnalysisModel.title,
+            ExamAnalysisModel.status,
+            ExamAnalysisModel.exam_date,
+        ).where(ExamAnalysisModel.student_id == student_id)
+        if status is not None:
+            statement = statement.where(ExamAnalysisModel.status == status)
+        if exam_date_from is not None:
+            statement = statement.where(ExamAnalysisModel.exam_date >= exam_date_from)
+        if exam_date_to is not None:
+            statement = statement.where(ExamAnalysisModel.exam_date <= exam_date_to)
+        if cursor is not None:
+            statement = statement.where(
+                sa.tuple_(ExamAnalysisModel.exam_date, ExamAnalysisModel.id) < cursor
+            )
+        rows = (
+            (
+                await session.execute(
+                    statement.order_by(
+                        ExamAnalysisModel.exam_date.desc(),
+                        ExamAnalysisModel.id.desc(),
+                    ).limit(limit)
+                )
+            )
+            .tuples()
+            .all()
+        )
+
+        return [
+            ExamAnalysisSummaryRecord(
+                id=row[0],
+                title=row[1],
+                status=row[2],
+                exam_date=row[3],
+            )
+            for row in rows
+        ]
+
+    async def list_counselor_summaries(
+        self,
+        session: AsyncSession,
+        *,
+        student_id: domain.UserId,
+        exam_date_from: date | None,
+        exam_date_to: date | None,
+        cursor: tuple[date, domain.ExamAnalysisId] | None,
+        limit: int,
+    ) -> list[CounselorExamAnalysisSummaryRecord]:
+        statement = sa.select(
+            ExamAnalysisModel.id,
+            ExamAnalysisModel.title,
+            ExamAnalysisModel.status,
+            ExamAnalysisModel.exam_date,
+            ExamAnalysisModel.counselor_read_at.is_not(None),
+        ).where(
+            ExamAnalysisModel.student_id == student_id,
+            ExamAnalysisModel.status == domain.ExamAnalysisStatus.COMPLETED,
+        )
+        if exam_date_from is not None:
+            statement = statement.where(ExamAnalysisModel.exam_date >= exam_date_from)
+        if exam_date_to is not None:
+            statement = statement.where(ExamAnalysisModel.exam_date <= exam_date_to)
+        if cursor is not None:
+            statement = statement.where(
+                sa.tuple_(ExamAnalysisModel.exam_date, ExamAnalysisModel.id) < cursor
+            )
+        rows = (
+            (
+                await session.execute(
+                    statement.order_by(
+                        ExamAnalysisModel.exam_date.desc(),
+                        ExamAnalysisModel.id.desc(),
+                    ).limit(limit)
+                )
+            )
+            .tuples()
+            .all()
+        )
+
+        return [
+            CounselorExamAnalysisSummaryRecord(
+                id=row[0],
+                title=row[1],
+                status=row[2],
+                exam_date=row[3],
+                is_read=row[4],
+            )
+            for row in rows
+        ]
+
     async def has_active_draft(
         self,
         session: AsyncSession,
@@ -408,10 +673,9 @@ class ExamAnalysisRepo:
         ]
         if exclude_id is not None:
             conditions.append(ExamAnalysisModel.id != exclude_id)
+
         statement = (
-            sa.select(sa.func.count())
-            .select_from(ExamAnalysisModel)
-            .where(*conditions)
+            sa.select(sa.func.count()).select_from(ExamAnalysisModel).where(*conditions)
         )
         return (await session.scalar(statement)) or 0
 
@@ -519,4 +783,3 @@ class ExamAnalysisRepo:
         )
         deleted_id = await session.scalar(statement)
         return deleted_id is not None
-

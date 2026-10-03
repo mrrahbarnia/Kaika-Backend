@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .... import domain
 
@@ -63,6 +63,38 @@ class CompleteExamAnalysisIn(BaseModel):
     version: int | None = Field(default=None, gt=0)
 
 
+class CompareExamAnalysesIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    exam_analysis_ids: Annotated[
+        list[domain.ExamAnalysisId],
+        Field(min_length=2, max_length=5),
+    ]
+    subject_ids: Annotated[list[domain.SubjectId], Field(min_length=2)]
+
+    @field_validator("exam_analysis_ids")
+    @classmethod
+    def validate_distinct_exam_analysis_ids(
+        cls,
+        value: list[domain.ExamAnalysisId],
+    ) -> list[domain.ExamAnalysisId]:
+        if len(set(value)) != len(value):
+            raise ValueError("exam_analysis_ids must contain distinct values")
+
+        return value
+
+    @field_validator("subject_ids")
+    @classmethod
+    def validate_distinct_subject_ids(
+        cls,
+        value: list[domain.SubjectId],
+    ) -> list[domain.SubjectId]:
+        if len(set(value)) != len(value):
+            raise ValueError("subject_ids must contain distinct values")
+
+        return value
+
+
 # ============================== Output DTOs ==============================
 
 
@@ -106,7 +138,45 @@ class ExamAnalysisDetailOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     subjects: list[SubjectResultOut]
-    report: dict[str, Any] | None = None
+
+
+class ExamAnalysisSummaryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: domain.ExamAnalysisId
+    title: str
+    status: domain.ExamAnalysisStatus
+    exam_date: date
+
+
+class ExamAnalysisSummaryPageOut(BaseModel):
+    items: tuple[ExamAnalysisSummaryOut, ...]
+    next_cursor: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Opaque cursor for the next page; null on the last page. Reuse "
+                "the same filters when requesting the next page."
+            )
+        ),
+    ]
+
+
+class CounselorExamAnalysisSummaryOut(ExamAnalysisSummaryOut):
+    is_read: bool
+
+
+class CounselorExamAnalysisSummaryPageOut(BaseModel):
+    items: tuple[CounselorExamAnalysisSummaryOut, ...]
+    next_cursor: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Opaque cursor for the next page; null on the last page. Reuse "
+                "the same filters when requesting the next page."
+            )
+        ),
+    ]
 
 
 class ExamAnalysisReportOut(BaseModel):
@@ -118,6 +188,36 @@ class ExamAnalysisReportOut(BaseModel):
     report_data: dict[str, Any]
     created_at: datetime
     updated_at: datetime
+
+
+class ExamComparisonExamOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    exam_analysis_id: domain.ExamAnalysisId
+    title: str
+    exam_date: date
+
+
+class ExamComparisonPointOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    exam_analysis_id: domain.ExamAnalysisId
+    percentage: float
+
+
+class ExamComparisonSeriesOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    subject_id: domain.SubjectId
+    points: tuple[ExamComparisonPointOut, ...]
+
+
+class ExamComparisonOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    student_id: domain.UserId
+    exams: tuple[ExamComparisonExamOut, ...]
+    series: tuple[ExamComparisonSeriesOut, ...]
 
 
 class PeriodWindowOut(BaseModel):
@@ -135,7 +235,5 @@ class PeriodWindowPageOut(BaseModel):
     items: tuple[PeriodWindowOut, ...]
     next_cursor: Annotated[
         str | None,
-        Field(
-            description="Opaque cursor for the next page; null on the last page."
-        ),
+        Field(description="Opaque cursor for the next page; null on the last page."),
     ]

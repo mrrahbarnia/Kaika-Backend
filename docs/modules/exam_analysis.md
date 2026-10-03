@@ -14,7 +14,9 @@ The `exam_analysis` module owns a student's **retrospective analysis of an exam*
 4. Replaceable domain scoring policies (including negative marking).
 5. Generation of deterministic whole-exam and subject-level error/topic distribution reports upon completion.
 6. Maintenance of an optimized, atomic completed report read projection (`exam_analysis_reports`).
-7. Publishing thin transactional Outbox events upon completion (`ExamAnalysisCompleted`). Completed analyses are strictly immutable.
+7. Publishing thin transactional Outbox events upon completion
+   (`ExamAnalysisCompleted`) and the first counselor report read
+   (`ExamAnalysisReadByCounselor`). Completed analysis content is immutable.
 8. Dynamic period windows and quota enforcement managed by platform administrators.
 
 ## Domain Model and Terminology
@@ -28,6 +30,8 @@ The `exam_analysis` module owns a student's **retrospective analysis of an exam*
 - `status`: Lifecycle state (`DRAFT`, `PROCESSING`, `COMPLETED`, or `FAILED`).
 - `version`: Monotonically increasing aggregate revision used for optimistic concurrency control.
 - `completed_at`: UTC timestamp of completion; `None` while not completed.
+- `counselor_read_at`: UTC timestamp of the first successful report read by an
+  assigned counselor or administrator; `None` until that read occurs.
 - `created_at` / `updated_at`: UTC tracking timestamps.
 - `subjects`: Map of `SubjectId` to `SubjectResult` child entities.
 
@@ -90,7 +94,7 @@ The `exam_analysis` module owns a student's **retrospective analysis of an exam*
 - Aggregate is undergoing background data aggregation and report generation (e.g., external LLM calls).
 - State mutations are locked during processing.
 
-### 4. COMPLETED State (Immutable)
+### 4. COMPLETED State (Content Immutable)
 - Represents a verified, complete dataset with an active report projection.
 - Completion requires:
   - At least one subject result.
@@ -99,7 +103,10 @@ The `exam_analysis` module owns a student's **retrospective analysis of an exam*
     - `count(UNANSWERED questions) == SubjectResult.unanswered`
     - `count(CORRECT_UNCERTAIN questions) == SubjectResult.uncertain_correct`
   - All question numbers unique and within `1 <= question_number <= total_questions`.
-- **Immutability**: Once completed, an exam analysis cannot be updated or deleted (`ExamAnalysisCannotBeModified`).
+- **Content immutability**: Once completed, exam content cannot be updated or deleted
+  (`ExamAnalysisCannotBeModified`). The sole permitted state transition is setting
+  `counselor_read_at` once through `mark_read_by_counselor`; it does not change the
+  aggregate version or ordinary `updated_at`.
 
 ### 5. FAILED State
 - Background report generation or external processing encountered a failure.
@@ -128,13 +135,65 @@ To provide ultra-fast reads without repeated joins, groupings, and scoring recal
 
 - Events:
   - `ExamAnalysisCompleted(exam_analysis_id=...)`: Emitted on `DRAFT -> COMPLETED`.
-- Payload contains only `exam_analysis_id` as a thin synchronization signal.
+  - `ExamAnalysisReadByCounselor(exam_analysis_id=...)`: Emitted only when
+    `counselor_read_at` changes from `None` on the first assigned counselor/admin
+    report read.
+- Event payloads contain only `exam_analysis_id` as thin synchronization signals.
 - Consuming modules retrieve latest authoritative state in-process via `ExamAnalysisReader` / application query services.
 - Exam Analysis is explicitly approved to call Identity's application-owned
   `StudentCurriculumLookup` and Learning Directory's application-owned
   `CurriculumLookup` in the caller's transaction. It receives UUIDs and relevant
   catalog records only, stores no cross-context foreign keys, and never reads either
   module's tables directly.
+- Exam Analysis is explicitly approved to call CounselorRelations'
+  application-owned `CounselorAssignmentLookup` in the caller's transaction when
+  authorizing completed-report reads, completed-analysis list reads, and completed
+  exam comparisons. The owning student may list all of their analyses, read their
+  reports, and compare their completed analyses; counselors and administrators may
+  list completed analyses, read reports, or compare completed analyses only while
+  currently assigned to that student.
 - Curriculum changes do not alter completed analyses. Completed analyses and their
   report projections remain immutable and readable without a historical curriculum
   snapshot.
+
+## Exam Analysis List Reads
+
+- `GET /v1/exam-analyses` lists the authenticated student's analyses in
+  `(exam_date DESC, id DESC)` order. It supports optional lifecycle-status and
+  inclusive exam-date bounds with cursor pagination.
+- `GET /v1/exam-analyses/students/{student_id}` lists only `COMPLETED` analyses for
+  a student currently assigned to the calling counselor or administrator. It
+  supports the same date bounds and cursor pagination but no caller-selected status.
+- Student list items contain only the analysis ID, title, lifecycle status, and exam
+  date. Assigned-student list items also contain `is_read`, which reports whether
+  any assigned counselor or administrator has successfully retrieved that completed
+  report.
+
+## Counselor Report Read State
+
+- `counselor_read_at` is a one-way, nullable aggregate timestamp. Completed exam
+  content remains immutable, while this domain-owned interaction state may change
+  once from `None` to the UTC time of the first successful report read by the
+  currently assigned counselor or administrator.
+- The first transition records `ExamAnalysisReadByCounselor` with only the analysis
+  ID and persists it through the transactional Outbox. Student reads, denied reads,
+  failed reads, and later counselor reads do not change the timestamp or emit the
+  event.
+- Read state remains set after counselor reassignment. There is no read reversal,
+  per-counselor state, unread-only filter, or unread count. Notification consumption
+  of the event is outside the current scope.
+
+## Completed Exam Comparisons
+
+- `POST /v1/exam-analyses/comparison` compares between two and five distinct
+  completed analyses belonging to one student.
+- The caller selects at least two distinct subjects. Every selected subject must
+  be present in every selected analysis; subjects outside that intersection are
+  rejected.
+- Students may compare only their own analyses. Counselors and administrators may
+  compare analyses only for a student currently assigned to them.
+- Results are series-oriented for chart rendering. Exams are ordered by
+  `(exam_date ASC, id ASC)`, subject series preserve request order, and each point
+  contains the exam analysis ID and stored completed-report percentage.
+- The response exposes subject identifiers rather than current Learning Directory
+  display names. Clients resolve display names from their Learning Directory data.

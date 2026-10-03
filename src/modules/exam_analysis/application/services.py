@@ -84,26 +84,21 @@ class ExamAnalysisService:
 
         async with self._session_maker.begin() as session:
             now = _now()
-            if await self._repo.has_active_draft(session, actor.user_id):
-                raise domain.ExamAnalysisDraftAlreadyExists()
-
             window = await self._repo.find_window_for_date(session, command.exam_date)
             if window is None:
                 raise domain.ExamAnalysisWindowNotFound(
                     f"no active period window configured for exam date {command.exam_date}"
                 )
 
+            # Quota enforcement relies on every analysis starting as a draft and
+            # the database constraint allowing only one active draft per student.
             count = await self._repo.count_exams_for_student_in_date_range(
                 session,
                 actor.user_id,
                 start_date=window.start_date,
                 end_date=window.end_date,
             )
-            if count >= window.max_exams:
-                raise domain.ExamAnalysisQuotaExceeded(
-                    f"exam creation limit of {window.max_exams} for period "
-                    f"{window.start_date} to {window.end_date} has been reached"
-                )
+            window.assert_has_capacity(existing_exam_count=count)
 
             analysis_id = domain.ExamAnalysisId(uuid7())
             analysis = domain.ExamAnalysis.create_draft(
@@ -142,7 +137,10 @@ class ExamAnalysisService:
                     f"version conflict: expected {command.version}, current {analysis.version}"
                 )
 
-            if command.exam_date is not None and command.exam_date != analysis.exam_date:
+            if (
+                command.exam_date is not None
+                and command.exam_date != analysis.exam_date
+            ):
                 window = await self._repo.find_window_for_date(
                     session, command.exam_date
                 )
@@ -157,11 +155,7 @@ class ExamAnalysisService:
                     end_date=window.end_date,
                     exclude_id=analysis.id,
                 )
-                if count >= window.max_exams:
-                    raise domain.ExamAnalysisQuotaExceeded(
-                        f"exam creation limit of {window.max_exams} for period "
-                        f"{window.start_date} to {window.end_date} has been reached"
-                    )
+                window.assert_has_capacity(existing_exam_count=count)
 
             expected_version = analysis.version
             analysis.update_header(
@@ -169,7 +163,9 @@ class ExamAnalysisService:
                 exam_date=command.exam_date,
                 at=now,
             )
-            await self._repo.update(session, analysis, expected_version=expected_version)
+            await self._repo.update(
+                session, analysis, expected_version=expected_version
+            )
             return to_exam_analysis_detail_view(analysis)
 
     async def delete_draft(
@@ -178,7 +174,9 @@ class ExamAnalysisService:
         command: DeleteExamAnalysisDraftCommand,
     ) -> None:
         async with self._session_maker.begin() as session:
-            analysis = await self._repo.get_by_id(session, command.exam_analysis_id)
+            analysis = await self._repo.get_for_deletion(
+                session, command.exam_analysis_id
+            )
             if analysis is None:
                 raise errors.ExamAnalysisNotFound(
                     f"exam analysis {command.exam_analysis_id} not found"
@@ -189,7 +187,6 @@ class ExamAnalysisService:
 
             analysis.assert_can_delete()
             await self._repo.delete(session, analysis.id)
-
 
     async def upsert_subject_result(
         self,
@@ -324,7 +321,12 @@ class ExamAnalysisService:
     ) -> ExamAnalysisDetailView:
         async with self._session_maker.begin() as session:
             now = _now()
-            analysis = await self._repo.get_by_id(session, command.exam_analysis_id)
+            analysis = await self._repo.get_for_completion(
+                session,
+                command.exam_analysis_id,
+                owner_id=actor.user_id,
+                expected_version=command.version,
+            )
             if analysis is None:
                 raise errors.ExamAnalysisNotFound(
                     f"exam analysis {command.exam_analysis_id} not found"
@@ -392,7 +394,7 @@ class ExamAnalysisService:
                 session=session, events=events, schema_version=1
             )
 
-            return to_exam_analysis_detail_view(analysis, report=report_data)
+            return to_exam_analysis_detail_view(analysis)
 
     async def _validate_curriculum_catalog(
         self,
@@ -410,7 +412,7 @@ class ExamAnalysisService:
                 session, student_id
             )
         )
-        relevant = (
+        relevant: frozenset[UUID] = (
             await self._curriculum_lookup.relevant_active_ids(
                 session,
                 curriculum_id,
@@ -473,9 +475,7 @@ class ExamAnalysisService:
         visible = windows[:limit]
         items = tuple(to_period_window_view(w) for w in visible)
         next_cursor = (
-            _encode_cursor(visible[-1].start_date, visible[-1].id)
-            if has_more
-            else None
+            _encode_cursor(visible[-1].start_date, visible[-1].id) if has_more else None
         )
         return CursorPage(items=items, next_cursor=next_cursor)
 

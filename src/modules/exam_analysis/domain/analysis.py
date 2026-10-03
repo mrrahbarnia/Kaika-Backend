@@ -46,7 +46,7 @@ class SubjectResult:
     uncertain_correct: int
     created_at: datetime = field(default_factory=_now)
     updated_at: datetime = field(default_factory=_now)
-    questions: dict[int, QuestionAnalysis] = field(default_factory=dict)
+    questions: dict[int, QuestionAnalysis] = field(default_factory=lambda: {})  # noqa
 
     def __post_init__(self) -> None:
         self.validate_counts(
@@ -208,6 +208,7 @@ class ExamAnalysis(AggregateRoot):
         status: types.ExamAnalysisStatus = types.ExamAnalysisStatus.DRAFT,
         version: int = 1,
         completed_at: datetime | None = None,
+        counselor_read_at: datetime | None = None,
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
         subjects: dict[types.SubjectId, SubjectResult] | None = None,
@@ -220,6 +221,7 @@ class ExamAnalysis(AggregateRoot):
         self.status = status
         self.version = version
         self.completed_at = completed_at
+        self.counselor_read_at = counselor_read_at
         self.created_at = created_at or _now()
         self.updated_at = updated_at or _now()
         self.subjects: dict[types.SubjectId, SubjectResult] = (
@@ -246,6 +248,7 @@ class ExamAnalysis(AggregateRoot):
             status=types.ExamAnalysisStatus.DRAFT,
             version=1,
             completed_at=None,
+            counselor_read_at=None,
             created_at=now,
             updated_at=now,
             subjects={},
@@ -292,6 +295,24 @@ class ExamAnalysis(AggregateRoot):
             raise errors.ExamAnalysisCannotBeModified(
                 "only draft exam analyses can be deleted"
             )
+
+    def mark_read_by_counselor(self, *, at: datetime | None = None) -> bool:
+        if self.status is not types.ExamAnalysisStatus.COMPLETED:
+            raise errors.ExamAnalysisCannotBeModified(
+                "only completed exam analyses can be marked as read"
+            )
+        if self.counselor_read_at is not None:
+            return False
+
+        now = at or _now()
+        self.counselor_read_at = now
+        self._record(
+            events.ExamAnalysisReadByCounselor(
+                exam_analysis_id=self.id,
+                occurred_at=now,
+            )
+        )
+        return True
 
     def upsert_subject(
         self,
@@ -486,6 +507,10 @@ class ExamAnalysis(AggregateRoot):
         if self.status is types.ExamAnalysisStatus.COMPLETED:
             raise errors.ExamAnalysisAlreadyCompleted(
                 "exam analysis is already completed"
+            )
+        if self.status is not types.ExamAnalysisStatus.DRAFT:
+            raise errors.ExamAnalysisCannotBeModified(
+                "only draft exam analyses can be completed"
             )
 
         if not self.subjects:

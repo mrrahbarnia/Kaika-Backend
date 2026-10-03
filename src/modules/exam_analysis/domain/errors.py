@@ -51,25 +51,12 @@ class ExamAnalysisIncomplete(ExamAnalysisDomainError):
         self.details: list[dict[str, Any]] | None = details
 
 
-class CompletedAnalysisWouldBecomeInvalid(ExamAnalysisDomainError):
-    default_message = "correction would invalidate completed analysis invariants"
-
-    def __init__(
-        self,
-        message: str | None = None,
-        *,
-        details: list[dict[str, Any]] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.details: list[dict[str, Any]] | None = details
-
-
 class ExamAnalysisAlreadyCompleted(ExamAnalysisDomainError):
     default_message = "exam analysis is already completed"
 
 
 class ExamAnalysisCannotBeModified(ExamAnalysisDomainError):
-    default_message = "only draft exam analyses can be updated or deleted"
+    default_message = "only draft exam analyses can be modified"
 
 
 class ExamAnalysisDraftAlreadyExists(ExamAnalysisDomainError):
@@ -84,6 +71,14 @@ class ExamAnalysisQuotaExceeded(ExamAnalysisDomainError):
     default_message = "exam creation limit for period has been reached"
 
 
+class InvalidExamComparison(ExamAnalysisDomainError):
+    default_message = "invalid exam comparison selection"
+
+
+class ExamComparisonRequiresCompletedAnalyses(ExamAnalysisDomainError):
+    default_message = "only completed exam analyses can be compared"
+
+
 class InvalidPeriodWindow(ExamAnalysisDomainError):
     default_message = (
         "period window start_date must be less than or equal to end_date and "
@@ -93,4 +88,3 @@ class InvalidPeriodWindow(ExamAnalysisDomainError):
 
 class PeriodWindowOverlap(ExamAnalysisDomainError):
     default_message = "period window overlaps with an existing window"
-

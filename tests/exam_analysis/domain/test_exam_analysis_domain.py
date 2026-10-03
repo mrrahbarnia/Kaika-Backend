@@ -137,7 +137,47 @@ def test_create_draft_rejects_future_exam_date() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 2. Subject Result Invariants & Scoring
+# 2. Period Window Invariants
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.domain
+def test_period_window_accepts_exam_below_capacity() -> None:
+    window = domain.PeriodWindow(
+        id=domain.PeriodWindowId(uuid4()),
+        start_date=date(2026, 9, 1),
+        end_date=date(2026, 9, 30),
+        max_exams=2,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+
+    window.assert_has_capacity(existing_exam_count=1)
+
+
+@pytest.mark.domain
+@pytest.mark.parametrize("existing_exam_count", [2, 3])
+def test_period_window_rejects_exam_at_or_above_capacity(
+    existing_exam_count: int,
+) -> None:
+    window = domain.PeriodWindow(
+        id=domain.PeriodWindowId(uuid4()),
+        start_date=date(2026, 9, 1),
+        end_date=date(2026, 9, 30),
+        max_exams=2,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+
+    with pytest.raises(
+        domain.ExamAnalysisQuotaExceeded,
+        match="exam creation limit of 2 for period 2026-09-01 to 2026-09-30",
+    ):
+        window.assert_has_capacity(existing_exam_count=existing_exam_count)
+
+
+# ---------------------------------------------------------------------------
+# 3. Subject Result Invariants & Scoring
 # ---------------------------------------------------------------------------
 
 
@@ -246,7 +286,7 @@ def test_custom_scoring_policy_support() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 3. Question Analysis Invariants
+# 4. Question Analysis Invariants
 # ---------------------------------------------------------------------------
 
 
@@ -307,7 +347,7 @@ def test_question_reason_category_mapping() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 4. Draft Operations: Upsert Subject & Question Analyses
+# 5. Draft Operations: Upsert Subject & Question Analyses
 # ---------------------------------------------------------------------------
 
 
@@ -546,7 +586,7 @@ def test_updating_subject_result_rejects_if_existing_questions_exceed_new_counts
 
 
 # ---------------------------------------------------------------------------
-# 5. Completion Invariants & Event Recording
+# 6. Completion Invariants & Event Recording
 # ---------------------------------------------------------------------------
 
 
@@ -679,8 +719,57 @@ def test_complete_rejects_already_completed_analysis() -> None:
         analysis.complete(DEFAULT_POLICY, at=NOW + timedelta(minutes=5))
 
 
+@pytest.mark.domain
+def test_counselor_read_requires_completed_analysis() -> None:
+    analysis = _analysis()
+
+    with pytest.raises(domain.ExamAnalysisCannotBeModified, match="completed"):
+        analysis.mark_read_by_counselor(at=NOW)
+
+    assert analysis.counselor_read_at is None
+    assert analysis.events == []
+
+
+@pytest.mark.domain
+def test_first_counselor_read_sets_timestamp_and_records_one_event() -> None:
+    analysis = _analysis()
+    analysis.upsert_subject(
+        subject_id=_subject_id(),
+        total_questions=1,
+        correct=1,
+        wrong=0,
+        unanswered=0,
+        uncertain_correct=0,
+    )
+    analysis.complete(DEFAULT_POLICY, at=NOW)
+    analysis.collect_events()
+    original_version = analysis.version
+    original_updated_at = analysis.updated_at
+    first_read_at = NOW + timedelta(minutes=5)
+
+    assert analysis.mark_read_by_counselor(at=first_read_at)
+
+    assert analysis.counselor_read_at == first_read_at
+    assert analysis.version == original_version
+    assert analysis.updated_at == original_updated_at
+    events = analysis.collect_events()
+    assert len(events) == 1
+    event = events[0]
+    assert isinstance(event, domain.ExamAnalysisReadByCounselor)
+    assert event.exam_analysis_id == analysis.id
+    assert event.occurred_at == first_read_at
+
+    assert not analysis.mark_read_by_counselor(
+        at=first_read_at + timedelta(minutes=5)
+    )
+    assert analysis.counselor_read_at == first_read_at
+    assert analysis.version == original_version
+    assert analysis.updated_at == original_updated_at
+    assert analysis.events == []
+
+
 # ---------------------------------------------------------------------------
-# 6. Deterministic Report Generation
+# 7. Deterministic Report Generation
 # ---------------------------------------------------------------------------
 
 
@@ -802,8 +891,131 @@ def test_report_generation_deterministic_distribution_and_tie_breaking() -> None
 
 
 # ---------------------------------------------------------------------------
-# 7. Post-Completion Immutability
+# 8. Post-Completion Immutability
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.domain
+def test_draft_mutations_do_not_record_domain_events() -> None:
+    analysis = _analysis()
+    subject_id = _subject_id()
+
+    analysis.update_header(title="Updated draft", at=NOW + timedelta(minutes=1))
+    subject = analysis.upsert_subject(
+        subject_id=subject_id,
+        total_questions=2,
+        correct=1,
+        wrong=1,
+        unanswered=0,
+        uncertain_correct=0,
+        at=NOW + timedelta(minutes=2),
+    )
+    question = _question_analysis(
+        exam_subject_result_id=subject.id,
+        response_status=domain.ResponseStatus.WRONG,
+    )
+    analysis.upsert_questions(
+        subject_id=subject_id,
+        incoming_questions=[question],
+        at=NOW + timedelta(minutes=3),
+    )
+
+    assert analysis.collect_events() == []
+
+
+@pytest.mark.domain
+@pytest.mark.parametrize(
+    "non_draft_status",
+    [
+        domain.ExamAnalysisStatus.PROCESSING,
+        domain.ExamAnalysisStatus.COMPLETED,
+        domain.ExamAnalysisStatus.FAILED,
+    ],
+)
+def test_non_draft_analysis_rejects_all_mutations_without_changing_state(
+    non_draft_status: domain.ExamAnalysisStatus,
+) -> None:
+    analysis = _analysis()
+    subject_id = _subject_id()
+    subject = analysis.upsert_subject(
+        subject_id=subject_id,
+        total_questions=3,
+        correct=1,
+        wrong=1,
+        unanswered=1,
+        uncertain_correct=0,
+        at=NOW + timedelta(minutes=1),
+    )
+    analysis.status = non_draft_status
+
+    original_title = analysis.title
+    original_exam_date = analysis.exam_date
+    original_version = analysis.version
+    original_updated_at = analysis.updated_at
+    original_completed_at = analysis.completed_at
+    original_subject_values = (
+        subject.total_questions,
+        subject.correct,
+        subject.wrong,
+        subject.unanswered,
+        subject.uncertain_correct,
+        subject.updated_at,
+        dict(subject.questions),
+    )
+    incoming_question = _question_analysis(
+        exam_subject_result_id=subject.id,
+        response_status=domain.ResponseStatus.WRONG,
+    )
+
+    with pytest.raises(domain.ExamAnalysisCannotBeModified):
+        analysis.update_header(
+            title="Forbidden update",
+            exam_date=YESTERDAY - timedelta(days=1),
+            at=NOW + timedelta(hours=1),
+        )
+    with pytest.raises(domain.ExamAnalysisCannotBeModified):
+        analysis.assert_can_delete()
+    with pytest.raises(domain.ExamAnalysisCannotBeModified):
+        analysis.upsert_subject(
+            subject_id=subject_id,
+            total_questions=3,
+            correct=2,
+            wrong=1,
+            unanswered=0,
+            uncertain_correct=0,
+            at=NOW + timedelta(hours=1),
+        )
+    with pytest.raises(domain.ExamAnalysisCannotBeModified):
+        analysis.upsert_questions(
+            subject_id=subject_id,
+            incoming_questions=[incoming_question],
+            at=NOW + timedelta(hours=1),
+        )
+
+    completion_error = (
+        domain.ExamAnalysisAlreadyCompleted
+        if non_draft_status is domain.ExamAnalysisStatus.COMPLETED
+        else domain.ExamAnalysisCannotBeModified
+    )
+    with pytest.raises(completion_error):
+        analysis.complete(DEFAULT_POLICY, at=NOW + timedelta(hours=1))
+
+    assert analysis.status is non_draft_status
+    assert analysis.title == original_title
+    assert analysis.exam_date == original_exam_date
+    assert analysis.version == original_version
+    assert analysis.updated_at == original_updated_at
+    assert analysis.completed_at == original_completed_at
+    assert (
+        subject.total_questions,
+        subject.correct,
+        subject.wrong,
+        subject.unanswered,
+        subject.uncertain_correct,
+        subject.updated_at,
+        subject.questions,
+    ) == original_subject_values
+    assert analysis.collect_events() == []
 
 
 @pytest.mark.domain
@@ -900,3 +1112,104 @@ def test_completed_analysis_rejects_question_mutations() -> None:
     assert analysis.status is domain.ExamAnalysisStatus.COMPLETED
     assert analysis.version == 4
     assert analysis.collect_events() == []
+
+
+def _comparison_candidate(
+    *,
+    student_id: domain.UserId,
+    status: domain.ExamAnalysisStatus = domain.ExamAnalysisStatus.COMPLETED,
+    subject_ids: frozenset[domain.SubjectId],
+) -> domain.ExamComparisonCandidate:
+    return domain.ExamComparisonCandidate(
+        exam_analysis_id=_exam_id(),
+        student_id=student_id,
+        status=status,
+        subject_ids=subject_ids,
+    )
+
+
+@pytest.mark.domain
+@pytest.mark.parametrize("exam_count", [2, 5])
+def test_exam_comparison_accepts_exam_count_boundaries(exam_count: int) -> None:
+    student_id = _user_id()
+    subject_ids = (_subject_id(), _subject_id())
+    candidates = tuple(
+        _comparison_candidate(
+            student_id=student_id,
+            subject_ids=frozenset(subject_ids),
+        )
+        for _ in range(exam_count)
+    )
+
+    domain.validate_exam_comparison(candidates, subject_ids)
+
+
+@pytest.mark.domain
+def test_exam_comparison_rejects_six_exams_and_duplicate_exams() -> None:
+    student_id = _user_id()
+    subject_ids = (_subject_id(), _subject_id())
+    candidates = tuple(
+        _comparison_candidate(
+            student_id=student_id,
+            subject_ids=frozenset(subject_ids),
+        )
+        for _ in range(6)
+    )
+    with pytest.raises(domain.InvalidExamComparison):
+        domain.validate_exam_comparison(candidates, subject_ids)
+
+    duplicate_candidates = (candidates[0], candidates[0])
+    with pytest.raises(domain.InvalidExamComparison):
+        domain.validate_exam_comparison(duplicate_candidates, subject_ids)
+
+
+@pytest.mark.domain
+def test_exam_comparison_requires_one_student_and_completed_exams() -> None:
+    subject_ids = (_subject_id(), _subject_id())
+    first = _comparison_candidate(
+        student_id=_user_id(),
+        subject_ids=frozenset(subject_ids),
+    )
+    second = _comparison_candidate(
+        student_id=_user_id(),
+        subject_ids=frozenset(subject_ids),
+    )
+    with pytest.raises(domain.InvalidExamComparison):
+        domain.validate_exam_comparison((first, second), subject_ids)
+
+    draft = _comparison_candidate(
+        student_id=first.student_id,
+        status=domain.ExamAnalysisStatus.DRAFT,
+        subject_ids=frozenset(subject_ids),
+    )
+    with pytest.raises(domain.ExamComparisonRequiresCompletedAnalyses):
+        domain.validate_exam_comparison((first, draft), subject_ids)
+
+
+@pytest.mark.domain
+def test_exam_comparison_requires_two_distinct_common_subjects() -> None:
+    student_id = _user_id()
+    common_subject = _subject_id()
+    first_only_subject = _subject_id()
+    second_only_subject = _subject_id()
+    first = _comparison_candidate(
+        student_id=student_id,
+        subject_ids=frozenset((common_subject, first_only_subject)),
+    )
+    second = _comparison_candidate(
+        student_id=student_id,
+        subject_ids=frozenset((common_subject, second_only_subject)),
+    )
+
+    with pytest.raises(domain.InvalidExamComparison):
+        domain.validate_exam_comparison((first, second), (common_subject,))
+    with pytest.raises(domain.InvalidExamComparison):
+        domain.validate_exam_comparison(
+            (first, second),
+            (common_subject, common_subject),
+        )
+    with pytest.raises(domain.InvalidExamComparison):
+        domain.validate_exam_comparison(
+            (first, second),
+            (common_subject, first_only_subject),
+        )

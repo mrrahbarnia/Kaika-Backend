@@ -32,5 +32,12 @@ class PeriodWindow:
     def contains(self, target_date: date) -> bool:
         return self.start_date <= target_date <= self.end_date
 
+    def assert_has_capacity(self, *, existing_exam_count: int) -> None:
+        if existing_exam_count >= self.max_exams:
+            raise errors.ExamAnalysisQuotaExceeded(
+                f"exam creation limit of {self.max_exams} for period "
+                f"{self.start_date} to {self.end_date} has been reached"
+            )
+
     def overlaps(self, other_start: date, other_end: date) -> bool:
         return self.start_date <= other_end and other_start <= self.end_date

@@ -11,5 +11,5 @@ class ExamAnalysisCompleted(DomainEvent):
 
 
 @dataclass(frozen=True, kw_only=True)
-class ExamAnalysisUpdated(DomainEvent):
+class ExamAnalysisReadByCounselor(DomainEvent):
     exam_analysis_id: types.ExamAnalysisId

@@ -1,6 +1,6 @@
 from .analysis import ExamAnalysis, QuestionAnalysis, SubjectResult
+from .comparison import ExamComparisonCandidate, validate_exam_comparison
 from .errors import (
-    CompletedAnalysisWouldBecomeInvalid,
     ExamAnalysisAlreadyCompleted,
     ExamAnalysisCannotBeModified,
     ExamAnalysisDomainError,
@@ -8,7 +8,9 @@ from .errors import (
     ExamAnalysisIncomplete,
     ExamAnalysisQuotaExceeded,
     ExamAnalysisWindowNotFound,
+    ExamComparisonRequiresCompletedAnalyses,
     InvalidExamAnalysisTitle,
+    InvalidExamComparison,
     InvalidExamDate,
     InvalidPeriodWindow,
     InvalidQuestionAnalysis,
@@ -16,7 +18,7 @@ from .errors import (
     PeriodWindowOverlap,
     TooManyQuestionAnalysesForResponseState,
 )
-from .events import ExamAnalysisCompleted, ExamAnalysisUpdated
+from .events import ExamAnalysisCompleted, ExamAnalysisReadByCounselor
 from .period_window import PeriodWindow
 from .report import (
     SubjectReportData,
@@ -42,7 +44,6 @@ from .types import (
 
 __all__ = [
     "REASON_TO_CATEGORY",
-    "CompletedAnalysisWouldBecomeInvalid",
     "ExamAnalysis",
     "ExamAnalysisAlreadyCompleted",
     "ExamAnalysisCannotBeModified",
@@ -52,11 +53,14 @@ __all__ = [
     "ExamAnalysisId",
     "ExamAnalysisIncomplete",
     "ExamAnalysisQuotaExceeded",
+    "ExamAnalysisReadByCounselor",
     "ExamAnalysisStatus",
-    "ExamAnalysisUpdated",
     "ExamAnalysisWindowNotFound",
+    "ExamComparisonCandidate",
+    "ExamComparisonRequiresCompletedAnalyses",
     "ExamScoringPolicy",
     "InvalidExamAnalysisTitle",
+    "InvalidExamComparison",
     "InvalidExamDate",
     "InvalidPeriodWindow",
     "InvalidQuestionAnalysis",
@@ -80,4 +84,5 @@ __all__ = [
     "UserId",
     "build_subject_report",
     "generate_exam_report_data",
+    "validate_exam_comparison",
 ]
