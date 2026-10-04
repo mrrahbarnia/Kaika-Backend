@@ -510,6 +510,43 @@ async def update_my_curriculum(
 
 
 @user_router.get(
+    "/{user_id}/curriculum",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.CurriculumSelectionOut],
+    response_description="Active student curriculum retrieved.",
+    summary="Get student curriculum",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: (
+                "Only counselors and administrators can retrieve student curricula."
+            ),
+            status.HTTP_404_NOT_FOUND: "No eligible active student was found.",
+        }
+    ),
+)
+async def get_student_curriculum(
+    user_id: domain.UserId,
+    identity: Annotated[application.TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.IdentityQueryService,
+        Depends(dependencies.get_identity_query_service),
+    ],
+) -> HTTPResponse[dtos.CurriculumSelectionOut]:
+    try:
+        selection = await service.get_student_curriculum(
+            requester=identity, user_id=user_id
+        )
+    except Exception as error:
+        _raise_http(error)
+    return HTTPResponse(
+        success=True,
+        message="Curriculum retrieved.",
+        data=dtos.CurriculumSelectionOut(curriculum_id=selection.curriculum_id),
+    )
+
+
+@user_router.get(
     "/me/invitation",
     status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.InvitationSummaryOut],

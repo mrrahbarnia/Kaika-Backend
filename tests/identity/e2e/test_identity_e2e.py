@@ -42,6 +42,9 @@ PROFILE_RESOLVE_SECOND_ID = UUID("0198d36d-11d0-7000-8000-000000000012")
 PROFILE_RESOLVE_INACTIVE_ID = UUID("0198d36d-11d0-7000-8000-000000000013")
 PROFILE_RESOLVE_NO_AVATAR_ID = UUID("0198d36d-11d0-7000-8000-000000000014")
 PROFILE_RESOLVE_INCOMPLETE_ID = UUID("0198d36d-11d0-7000-8000-000000000015")
+CURRICULUM_LOOKUP_INACTIVE_ID = UUID("0198d36d-11d0-7000-8000-000000000016")
+CURRICULUM_LOOKUP_MISSING_ID = UUID("0198d36d-11d0-7000-8000-000000000017")
+CURRICULUM_LOOKUP_ADMIN_ID = UUID("0198d36d-11d0-7000-8000-000000000018")
 
 
 def _url(path: str) -> str:
@@ -184,6 +187,37 @@ async def _seed_profile_resolve_users(
                 "id": PROFILE_RESOLVE_INCOMPLETE_ID,
                 "phone": "+989000000015",
                 "now": now,
+            },
+        )
+
+
+async def _seed_inactive_curriculum_student(
+    session_maker: async_sessionmaker[AsyncSession], curriculum_id: UUID
+) -> None:
+    now = datetime.now(UTC)
+    async with session_maker.begin() as session:
+        await session.execute(
+            text(
+                "INSERT INTO identity_accounts "
+                "(id, hashed_password, phone_number, role, status, created_at, updated_at) "
+                "VALUES (:id, 'seed-hash', '+989000000016', 'USER', "
+                "'PENDING_ACTIVATION', :now, :now) "
+                "ON CONFLICT (id) DO NOTHING"
+            ),
+            {"id": CURRICULUM_LOOKUP_INACTIVE_ID, "now": now},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO identity_profiles "
+                "(user_id, first_name, last_name, avatar, curriculum_id, "
+                "invitation_code, invited_by_user_id) "
+                "VALUES (:id, 'Inactive', 'Student', 'avatar-inactive', "
+                ":curriculum_id, 'CURRICULUM01', NULL) "
+                "ON CONFLICT (user_id) DO NOTHING"
+            ),
+            {
+                "id": CURRICULUM_LOOKUP_INACTIVE_ID,
+                "curriculum_id": curriculum_id,
             },
         )
 
@@ -766,5 +800,75 @@ def test_stepper_registration_and_curriculum_update_end_to_end(
                     json={"curriculum_id": str(curricula[0].curriculum_id)},
                 )
             ).status_code == 403
+
+            student_id = completed.json()["data"]["user_id"]
+            curriculum_path = f"/v1/users/{student_id}/curriculum"
+            counselor_lookup = await client.get(
+                _url(curriculum_path), headers=counselor_headers
+            )
+            assert counselor_lookup.status_code == 200
+            assert counselor_lookup.json()["data"]["curriculum_id"] == str(
+                curricula[1].curriculum_id
+            )
+
+            forbidden_student_lookup = await client.get(
+                _url(curriculum_path), headers=headers
+            )
+            assert forbidden_student_lookup.status_code == 403
+
+            unauthenticated_lookup = await client.get(_url(curriculum_path))
+            assert unauthenticated_lookup.status_code == 401
+
+            admin_token = JWT(
+                secret_key=ENVS.JWT.SECRET_KEY,
+                algorithm=ENVS.JWT.ALGORITHM,
+                access_expires_minutes=ENVS.JWT.ACCESS_TOKEN_EXPIRES_MINUTE,
+                refresh_expires_days=ENVS.JWT.REFRESH_TOKEN_EXPIRES_DAY,
+            ).create_access(
+                TokenIdentity(
+                    user_id=identity_domain.UserId(CURRICULUM_LOOKUP_ADMIN_ID),
+                    role=identity_domain.PlatformRole.ADMIN,
+                )
+            )
+            admin_headers: dict[str, str] = {
+                "Authorization": f"Bearer {admin_token}"
+            }
+            admin_lookup = await client.get(
+                _url(curriculum_path), headers=admin_headers
+            )
+            assert admin_lookup.status_code == 200
+            assert admin_lookup.json()["data"]["curriculum_id"] == str(
+                curricula[1].curriculum_id
+            )
+
+            await _seed_inactive_curriculum_student(
+                session_maker, curricula[0].curriculum_id
+            )
+            inactive_lookup = await client.get(
+                _url(
+                    f"/v1/users/{CURRICULUM_LOOKUP_INACTIVE_ID}/curriculum"
+                ),
+                headers=counselor_headers,
+            )
+            assert inactive_lookup.status_code == 404
+
+            nonstudent_id = counselor_completed.json()["data"]["user_id"]
+            nonstudent_lookup = await client.get(
+                _url(f"/v1/users/{nonstudent_id}/curriculum"),
+                headers=counselor_headers,
+            )
+            assert nonstudent_lookup.status_code == 404
+
+            missing_lookup = await client.get(
+                _url(f"/v1/users/{CURRICULUM_LOOKUP_MISSING_ID}/curriculum"),
+                headers=counselor_headers,
+            )
+            assert missing_lookup.status_code == 404
+
+            malformed_lookup = await client.get(
+                _url("/v1/users/not-a-uuid/curriculum"),
+                headers=counselor_headers,
+            )
+            assert malformed_lookup.status_code == 422
 
     asyncio.run(scenario())

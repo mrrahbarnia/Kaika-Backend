@@ -215,6 +215,11 @@ active `USER`. The HTTP response contains only the student user ID and profile
 names. Invalid phones are rejected, while missing, inactive, and non-user accounts
 are all treated as not found.
 
+Authenticated counselors and admins may also retrieve an active student's current
+curriculum UUID through `GET /v1/users/{user_id}/curriculum`. The lookup does not
+require a counselor assignment. Missing, inactive, and non-student accounts are all
+treated as not found, and the response exposes no other profile data.
+
 Identity also exposes the narrow application-owned `StudentEligibilityLookup`
 contract, which accepts a UUID and reports whether it belongs to an active `USER`.
 CounselorRelations is explicitly approved to call this contract in the caller's

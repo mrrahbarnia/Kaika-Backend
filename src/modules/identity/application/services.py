@@ -440,6 +440,24 @@ class IdentityQueryService:
             raise errors.AuthenticationFailed()
         return CurriculumSelection(curriculum_id=curriculum_id)
 
+    async def get_student_curriculum(
+        self, *, requester: TokenIdentity, user_id: domain.UserId
+    ) -> CurriculumSelection:
+        if requester.role not in (
+            domain.PlatformRole.COUNSELOR,
+            domain.PlatformRole.ADMIN,
+        ):
+            raise errors.IdentityAccessDenied()
+
+        async with self._session_maker() as session:
+            curriculum_id = await self._repo.get_active_student_curriculum_id(
+                session, user_id
+            )
+
+        if curriculum_id is None:
+            raise errors.StudentNotFound()
+        return CurriculumSelection(curriculum_id=curriculum_id)
+
     async def lookup_student_by_phone(
         self, *, requester: TokenIdentity, phone_number: str
     ) -> StudentProfile:
