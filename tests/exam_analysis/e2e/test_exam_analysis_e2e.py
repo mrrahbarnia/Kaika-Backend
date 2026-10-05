@@ -557,6 +557,8 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 assert rep_data["report_data"]["summary"]["wrong"] == 2
                 assert rep_data["report_data"]["summary"]["unanswered"] == 1
                 assert rep_data["report_data"]["summary"]["uncertain_correct"] == 1
+                subject_report: dict[str, Any] = rep_data["report_data"]["subjects"][0]
+                assert subject_report["percentage"] == 63.33
                 assert (
                     rep_data["report_data"]["reason_distribution"][
                         "solving_or_calculation_error"
@@ -567,6 +569,18 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                     rep_data["report_data"]["reason_distribution"]["not_studied"]
                     == 1
                 )
+                assert (
+                    subject_report["reason_distribution"][
+                        "solving_or_calculation_error"
+                    ]
+                    == 1
+                )
+                assert subject_report["reason_distribution"]["not_studied"] == 1
+                assert (
+                    rep_data["report_data"]["topic_distribution"][str(topic_catalog_id)]
+                    == 4
+                )
+                assert subject_report["topic_distribution"][str(topic_catalog_id)] == 4
                 async with session_maker() as session:
                     student_read_at = await session.scalar(
                         sa.select(ExamAnalysisModel.counselor_read_at).where(
@@ -1221,6 +1235,68 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 assert report_success_schema["$ref"].endswith(
                     "HTTPResponse_ExamAnalysisReportOut_"
                 )
+                schemas: dict[str, Any] = openapi["components"]["schemas"]
+                response_schema_name = report_success_schema["$ref"].split("/")[-1]
+                response_schema: dict[str, Any] = schemas[response_schema_name]
+                report_out_ref: str = response_schema["properties"]["data"]["anyOf"][
+                    0
+                ]["$ref"]
+                report_out_schema: dict[str, Any] = schemas[
+                    report_out_ref.split("/")[-1]
+                ]
+                report_data_ref: str = report_out_schema["properties"]["report_data"][
+                    "$ref"
+                ]
+                report_data_schema: dict[str, Any] = schemas[
+                    report_data_ref.split("/")[-1]
+                ]
+                assert report_data_schema["additionalProperties"] is False
+                assert {
+                    "title",
+                    "summary",
+                    "subjects",
+                    "reason_distribution",
+                    "category_distribution",
+                    "topic_distribution",
+                } <= set(report_data_schema["required"])
+
+                summary_ref: str = report_data_schema["properties"]["summary"][
+                    "$ref"
+                ]
+                summary_schema: dict[str, Any] = schemas[summary_ref.split("/")[-1]]
+                assert summary_schema["additionalProperties"] is False
+                subject_ref: str = report_data_schema["properties"]["subjects"][
+                    "items"
+                ]["$ref"]
+                subject_schema: dict[str, Any] = schemas[subject_ref.split("/")[-1]]
+                assert subject_schema["additionalProperties"] is False
+                assert subject_schema["properties"]["percentage"]["type"] == "number"
+
+                overall_reason_schema: dict[str, Any] = report_data_schema[
+                    "properties"
+                ]["reason_distribution"]
+                assert overall_reason_schema["additionalProperties"]["type"] == "integer"
+                assert overall_reason_schema["propertyNames"]["$ref"].endswith(
+                    "/QuestionReason"
+                )
+                overall_topic_schema: dict[str, Any] = report_data_schema[
+                    "properties"
+                ]["topic_distribution"]
+                assert overall_topic_schema["additionalProperties"]["type"] == "integer"
+                assert overall_topic_schema["propertyNames"]["format"] == "uuid"
+                for schema in (subject_schema,):
+                    reason_schema: dict[str, Any] = schema["properties"][
+                        "reason_distribution"
+                    ]
+                    assert reason_schema["additionalProperties"]["type"] == "integer"
+                    assert reason_schema["propertyNames"]["$ref"].endswith(
+                        "/QuestionReason"
+                    )
+                    topic_schema: dict[str, Any] = schema["properties"][
+                        "topic_distribution"
+                    ]
+                    assert topic_schema["additionalProperties"]["type"] == "integer"
+                    assert topic_schema["propertyNames"]["format"] == "uuid"
 
                 subject_conflict: dict[str, Any] = paths[
                     "/v1/exam-analyses/{exam_analysis_id}/subjects/{subject_id}"

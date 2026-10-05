@@ -684,12 +684,11 @@ def test_complete_succeeds_when_all_questions_analyzed() -> None:
     )
 
     completed_time = NOW + timedelta(hours=1)
-    report = analysis.complete(DEFAULT_POLICY, at=completed_time)
+    analysis.complete(DEFAULT_POLICY, at=completed_time)
 
     assert analysis.status is domain.ExamAnalysisStatus.COMPLETED
     assert analysis.completed_at == completed_time
     assert analysis.updated_at == completed_time
-    assert report["exam_analysis_id"] == str(analysis.id)
 
     # Assert recorded domain events
     events = analysis.collect_events()

@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import Annotated, Any
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -179,13 +179,54 @@ class CounselorExamAnalysisSummaryPageOut(BaseModel):
     ]
 
 
+class ExamAnalysisReportSummaryOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    subject_count: int
+    total_questions: int
+    correct: int
+    wrong: int
+    unanswered: int
+    uncertain_correct: int
+    questions_requiring_analysis: int
+
+
+class ExamAnalysisSubjectReportOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    subject_id: domain.SubjectId
+    total_questions: int
+    correct: int
+    wrong: int
+    unanswered: int
+    uncertain_correct: int
+    percentage: float
+    questions_requiring_analysis: int
+    reason_distribution: dict[domain.QuestionReason, int]
+    category_distribution: dict[domain.ReasonCategory, int]
+    topic_distribution: dict[domain.TopicId, int]
+    most_frequent_reason: domain.QuestionReason | None
+    most_frequent_topic_id: domain.TopicId | None
+
+
+class ExamAnalysisReportDataOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str
+    summary: ExamAnalysisReportSummaryOut
+    subjects: tuple[ExamAnalysisSubjectReportOut, ...]
+    reason_distribution: dict[domain.QuestionReason, int]
+    category_distribution: dict[domain.ReasonCategory, int]
+    topic_distribution: dict[domain.TopicId, int]
+
+
 class ExamAnalysisReportOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     exam_analysis_id: domain.ExamAnalysisId
     student_id: domain.UserId
     exam_date: date
-    report_data: dict[str, Any]
+    report_data: ExamAnalysisReportDataOut
     created_at: datetime
     updated_at: datetime
 

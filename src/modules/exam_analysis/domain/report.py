@@ -148,9 +148,7 @@ def generate_exam_report_data(
     }
 
     report: dict[str, Any] = {
-        "exam_analysis_id": str(analysis.id),
         "title": analysis.title,
-        "exam_date": analysis.exam_date.isoformat(),
         "summary": summary,
         "subjects": [s.to_dict() for s in subject_reports],
         "reason_distribution": dict(sorted(overall_reason_counter.items())),
