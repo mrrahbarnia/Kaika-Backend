@@ -29,6 +29,8 @@ from .models import (
     to_period_window_view,
 )
 
+_QUESTION_TOPIC_TYPES = frozenset({"section", "discourse"})
+
 
 def _now() -> datetime:
     return datetime.now(UTC)
@@ -280,9 +282,7 @@ class ExamAnalysisService:
                 session,
                 actor.user_id,
                 topic_ids,
-                allowed_types=frozenset(
-                    {"chapter", "section", "discourse", "subtopic"}
-                ),
+                allowed_types=_QUESTION_TOPIC_TYPES,
                 label="topic",
             )
 
@@ -367,9 +367,7 @@ class ExamAnalysisService:
                 session,
                 actor.user_id,
                 topic_ids,
-                allowed_types=frozenset(
-                    {"chapter", "section", "discourse", "subtopic"}
-                ),
+                allowed_types=_QUESTION_TOPIC_TYPES,
                 label="topic",
             )
 

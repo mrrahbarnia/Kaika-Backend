@@ -1,7 +1,7 @@
 import base64
 import binascii
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -62,12 +62,12 @@ def _subject_percentages(
         )
 
     percentages: dict[domain.SubjectId, float] = {}
-    for raw_subject in raw_subjects:
+    for raw_subject in cast(list[object], raw_subjects):
         if not isinstance(raw_subject, dict):
             raise errors.ExamAnalysisReportNotFound(
                 "completed exam analysis report data is invalid"
             )
-        subject_data: dict[str, Any] = raw_subject
+        subject_data: dict[str, object] = cast(dict[str, object], raw_subject)
         raw_subject_id = subject_data.get("subject_id")
         raw_percentage = subject_data.get("percentage")
         if (

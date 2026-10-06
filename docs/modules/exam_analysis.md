@@ -63,7 +63,7 @@ The `exam_analysis` module owns a student's **retrospective analysis of an exam*
 - `exam_subject_result_id`: Owning subject result identifier.
 - `question_number`: 1-based index (`1 <= question_number <= total_questions`). Unique per subject.
 - `topic_id`: Reference to an active, curriculum-relevant Learning Directory
-  `CHAPTER`, `SECTION`, `DISCOURSE`, or `SUBTOPIC` item.
+  `SECTION` or `DISCOURSE` item.
 - `response_status`: One of `WRONG`, `UNANSWERED`, `CORRECT_UNCERTAIN`. Confidently correct questions are not analyzed.
 - `reason`: Specific error cause categorized under `KNOWLEDGE`, `SKILL`, or `PHYSICAL_PSYCHOLOGICAL_ENVIRONMENTAL`.
 - `solution_understanding`: Post-review comprehension state (`SELF_UNDERSTOOD`, `UNDERSTOOD_WITH_SOLUTION`, `STILL_NOT_UNDERSTOOD`).

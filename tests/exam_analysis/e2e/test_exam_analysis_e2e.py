@@ -84,11 +84,35 @@ def test_exam_analysis_full_lifecycle_and_openapi(
             outbox_writer=OutboxWriter(PostgresEventRepo()),
         )
         await directory_bootstrap.seed_required_data()
-        await directory_bootstrap.reconcile()
+
+        chapter_catalog_id = directory_domain.CatalogItemId(
+            UUID("01a03939-58cc-7000-8000-000000000001")
+        )
+        discourse_catalog_id = directory_domain.CatalogItemId(
+            UUID("01a03939-58cd-7000-8000-000000000001")
+        )
+        course_catalog_id = directory_domain.CATALOG_ITEM_MANIFEST[1].item_id
+        catalog_manifest: tuple[directory_domain.CatalogManifestItem, ...] = (
+            *directory_domain.CATALOG_ITEM_MANIFEST,
+            directory_domain.CatalogManifestItem(
+                item_id=chapter_catalog_id,
+                parent_id=course_catalog_id,
+                name="حد و پیوستگی",
+                item_type=directory_domain.CatalogItemType.CHAPTER,
+            ),
+            directory_domain.CatalogManifestItem(
+                item_id=discourse_catalog_id,
+                parent_id=chapter_catalog_id,
+                name="تعریف حد",
+                item_type=directory_domain.CatalogItemType.DISCOURSE,
+            ),
+        )
+        await directory_bootstrap.reconcile(catalog_manifest=catalog_manifest)
 
         # Pick real catalog item UUIDs from the manifest
         subject_catalog_id = directory_domain.CATALOG_ITEM_MANIFEST[0].item_id
         topic_catalog_id = directory_domain.CATALOG_ITEM_MANIFEST[2].item_id
+        subtopic_catalog_id = directory_domain.CATALOG_ITEM_MANIFEST[5].item_id
 
         student_a = uuid4()
         student_b = uuid4()
@@ -341,17 +365,42 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 assert sub_data["version"] == 2
                 assert len(sub_data["subjects"]) == 1
                 assert sub_data["subjects"][0]["total_questions"] == 10
+                subject_result_id = UUID(sub_data["subjects"][0]["id"])
 
                 # -----------------------------------------------------------
                 # 3. Incremental Question Saving in Draft Mode
                 # -----------------------------------------------------------
-                # Save partial questions (only 1 out of 2 wrong questions)
+                for rejected_topic_id in (
+                    chapter_catalog_id,
+                    subtopic_catalog_id,
+                ):
+                    rejected_topic_payload: dict[str, Any] = {
+                        "version": 2,
+                        "questions": [
+                            {
+                                "question_number": 1,
+                                "topic_id": str(rejected_topic_id),
+                                "response_status": "wrong",
+                                "reason": "solving_or_calculation_error",
+                                "solution_understanding": "self_understood",
+                            }
+                        ],
+                    }
+                    rejected_topic_resp = await client.put(
+                        f"/v1/exam-analyses/{exam_id}/subjects/"
+                        f"{subject_catalog_id}/questions",
+                        json=rejected_topic_payload,
+                        headers=headers_a,
+                    )
+                    assert rejected_topic_resp.status_code == 404
+
+                # A discourse is accepted while saving a partial question set.
                 q1_payload: dict[str, Any] = {
                     "version": 2,
                     "questions": [
                         {
                             "question_number": 1,
-                            "topic_id": str(topic_catalog_id),
+                            "topic_id": str(discourse_catalog_id),
                             "response_status": "wrong",
                             "reason": "solving_or_calculation_error",
                             "solution_understanding": "self_understood",
@@ -459,6 +508,45 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 )
                 assert save_full_q.status_code == 200
                 assert save_full_q.json()["data"]["version"] == 4
+
+                async with session_maker.begin() as session:
+                    await session.execute(
+                        sa.update(ExamQuestionAnalysisModel)
+                        .where(
+                            ExamQuestionAnalysisModel.exam_subject_result_id
+                            == exam_domain.SubjectResultId(subject_result_id),
+                            ExamQuestionAnalysisModel.question_number == 1,
+                        )
+                        .values(
+                            {
+                                ExamQuestionAnalysisModel.topic_id: (
+                                    exam_domain.TopicId(subtopic_catalog_id)
+                                )
+                            }
+                        )
+                    )
+                invalid_topic_completion = await client.post(
+                    f"/v1/exam-analyses/{exam_id}/complete",
+                    json={"version": 4},
+                    headers=headers_a,
+                )
+                assert invalid_topic_completion.status_code == 404
+                async with session_maker.begin() as session:
+                    await session.execute(
+                        sa.update(ExamQuestionAnalysisModel)
+                        .where(
+                            ExamQuestionAnalysisModel.exam_subject_result_id
+                            == exam_domain.SubjectResultId(subject_result_id),
+                            ExamQuestionAnalysisModel.question_number == 1,
+                        )
+                        .values(
+                            {
+                                ExamQuestionAnalysisModel.topic_id: (
+                                    exam_domain.TopicId(topic_catalog_id)
+                                )
+                            }
+                        )
+                    )
 
                 async with session_maker.begin() as session:
                     await session.execute(
