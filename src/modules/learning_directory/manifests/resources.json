@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "items": [
+    {
+      "resource_id": "01a048d1-b2dd-7076-86eb-02c7141157cd",
+      "name": "ماز"
+    },
+    {
+      "resource_id": "01a048d1-b2dd-7076-86eb-02c7142357cd",
+      "name": "قلم چی"
+    },
+    {
+      "resource_id": "01a048d1-b2dd-7054-86eb-02c7141157cd",
+      "name": "گاج"
+    }
+  ]
+}

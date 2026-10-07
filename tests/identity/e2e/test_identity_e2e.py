@@ -27,12 +27,16 @@ from src.modules.identity.entrypoint.api.v1.dependencies import (
     get_identity_session_maker,
 )
 from src.modules.identity.infra import JWT
-from src.modules.learning_directory import domain as directory_domain
 from src.modules.learning_directory.application import LearningDirectoryBootstrapService
-from src.modules.learning_directory.infra import LearningDirectoryRepository
+from src.modules.learning_directory.infra import (
+    LearningDirectoryRepository,
+    get_bundled_directory_manifests,
+)
 from src.shared.entrypoint.dependencies import get_redis_client
 
 from .support import ContainerEndpoints
+
+DIRECTORY_MANIFESTS = get_bundled_directory_manifests()
 
 OTP_PATTERN = re.compile(r"Identity OTP for \+989\d{9}: (\d+)")
 INVITER_ID = UUID("0198d36d-11d0-7000-8000-000000000001")
@@ -654,13 +658,20 @@ def test_stepper_registration_and_curriculum_update_end_to_end(
             outbox_writer=OutboxWriter(PostgresEventRepo()),
         )
         await bootstrap.seed_required_data()
-        await bootstrap.reconcile()
+        await bootstrap.reconcile(
+            catalog_manifest=DIRECTORY_MANIFESTS.catalog,
+            instructor_manifest=DIRECTORY_MANIFESTS.instructors,
+            resource_manifest=DIRECTORY_MANIFESTS.resources,
+            academic_manifest=DIRECTORY_MANIFESTS.academic,
+        )
         grade_eleven = next(
-            grade for grade in directory_domain.GRADE_MANIFEST if grade.ordinal == 11
+            grade
+            for grade in DIRECTORY_MANIFESTS.academic.grades
+            if grade.ordinal == 11
         )
         curricula = tuple(
             item
-            for item in directory_domain.CURRICULUM_MANIFEST
+            for item in DIRECTORY_MANIFESTS.academic.curricula
             if item.grade_id == grade_eleven.grade_id
         )
 
@@ -725,14 +736,19 @@ def test_stepper_registration_and_curriculum_update_end_to_end(
             )
 
             retired_manifest = replace(
-                directory_domain.ACADEMIC_STRUCTURE_MANIFEST,
+                DIRECTORY_MANIFESTS.academic,
                 curricula=tuple(
                     item
-                    for item in directory_domain.CURRICULUM_MANIFEST
+                    for item in DIRECTORY_MANIFESTS.academic.curricula
                     if item.curriculum_id != curricula[2].curriculum_id
                 ),
             )
-            await bootstrap.reconcile(academic_manifest=retired_manifest)
+            await bootstrap.reconcile(
+                catalog_manifest=DIRECTORY_MANIFESTS.catalog,
+                instructor_manifest=DIRECTORY_MANIFESTS.instructors,
+                resource_manifest=DIRECTORY_MANIFESTS.resources,
+                academic_manifest=retired_manifest,
+            )
             retired_update = await client.put(
                 _url("/v1/users/me/curriculum"),
                 headers=headers,

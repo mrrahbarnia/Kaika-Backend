@@ -14,9 +14,19 @@ grades, academic tracks, valid curricula, and curriculum-to-catalog relevance. I
 does not own student selections, Study sessions, Study Planning blocks,
 authentication, user preferences, or frontend hierarchy construction.
 
-The datasets are defined by trusted code manifests. There are no runtime
+The datasets are defined by trusted, read-only JSON manifests bundled with the
+Learning Directory package. Catalog manifests are partitioned into subject-based
+fragments and combined in deterministic filename order; academic structure,
+instructors, and resources each have their own manifest. There are no runtime
 mutation APIs. Deploying changed manifests is the administration boundary, so
 Identity platform roles have no directory-specific runtime permission.
+
+Infrastructure strictly parses the bundled files into typed domain manifest items,
+rejecting missing files, unsupported schema versions, malformed values, and unknown
+fields. The complete combined datasets are then checked by the domain validators
+before any Learning Directory persistence occurs. File boundaries are organizational
+only: cross-file uniqueness, hierarchy, references, and all other invariants apply to
+the complete desired manifest.
 
 ## Academic Structure and Curricula
 

@@ -29,17 +29,6 @@ from .instructor import (
     InstructorRevision,
     validate_instructor_manifest,
 )
-from .manifest import (
-    ACADEMIC_STRUCTURE_MANIFEST,
-    ACADEMIC_STRUCTURE_MANIFEST_REVISION,
-    ACADEMIC_TRACK_MANIFEST,
-    CATALOG_ITEM_MANIFEST,
-    CURRICULUM_MANIFEST,
-    EDUCATION_STAGE_MANIFEST,
-    GRADE_MANIFEST,
-    INSTRUCTOR_MANIFEST,
-    RESOURCE_MANIFEST,
-)
 from .resource import ResourceManifestItem, ResourceRevision, validate_resource_manifest
 from .types import (
     AcademicTrackCode,
@@ -55,15 +44,6 @@ from .types import (
 )
 
 __all__ = [
-    "ACADEMIC_STRUCTURE_MANIFEST",
-    "ACADEMIC_STRUCTURE_MANIFEST_REVISION",
-    "ACADEMIC_TRACK_MANIFEST",
-    "CATALOG_ITEM_MANIFEST",
-    "CURRICULUM_MANIFEST",
-    "EDUCATION_STAGE_MANIFEST",
-    "GRADE_MANIFEST",
-    "INSTRUCTOR_MANIFEST",
-    "RESOURCE_MANIFEST",
     "AcademicStructureManifest",
     # "AcademicStructureReconciled",
     "AcademicStructureRevision",

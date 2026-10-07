@@ -16,6 +16,7 @@ from ....infra import (
     PostgresCatalogItemLookup,
     PostgresCurriculumLookup,
     PostgresDirectoryReferenceLookup,
+    get_bundled_directory_manifests,
 )
 
 
@@ -41,4 +42,9 @@ def get_learning_directory_query_service(
     ],
     repo: Annotated[LearningDirectoryRepository, Depends(get_learning_directory_repo)],
 ) -> LearningDirectoryQueryService:
-    return LearningDirectoryQueryService(repo=repo, session_maker=session_maker)
+    manifests = get_bundled_directory_manifests()
+    return LearningDirectoryQueryService(
+        repo=repo,
+        session_maker=session_maker,
+        academic_manifest_revision=manifests.academic.revision,
+    )

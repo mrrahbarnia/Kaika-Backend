@@ -52,6 +52,55 @@ def resource_item(
     )
 
 
+def academic_manifest() -> domain.AcademicStructureManifest:
+    stages: tuple[domain.EducationStageManifestItem, ...] = tuple(
+        domain.EducationStageManifestItem(
+            stage_id=domain.EducationStageId(uuid4()),
+            code=code,
+            name=code.value,
+            position=position,
+        )
+        for position, code in enumerate(domain.EducationStageCode)
+    )
+    grades: tuple[domain.GradeManifestItem, ...] = tuple(
+        domain.GradeManifestItem(
+            grade_id=domain.GradeId(uuid4()),
+            stage_id=stages[0 if ordinal <= 6 else 1 if ordinal <= 9 else 2].stage_id,
+            code=f"grade_{ordinal}",
+            name=f"grade {ordinal}",
+            ordinal=ordinal,
+            position=ordinal - 1,
+        )
+        for ordinal in range(1, 13)
+    )
+    tracks: tuple[domain.AcademicTrackManifestItem, ...] = tuple(
+        domain.AcademicTrackManifestItem(
+            track_id=domain.AcademicTrackId(uuid4()),
+            code=code,
+            name=code.value,
+            position=position,
+        )
+        for position, code in enumerate(domain.AcademicTrackCode)
+    )
+    curricula: tuple[domain.CurriculumManifestItem, ...] = tuple(
+        domain.CurriculumManifestItem(
+            curriculum_id=domain.CurriculumId(uuid4()),
+            grade_id=grade.grade_id,
+            track_id=track.track_id if track is not None else None,
+            catalog_ids=(),
+        )
+        for grade in grades
+        for track in (tracks if grade.ordinal >= 10 else (None,))
+    )
+    return domain.AcademicStructureManifest(
+        revision=1,
+        stages=stages,
+        grades=grades,
+        tracks=tracks,
+        curricula=curricula,
+    )
+
+
 def test_catalog_manifest_accepts_an_arbitrary_depth_tree() -> None:
     root = catalog_item("root", item_type=domain.CatalogItemType.SUBJECT)
     course = catalog_item(
@@ -320,10 +369,11 @@ def test_instructor_manifest_accepts_multiple_catalog_items() -> None:
     ) == (instructor,)
 
 
-def test_default_academic_manifest_contains_eighteen_valid_curricula() -> None:
+def test_academic_manifest_contains_eighteen_valid_curricula() -> None:
+    manifest = academic_manifest()
     manifest = domain.validate_academic_structure_manifest(
-        domain.ACADEMIC_STRUCTURE_MANIFEST,
-        catalog_items=domain.CATALOG_ITEM_MANIFEST,
+        manifest,
+        catalog_items=(),
     )
     assert len(manifest.stages) == 3
     assert len(manifest.grades) == 12
@@ -332,7 +382,18 @@ def test_default_academic_manifest_contains_eighteen_valid_curricula() -> None:
 
 
 def test_curriculum_catalog_relevance_includes_ancestors_and_descendants() -> None:
-    subject, course, section, subtopic = domain.CATALOG_ITEM_MANIFEST[:4]
+    subject = catalog_item("subject", item_type=domain.CatalogItemType.SUBJECT)
+    course = catalog_item(
+        "course", parent_id=subject.item_id, item_type=domain.CatalogItemType.COURSE
+    )
+    section = catalog_item(
+        "section", parent_id=course.item_id, item_type=domain.CatalogItemType.SECTION
+    )
+    subtopic = catalog_item(
+        "subtopic",
+        parent_id=section.item_id,
+        item_type=domain.CatalogItemType.SUBTOPIC,
+    )
     nodes = tuple(
         domain.CurriculumCatalogNode(
             item_id=item.item_id,
@@ -349,68 +410,72 @@ def test_curriculum_catalog_relevance_includes_ancestors_and_descendants() -> No
 
 
 def test_academic_manifest_rejects_duplicate_curriculum_combination() -> None:
+    valid = academic_manifest()
     duplicate = replace(
-        domain.CURRICULUM_MANIFEST[0],
+        valid.curricula[0],
         curriculum_id=domain.CurriculumId(uuid4()),
     )
     manifest = replace(
-        domain.ACADEMIC_STRUCTURE_MANIFEST,
-        curricula=(*domain.CURRICULUM_MANIFEST, duplicate),
+        valid,
+        curricula=(*valid.curricula, duplicate),
     )
     with pytest.raises(domain.InvalidCurriculumManifest, match="combinations"):
         domain.validate_academic_structure_manifest(
-            manifest, catalog_items=domain.CATALOG_ITEM_MANIFEST
+            manifest, catalog_items=()
         )
 
 
 def test_upper_secondary_curriculum_requires_track() -> None:
-    upper_grade = next(grade for grade in domain.GRADE_MANIFEST if grade.ordinal == 10)
+    valid = academic_manifest()
+    upper_grade = next(grade for grade in valid.grades if grade.ordinal == 10)
     curriculum = next(
         item
-        for item in domain.CURRICULUM_MANIFEST
+        for item in valid.curricula
         if item.grade_id == upper_grade.grade_id
     )
     invalid = replace(curriculum, track_id=None)
     manifest = replace(
-        domain.ACADEMIC_STRUCTURE_MANIFEST,
+        valid,
         curricula=(invalid,),
     )
     with pytest.raises(domain.InvalidCurriculumManifest, match="require"):
         domain.validate_academic_structure_manifest(
-            manifest, catalog_items=domain.CATALOG_ITEM_MANIFEST
+            manifest, catalog_items=()
         )
 
 
 def test_non_upper_secondary_curriculum_rejects_track() -> None:
-    lower_grade = next(grade for grade in domain.GRADE_MANIFEST if grade.ordinal == 8)
+    valid = academic_manifest()
+    lower_grade = next(grade for grade in valid.grades if grade.ordinal == 8)
     curriculum = next(
         item
-        for item in domain.CURRICULUM_MANIFEST
+        for item in valid.curricula
         if item.grade_id == lower_grade.grade_id
     )
     invalid = replace(
         curriculum,
-        track_id=domain.ACADEMIC_TRACK_MANIFEST[0].track_id,
+        track_id=valid.tracks[0].track_id,
     )
     manifest = replace(
-        domain.ACADEMIC_STRUCTURE_MANIFEST,
+        valid,
         curricula=(invalid,),
     )
     with pytest.raises(domain.InvalidCurriculumManifest, match="require"):
         domain.validate_academic_structure_manifest(
-            manifest, catalog_items=domain.CATALOG_ITEM_MANIFEST
+            manifest, catalog_items=()
         )
 
 
 def test_curriculum_catalog_reference_must_exist() -> None:
+    valid = academic_manifest()
     curriculum = replace(
-        domain.CURRICULUM_MANIFEST[0],
+        valid.curricula[0],
         catalog_ids=(domain.CatalogItemId(uuid4()),),
     )
-    manifest = replace(domain.ACADEMIC_STRUCTURE_MANIFEST, curricula=(curriculum,))
+    manifest = replace(valid, curricula=(curriculum,))
     with pytest.raises(domain.InvalidCurriculumManifest, match="catalog item"):
         domain.validate_academic_structure_manifest(
-            manifest, catalog_items=domain.CATALOG_ITEM_MANIFEST
+            manifest, catalog_items=()
         )
 
 

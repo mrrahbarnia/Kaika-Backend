@@ -31,18 +31,10 @@ class LearningDirectoryBootstrapService:
     async def reconcile(
         self,
         *,
-        catalog_manifest: tuple[
-            domain.CatalogManifestItem, ...
-        ] = domain.CATALOG_ITEM_MANIFEST,
-        instructor_manifest: tuple[
-            domain.InstructorManifestItem, ...
-        ] = domain.INSTRUCTOR_MANIFEST,
-        resource_manifest: tuple[
-            domain.ResourceManifestItem, ...
-        ] = domain.RESOURCE_MANIFEST,
-        academic_manifest: domain.AcademicStructureManifest = (
-            domain.ACADEMIC_STRUCTURE_MANIFEST
-        ),
+        catalog_manifest: tuple[domain.CatalogManifestItem, ...],
+        instructor_manifest: tuple[domain.InstructorManifestItem, ...],
+        resource_manifest: tuple[domain.ResourceManifestItem, ...],
+        academic_manifest: domain.AcademicStructureManifest,
     ) -> DirectoryReconciliationResult:
         desired_catalog = domain.validate_catalog_manifest(catalog_manifest)
         desired_academic = domain.validate_academic_structure_manifest(

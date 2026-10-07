@@ -23,10 +23,13 @@ from src.modules.learning_directory.infra import (
     LearningDirectoryRepository,
     PostgresCatalogItemLookup,
     PostgresCurriculumLookup,
+    get_bundled_directory_manifests,
 )
 from src.shared.entrypoint.dependencies import get_redis_client, get_session_maker
 
 from .support import ContainerEndpoints
+
+DIRECTORY_MANIFESTS = get_bundled_directory_manifests()
 
 
 def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession]:
@@ -73,22 +76,34 @@ def test_directory_reconciliation_etags_and_outbox(
         await bootstrap.seed_required_data()
 
         try:
-            initial = await bootstrap.reconcile()
+            initial = await bootstrap.reconcile(
+                catalog_manifest=DIRECTORY_MANIFESTS.catalog,
+                instructor_manifest=DIRECTORY_MANIFESTS.instructors,
+                resource_manifest=DIRECTORY_MANIFESTS.resources,
+                academic_manifest=DIRECTORY_MANIFESTS.academic,
+            )
             assert initial.catalog.version == 1
             assert initial.instructors.version == 1
             assert initial.resources.version == 1
             assert initial.academic.version == 1
-            assert initial.catalog.inserted_count == len(domain.CATALOG_ITEM_MANIFEST)
-            assert initial.instructors.inserted_count == len(domain.INSTRUCTOR_MANIFEST)
-            assert initial.resources.inserted_count == len(domain.RESOURCE_MANIFEST)
+            assert initial.catalog.inserted_count == len(DIRECTORY_MANIFESTS.catalog)
+            assert initial.instructors.inserted_count == len(
+                DIRECTORY_MANIFESTS.instructors
+            )
+            assert initial.resources.inserted_count == len(DIRECTORY_MANIFESTS.resources)
             assert initial.academic.inserted_count == (
-                len(domain.EDUCATION_STAGE_MANIFEST)
-                + len(domain.GRADE_MANIFEST)
-                + len(domain.ACADEMIC_TRACK_MANIFEST)
-                + len(domain.CURRICULUM_MANIFEST)
+                len(DIRECTORY_MANIFESTS.academic.stages)
+                + len(DIRECTORY_MANIFESTS.academic.grades)
+                + len(DIRECTORY_MANIFESTS.academic.tracks)
+                + len(DIRECTORY_MANIFESTS.academic.curricula)
             )
 
-            unchanged = await bootstrap.reconcile()
+            unchanged = await bootstrap.reconcile(
+                catalog_manifest=DIRECTORY_MANIFESTS.catalog,
+                instructor_manifest=DIRECTORY_MANIFESTS.instructors,
+                resource_manifest=DIRECTORY_MANIFESTS.resources,
+                academic_manifest=DIRECTORY_MANIFESTS.academic,
+            )
             assert not unchanged.changed
             assert unchanged.catalog.version == 1
             assert unchanged.instructors.version == 1
@@ -102,7 +117,7 @@ def test_directory_reconciliation_etags_and_outbox(
                 assert catalog.status_code == 200
                 assert catalog.headers["etag"] == '"catalog-items-v1"'
                 assert catalog.headers["cache-control"] == "no-cache"
-                assert len(catalog.json()) == len(domain.CATALOG_ITEM_MANIFEST)
+                assert len(catalog.json()) == len(DIRECTORY_MANIFESTS.catalog)
                 assert set(catalog.json()[0]) == {
                     "id",
                     "parent_id",
@@ -116,12 +131,12 @@ def test_directory_reconciliation_etags_and_outbox(
                 assert instructors.headers["etag"] == '"instructors-v1"'
                 assert instructors.json() == [
                     {
-                        "id": str(domain.INSTRUCTOR_MANIFEST[0].instructor_id),
-                        "name": domain.INSTRUCTOR_MANIFEST[0].name,
+                        "id": str(DIRECTORY_MANIFESTS.instructors[0].instructor_id),
+                        "name": DIRECTORY_MANIFESTS.instructors[0].name,
                         "catalog_ids": sorted(
                             (
-                                str(domain.CATALOG_ITEM_MANIFEST[0].item_id),
-                                str(domain.CATALOG_ITEM_MANIFEST[4].item_id),
+                                str(DIRECTORY_MANIFESTS.catalog[0].item_id),
+                                str(DIRECTORY_MANIFESTS.catalog[4].item_id),
                             )
                         ),
                     }
@@ -136,7 +151,7 @@ def test_directory_reconciliation_etags_and_outbox(
                             "id": str(r.resource_id),
                             "name": r.name,
                         }
-                        for r in domain.RESOURCE_MANIFEST
+                        for r in DIRECTORY_MANIFESTS.resources
                     ],
                     key=lambda x: x["id"],
                 )
@@ -146,7 +161,7 @@ def test_directory_reconciliation_etags_and_outbox(
                 )
                 assert academic.status_code == 200
                 assert academic.headers["etag"] == '"academic-structure-v1"'
-                assert academic.json()["manifest_revision"] == 1
+                assert academic.json()["manifest_revision"] == 2
                 assert len(academic.json()["stages"]) == 3
                 assert sum(
                     len(stage["grades"]) for stage in academic.json()["stages"]
@@ -154,21 +169,23 @@ def test_directory_reconciliation_etags_and_outbox(
                 assert len(academic.json()["tracks"]) == 3
 
                 grade_eleven = next(
-                    grade for grade in domain.GRADE_MANIFEST if grade.ordinal == 11
+                    grade
+                    for grade in DIRECTORY_MANIFESTS.academic.grades
+                    if grade.ordinal == 11
                 )
                 mathematics_track_id = next(
                     track.track_id
-                    for track in domain.ACADEMIC_TRACK_MANIFEST
+                    for track in DIRECTORY_MANIFESTS.academic.tracks
                     if track.code is domain.AcademicTrackCode.MATHEMATICS
                 )
                 experimental_track_id = next(
                     track.track_id
-                    for track in domain.ACADEMIC_TRACK_MANIFEST
+                    for track in DIRECTORY_MANIFESTS.academic.tracks
                     if track.code is domain.AcademicTrackCode.EXPERIMENTAL_SCIENCES
                 )
                 curriculum = next(
                     item
-                    for item in domain.CURRICULUM_MANIFEST
+                    for item in DIRECTORY_MANIFESTS.academic.curricula
                     if item.grade_id == grade_eleven.grade_id
                     and item.track_id == mathematics_track_id
                 )
@@ -181,11 +198,11 @@ def test_directory_reconciliation_etags_and_outbox(
                     '"catalog-items-v1-academic-v1"'
                 )
                 assert {item["id"] for item in curriculum_catalog.json()} == {
-                    str(item.item_id) for item in domain.CATALOG_ITEM_MANIFEST
+                    str(item.item_id) for item in DIRECTORY_MANIFESTS.catalog
                 }
                 experimental_curriculum = next(
                     item
-                    for item in domain.CURRICULUM_MANIFEST
+                    for item in DIRECTORY_MANIFESTS.academic.curricula
                     if item.grade_id == grade_eleven.grade_id
                     and item.track_id == experimental_track_id
                 )
@@ -252,15 +269,18 @@ def test_directory_reconciliation_etags_and_outbox(
                 ) == {"200", "304", "404", "422"}
 
             retired_manifest = replace(
-                domain.ACADEMIC_STRUCTURE_MANIFEST,
+                DIRECTORY_MANIFESTS.academic,
                 curricula=tuple(
                     item
-                    for item in domain.CURRICULUM_MANIFEST
+                    for item in DIRECTORY_MANIFESTS.academic.curricula
                     if item.curriculum_id != curriculum.curriculum_id
                 ),
             )
             retired_academic = await bootstrap.reconcile(
-                academic_manifest=retired_manifest
+                catalog_manifest=DIRECTORY_MANIFESTS.catalog,
+                instructor_manifest=DIRECTORY_MANIFESTS.instructors,
+                resource_manifest=DIRECTORY_MANIFESTS.resources,
+                academic_manifest=retired_manifest,
             )
             assert retired_academic.academic.version == 2
             assert retired_academic.academic.deleted_count == 1
@@ -274,12 +294,12 @@ def test_directory_reconciliation_etags_and_outbox(
                     session,
                     curriculum.curriculum_id,
                     frozenset({
-                        domain.CATALOG_ITEM_MANIFEST[0].item_id,
-                        domain.CATALOG_ITEM_MANIFEST[5].item_id,
+                        DIRECTORY_MANIFESTS.catalog[0].item_id,
+                        DIRECTORY_MANIFESTS.catalog[5].item_id,
                     }),
                 ) == frozenset({
-                    domain.CATALOG_ITEM_MANIFEST[0].item_id,
-                    domain.CATALOG_ITEM_MANIFEST[5].item_id,
+                    DIRECTORY_MANIFESTS.catalog[0].item_id,
+                    DIRECTORY_MANIFESTS.catalog[5].item_id,
                 })
             async with AsyncClient(
                 transport=ASGITransport(app=app), base_url="http://testserver"
@@ -303,44 +323,55 @@ def test_directory_reconciliation_etags_and_outbox(
                 }
                 assert str(curriculum.curriculum_id) not in active_curriculum_ids
 
-            restored_academic = await bootstrap.reconcile()
+            restored_academic = await bootstrap.reconcile(
+                catalog_manifest=DIRECTORY_MANIFESTS.catalog,
+                instructor_manifest=DIRECTORY_MANIFESTS.instructors,
+                resource_manifest=DIRECTORY_MANIFESTS.resources,
+                academic_manifest=DIRECTORY_MANIFESTS.academic,
+            )
             assert restored_academic.academic.version == 3
             assert restored_academic.academic.restored_count == 1
 
-            leaf = domain.CATALOG_ITEM_MANIFEST[-1]
+            leaf = DIRECTORY_MANIFESTS.catalog[-1]
             renamed_catalog = (
-                *domain.CATALOG_ITEM_MANIFEST[:-1],
+                *DIRECTORY_MANIFESTS.catalog[:-1],
                 replace(leaf, name="کاربردهای مشتق"),
             )
             catalog_changed = await bootstrap.reconcile(
-                catalog_manifest=renamed_catalog
+                catalog_manifest=renamed_catalog,
+                instructor_manifest=DIRECTORY_MANIFESTS.instructors,
+                resource_manifest=DIRECTORY_MANIFESTS.resources,
+                academic_manifest=DIRECTORY_MANIFESTS.academic,
             )
             assert catalog_changed.catalog.version == 2
             assert catalog_changed.instructors.version == 1
             assert catalog_changed.resources.version == 1
 
-            instructor = domain.INSTRUCTOR_MANIFEST[0]
+            instructor = DIRECTORY_MANIFESTS.instructors[0]
             changed_instructors = (
                 replace(
                     instructor,
-                    catalog_ids=(domain.CATALOG_ITEM_MANIFEST[0].item_id,),
+                    catalog_ids=(DIRECTORY_MANIFESTS.catalog[0].item_id,),
                 ),
             )
             instructor_changed = await bootstrap.reconcile(
                 catalog_manifest=renamed_catalog,
                 instructor_manifest=changed_instructors,
+                resource_manifest=DIRECTORY_MANIFESTS.resources,
+                academic_manifest=DIRECTORY_MANIFESTS.academic,
             )
             assert instructor_changed.catalog.version == 2
             assert instructor_changed.instructors.version == 2
             assert instructor_changed.resources.version == 1
             assert instructor_changed.instructors.updated_count == 1
 
-            resource = domain.RESOURCE_MANIFEST[0]
+            resource = DIRECTORY_MANIFESTS.resources[0]
             renamed_resources = (replace(resource, name="MIT OpenCourseWare"),)
             resource_changed = await bootstrap.reconcile(
                 catalog_manifest=renamed_catalog,
                 instructor_manifest=changed_instructors,
                 resource_manifest=renamed_resources,
+                academic_manifest=DIRECTORY_MANIFESTS.academic,
             )
             assert resource_changed.catalog.version == 2
             assert resource_changed.instructors.version == 2
@@ -350,6 +381,7 @@ def test_directory_reconciliation_etags_and_outbox(
                 catalog_manifest=renamed_catalog,
                 instructor_manifest=changed_instructors,
                 resource_manifest=(),
+                academic_manifest=DIRECTORY_MANIFESTS.academic,
             )
             assert retired.resources.version == 3
             assert retired.resources.deleted_count == 1
@@ -357,6 +389,7 @@ def test_directory_reconciliation_etags_and_outbox(
                 catalog_manifest=renamed_catalog,
                 instructor_manifest=changed_instructors,
                 resource_manifest=renamed_resources,
+                academic_manifest=DIRECTORY_MANIFESTS.academic,
             )
             assert restored.resources.version == 4
             assert restored.resources.restored_count == 1
@@ -370,6 +403,7 @@ def test_directory_reconciliation_etags_and_outbox(
                     catalog_manifest=renamed_catalog,
                     instructor_manifest=(invalid_instructor,),
                     resource_manifest=renamed_resources,
+                    academic_manifest=DIRECTORY_MANIFESTS.academic,
                 )
 
             concurrent_catalog = (
@@ -381,11 +415,13 @@ def test_directory_reconciliation_etags_and_outbox(
                     catalog_manifest=concurrent_catalog,
                     instructor_manifest=changed_instructors,
                     resource_manifest=renamed_resources,
+                    academic_manifest=DIRECTORY_MANIFESTS.academic,
                 ),
                 bootstrap.reconcile(
                     catalog_manifest=concurrent_catalog,
                     instructor_manifest=changed_instructors,
                     resource_manifest=renamed_resources,
+                    academic_manifest=DIRECTORY_MANIFESTS.academic,
                 ),
             )
             assert sorted((first.catalog.version, second.catalog.version)) == [3, 3]
@@ -431,8 +467,8 @@ def test_directory_reconciliation_etags_and_outbox(
                 )
 
                 lookup = PostgresCatalogItemLookup()
-                math_id = domain.CATALOG_ITEM_MANIFEST[0].item_id
-                subtopic_id = domain.CATALOG_ITEM_MANIFEST[5].item_id
+                math_id = DIRECTORY_MANIFESTS.catalog[0].item_id
+                subtopic_id = DIRECTORY_MANIFESTS.catalog[5].item_id
 
                 assert await lookup.is_active(session, math_id)
                 assert await lookup.is_active(session, math_id, expected_type="SUBJECT")

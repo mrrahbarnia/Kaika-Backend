@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "items": [
+    {
+      "item_id": "01a11747-4e11-7eba-bb16-9f318d3666b0",
+      "parent_id": null,
+      "name": "فیزیک",
+      "item_type": "subject"
+    },
+    {
+      "item_id": "01a11747-4e12-71c4-a5c6-66e116bf4584",
+      "parent_id": "01a11747-4e11-7eba-bb16-9f318d3666b0",
+      "name": "فیزیک یازدهم",
+      "item_type": "course"
+    },
+    {
+      "item_id": "01a11747-4e13-7dff-b330-e8d56e8f8cea",
+      "parent_id": "01a11747-4e12-71c4-a5c6-66e116bf4584",
+      "name": "الکتریسیته ساکن",
+      "item_type": "chapter"
+    },
+    {
+      "item_id": "01a11747-4e14-7810-ae07-88c501cd4290",
+      "parent_id": "01a11747-4e13-7dff-b330-e8d56e8f8cea",
+      "name": "بار الکتریکی",
+      "item_type": "discourse"
+    },
+    {
+      "item_id": "01a11747-4e15-72f9-8621-cf81a62b3268",
+      "parent_id": "01a11747-4e14-7810-ae07-88c501cd4290",
+      "name": "قانون کولن",
+      "item_type": "subtopic"
+    }
+  ]
+}

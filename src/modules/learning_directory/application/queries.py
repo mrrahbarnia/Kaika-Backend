@@ -22,9 +22,11 @@ class LearningDirectoryQueryService:
         *,
         repo: LearningDirectoryRepository,
         session_maker: async_sessionmaker[AsyncSession],
+        academic_manifest_revision: int,
     ) -> None:
         self._repo = repo
         self._session_maker = session_maker
+        self._academic_manifest_revision = academic_manifest_revision
 
     async def read_catalog_items(
         self,
@@ -129,7 +131,7 @@ class LearningDirectoryQueryService:
 
         track_positions = {track.track_id: track.position for track in tracks}
         structure = AcademicStructureView(
-            manifest_revision=domain.ACADEMIC_STRUCTURE_MANIFEST_REVISION,
+            manifest_revision=self._academic_manifest_revision,
             stages=tuple(
                 EducationStageView(
                     stage_id=stage.stage_id,

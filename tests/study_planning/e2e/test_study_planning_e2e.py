@@ -22,7 +22,10 @@ from src.modules.identity.infra import JWT
 from src.modules.identity.infra.db_models import AccountModel, ProfileModel
 from src.modules.learning_directory import domain as directory_domain
 from src.modules.learning_directory.application import LearningDirectoryBootstrapService
-from src.modules.learning_directory.infra import LearningDirectoryRepository
+from src.modules.learning_directory.infra import (
+    LearningDirectoryRepository,
+    get_bundled_directory_manifests,
+)
 from src.modules.study.application import services as study_services
 from src.modules.study_planning import domain as planning_domain
 from src.modules.study_planning.application import report_services
@@ -30,6 +33,8 @@ from src.modules.study_planning.application import services as planning_services
 from src.shared.entrypoint.dependencies import get_redis_client, get_session_maker
 
 from .support import ContainerEndpoints
+
+DIRECTORY_MANIFESTS = get_bundled_directory_manifests()
 
 
 def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession]:
@@ -73,7 +78,12 @@ def test_daily_plans_and_planned_session_flow(
             outbox_writer=OutboxWriter(PostgresEventRepo()),
         )
         await directory_bootstrap.seed_required_data()
-        await directory_bootstrap.reconcile()
+        await directory_bootstrap.reconcile(
+            catalog_manifest=DIRECTORY_MANIFESTS.catalog,
+            instructor_manifest=DIRECTORY_MANIFESTS.instructors,
+            resource_manifest=DIRECTORY_MANIFESTS.resources,
+            academic_manifest=DIRECTORY_MANIFESTS.academic,
+        )
         student_id, other_student_id, counselor_id, other_counselor_id, admin_id = (
             uuid4(),
             uuid4(),
@@ -83,21 +93,23 @@ def test_daily_plans_and_planned_session_flow(
         )
         now = datetime.now(UTC)
         grade_eleven = next(
-            grade for grade in directory_domain.GRADE_MANIFEST if grade.ordinal == 11
+            grade
+            for grade in DIRECTORY_MANIFESTS.academic.grades
+            if grade.ordinal == 11
         )
         curriculum_id = next(
             item.curriculum_id
-            for item in directory_domain.CURRICULUM_MANIFEST
+            for item in DIRECTORY_MANIFESTS.academic.curricula
             if item.grade_id == grade_eleven.grade_id
         )
         experimental_track_id = next(
             track.track_id
-            for track in directory_domain.ACADEMIC_TRACK_MANIFEST
+            for track in DIRECTORY_MANIFESTS.academic.tracks
             if track.code is directory_domain.AcademicTrackCode.EXPERIMENTAL_SCIENCES
         )
         unrelated_curriculum_id = next(
             item.curriculum_id
-            for item in directory_domain.CURRICULUM_MANIFEST
+            for item in DIRECTORY_MANIFESTS.academic.curricula
             if item.grade_id == grade_eleven.grade_id
             and item.track_id == experimental_track_id
         )
@@ -168,9 +180,9 @@ def test_daily_plans_and_planned_session_flow(
                 )
             )
 
-        catalog_id = directory_domain.CATALOG_ITEM_MANIFEST[0].item_id
-        resource_id = directory_domain.RESOURCE_MANIFEST[0].resource_id
-        instructor_id = directory_domain.INSTRUCTOR_MANIFEST[0].instructor_id
+        catalog_id = DIRECTORY_MANIFESTS.catalog[0].item_id
+        resource_id = DIRECTORY_MANIFESTS.resources[0].resource_id
+        instructor_id = DIRECTORY_MANIFESTS.instructors[0].instructor_id
         target_date = datetime.now(planning_domain.TEHRAN).date() + timedelta(days=1)
         payload: dict[str, object] = {
             "plan_date": target_date.isoformat(),
@@ -719,7 +731,7 @@ def test_daily_plans_and_planned_session_flow(
                 )
                 assert raced_detail.json()["data"]["revision"] == 2
 
-                inactive_catalog_id = directory_domain.CATALOG_ITEM_MANIFEST[-1].item_id
+                inactive_catalog_id = DIRECTORY_MANIFESTS.catalog[-1].item_id
                 async with session_maker.begin() as session:
                     await session.execute(
                         sa.text(

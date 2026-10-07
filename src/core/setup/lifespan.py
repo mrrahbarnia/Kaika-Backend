@@ -10,7 +10,10 @@ from src.modules.events.infrastructure import PostgresEventRepo
 from src.modules.gamification.application import GamificationBootstrapService
 from src.modules.gamification.infra import PostgresGamificationRepository
 from src.modules.learning_directory.application import LearningDirectoryBootstrapService
-from src.modules.learning_directory.infra import LearningDirectoryRepository
+from src.modules.learning_directory.infra import (
+    LearningDirectoryRepository,
+    get_bundled_directory_manifests,
+)
 from src.shared.infra import REDIS_CLIENT, SESSION_MAKER
 
 from .logger import LogConfig
@@ -32,6 +35,7 @@ async def lifespan(application: FastAPI) -> T.AsyncGenerator[None, None]:
         extra={"inserted_gamification_achievement_definitions": inserted_definitions},
     )
 
+    directory_manifests = get_bundled_directory_manifests()
     directory_bootstrap = LearningDirectoryBootstrapService(
         repo=LearningDirectoryRepository(),
         session_maker=SESSION_MAKER,
@@ -43,7 +47,12 @@ async def lifespan(application: FastAPI) -> T.AsyncGenerator[None, None]:
         extra={"inserted_learning_directory_state": inserted_directory_state},
     )
 
-    directory_result = await directory_bootstrap.reconcile()
+    directory_result = await directory_bootstrap.reconcile(
+        catalog_manifest=directory_manifests.catalog,
+        instructor_manifest=directory_manifests.instructors,
+        resource_manifest=directory_manifests.resources,
+        academic_manifest=directory_manifests.academic,
+    )
     logger.info(
         "Learning directory is reconciled.",
         extra={

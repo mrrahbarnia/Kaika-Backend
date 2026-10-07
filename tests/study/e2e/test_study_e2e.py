@@ -20,12 +20,16 @@ from src.modules.events.infrastructure import PostgresEventRepo
 from src.modules.identity import domain as identity_domain
 from src.modules.identity.application import TokenIdentity
 from src.modules.identity.infra import JWT
-from src.modules.learning_directory import domain as directory_domain
 from src.modules.learning_directory.application import LearningDirectoryBootstrapService
-from src.modules.learning_directory.infra import LearningDirectoryRepository
+from src.modules.learning_directory.infra import (
+    LearningDirectoryRepository,
+    get_bundled_directory_manifests,
+)
 from src.shared.entrypoint.dependencies import get_redis_client, get_session_maker
 
 from .support import ContainerEndpoints
+
+DIRECTORY_MANIFESTS = get_bundled_directory_manifests()
 
 
 def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession]:
@@ -63,11 +67,18 @@ def test_study_api_history_membership_sessions_and_outbox(
     session_maker = _configure(study_containers)
 
     async def scenario() -> None:
-        await LearningDirectoryBootstrapService(
+        directory_bootstrap = LearningDirectoryBootstrapService(
             repo=LearningDirectoryRepository(),
             session_maker=session_maker,
             outbox_writer=OutboxWriter(PostgresEventRepo()),
-        ).reconcile()
+        )
+        await directory_bootstrap.seed_required_data()
+        await directory_bootstrap.reconcile(
+            catalog_manifest=DIRECTORY_MANIFESTS.catalog,
+            instructor_manifest=DIRECTORY_MANIFESTS.instructors,
+            resource_manifest=DIRECTORY_MANIFESTS.resources,
+            academic_manifest=DIRECTORY_MANIFESTS.academic,
+        )
         owner_id = uuid7()
         member_id = uuid7()
         outsider_id = uuid7()
@@ -267,9 +278,7 @@ def test_study_api_history_membership_sessions_and_outbox(
                 )
                 assert invalid_catalog.status_code == 404
 
-                selected_catalog_id = directory_domain.CATALOG_ITEM_MANIFEST[
-                    0
-                ].item_id
+                selected_catalog_id = DIRECTORY_MANIFESTS.catalog[0].item_id
                 start = await client.post(
                     f"/v1/study/rooms/{room_id}/sessions",
                     json={

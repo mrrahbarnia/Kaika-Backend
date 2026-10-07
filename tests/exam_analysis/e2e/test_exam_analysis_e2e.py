@@ -32,10 +32,15 @@ from src.modules.identity.infra import JWT
 from src.modules.identity.infra.db_models import AccountModel, ProfileModel
 from src.modules.learning_directory import domain as directory_domain
 from src.modules.learning_directory.application import LearningDirectoryBootstrapService
-from src.modules.learning_directory.infra import LearningDirectoryRepository
+from src.modules.learning_directory.infra import (
+    LearningDirectoryRepository,
+    get_bundled_directory_manifests,
+)
 from src.shared.entrypoint.dependencies import get_session_maker
 
 from .support import ContainerEndpoints
+
+DIRECTORY_MANIFESTS = get_bundled_directory_manifests()
 
 
 def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession]:
@@ -91,9 +96,9 @@ def test_exam_analysis_full_lifecycle_and_openapi(
         discourse_catalog_id = directory_domain.CatalogItemId(
             UUID("01a03939-58cd-7000-8000-000000000001")
         )
-        course_catalog_id = directory_domain.CATALOG_ITEM_MANIFEST[1].item_id
+        course_catalog_id = DIRECTORY_MANIFESTS.catalog[1].item_id
         catalog_manifest: tuple[directory_domain.CatalogManifestItem, ...] = (
-            *directory_domain.CATALOG_ITEM_MANIFEST,
+            *DIRECTORY_MANIFESTS.catalog,
             directory_domain.CatalogManifestItem(
                 item_id=chapter_catalog_id,
                 parent_id=course_catalog_id,
@@ -107,12 +112,17 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 item_type=directory_domain.CatalogItemType.DISCOURSE,
             ),
         )
-        await directory_bootstrap.reconcile(catalog_manifest=catalog_manifest)
+        await directory_bootstrap.reconcile(
+            catalog_manifest=catalog_manifest,
+            instructor_manifest=DIRECTORY_MANIFESTS.instructors,
+            resource_manifest=DIRECTORY_MANIFESTS.resources,
+            academic_manifest=DIRECTORY_MANIFESTS.academic,
+        )
 
         # Pick real catalog item UUIDs from the manifest
-        subject_catalog_id = directory_domain.CATALOG_ITEM_MANIFEST[0].item_id
-        topic_catalog_id = directory_domain.CATALOG_ITEM_MANIFEST[2].item_id
-        subtopic_catalog_id = directory_domain.CATALOG_ITEM_MANIFEST[5].item_id
+        subject_catalog_id = DIRECTORY_MANIFESTS.catalog[0].item_id
+        topic_catalog_id = DIRECTORY_MANIFESTS.catalog[2].item_id
+        subtopic_catalog_id = DIRECTORY_MANIFESTS.catalog[5].item_id
 
         student_a = uuid4()
         student_b = uuid4()
@@ -120,28 +130,30 @@ def test_exam_analysis_full_lifecycle_and_openapi(
         unassigned_counselor_id = uuid4()
         admin_id = uuid4()
         grade_eleven = next(
-            grade for grade in directory_domain.GRADE_MANIFEST if grade.ordinal == 11
+            grade
+            for grade in DIRECTORY_MANIFESTS.academic.grades
+            if grade.ordinal == 11
         )
         mathematics_track_id = next(
             track.track_id
-            for track in directory_domain.ACADEMIC_TRACK_MANIFEST
+            for track in DIRECTORY_MANIFESTS.academic.tracks
             if track.code is directory_domain.AcademicTrackCode.MATHEMATICS
         )
         experimental_track_id = next(
             track.track_id
-            for track in directory_domain.ACADEMIC_TRACK_MANIFEST
+            for track in DIRECTORY_MANIFESTS.academic.tracks
             if track.code
             is directory_domain.AcademicTrackCode.EXPERIMENTAL_SCIENCES
         )
         curriculum_id = next(
             item.curriculum_id
-            for item in directory_domain.CURRICULUM_MANIFEST
+            for item in DIRECTORY_MANIFESTS.academic.curricula
             if item.grade_id == grade_eleven.grade_id
             and item.track_id == mathematics_track_id
         )
         unrelated_curriculum_id = next(
             item.curriculum_id
-            for item in directory_domain.CURRICULUM_MANIFEST
+            for item in DIRECTORY_MANIFESTS.academic.curricula
             if item.grade_id == grade_eleven.grade_id
             and item.track_id == experimental_track_id
         )
