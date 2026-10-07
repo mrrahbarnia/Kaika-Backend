@@ -47,6 +47,13 @@ class ExamComparisonRecord:
     report_data: dict[str, Any] | None
 
 
+@dataclass(frozen=True, kw_only=True)
+class ExamSubjectDetailRecord:
+    student_id: domain.UserId
+    status: domain.ExamAnalysisStatus
+    subject: domain.SubjectResult | None
+
+
 class ExamAnalysisRepo:
     async def add(
         self,
@@ -100,6 +107,84 @@ class ExamAnalysisRepo:
             sa.exists().where(ExamAnalysisModel.id == analysis_id)
         )
         return bool(await session.scalar(statement))
+
+    async def get_subject_detail(
+        self,
+        session: AsyncSession,
+        analysis_id: domain.ExamAnalysisId,
+        subject_id: domain.SubjectId,
+    ) -> ExamSubjectDetailRecord | None:
+        header = (
+            (
+                await session.execute(
+                    sa.select(
+                        ExamAnalysisModel.student_id,
+                        ExamAnalysisModel.status,
+                    ).where(ExamAnalysisModel.id == analysis_id)
+                )
+            )
+            .tuples()
+            .one_or_none()
+        )
+        if header is None:
+            return None
+
+        student_id, analysis_status = header
+        subject_model = await session.scalar(
+            sa.select(ExamSubjectResultModel).where(
+                ExamSubjectResultModel.exam_analysis_id == analysis_id,
+                ExamSubjectResultModel.subject_id == subject_id,
+            )
+        )
+        if subject_model is None:
+            return ExamSubjectDetailRecord(
+                student_id=student_id,
+                status=analysis_status,
+                subject=None,
+            )
+
+        question_models = (
+            await session.scalars(
+                sa.select(ExamQuestionAnalysisModel)
+                .where(
+                    ExamQuestionAnalysisModel.exam_subject_result_id
+                    == subject_model.id
+                )
+                .order_by(ExamQuestionAnalysisModel.question_number)
+            )
+        ).all()
+        questions: dict[int, domain.QuestionAnalysis] = {
+            question_model.question_number: domain.QuestionAnalysis(
+                id=question_model.id,
+                exam_subject_result_id=question_model.exam_subject_result_id,
+                question_number=question_model.question_number,
+                topic_id=question_model.topic_id,
+                response_status=question_model.response_status,
+                reason=question_model.reason,
+                solution_understanding=question_model.solution_understanding,
+                created_at=question_model.created_at,
+                updated_at=question_model.updated_at,
+            )
+            for question_model in question_models
+        }
+        subject = domain.SubjectResult(
+            id=subject_model.id,
+            exam_analysis_id=subject_model.exam_analysis_id,
+            subject_id=subject_model.subject_id,
+            total_questions=subject_model.total_questions,
+            correct=subject_model.correct,
+            wrong=subject_model.wrong,
+            unanswered=subject_model.unanswered,
+            uncertain_correct=subject_model.uncertain_correct,
+            created_at=subject_model.created_at,
+            updated_at=subject_model.updated_at,
+            questions=questions,
+        )
+        return ExamSubjectDetailRecord(
+            student_id=student_id,
+            status=analysis_status,
+            subject=subject,
+        )
 
     async def get_for_deletion(
         self,

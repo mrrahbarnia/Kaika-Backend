@@ -108,6 +108,28 @@ class SubjectResultView:
 
 
 @dataclass(frozen=True, kw_only=True)
+class SubjectQuestionView:
+    id: domain.QuestionAnalysisId
+    question_number: int
+    topic_id: domain.TopicId
+    response_status: domain.ResponseStatus
+    reason: domain.QuestionReason
+    solution_understanding: domain.SolutionUnderstanding
+    created_at: datetime
+
+
+@dataclass(frozen=True, kw_only=True)
+class SubjectQuestionDetailView:
+    total_questions: int
+    correct: int
+    wrong: int
+    unanswered: int
+    uncertain_correct: int
+    created_at: datetime
+    questions: tuple[SubjectQuestionView, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
 class ExamAnalysisDetailView:
     id: domain.ExamAnalysisId
     student_id: domain.UserId

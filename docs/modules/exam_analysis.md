@@ -183,6 +183,19 @@ To provide ultra-fast reads without repeated joins, groupings, and scoring recal
   per-counselor state, unread-only filter, or unread count. Notification consumption
   of the event is outside the current scope.
 
+## Subject Question Detail Reads
+
+- `GET /v1/exam-analyses/{exam_analysis_id}/subjects/{subject_id}` returns one
+  subject result and its question analyses ordered by question number without
+  loading unrelated subjects.
+- The owning student may read this detail while the analysis is `DRAFT`,
+  `PROCESSING`, `COMPLETED`, or `FAILED`.
+- A counselor or administrator may read it only when the analysis is `COMPLETED`
+  and they are currently assigned to the owning student.
+- A staff subject-detail read does not set `counselor_read_at` and does not emit
+  `ExamAnalysisReadByCounselor`; only the completed-report endpoint has that
+  interaction side effect.
+
 ## Completed Exam Comparisons
 
 - `POST /v1/exam-analyses/comparison` compares between two and five distinct

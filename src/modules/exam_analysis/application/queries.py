@@ -28,6 +28,8 @@ from .models import (
     ExamComparisonPointView,
     ExamComparisonSeriesView,
     ExamComparisonView,
+    SubjectQuestionDetailView,
+    SubjectQuestionView,
     to_exam_analysis_detail_view,
 )
 
@@ -276,6 +278,70 @@ class ExamAnalysisQueryService:
                 raise errors.ExamAnalysisAccessDenied("access denied to exam analysis")
 
             return to_exam_analysis_detail_view(analysis)
+
+    async def get_subject_question_detail(
+        self,
+        actor: ActorContext,
+        exam_analysis_id: domain.ExamAnalysisId,
+        subject_id: domain.SubjectId,
+    ) -> SubjectQuestionDetailView:
+        async with self._session_maker() as session:
+            record = await self._repo.get_subject_detail(
+                session,
+                exam_analysis_id,
+                subject_id,
+            )
+            if record is None:
+                raise errors.ExamAnalysisNotFound(
+                    f"exam analysis {exam_analysis_id} not found"
+                )
+
+            if record.student_id != actor.user_id:
+                staff_can_read = (
+                    record.status is domain.ExamAnalysisStatus.COMPLETED
+                    and (actor.is_counselor or actor.is_platform_admin)
+                    and await self._counselor_lookup.is_assigned(
+                        session,
+                        counselor_id=actor.user_id,
+                        student_id=record.student_id,
+                    )
+                )
+                if not staff_can_read:
+                    raise errors.ExamAnalysisAccessDenied(
+                        "access denied to exam subject detail"
+                    )
+
+            if record.subject is None:
+                raise errors.SubjectResultNotFound(
+                    f"subject {subject_id} was not found in exam analysis "
+                    f"{exam_analysis_id}"
+                )
+
+            subject = record.subject
+            questions = tuple(
+                SubjectQuestionView(
+                    id=question.id,
+                    question_number=question.question_number,
+                    topic_id=question.topic_id,
+                    response_status=question.response_status,
+                    reason=question.reason,
+                    solution_understanding=question.solution_understanding,
+                    created_at=question.created_at,
+                )
+                for question in sorted(
+                    subject.questions.values(),
+                    key=lambda item: item.question_number,
+                )
+            )
+            return SubjectQuestionDetailView(
+                total_questions=subject.total_questions,
+                correct=subject.correct,
+                wrong=subject.wrong,
+                unanswered=subject.unanswered,
+                uncertain_correct=subject.uncertain_correct,
+                created_at=subject.created_at,
+                questions=questions,
+            )
 
     async def get_completed_exam_report(
         self,

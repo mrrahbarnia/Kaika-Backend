@@ -126,6 +126,30 @@ class SubjectResultOut(BaseModel):
     questions: list[QuestionAnalysisOut]
 
 
+class SubjectQuestionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: domain.QuestionAnalysisId
+    question_number: int
+    topic_id: domain.TopicId
+    response_status: domain.ResponseStatus
+    reason: domain.QuestionReason
+    solution_understanding: domain.SolutionUnderstanding
+    created_at: datetime
+
+
+class SubjectQuestionDetailOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    total_questions: int
+    correct: int
+    wrong: int
+    unanswered: int
+    uncertain_correct: int
+    created_at: datetime
+    questions: tuple[SubjectQuestionOut, ...]
+
+
 class ExamAnalysisDetailOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

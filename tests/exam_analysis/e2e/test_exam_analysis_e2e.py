@@ -521,6 +521,26 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 assert save_full_q.status_code == 200
                 assert save_full_q.json()["data"]["version"] == 4
 
+                draft_subject_detail = await client.get(
+                    f"/v1/exam-analyses/{exam_id}/subjects/{subject_catalog_id}",
+                    headers=headers_a,
+                )
+                assert draft_subject_detail.status_code == 200
+                assert [
+                    question["question_number"]
+                    for question in draft_subject_detail.json()["data"]["questions"]
+                ] == [1, 2, 3, 4]
+                counselor_draft_subject_detail = await client.get(
+                    f"/v1/exam-analyses/{exam_id}/subjects/{subject_catalog_id}",
+                    headers=counselor_headers,
+                )
+                assert counselor_draft_subject_detail.status_code == 403
+                other_student_draft_subject_detail = await client.get(
+                    f"/v1/exam-analyses/{exam_id}/subjects/{subject_catalog_id}",
+                    headers=headers_b,
+                )
+                assert other_student_draft_subject_detail.status_code == 403
+
                 async with session_maker.begin() as session:
                     await session.execute(
                         sa.update(ExamQuestionAnalysisModel)
@@ -643,6 +663,108 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 assert len(detail_data["subjects"]) == 1
                 assert len(detail_data["subjects"][0]["questions"]) == 4
                 assert "report" not in detail_data
+
+                subject_detail_resp = await client.get(
+                    f"/v1/exam-analyses/{exam_id}/subjects/{subject_catalog_id}",
+                    headers=headers_a,
+                )
+                assert subject_detail_resp.status_code == 200
+                subject_detail: dict[str, Any] = subject_detail_resp.json()["data"]
+                assert set(subject_detail) == {
+                    "total_questions",
+                    "correct",
+                    "wrong",
+                    "unanswered",
+                    "uncertain_correct",
+                    "created_at",
+                    "questions",
+                }
+                assert subject_detail["total_questions"] == 10
+                assert subject_detail["correct"] == 7
+                assert subject_detail["wrong"] == 2
+                assert subject_detail["unanswered"] == 1
+                assert subject_detail["uncertain_correct"] == 1
+                assert [
+                    question["question_number"]
+                    for question in subject_detail["questions"]
+                ] == [1, 2, 3, 4]
+                assert all(
+                    set(question)
+                    == {
+                        "id",
+                        "question_number",
+                        "topic_id",
+                        "response_status",
+                        "reason",
+                        "solution_understanding",
+                        "created_at",
+                    }
+                    for question in subject_detail["questions"]
+                )
+
+                missing_subject_detail = await client.get(
+                    f"/v1/exam-analyses/{exam_id}/subjects/{uuid4()}",
+                    headers=headers_a,
+                )
+                assert missing_subject_detail.status_code == 404
+                missing_exam_subject_detail = await client.get(
+                    f"/v1/exam-analyses/{uuid4()}/subjects/{subject_catalog_id}",
+                    headers=headers_a,
+                )
+                assert missing_exam_subject_detail.status_code == 404
+                malformed_subject_detail = await client.get(
+                    f"/v1/exam-analyses/{exam_id}/subjects/not-a-uuid",
+                    headers=headers_a,
+                )
+                assert malformed_subject_detail.status_code == 422
+
+                for lifecycle_status in (
+                    exam_domain.ExamAnalysisStatus.PROCESSING,
+                    exam_domain.ExamAnalysisStatus.FAILED,
+                ):
+                    async with session_maker.begin() as session:
+                        await session.execute(
+                            sa.update(ExamAnalysisModel)
+                            .where(
+                                ExamAnalysisModel.id
+                                == exam_domain.ExamAnalysisId(UUID(exam_id))
+                            )
+                            .values(
+                                {
+                                    ExamAnalysisModel.status: lifecycle_status,
+                                    ExamAnalysisModel.completed_at: None,
+                                }
+                            )
+                        )
+                    owner_lifecycle_detail = await client.get(
+                        f"/v1/exam-analyses/{exam_id}/subjects/{subject_catalog_id}",
+                        headers=headers_a,
+                    )
+                    assert owner_lifecycle_detail.status_code == 200
+                    counselor_lifecycle_detail = await client.get(
+                        f"/v1/exam-analyses/{exam_id}/subjects/{subject_catalog_id}",
+                        headers=counselor_headers,
+                    )
+                    assert counselor_lifecycle_detail.status_code == 403
+
+                async with session_maker.begin() as session:
+                    await session.execute(
+                        sa.update(ExamAnalysisModel)
+                        .where(
+                            ExamAnalysisModel.id
+                            == exam_domain.ExamAnalysisId(UUID(exam_id))
+                        )
+                        .values(
+                            {
+                                ExamAnalysisModel.status: (
+                                    exam_domain.ExamAnalysisStatus.COMPLETED
+                                ),
+                                ExamAnalysisModel.completed_at: datetime.fromisoformat(
+                                    completed_data["completed_at"]
+                                ),
+                            }
+                        )
+                    )
 
                 # Report projection
                 report_resp = await client.get(
@@ -941,6 +1063,22 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 )
                 assert unassigned_admin_report.status_code == 403
 
+                counselor_subject_detail = await client.get(
+                    f"/v1/exam-analyses/{exam_id}/subjects/{subject_catalog_id}",
+                    headers=counselor_headers,
+                )
+                assert counselor_subject_detail.status_code == 200
+                unassigned_counselor_subject_detail = await client.get(
+                    f"/v1/exam-analyses/{exam_id}/subjects/{subject_catalog_id}",
+                    headers=unassigned_counselor_headers,
+                )
+                assert unassigned_counselor_subject_detail.status_code == 403
+                unassigned_admin_subject_detail = await client.get(
+                    f"/v1/exam-analyses/{exam_id}/subjects/{subject_catalog_id}",
+                    headers=admin_headers,
+                )
+                assert unassigned_admin_subject_detail.status_code == 403
+
                 async with session_maker() as session:
                     denied_read_at = await session.scalar(
                         sa.select(ExamAnalysisModel.counselor_read_at).where(
@@ -1072,6 +1210,11 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                     headers=admin_headers,
                 )
                 assert assigned_admin_report.status_code == 200
+                assigned_admin_subject_detail = await client.get(
+                    f"/v1/exam-analyses/{exam_id}/subjects/{subject_catalog_id}",
+                    headers=admin_headers,
+                )
+                assert assigned_admin_subject_detail.status_code == 200
 
                 assigned_admin_list = await client.get(
                     f"/v1/exam-analyses/students/{student_a}",
@@ -1324,6 +1467,27 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 detail_success_schema: dict[str, Any] = detail_operation["responses"][
                     "200"
                 ]["content"]["application/json"]["schema"]
+                subject_detail_operation: dict[str, Any] = paths[
+                    "/v1/exam-analyses/{exam_analysis_id}/subjects/{subject_id}"
+                ]["get"]
+                assert subject_detail_operation["summary"] == (
+                    "Get subject question details"
+                )
+                assert subject_detail_operation["responses"]["200"]["description"] == (
+                    "Subject question details retrieved."
+                )
+                assert set(subject_detail_operation["responses"]) >= {
+                    "200",
+                    "401",
+                    "403",
+                    "404",
+                    "422",
+                }
+                subject_detail_success_schema: dict[str, Any] = (
+                    subject_detail_operation["responses"]["200"]["content"][
+                        "application/json"
+                    ]["schema"]
+                )
                 report_success_schema: dict[str, Any] = paths[
                     "/v1/exam-analyses/{exam_analysis_id}/report"
                 ]["get"]["responses"]["200"]["content"]["application/json"][
@@ -1331,6 +1495,9 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 ]
                 assert detail_success_schema["$ref"].endswith(
                     "HTTPResponse_ExamAnalysisDetailOut_"
+                )
+                assert subject_detail_success_schema["$ref"].endswith(
+                    "HTTPResponse_SubjectQuestionDetailOut_"
                 )
                 assert report_success_schema["$ref"].endswith(
                     "HTTPResponse_ExamAnalysisReportOut_"

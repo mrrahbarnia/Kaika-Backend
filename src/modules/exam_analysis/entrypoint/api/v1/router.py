@@ -632,6 +632,49 @@ async def get_exam_report(
     )
 
 
+@router.get(
+    "/{exam_analysis_id}/subjects/{subject_id}",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.SubjectQuestionDetailOut],
+    response_description="Subject question details retrieved.",
+    summary="Get subject question details",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "Authentication credentials were not provided.",
+            status.HTTP_403_FORBIDDEN: "Access denied to exam subject detail.",
+            status.HTTP_404_NOT_FOUND: "Exam analysis or subject result not found.",
+            status.HTTP_422_UNPROCESSABLE_CONTENT: "The path parameters are invalid.",
+        }
+    ),
+)
+async def get_subject_question_detail(
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    exam_analysis_id: domain.ExamAnalysisId,
+    subject_id: domain.SubjectId,
+    query_service: Annotated[
+        application.ExamAnalysisQueryService,
+        Depends(dependencies.get_exam_analysis_query_service),
+    ],
+) -> HTTPResponse[dtos.SubjectQuestionDetailOut]:
+    try:
+        result = await query_service.get_subject_question_detail(
+            _actor(identity),
+            exam_analysis_id,
+            subject_id,
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse[dtos.SubjectQuestionDetailOut](
+        success=True,
+        message="Subject question details retrieved.",
+        data=dtos.SubjectQuestionDetailOut.model_validate(
+            result,
+            from_attributes=True,
+        ),
+    )
+
+
 @router.put(
     "/{exam_analysis_id}/subjects/{subject_id}",
     status_code=status.HTTP_200_OK,
