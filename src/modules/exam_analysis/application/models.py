@@ -35,6 +35,13 @@ class UpsertSubjectResultCommand:
 
 
 @dataclass(frozen=True, kw_only=True)
+class DeleteSubjectResultCommand:
+    exam_analysis_id: domain.ExamAnalysisId
+    subject_id: domain.SubjectId
+    version: int
+
+
+@dataclass(frozen=True, kw_only=True)
 class QuestionAnalysisInput:
     question_number: int
     topic_id: domain.TopicId

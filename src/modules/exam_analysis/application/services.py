@@ -20,6 +20,7 @@ from .models import (
     CreatePeriodWindowCommand,
     CursorPage,
     DeleteExamAnalysisDraftCommand,
+    DeleteSubjectResultCommand,
     ExamAnalysisDetailView,
     PeriodWindowView,
     UpdateExamAnalysisDraftCommand,
@@ -242,6 +243,63 @@ class ExamAnalysisService:
                 session, analysis, expected_version=expected_version
             )
             return to_exam_analysis_detail_view(analysis)
+
+    async def delete_subject_result(
+        self,
+        actor: ActorContext,
+        command: DeleteSubjectResultCommand,
+    ) -> None:
+        if not actor.is_student:
+            raise errors.ExamAnalysisAccessDenied(
+                "only students can delete exam analysis subjects"
+            )
+
+        async with self._session_maker.begin() as session:
+            now = _now()
+            analysis = await self._repo.get_for_subject_mutation(
+                session, command.exam_analysis_id, command.subject_id
+            )
+            if analysis is None:
+                raise errors.ExamAnalysisNotFound(
+                    f"exam analysis {command.exam_analysis_id} not found"
+                )
+
+            if analysis.student_id != actor.user_id:
+                raise errors.ExamAnalysisAccessDenied("access denied to exam analysis")
+
+            if analysis.status is not domain.ExamAnalysisStatus.DRAFT:
+                raise domain.ExamAnalysisCannotBeModified(
+                    "only draft exam analysis subjects can be deleted"
+                )
+
+            if analysis.version != command.version:
+                raise errors.ExamAnalysisVersionConflict(
+                    f"version conflict: expected {command.version}, current {analysis.version}"
+                )
+
+            expected_version = analysis.version
+            removed_subject = analysis.remove_subject(
+                subject_id=command.subject_id,
+                at=now,
+            )
+            if removed_subject is None:
+                raise errors.SubjectResultNotFound(
+                    f"subject result {command.subject_id} not found in this exam analysis"
+                )
+
+            deleted = await self._repo.delete_subject_result(
+                session,
+                analysis_id=analysis.id,
+                subject_id=command.subject_id,
+            )
+            if not deleted:
+                raise errors.SubjectResultNotFound(
+                    f"subject result {command.subject_id} not found in this exam analysis"
+                )
+
+            await self._repo.update(
+                session, analysis, expected_version=expected_version
+            )
 
     async def batch_upsert_question_analyses(
         self,

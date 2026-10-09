@@ -76,7 +76,11 @@ The `exam_analysis` module owns a student's **retrospective analysis of an exam*
   curriculum. Completion validates the complete draft again, so changing curriculum
   while a draft is open can make old selections ineligible until corrected.
 - **Single Active Draft**: A student can have at most one active `DRAFT` at any given time. Creating a second draft is rejected (`ExamAnalysisDraftAlreadyExists`) and guarded at the DB level by a partial unique index (`uq_exam_analyses_student_draft`).
-- **Creator-Only Draft Operations**: Only the student creator can update header info (`PATCH /v1/exam-analyses/{id}`), upsert subjects/questions, or delete the draft (`DELETE /v1/exam-analyses/{id}`).
+- **Creator-Only Draft Operations**: Only the student creator can update header info (`PATCH /v1/exam-analyses/{id}`), upsert or delete subjects, upsert questions, or delete the draft (`DELETE /v1/exam-analyses/{id}`).
+- **Subject Deletion**: `DELETE /v1/exam-analyses/{id}/subjects/{subject_id}?version=N`
+  hard deletes an existing subject result and its question analyses from a draft.
+  It requires the current aggregate version, increments that version on success,
+  and permits deleting the final subject because drafts may be incomplete.
 - **Draft Deletion**: Hard deletes the draft exam row and child records, releasing the quota slot and draft lock.
 - Maximum count invariants:
   - `count(WRONG questions) <= SubjectResult.wrong`

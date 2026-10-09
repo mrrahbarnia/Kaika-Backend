@@ -381,6 +381,26 @@ class ExamAnalysis(AggregateRoot):
 
         return subject
 
+    def remove_subject(
+        self,
+        *,
+        subject_id: types.SubjectId,
+        at: datetime | None = None,
+    ) -> SubjectResult | None:
+        if self.status is not types.ExamAnalysisStatus.DRAFT:
+            raise errors.ExamAnalysisCannotBeModified(
+                "only draft exam analyses can be updated"
+            )
+
+        subject = self.subjects.pop(subject_id, None)
+        if subject is None:
+            return None
+
+        now = at or _now()
+        self.version += 1
+        self.updated_at = now
+        return subject
+
     def upsert_questions(
         self,
         *,

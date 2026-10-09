@@ -468,6 +468,24 @@ class ExamAnalysisRepo:
         )
         await session.execute(statement)
 
+    async def delete_subject_result(
+        self,
+        session: AsyncSession,
+        *,
+        analysis_id: domain.ExamAnalysisId,
+        subject_id: domain.SubjectId,
+    ) -> bool:
+        statement = (
+            sa.delete(ExamSubjectResultModel)
+            .where(
+                ExamSubjectResultModel.exam_analysis_id == analysis_id,
+                ExamSubjectResultModel.subject_id == subject_id,
+            )
+            .returning(ExamSubjectResultModel.id)
+        )
+        deleted_id = await session.scalar(statement)
+        return deleted_id is not None
+
     async def save_question_analyses(
         self,
         session: AsyncSession,

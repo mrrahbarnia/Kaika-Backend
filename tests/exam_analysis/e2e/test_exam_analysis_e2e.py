@@ -916,23 +916,146 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 deleted_subject_result_id = exam_domain.SubjectResultId(
                     UUID(deletion_subject.json()["data"]["subjects"][0]["id"])
                 )
+                deletion_question_payload: dict[str, Any] = {
+                    "version": 2,
+                    "questions": [
+                        {
+                            "question_number": 1,
+                            "topic_id": str(topic_catalog_id),
+                            "response_status": "wrong",
+                            "reason": "not_studied",
+                            "solution_understanding": "self_understood",
+                        }
+                    ],
+                }
                 deletion_question = await client.put(
                     f"/v1/exam-analyses/{second_exam_id}/subjects/{subject_catalog_id}/questions",
-                    json={
-                        "version": 2,
-                        "questions": [
-                            {
-                                "question_number": 1,
-                                "topic_id": str(topic_catalog_id),
-                                "response_status": "wrong",
-                                "reason": "not_studied",
-                                "solution_understanding": "self_understood",
-                            }
-                        ],
-                    },
+                    json=deletion_question_payload,
                     headers=headers_a,
                 )
                 assert deletion_question.status_code == 200
+
+                missing_delete_version = await client.delete(
+                    f"/v1/exam-analyses/{second_exam_id}/subjects/{subject_catalog_id}",
+                    headers=headers_a,
+                )
+                assert missing_delete_version.status_code == 422
+                invalid_delete_version = await client.delete(
+                    f"/v1/exam-analyses/{second_exam_id}/subjects/{subject_catalog_id}",
+                    params={"version": 0},
+                    headers=headers_a,
+                )
+                assert invalid_delete_version.status_code == 422
+                other_student_delete = await client.delete(
+                    f"/v1/exam-analyses/{second_exam_id}/subjects/{subject_catalog_id}",
+                    params={"version": 3},
+                    headers=headers_b,
+                )
+                assert other_student_delete.status_code == 403
+                counselor_delete = await client.delete(
+                    f"/v1/exam-analyses/{second_exam_id}/subjects/{subject_catalog_id}",
+                    params={"version": 3},
+                    headers=counselor_headers,
+                )
+                assert counselor_delete.status_code == 403
+                stale_subject_delete = await client.delete(
+                    f"/v1/exam-analyses/{second_exam_id}/subjects/{subject_catalog_id}",
+                    params={"version": 2},
+                    headers=headers_a,
+                )
+                assert stale_subject_delete.status_code == 409
+                missing_subject_delete = await client.delete(
+                    f"/v1/exam-analyses/{second_exam_id}/subjects/{uuid4()}",
+                    params={"version": 3},
+                    headers=headers_a,
+                )
+                assert missing_subject_delete.status_code == 404
+                missing_exam_subject_delete = await client.delete(
+                    f"/v1/exam-analyses/{uuid4()}/subjects/{subject_catalog_id}",
+                    params={"version": 1},
+                    headers=headers_a,
+                )
+                assert missing_exam_subject_delete.status_code == 404
+
+                delete_subject = await client.delete(
+                    f"/v1/exam-analyses/{second_exam_id}/subjects/{subject_catalog_id}",
+                    params={"version": 3},
+                    headers=headers_a,
+                )
+                assert delete_subject.status_code == 200
+                assert delete_subject.json() == {
+                    "success": True,
+                    "message": "Subject result deleted.",
+                    "data": None,
+                }
+                async with session_maker() as session:
+                    persisted_version = await session.scalar(
+                        sa.select(ExamAnalysisModel.version).where(
+                            ExamAnalysisModel.id
+                            == exam_domain.ExamAnalysisId(UUID(second_exam_id))
+                        )
+                    )
+                    remaining_subjects = await session.scalar(
+                        sa.select(sa.func.count())
+                        .select_from(ExamSubjectResultModel)
+                        .where(
+                            ExamSubjectResultModel.exam_analysis_id
+                            == exam_domain.ExamAnalysisId(UUID(second_exam_id))
+                        )
+                    )
+                    remaining_questions = await session.scalar(
+                        sa.select(sa.func.count())
+                        .select_from(ExamQuestionAnalysisModel)
+                        .where(
+                            ExamQuestionAnalysisModel.exam_subject_result_id
+                            == deleted_subject_result_id
+                        )
+                    )
+                    assert persisted_version == 4
+                    assert remaining_subjects == 0
+                    assert remaining_questions == 0
+
+                repeated_subject_delete = await client.delete(
+                    f"/v1/exam-analyses/{second_exam_id}/subjects/{subject_catalog_id}",
+                    params={"version": 4},
+                    headers=headers_a,
+                )
+                assert repeated_subject_delete.status_code == 404
+
+                restored_subject = await client.put(
+                    f"/v1/exam-analyses/{second_exam_id}/subjects/{subject_catalog_id}",
+                    json={
+                        "version": 4,
+                        "total_questions": 1,
+                        "correct": 0,
+                        "wrong": 1,
+                        "unanswered": 0,
+                        "uncertain_correct": 0,
+                    },
+                    headers=headers_a,
+                )
+                assert restored_subject.status_code == 200
+                restored_subject_result_id = exam_domain.SubjectResultId(
+                    UUID(restored_subject.json()["data"]["subjects"][0]["id"])
+                )
+                restored_question_payload: dict[str, Any] = {
+                    "version": 5,
+                    "questions": [
+                        {
+                            "question_number": 1,
+                            "topic_id": str(topic_catalog_id),
+                            "response_status": "wrong",
+                            "reason": "not_studied",
+                            "solution_understanding": "self_understood",
+                        }
+                    ],
+                }
+                restored_question = await client.put(
+                    f"/v1/exam-analyses/{second_exam_id}/subjects/{subject_catalog_id}/questions",
+                    json=restored_question_payload,
+                    headers=headers_a,
+                )
+                assert restored_question.status_code == 200
 
                 delete_draft = await client.delete(
                     f"/v1/exam-analyses/{second_exam_id}",
@@ -956,7 +1079,7 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                         .select_from(ExamQuestionAnalysisModel)
                         .where(
                             ExamQuestionAnalysisModel.exam_subject_result_id
-                            == deleted_subject_result_id
+                            == restored_subject_result_id
                         )
                     )
                     assert remaining_subjects == 0
@@ -1351,6 +1474,13 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 )
                 assert invalid_post_comp.status_code == 409
 
+                completed_subject_delete = await client.delete(
+                    f"/v1/exam-analyses/{exam_id}/subjects/{subject_catalog_id}",
+                    params={"version": 5},
+                    headers=headers_a,
+                )
+                assert completed_subject_delete.status_code == 409
+
                 # Completed analyses are immutable, including question corrections.
                 corrected_questions_payload: dict[str, Any] = {
                     "version": 5,
@@ -1481,6 +1611,31 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                     "401",
                     "403",
                     "404",
+                    "422",
+                }
+                subject_delete_operation: dict[str, Any] = paths[
+                    "/v1/exam-analyses/{exam_analysis_id}/subjects/{subject_id}"
+                ]["delete"]
+                assert subject_delete_operation["summary"] == (
+                    "Delete subject result from draft exam analysis"
+                )
+                assert subject_delete_operation["responses"]["200"]["description"] == (
+                    "Subject result deleted."
+                )
+                assert {
+                    parameter["name"]: parameter["in"]
+                    for parameter in subject_delete_operation["parameters"]
+                } == {
+                    "exam_analysis_id": "path",
+                    "subject_id": "path",
+                    "version": "query",
+                }
+                assert set(subject_delete_operation["responses"]) >= {
+                    "200",
+                    "401",
+                    "403",
+                    "404",
+                    "409",
                     "422",
                 }
                 subject_detail_success_schema: dict[str, Any] = (

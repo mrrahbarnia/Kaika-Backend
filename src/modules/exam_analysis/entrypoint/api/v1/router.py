@@ -726,6 +726,54 @@ async def upsert_subject_result(
     )
 
 
+@router.delete(
+    "/{exam_analysis_id}/subjects/{subject_id}",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[None],
+    response_description="Subject result deleted.",
+    summary="Delete subject result from draft exam analysis",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "Authentication credentials were not provided.",
+            status.HTTP_403_FORBIDDEN: "Only the student creator may delete the subject result.",
+            status.HTTP_404_NOT_FOUND: "Exam analysis or subject result not found.",
+            status.HTTP_409_CONFLICT: "Only draft exam analysis subjects can be deleted, or the version conflicts.",
+            status.HTTP_422_UNPROCESSABLE_CONTENT: "The path parameters or version are invalid.",
+        }
+    ),
+)
+async def delete_subject_result(
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    exam_analysis_id: domain.ExamAnalysisId,
+    subject_id: domain.SubjectId,
+    service: Annotated[
+        application.ExamAnalysisService,
+        Depends(dependencies.get_exam_analysis_service),
+    ],
+    version: Annotated[
+        int,
+        Query(gt=0, description="Last-seen exam analysis aggregate version."),
+    ],
+) -> HTTPResponse[None]:
+    try:
+        await service.delete_subject_result(
+            _actor(identity),
+            application.DeleteSubjectResultCommand(
+                exam_analysis_id=exam_analysis_id,
+                subject_id=subject_id,
+                version=version,
+            ),
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse[None](
+        success=True,
+        message="Subject result deleted.",
+        data=None,
+    )
+
+
 @router.put(
     "/{exam_analysis_id}/subjects/{subject_id}/questions",
     status_code=status.HTTP_200_OK,

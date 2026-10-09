@@ -392,6 +392,57 @@ def test_upsert_subject_in_draft_adds_and_updates() -> None:
 
 
 @pytest.mark.domain
+def test_remove_subject_from_draft_removes_its_questions_and_updates_revision() -> None:
+    analysis = _analysis()
+    sub_id = _subject_id()
+    subject = analysis.upsert_subject(
+        subject_id=sub_id,
+        total_questions=1,
+        correct=0,
+        wrong=1,
+        unanswered=0,
+        uncertain_correct=0,
+        at=NOW + timedelta(minutes=1),
+    )
+    question = _question_analysis(
+        exam_subject_result_id=subject.id,
+        question_number=1,
+    )
+    analysis.upsert_questions(
+        subject_id=sub_id,
+        incoming_questions=[question],
+        at=NOW + timedelta(minutes=2),
+    )
+    removed_at = NOW + timedelta(minutes=3)
+
+    removed = analysis.remove_subject(subject_id=sub_id, at=removed_at)
+
+    assert removed is not None
+    assert removed is subject
+    assert tuple(removed.questions) == (1,)
+    assert removed.questions[1].response_status is domain.ResponseStatus.WRONG
+    assert analysis.subjects == {}
+    assert analysis.version == 4
+    assert analysis.updated_at == removed_at
+
+
+@pytest.mark.domain
+def test_remove_missing_subject_does_not_change_draft() -> None:
+    analysis = _analysis()
+    original_version = analysis.version
+    original_updated_at = analysis.updated_at
+
+    removed = analysis.remove_subject(
+        subject_id=_subject_id(),
+        at=NOW + timedelta(minutes=1),
+    )
+
+    assert removed is None
+    assert analysis.version == original_version
+    assert analysis.updated_at == original_updated_at
+
+
+@pytest.mark.domain
 def test_upsert_questions_allows_incremental_saving_in_draft() -> None:
     analysis = _analysis()
     sub_id = _subject_id()
@@ -1063,6 +1114,9 @@ def test_completed_analysis_rejects_subject_mutations() -> None:
             unanswered=0,
             uncertain_correct=0,
         )
+
+    with pytest.raises(domain.ExamAnalysisCannotBeModified):
+        analysis.remove_subject(subject_id=sub_id)
 
 
 @pytest.mark.domain
