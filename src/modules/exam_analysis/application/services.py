@@ -375,7 +375,12 @@ class ExamAnalysisService:
             await self._repo.update(
                 session, analysis, expected_version=expected_version
             )
-            return to_exam_analysis_detail_view(analysis)
+            refreshed_analysis = await self._repo.get_by_id(session, analysis.id)
+            if refreshed_analysis is None:
+                raise errors.ExamAnalysisNotFound(
+                    f"exam analysis {analysis.id} not found"
+                )
+            return to_exam_analysis_detail_view(refreshed_analysis)
 
     async def complete(
         self,

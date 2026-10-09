@@ -1143,9 +1143,9 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                     json={
                         "version": 3,
                         "total_questions": 1,
-                        "correct": 1,
+                        "correct": 0,
                         "wrong": 0,
-                        "unanswered": 0,
+                        "unanswered": 1,
                         "uncertain_correct": 0,
                     },
                     headers=headers_a,
@@ -1172,6 +1172,50 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                     returned_by_subject[str(second_subject_catalog_id)]["questions"]
                     == []
                 )
+
+                second_response_question_payload: dict[str, Any] = {
+                    "version": 4,
+                    "questions": [
+                        {
+                            "question_number": 1,
+                            "topic_id": str(topic_catalog_id),
+                            "response_status": "unanswered",
+                            "reason": "time_shortage",
+                            "solution_understanding": "self_understood",
+                        }
+                    ],
+                }
+                second_response_question = await client.put(
+                    f"/v1/exam-analyses/{response_exam_id}/subjects/"
+                    f"{second_subject_catalog_id}/questions",
+                    json=second_response_question_payload,
+                    headers=headers_a,
+                )
+                assert second_response_question.status_code == 200
+                complete_question_data = second_response_question.json()["data"]
+                assert complete_question_data["version"] == 5
+                question_response_subjects: list[dict[str, Any]] = (
+                    complete_question_data["subjects"]
+                )
+                assert [
+                    subject["subject_id"] for subject in question_response_subjects
+                ] == sorted((str(subject_catalog_id), str(second_subject_catalog_id)))
+                question_response_by_subject: dict[str, dict[str, Any]] = {
+                    subject["subject_id"]: subject
+                    for subject in question_response_subjects
+                }
+                assert [
+                    question["question_number"]
+                    for question in question_response_by_subject[
+                        str(subject_catalog_id)
+                    ]["questions"]
+                ] == [1]
+                assert [
+                    question["question_number"]
+                    for question in question_response_by_subject[
+                        str(second_subject_catalog_id)
+                    ]["questions"]
+                ] == [1]
 
                 delete_response_exam = await client.delete(
                     f"/v1/exam-analyses/{response_exam_id}",
