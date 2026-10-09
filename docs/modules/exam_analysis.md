@@ -163,8 +163,10 @@ To provide ultra-fast reads without repeated joins, groupings, and scoring recal
 ## Exam Analysis List Reads
 
 - `GET /v1/exam-analyses` lists the authenticated student's analyses in
-  `(exam_date DESC, id DESC)` order. It supports optional lifecycle-status and
-  inclusive exam-date bounds with cursor pagination.
+  `(exam_date DESC, id DESC)` order. It supports an optional lifecycle status and
+  up to 12 inclusive exam-date ranges with cursor pagination. Ranges are supplied
+  by repeating `period=YYYY-MM-DD,YYYY-MM-DD`; an analysis is included when its
+  exam date belongs to any supplied range.
 - Student-facing lifecycle statuses are limited to `DRAFT`, `PROCESSING`, and
   `COMPLETED`. The internal `FAILED` state is represented as `PROCESSING` in all
   student responses. Filtering by `PROCESSING` includes analyses whose internal
@@ -172,7 +174,8 @@ To provide ultra-fast reads without repeated joins, groupings, and scoring recal
   filter value.
 - `GET /v1/exam-analyses/students/{student_id}` lists only `COMPLETED` analyses for
   a student currently assigned to the calling counselor or administrator. It
-  supports the same date bounds and cursor pagination but no caller-selected status.
+  supports the same repeated date ranges and cursor pagination but no
+  caller-selected status.
 - Student list items contain only the analysis ID, title, lifecycle status, and exam
   date. Assigned-student list items also contain `is_read`, which reports whether
   any assigned counselor or administrator has successfully retrieved that completed

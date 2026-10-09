@@ -91,6 +91,16 @@ class StudentExamAnalysisStatus(StrEnum):
     COMPLETED = auto()
 
 
+@dataclass(frozen=True, kw_only=True)
+class ExamDateRange:
+    start_date: date
+    end_date: date
+
+    def __post_init__(self) -> None:
+        if self.start_date > self.end_date:
+            raise ValueError("period start date must not be after end date")
+
+
 def to_student_exam_analysis_status(
     status: domain.ExamAnalysisStatus,
 ) -> StudentExamAnalysisStatus:

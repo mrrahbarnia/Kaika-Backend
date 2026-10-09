@@ -875,7 +875,11 @@ def test_exam_analysis_full_lifecycle_and_openapi(
 
                 first_page = await client.get(
                     "/v1/exam-analyses",
-                    params={"limit": 1},
+                    params=[
+                        ("limit", "1"),
+                        ("period", "2026-09-20,2026-09-20"),
+                        ("period", "2026-09-19,2026-09-19"),
+                    ],
                     headers=headers_a,
                 )
                 assert first_page.status_code == 200
@@ -896,6 +900,10 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                     params={
                         "limit": 1,
                         "cursor": first_page_data["next_cursor"],
+                        "period": [
+                            "2026-09-20,2026-09-20",
+                            "2026-09-19,2026-09-19",
+                        ],
                     },
                     headers=headers_a,
                 )
@@ -913,7 +921,13 @@ def test_exam_analysis_full_lifecycle_and_openapi(
 
                 completed_list = await client.get(
                     "/v1/exam-analyses",
-                    params={"status": "completed"},
+                    params={
+                        "status": "completed",
+                        "period": [
+                            "2026-09-20,2026-09-20",
+                            "2026-09-19,2026-09-19",
+                        ],
+                    },
                     headers=headers_a,
                 )
                 assert completed_list.status_code == 200
@@ -921,28 +935,38 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                     item["id"] for item in completed_list.json()["data"]["items"]
                 ] == [exam_id]
 
-                exact_date_list = await client.get(
+                disjoint_period_list = await client.get(
                     "/v1/exam-analyses",
                     params={
-                        "exam_date_from": "2026-09-20",
-                        "exam_date_to": "2026-09-20",
+                        "period": [
+                            "2026-09-20,2026-09-20",
+                            "2026-09-18,2026-09-18",
+                        ],
                     },
                     headers=headers_a,
                 )
-                assert exact_date_list.status_code == 200
+                assert disjoint_period_list.status_code == 200
                 assert [
-                    item["id"] for item in exact_date_list.json()["data"]["items"]
+                    item["id"]
+                    for item in disjoint_period_list.json()["data"]["items"]
                 ] == [exam_id]
 
-                upper_bound_list = await client.get(
+                overlapping_period_list = await client.get(
                     "/v1/exam-analyses",
-                    params={"exam_date_to": "2026-09-19"},
+                    params={
+                        "period": [
+                            "2026-09-19,2026-09-20",
+                            "2026-09-20,2026-09-20",
+                            "2026-09-19,2026-09-20",
+                        ],
+                    },
                     headers=headers_a,
                 )
-                assert upper_bound_list.status_code == 200
+                assert overlapping_period_list.status_code == 200
                 assert [
-                    item["id"] for item in upper_bound_list.json()["data"]["items"]
-                ] == [second_exam_id]
+                    item["id"]
+                    for item in overlapping_period_list.json()["data"]["items"]
+                ] == [exam_id, second_exam_id]
 
                 deletion_subject = await client.put(
                     f"/v1/exam-analyses/{second_exam_id}/subjects/{subject_catalog_id}",
@@ -1279,13 +1303,36 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 assert invalid_cursor.status_code == 400
                 reversed_range = await client.get(
                     "/v1/exam-analyses",
-                    params={
-                        "exam_date_from": "2026-09-21",
-                        "exam_date_to": "2026-09-20",
-                    },
+                    params={"period": "2026-09-21,2026-09-20"},
                     headers=headers_a,
                 )
                 assert reversed_range.status_code == 400
+                malformed_period = await client.get(
+                    "/v1/exam-analyses",
+                    params={"period": "2026-09-20"},
+                    headers=headers_a,
+                )
+                assert malformed_period.status_code == 422
+                invalid_period_date = await client.get(
+                    "/v1/exam-analyses",
+                    params={"period": "2026-09-31,2026-10-01"},
+                    headers=headers_a,
+                )
+                assert invalid_period_date.status_code == 422
+                too_many_periods = await client.get(
+                    "/v1/exam-analyses",
+                    params={
+                        "period": ["2026-09-20,2026-09-20"] * 13,
+                    },
+                    headers=headers_a,
+                )
+                assert too_many_periods.status_code == 422
+                legacy_date_filter = await client.get(
+                    "/v1/exam-analyses",
+                    params={"exam_date_from": "2026-09-20"},
+                    headers=headers_a,
+                )
+                assert legacy_date_filter.status_code == 422
                 invalid_status = await client.get(
                     "/v1/exam-analyses",
                     params={"status": "unknown"},
@@ -1331,13 +1378,36 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 )
                 assert counselor_items[0]["is_read"] is False
 
-                counselor_date_filter = await client.get(
+                counselor_period_filter = await client.get(
                     f"/v1/exam-analyses/students/{student_a}",
-                    params={"exam_date_from": "2026-09-21"},
+                    params={
+                        "period": [
+                            "2026-09-20,2026-09-20",
+                            "2026-09-18,2026-09-18",
+                        ],
+                    },
                     headers=counselor_headers,
                 )
-                assert counselor_date_filter.status_code == 200
-                assert counselor_date_filter.json()["data"]["items"] == []
+                assert counselor_period_filter.status_code == 200
+                assert [
+                    item["id"]
+                    for item in counselor_period_filter.json()["data"]["items"]
+                ] == [exam_id]
+
+                counselor_excluded_period = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    params={"period": "2026-09-19,2026-09-19"},
+                    headers=counselor_headers,
+                )
+                assert counselor_excluded_period.status_code == 200
+                assert counselor_excluded_period.json()["data"]["items"] == []
+
+                counselor_legacy_date_filter = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    params={"exam_date_to": "2026-09-20"},
+                    headers=counselor_headers,
+                )
+                assert counselor_legacy_date_filter.status_code == 422
 
                 unassigned_counselor_list = await client.get(
                     f"/v1/exam-analyses/students/{student_a}",
@@ -1718,11 +1788,21 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 ]
                 assert {parameter["name"] for parameter in own_list_parameters} == {
                     "status",
-                    "exam_date_from",
-                    "exam_date_to",
+                    "period",
                     "cursor",
                     "limit",
                 }
+                own_period_parameter = next(
+                    parameter
+                    for parameter in own_list_parameters
+                    if parameter["name"] == "period"
+                )
+                own_period_array_schema = next(
+                    candidate
+                    for candidate in own_period_parameter["schema"]["anyOf"]
+                    if candidate.get("type") == "array"
+                )
+                assert own_period_array_schema["maxItems"] == 12
                 assert openapi["components"]["schemas"][
                     "StudentExamAnalysisStatus"
                 ]["enum"] == ["draft", "processing", "completed"]
@@ -1739,9 +1819,13 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 student_list_parameters: list[dict[str, Any]] = (
                     student_list_operation["parameters"]
                 )
-                assert "status" not in {
+                student_list_parameter_names = {
                     parameter["name"] for parameter in student_list_parameters
                 }
+                assert "period" in student_list_parameter_names
+                assert "status" not in student_list_parameter_names
+                assert "exam_date_from" not in student_list_parameter_names
+                assert "exam_date_to" not in student_list_parameter_names
                 assert set(student_list_operation["responses"]) >= {
                     "200",
                     "400",

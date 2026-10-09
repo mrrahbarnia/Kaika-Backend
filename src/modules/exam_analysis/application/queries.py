@@ -28,6 +28,7 @@ from .models import (
     ExamComparisonPointView,
     ExamComparisonSeriesView,
     ExamComparisonView,
+    ExamDateRange,
     StudentExamAnalysisStatus,
     SubjectQuestionDetailView,
     SubjectQuestionView,
@@ -111,8 +112,7 @@ class ExamAnalysisQueryService:
         actor: ActorContext,
         *,
         status: StudentExamAnalysisStatus | None,
-        exam_date_from: date | None,
-        exam_date_to: date | None,
+        periods: tuple[ExamDateRange, ...] | None,
         cursor: str | None,
         limit: int,
     ) -> CursorPage[ExamAnalysisSummaryView]:
@@ -124,8 +124,7 @@ class ExamAnalysisQueryService:
         return await self._list_exam_analyses(
             student_id=actor.user_id,
             status=status,
-            exam_date_from=exam_date_from,
-            exam_date_to=exam_date_to,
+            periods=periods,
             cursor=cursor,
             limit=limit,
         )
@@ -135,8 +134,7 @@ class ExamAnalysisQueryService:
         actor: ActorContext,
         student_id: domain.UserId,
         *,
-        exam_date_from: date | None,
-        exam_date_to: date | None,
+        periods: tuple[ExamDateRange, ...] | None,
         cursor: str | None,
         limit: int,
     ) -> CursorPage[CounselorExamAnalysisSummaryView]:
@@ -146,8 +144,7 @@ class ExamAnalysisQueryService:
             )
 
         self._validate_page_request(
-            exam_date_from=exam_date_from,
-            exam_date_to=exam_date_to,
+            periods=periods,
             limit=limit,
         )
         decoded_cursor = _decode_cursor(cursor)
@@ -163,8 +160,7 @@ class ExamAnalysisQueryService:
             records = await self._repo.list_counselor_summaries(
                 session,
                 student_id=student_id,
-                exam_date_from=exam_date_from,
-                exam_date_to=exam_date_to,
+                exam_date_ranges=self._repo_date_ranges(periods),
                 cursor=decoded_cursor,
                 limit=limit + 1,
             )
@@ -176,14 +172,12 @@ class ExamAnalysisQueryService:
         *,
         student_id: domain.UserId,
         status: StudentExamAnalysisStatus | None,
-        exam_date_from: date | None,
-        exam_date_to: date | None,
+        periods: tuple[ExamDateRange, ...] | None,
         cursor: str | None,
         limit: int,
     ) -> CursorPage[ExamAnalysisSummaryView]:
         self._validate_page_request(
-            exam_date_from=exam_date_from,
-            exam_date_to=exam_date_to,
+            periods=periods,
             limit=limit,
         )
         decoded_cursor = _decode_cursor(cursor)
@@ -192,8 +186,7 @@ class ExamAnalysisQueryService:
                 session,
                 student_id=student_id,
                 statuses=self._domain_status_filter(status),
-                exam_date_from=exam_date_from,
-                exam_date_to=exam_date_to,
+                exam_date_ranges=self._repo_date_ranges(periods),
                 cursor=decoded_cursor,
                 limit=limit + 1,
             )
@@ -216,19 +209,22 @@ class ExamAnalysisQueryService:
     @staticmethod
     def _validate_page_request(
         *,
-        exam_date_from: date | None,
-        exam_date_to: date | None,
+        periods: tuple[ExamDateRange, ...] | None,
         limit: int,
     ) -> None:
         if not 1 <= limit <= 100:
             raise ValueError("limit must be between 1 and 100")
 
-        if (
-            exam_date_from is not None
-            and exam_date_to is not None
-            and exam_date_from > exam_date_to
-        ):
-            raise ValueError("exam_date_from must not be after exam_date_to")
+        if periods is not None and not 1 <= len(periods) <= 12:
+            raise ValueError("period count must be between 1 and 12")
+
+    @staticmethod
+    def _repo_date_ranges(
+        periods: tuple[ExamDateRange, ...] | None,
+    ) -> tuple[tuple[date, date], ...] | None:
+        if periods is None:
+            return None
+        return tuple((period.start_date, period.end_date) for period in periods)
 
     @staticmethod
     def _summary_page(

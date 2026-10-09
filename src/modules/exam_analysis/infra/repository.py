@@ -651,8 +651,7 @@ class ExamAnalysisRepo:
         *,
         student_id: domain.UserId,
         statuses: tuple[domain.ExamAnalysisStatus, ...] | None,
-        exam_date_from: date | None,
-        exam_date_to: date | None,
+        exam_date_ranges: tuple[tuple[date, date], ...] | None,
         cursor: tuple[date, domain.ExamAnalysisId] | None,
         limit: int,
     ) -> list[ExamAnalysisSummaryRecord]:
@@ -664,10 +663,18 @@ class ExamAnalysisRepo:
         ).where(ExamAnalysisModel.student_id == student_id)
         if statuses is not None:
             statement = statement.where(ExamAnalysisModel.status.in_(statuses))
-        if exam_date_from is not None:
-            statement = statement.where(ExamAnalysisModel.exam_date >= exam_date_from)
-        if exam_date_to is not None:
-            statement = statement.where(ExamAnalysisModel.exam_date <= exam_date_to)
+        if exam_date_ranges is not None:
+            statement = statement.where(
+                sa.or_(
+                    *(
+                        sa.and_(
+                            ExamAnalysisModel.exam_date >= start_date,
+                            ExamAnalysisModel.exam_date <= end_date,
+                        )
+                        for start_date, end_date in exam_date_ranges
+                    )
+                )
+            )
         if cursor is not None:
             statement = statement.where(
                 sa.tuple_(ExamAnalysisModel.exam_date, ExamAnalysisModel.id) < cursor
@@ -700,8 +707,7 @@ class ExamAnalysisRepo:
         session: AsyncSession,
         *,
         student_id: domain.UserId,
-        exam_date_from: date | None,
-        exam_date_to: date | None,
+        exam_date_ranges: tuple[tuple[date, date], ...] | None,
         cursor: tuple[date, domain.ExamAnalysisId] | None,
         limit: int,
     ) -> list[CounselorExamAnalysisSummaryRecord]:
@@ -715,10 +721,18 @@ class ExamAnalysisRepo:
             ExamAnalysisModel.student_id == student_id,
             ExamAnalysisModel.status == domain.ExamAnalysisStatus.COMPLETED,
         )
-        if exam_date_from is not None:
-            statement = statement.where(ExamAnalysisModel.exam_date >= exam_date_from)
-        if exam_date_to is not None:
-            statement = statement.where(ExamAnalysisModel.exam_date <= exam_date_to)
+        if exam_date_ranges is not None:
+            statement = statement.where(
+                sa.or_(
+                    *(
+                        sa.and_(
+                            ExamAnalysisModel.exam_date >= start_date,
+                            ExamAnalysisModel.exam_date <= end_date,
+                        )
+                        for start_date, end_date in exam_date_ranges
+                    )
+                )
+            )
         if cursor is not None:
             statement = statement.where(
                 sa.tuple_(ExamAnalysisModel.exam_date, ExamAnalysisModel.id) < cursor

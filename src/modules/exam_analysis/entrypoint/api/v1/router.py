@@ -1,7 +1,8 @@
 from datetime import date
 from typing import Annotated, NoReturn
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi.exceptions import RequestValidationError
 
 from src.modules.identity import domain as identity_domain
 from src.modules.identity.application import TokenIdentity
@@ -13,6 +14,64 @@ from .... import application, domain
 from . import dependencies, dtos
 
 router = APIRouter(prefix="/v1/exam-analyses", tags=["exam-analyses"])
+
+
+def _request_validation_error(
+    parameter: str,
+    value: str | list[str],
+) -> RequestValidationError:
+    return RequestValidationError(
+        [
+            {
+                "type": "value_error",
+                "loc": ("query", parameter),
+                "msg": "Value error, invalid query parameter",
+                "input": value,
+                "ctx": {"error": ValueError("invalid query parameter")},
+            }
+        ]
+    )
+
+
+def _reject_legacy_date_bounds(request: Request) -> None:
+    for parameter in ("exam_date_from", "exam_date_to"):
+        if parameter in request.query_params:
+            raise _request_validation_error(
+                parameter,
+                request.query_params.getlist(parameter),
+            )
+
+
+def _parse_periods(
+    periods: list[str] | None,
+) -> tuple[application.ExamDateRange, ...] | None:
+    if periods is None:
+        return None
+
+    parsed: list[application.ExamDateRange] = []
+    for index, value in enumerate(periods):
+        parts = value.split(",")
+        if len(parts) != 2:
+            raise _request_validation_error(f"period.{index}", value)
+
+        start_text, end_text = parts
+        try:
+            start_date = date.fromisoformat(start_text)
+            end_date = date.fromisoformat(end_text)
+        except ValueError as error:
+            raise _request_validation_error(f"period.{index}", value) from error
+
+        if start_date.isoformat() != start_text or end_date.isoformat() != end_text:
+            raise _request_validation_error(f"period.{index}", value)
+
+        parsed.append(
+            application.ExamDateRange(
+                start_date=start_date,
+                end_date=end_date,
+            )
+        )
+
+    return tuple(parsed)
 
 
 def _raise_http(error: Exception) -> NoReturn:
@@ -238,6 +297,7 @@ async def delete_period_window(
     ),
 )
 async def list_own_exam_analyses(
+    request: Request,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
     query_service: Annotated[
         application.ExamAnalysisQueryService,
@@ -250,13 +310,16 @@ async def list_own_exam_analyses(
             description="Optional student-visible lifecycle status to include.",
         ),
     ] = None,
-    exam_date_from: Annotated[
-        date | None,
-        Query(description="Inclusive lower exam-date bound."),
-    ] = None,
-    exam_date_to: Annotated[
-        date | None,
-        Query(description="Inclusive upper exam-date bound."),
+    period: Annotated[
+        list[str] | None,
+        Query(
+            min_length=1,
+            max_length=12,
+            description=(
+                "Inclusive exam-date range formatted as YYYY-MM-DD,YYYY-MM-DD. "
+                "Repeat this parameter to select up to 12 disjoint ranges."
+            ),
+        ),
     ] = None,
     cursor: Annotated[
         str | None,
@@ -267,12 +330,12 @@ async def list_own_exam_analyses(
         Query(ge=1, le=100, description="Maximum number of exams to return."),
     ] = 20,
 ) -> HTTPResponse[dtos.ExamAnalysisSummaryPageOut]:
+    _reject_legacy_date_bounds(request)
     try:
         page = await query_service.list_own_exam_analyses(
             _actor(identity),
             status=exam_status,
-            exam_date_from=exam_date_from,
-            exam_date_to=exam_date_to,
+            periods=_parse_periods(period),
             cursor=cursor,
             limit=limit,
         )
@@ -317,19 +380,23 @@ async def list_own_exam_analyses(
     ),
 )
 async def list_student_exam_analyses(
+    request: Request,
     student_id: domain.UserId,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
     query_service: Annotated[
         application.ExamAnalysisQueryService,
         Depends(dependencies.get_exam_analysis_query_service),
     ],
-    exam_date_from: Annotated[
-        date | None,
-        Query(description="Inclusive lower exam-date bound."),
-    ] = None,
-    exam_date_to: Annotated[
-        date | None,
-        Query(description="Inclusive upper exam-date bound."),
+    period: Annotated[
+        list[str] | None,
+        Query(
+            min_length=1,
+            max_length=12,
+            description=(
+                "Inclusive exam-date range formatted as YYYY-MM-DD,YYYY-MM-DD. "
+                "Repeat this parameter to select up to 12 disjoint ranges."
+            ),
+        ),
     ] = None,
     cursor: Annotated[
         str | None,
@@ -340,12 +407,12 @@ async def list_student_exam_analyses(
         Query(ge=1, le=100, description="Maximum number of exams to return."),
     ] = 20,
 ) -> HTTPResponse[dtos.CounselorExamAnalysisSummaryPageOut]:
+    _reject_legacy_date_bounds(request)
     try:
         page = await query_service.list_student_exam_analyses(
             _actor(identity),
             student_id,
-            exam_date_from=exam_date_from,
-            exam_date_to=exam_date_to,
+            periods=_parse_periods(period),
             cursor=cursor,
             limit=limit,
         )
