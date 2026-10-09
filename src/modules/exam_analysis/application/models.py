@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import date, datetime
+from enum import StrEnum, auto
 from typing import Any, Generic, TypeVar
 
 from .. import domain
@@ -84,6 +85,19 @@ class CreatePeriodWindowCommand:
     max_exams: int
 
 
+class StudentExamAnalysisStatus(StrEnum):
+    DRAFT = auto()
+    PROCESSING = auto()
+    COMPLETED = auto()
+
+
+def to_student_exam_analysis_status(
+    status: domain.ExamAnalysisStatus,
+) -> StudentExamAnalysisStatus:
+    if status is domain.ExamAnalysisStatus.FAILED:
+        return StudentExamAnalysisStatus.PROCESSING
+    return StudentExamAnalysisStatus(status.value)
+
 
 # ============================== Views ==============================
 
@@ -142,7 +156,7 @@ class ExamAnalysisDetailView:
     student_id: domain.UserId
     title: str
     exam_date: date
-    status: domain.ExamAnalysisStatus
+    status: StudentExamAnalysisStatus
     version: int
     completed_at: datetime | None
     created_at: datetime
@@ -154,7 +168,7 @@ class ExamAnalysisDetailView:
 class ExamAnalysisSummaryView:
     id: domain.ExamAnalysisId
     title: str
-    status: domain.ExamAnalysisStatus
+    status: StudentExamAnalysisStatus
     exam_date: date
 
 
@@ -162,7 +176,7 @@ class ExamAnalysisSummaryView:
 class CounselorExamAnalysisSummaryView:
     id: domain.ExamAnalysisId
     title: str
-    status: domain.ExamAnalysisStatus
+    status: StudentExamAnalysisStatus
     exam_date: date
     is_read: bool
 
@@ -249,7 +263,7 @@ def to_exam_analysis_detail_view(
         student_id=analysis.student_id,
         title=analysis.title,
         exam_date=analysis.exam_date,
-        status=analysis.status,
+        status=to_student_exam_analysis_status(analysis.status),
         version=analysis.version,
         completed_at=analysis.completed_at,
         created_at=analysis.created_at,

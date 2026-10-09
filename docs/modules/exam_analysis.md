@@ -165,6 +165,11 @@ To provide ultra-fast reads without repeated joins, groupings, and scoring recal
 - `GET /v1/exam-analyses` lists the authenticated student's analyses in
   `(exam_date DESC, id DESC)` order. It supports optional lifecycle-status and
   inclusive exam-date bounds with cursor pagination.
+- Student-facing lifecycle statuses are limited to `DRAFT`, `PROCESSING`, and
+  `COMPLETED`. The internal `FAILED` state is represented as `PROCESSING` in all
+  student responses. Filtering by `PROCESSING` includes analyses whose internal
+  state is either `PROCESSING` or `FAILED`; `FAILED` is not an accepted public
+  filter value.
 - `GET /v1/exam-analyses/students/{student_id}` lists only `COMPLETED` analyses for
   a student currently assigned to the calling counselor or administrator. It
   supports the same date bounds and cursor pagination but no caller-selected status.

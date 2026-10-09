@@ -28,9 +28,11 @@ from .models import (
     ExamComparisonPointView,
     ExamComparisonSeriesView,
     ExamComparisonView,
+    StudentExamAnalysisStatus,
     SubjectQuestionDetailView,
     SubjectQuestionView,
     to_exam_analysis_detail_view,
+    to_student_exam_analysis_status,
 )
 
 
@@ -108,7 +110,7 @@ class ExamAnalysisQueryService:
         self,
         actor: ActorContext,
         *,
-        status: domain.ExamAnalysisStatus | None,
+        status: StudentExamAnalysisStatus | None,
         exam_date_from: date | None,
         exam_date_to: date | None,
         cursor: str | None,
@@ -173,7 +175,7 @@ class ExamAnalysisQueryService:
         self,
         *,
         student_id: domain.UserId,
-        status: domain.ExamAnalysisStatus | None,
+        status: StudentExamAnalysisStatus | None,
         exam_date_from: date | None,
         exam_date_to: date | None,
         cursor: str | None,
@@ -189,7 +191,7 @@ class ExamAnalysisQueryService:
             records = await self._repo.list_summaries(
                 session,
                 student_id=student_id,
-                status=status,
+                statuses=self._domain_status_filter(status),
                 exam_date_from=exam_date_from,
                 exam_date_to=exam_date_to,
                 cursor=decoded_cursor,
@@ -197,6 +199,19 @@ class ExamAnalysisQueryService:
             )
 
         return self._summary_page(records, limit)
+
+    @staticmethod
+    def _domain_status_filter(
+        status: StudentExamAnalysisStatus | None,
+    ) -> tuple[domain.ExamAnalysisStatus, ...] | None:
+        if status is None:
+            return None
+        if status is StudentExamAnalysisStatus.PROCESSING:
+            return (
+                domain.ExamAnalysisStatus.PROCESSING,
+                domain.ExamAnalysisStatus.FAILED,
+            )
+        return (domain.ExamAnalysisStatus(status.value),)
 
     @staticmethod
     def _validate_page_request(
@@ -225,7 +240,7 @@ class ExamAnalysisQueryService:
             ExamAnalysisSummaryView(
                 id=record.id,
                 title=record.title,
-                status=record.status,
+                status=to_student_exam_analysis_status(record.status),
                 exam_date=record.exam_date,
             )
             for record in visible
@@ -248,7 +263,7 @@ class ExamAnalysisQueryService:
             CounselorExamAnalysisSummaryView(
                 id=record.id,
                 title=record.title,
-                status=record.status,
+                status=to_student_exam_analysis_status(record.status),
                 exam_date=record.exam_date,
                 is_read=record.is_read,
             )

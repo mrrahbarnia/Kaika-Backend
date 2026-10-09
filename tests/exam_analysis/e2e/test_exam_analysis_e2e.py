@@ -742,6 +742,44 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                                 }
                             )
                         )
+                    owner_lifecycle_exam = await client.get(
+                        f"/v1/exam-analyses/{exam_id}",
+                        headers=headers_a,
+                    )
+                    assert owner_lifecycle_exam.status_code == 200
+                    assert (
+                        owner_lifecycle_exam.json()["data"]["status"] == "processing"
+                    )
+                    owner_lifecycle_list = await client.get(
+                        "/v1/exam-analyses",
+                        headers=headers_a,
+                    )
+                    assert owner_lifecycle_list.status_code == 200
+                    assert owner_lifecycle_list.json()["data"]["items"] == [
+                        {
+                            "id": exam_id,
+                            "title": "Comprehensive Biology Exam",
+                            "status": "processing",
+                            "exam_date": "2026-09-20",
+                        }
+                    ]
+                    processing_list = await client.get(
+                        "/v1/exam-analyses",
+                        params={"status": "processing"},
+                        headers=headers_a,
+                    )
+                    assert processing_list.status_code == 200
+                    assert [
+                        item["id"]
+                        for item in processing_list.json()["data"]["items"]
+                    ] == [exam_id]
+                    if lifecycle_status is exam_domain.ExamAnalysisStatus.FAILED:
+                        failed_filter = await client.get(
+                            "/v1/exam-analyses",
+                            params={"status": "failed"},
+                            headers=headers_a,
+                        )
+                        assert failed_filter.status_code == 422
                     owner_lifecycle_detail = await client.get(
                         f"/v1/exam-analyses/{exam_id}/subjects/{subject_catalog_id}",
                         headers=headers_a,
@@ -1685,6 +1723,9 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                     "cursor",
                     "limit",
                 }
+                assert openapi["components"]["schemas"][
+                    "StudentExamAnalysisStatus"
+                ]["enum"] == ["draft", "processing", "completed"]
                 assert set(own_list_operation["responses"]) >= {
                     "200",
                     "400",

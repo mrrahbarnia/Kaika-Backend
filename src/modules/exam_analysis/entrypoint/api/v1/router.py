@@ -244,10 +244,10 @@ async def list_own_exam_analyses(
         Depends(dependencies.get_exam_analysis_query_service),
     ],
     exam_status: Annotated[
-        domain.ExamAnalysisStatus | None,
+        application.StudentExamAnalysisStatus | None,
         Query(
             alias="status",
-            description="Optional lifecycle status to include.",
+            description="Optional student-visible lifecycle status to include.",
         ),
     ] = None,
     exam_date_from: Annotated[

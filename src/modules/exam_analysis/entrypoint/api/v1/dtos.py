@@ -3,7 +3,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .... import domain
+from .... import application, domain
 
 
 class CreateExamAnalysisIn(BaseModel):
@@ -156,7 +156,7 @@ class ExamAnalysisDetailOut(BaseModel):
     id: domain.ExamAnalysisId
     title: str
     exam_date: date
-    status: domain.ExamAnalysisStatus
+    status: application.StudentExamAnalysisStatus
     version: int
     completed_at: datetime | None = None
     created_at: datetime
@@ -169,7 +169,7 @@ class ExamAnalysisSummaryOut(BaseModel):
 
     id: domain.ExamAnalysisId
     title: str
-    status: domain.ExamAnalysisStatus
+    status: application.StudentExamAnalysisStatus
     exam_date: date
 
 

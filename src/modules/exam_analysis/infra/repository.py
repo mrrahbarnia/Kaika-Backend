@@ -650,7 +650,7 @@ class ExamAnalysisRepo:
         session: AsyncSession,
         *,
         student_id: domain.UserId,
-        status: domain.ExamAnalysisStatus | None,
+        statuses: tuple[domain.ExamAnalysisStatus, ...] | None,
         exam_date_from: date | None,
         exam_date_to: date | None,
         cursor: tuple[date, domain.ExamAnalysisId] | None,
@@ -662,8 +662,8 @@ class ExamAnalysisRepo:
             ExamAnalysisModel.status,
             ExamAnalysisModel.exam_date,
         ).where(ExamAnalysisModel.student_id == student_id)
-        if status is not None:
-            statement = statement.where(ExamAnalysisModel.status == status)
+        if statuses is not None:
+            statement = statement.where(ExamAnalysisModel.status.in_(statuses))
         if exam_date_from is not None:
             statement = statement.where(ExamAnalysisModel.exam_date >= exam_date_from)
         if exam_date_to is not None:
