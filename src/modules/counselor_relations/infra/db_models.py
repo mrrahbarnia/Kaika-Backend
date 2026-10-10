@@ -1,4 +1,5 @@
 from datetime import datetime
+from uuid import UUID
 
 import sqlalchemy as sa
 import sqlalchemy.orm as so
@@ -32,6 +33,38 @@ class StudentRelationModel(BaseModel):
         sa.Uuid(as_uuid=True)
     )
     assigned_at: so.Mapped[datetime | None]
+    created_at: so.Mapped[datetime]
+    updated_at: so.Mapped[datetime]
+
+
+class StudentProfileProjectionModel(BaseModel):
+    __tablename__ = "counselor_relation_student_profiles"
+    __table_args__ = (
+        sa.Index(
+            "ix_counselor_relation_student_profiles_name_trgm",
+            "normalized_full_name",
+            postgresql_using="gin",
+            postgresql_ops={"normalized_full_name": "gin_trgm_ops"},
+        ),
+        sa.Index(
+            "ix_counselor_relation_student_profiles_curriculum_id",
+            "curriculum_id",
+        ),
+    )
+
+    student_id: so.Mapped[domain.StudentId] = so.mapped_column(
+        sa.ForeignKey(
+            f"{StudentRelationModel.__tablename__}.student_id", ondelete="CASCADE"
+        ),
+        primary_key=True,
+    )
+    full_name: so.Mapped[str] = so.mapped_column(sa.String(511))
+    normalized_full_name: so.Mapped[str] = so.mapped_column(sa.String(511))
+    curriculum_id: so.Mapped[domain.CurriculumId] = so.mapped_column(
+        sa.Uuid(as_uuid=True)
+    )
+    identity_updated_at: so.Mapped[datetime]
+    identity_event_id: so.Mapped[UUID | None] = so.mapped_column(sa.Uuid(as_uuid=True))
     created_at: so.Mapped[datetime]
     updated_at: so.Mapped[datetime]
 

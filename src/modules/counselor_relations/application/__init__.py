@@ -2,6 +2,7 @@ from .errors import (
     CounselorInvitationNotFound,
     CounselorRelationsAccessDenied,
     CounselorRelationsApplicationError,
+    InvalidStudentGradeFilter,
     StudentNotEligible,
 )
 from .interfaces import CounselorAssignmentLookup
@@ -13,7 +14,7 @@ from .models import (
     StudentCounselorView,
 )
 from .queries import CounselorRelationQueryService
-from .services import CounselorRelationService
+from .services import CounselorRelationService, StudentProfileProjectionService
 
 __all__ = [
     "AssignmentView",
@@ -24,8 +25,10 @@ __all__ = [
     "CounselorRelationsAccessDenied",
     "CounselorRelationsApplicationError",
     "CursorPage",
+    "InvalidStudentGradeFilter",
     "InvitationView",
     "InviteStudentCommand",
     "StudentCounselorView",
     "StudentNotEligible",
+    "StudentProfileProjectionService",
 ]

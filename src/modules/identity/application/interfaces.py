@@ -21,8 +21,27 @@ class NotificationRecipient(Protocol):
     def activated_at(self) -> datetime: ...
 
 
-class StudentEligibilityLookup(Protocol):
-    async def is_active_student(self, session: AsyncSession, user_id: UUID) -> bool: ...
+class ActiveStudentProfile(Protocol):
+    @property
+    def user_id(self) -> domain.UserId: ...
+
+    @property
+    def first_name(self) -> str: ...
+
+    @property
+    def last_name(self) -> str: ...
+
+    @property
+    def curriculum_id(self) -> domain.CurriculumId: ...
+
+    @property
+    def updated_at(self) -> datetime: ...
+
+
+class ActiveStudentProfileLookup(Protocol):
+    async def get_active_student_profile(
+        self, session: AsyncSession, user_id: UUID
+    ) -> ActiveStudentProfile | None: ...
 
 
 class StudentCurriculumLookup(Protocol):

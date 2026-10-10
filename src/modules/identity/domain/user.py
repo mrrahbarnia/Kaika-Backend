@@ -167,6 +167,17 @@ class User(AggregateRoot):
         _validate_utc(at)
         if self.role is not PlatformRole.USER:
             raise errors.InvalidUserData("curriculum is only available for students")
+        if self.curriculum_id == curriculum_id:
+            return
 
         self.curriculum_id = curriculum_id
         self.updated_at = at
+        self._record(
+            events.StudentProfileChanged(
+                user_id=self.user_id,
+                first_name=self.first_name,
+                last_name=self.last_name,
+                curriculum_id=curriculum_id,
+                occurred_at=at,
+            )
+        )

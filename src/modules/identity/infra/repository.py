@@ -26,6 +26,15 @@ class StudentProfileRecord:
 
 
 @dataclass(frozen=True, kw_only=True)
+class ActiveStudentProfileRecord:
+    user_id: domain.UserId
+    first_name: str
+    last_name: str
+    curriculum_id: domain.CurriculumId
+    updated_at: datetime
+
+
+@dataclass(frozen=True, kw_only=True)
 class UserProfileRecord:
     user_id: domain.UserId
     avatar: str
@@ -465,17 +474,43 @@ class PostgresRegistrationRepository:
         return _registration_from_account(account)
 
 
-class PostgresStudentEligibilityLookup:
-    async def is_active_student(self, session: AsyncSession, user_id: UUID) -> bool:
-        value = await session.scalar(
-            sa.select(AccountModel.id)
-            .where(
-                AccountModel.id == user_id,
-                AccountModel.status == domain.AccountStatus.ACTIVE,
-                AccountModel.role == domain.PlatformRole.USER,
+class PostgresActiveStudentProfileLookup:
+    async def get_active_student_profile(
+        self, session: AsyncSession, user_id: UUID
+    ) -> ActiveStudentProfileRecord | None:
+        row = (
+            (
+                await session.execute(
+                    sa.select(
+                        AccountModel.id,
+                        ProfileModel.first_name,
+                        ProfileModel.last_name,
+                        ProfileModel.curriculum_id,
+                        AccountModel.updated_at,
+                    )
+                    .select_from(AccountModel)
+                    .join(ProfileModel, AccountModel.id == ProfileModel.user_id)
+                    .where(
+                        AccountModel.id == user_id,
+                        AccountModel.status == domain.AccountStatus.ACTIVE,
+                        AccountModel.role == domain.PlatformRole.USER,
+                        ProfileModel.curriculum_id.is_not(None),
+                    )
+                    .with_for_update(read=True)
+                )
             )
+            .tuples()
+            .one_or_none()
         )
-        return value is not None
+        if row is None or row[3] is None:
+            return None
+        return ActiveStudentProfileRecord(
+            user_id=domain.UserId(row[0]),
+            first_name=row[1],
+            last_name=row[2],
+            curriculum_id=domain.CurriculumId(row[3]),
+            updated_at=row[4],
+        )
 
 
 class PostgresStudentCurriculumLookup:

@@ -3,10 +3,10 @@ from .notifier import ConsoleOTPNotifier
 from .otp import HMACOTPCodeCodec, RedisOTPStore
 from .password_encryptor import PasswordEncryptor
 from .repository import (
+    PostgresActiveStudentProfileLookup,
     PostgresNotificationRecipientDirectory,
     PostgresRegistrationRepository,
     PostgresStudentCurriculumLookup,
-    PostgresStudentEligibilityLookup,
     PostgresUserRepository,
 )
 
@@ -16,10 +16,10 @@ __all__ = [
     "HMACOTPCodeCodec",
     "InvalidRegistrationToken",
     "PasswordEncryptor",
+    "PostgresActiveStudentProfileLookup",
     "PostgresNotificationRecipientDirectory",
     "PostgresRegistrationRepository",
     "PostgresStudentCurriculumLookup",
-    "PostgresStudentEligibilityLookup",
     "PostgresUserRepository",
     "RedisOTPStore",
 ]

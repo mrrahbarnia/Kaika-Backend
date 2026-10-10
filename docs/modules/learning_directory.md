@@ -115,6 +115,11 @@ Planning and Exam Analysis combine this lookup with Identity's
 `StudentCurriculumLookup`; neither consumer reads Learning Directory or Identity
 tables directly.
 
+CounselorRelations may use the lookup's bulk grade operation for its assigned-student
+filter. Every requested grade must be active; an invalid set is rejected as a whole.
+The result includes every retained curriculum associated with those grades, including
+soft-retired curricula that may still be held by existing students.
+
 Study may call the single-item operation when starting a categorized session. Study
 Planning may call the bulk operation when validating all study blocks in a complete
 daily plan. Any active catalog node is valid.

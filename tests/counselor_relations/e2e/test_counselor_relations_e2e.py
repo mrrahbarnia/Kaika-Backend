@@ -1,5 +1,5 @@
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -12,6 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from alembic import command
 from src.core.config import ENVS
 from src.core.setup import application as app
+from src.modules.counselor_relations import application as relations_application
+from src.modules.counselor_relations import domain as relations_domain
+from src.modules.counselor_relations.infra import CounselorRelationRepository
+from src.modules.events import EventConsumer, OutboxWriter, RetryPolicy
+from src.modules.events.application import DEFAULT_REGISTRY
+from src.modules.events.entrypoint.worker import load_handler_modules
+from src.modules.events.infrastructure import PostgresEventRepo
 from src.modules.identity import domain as identity_domain
 from src.modules.identity.application import TokenIdentity
 from src.modules.identity.entrypoint.api.v1.dependencies import (
@@ -19,9 +26,17 @@ from src.modules.identity.entrypoint.api.v1.dependencies import (
 )
 from src.modules.identity.infra import JWT
 from src.modules.identity.infra.db_models import AccountModel, ProfileModel
+from src.modules.learning_directory.application import LearningDirectoryBootstrapService
+from src.modules.learning_directory.infra import (
+    LearningDirectoryRepository,
+    get_bundled_directory_manifests,
+)
 from src.shared.entrypoint.dependencies import get_redis_client, get_session_maker
 
 from .support import ContainerEndpoints
+
+DIRECTORY_MANIFESTS = get_bundled_directory_manifests()
+DEFAULT_CURRICULUM_ID = DIRECTORY_MANIFESTS.academic.curricula[0].curriculum_id
 
 
 def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession]:
@@ -63,6 +78,9 @@ async def _seed_user(
     phone_number: str,
     role: identity_domain.PlatformRole,
     status: identity_domain.AccountStatus = identity_domain.AccountStatus.ACTIVE,
+    first_name: str | None = None,
+    last_name: str | None = None,
+    curriculum_id: UUID | None = None,
 ) -> None:
     now = datetime.now(UTC)
     async with session_maker.begin() as session:
@@ -83,8 +101,15 @@ async def _seed_user(
             sa.insert(ProfileModel).values(
                 {
                     ProfileModel.user_id: identity_domain.UserId(user_id),
-                    ProfileModel.first_name: f"First-{str(user_id)[:6]}",
-                    ProfileModel.last_name: f"Last-{str(user_id)[:6]}",
+                    ProfileModel.first_name: first_name or f"First-{str(user_id)[:6]}",
+                    ProfileModel.last_name: last_name or f"Last-{str(user_id)[:6]}",
+                    ProfileModel.curriculum_id: (
+                        identity_domain.CurriculumId(
+                            curriculum_id or DEFAULT_CURRICULUM_ID
+                        )
+                        if role is identity_domain.PlatformRole.USER
+                        else None
+                    ),
                     ProfileModel.invitation_code: str(user_id)
                     .replace("-", "")[:12]
                     .upper(),
@@ -107,6 +132,18 @@ def test_identity_lookup_and_counselor_relation_workflows(
         app.dependency_overrides[get_session_maker] = lambda: session_maker
         app.dependency_overrides[get_identity_session_maker] = lambda: session_maker
         app.dependency_overrides[get_redis_client] = lambda: redis_client
+        directory = LearningDirectoryBootstrapService(
+            repo=LearningDirectoryRepository(),
+            session_maker=session_maker,
+            outbox_writer=OutboxWriter(PostgresEventRepo()),
+        )
+        await directory.seed_required_data()
+        await directory.reconcile(
+            catalog_manifest=DIRECTORY_MANIFESTS.catalog,
+            instructor_manifest=DIRECTORY_MANIFESTS.instructors,
+            resource_manifest=DIRECTORY_MANIFESTS.resources,
+            academic_manifest=DIRECTORY_MANIFESTS.academic,
+        )
 
         counselor_one, counselor_two, admin = uuid4(), uuid4(), uuid4()
         student, rejected_student, race_student = uuid4(), uuid4(), uuid4()
@@ -127,6 +164,8 @@ def test_identity_lookup_and_counselor_relation_workflows(
                 user_id=user_id,
                 phone_number=phone_number,
                 role=role,
+                first_name="علي" if user_id == student else None,
+                last_name="كريمي" if user_id == student else None,
             )
         await _seed_user(
             session_maker,
@@ -350,6 +389,154 @@ def test_identity_lookup_and_counselor_relation_workflows(
                     assert response.status_code == 200
                     assigned_counts.append(len(response.json()["data"]["items"]))
                 assert sorted(assigned_counts) == [0, 1]
+                winning_headers = (
+                    counselor_one_headers
+                    if assigned_data["counselor_id"] == str(counselor_one)
+                    else counselor_two_headers
+                )
+                assigned_students = await client.get(
+                    "/v1/counselor-relations/students", headers=winning_headers
+                )
+                assert assigned_students.status_code == 200
+                assert assigned_students.json()["data"]["items"] == [
+                    {
+                        "counselor_id": assigned_data["counselor_id"],
+                        "student_id": str(student),
+                        "full_name": "علي كريمي",
+                        "curriculum_id": str(DEFAULT_CURRICULUM_ID),
+                        "assigned_at": assigned_data["assigned_at"],
+                    }
+                ]
+
+                normalized_name_match = await client.get(
+                    "/v1/counselor-relations/students",
+                    headers=winning_headers,
+                    params={"text": "  علی   کری  "},
+                )
+                assert normalized_name_match.status_code == 200
+                assert [
+                    item["student_id"]
+                    for item in normalized_name_match.json()["data"]["items"]
+                ] == [str(student)]
+                assert (
+                    await client.get(
+                        "/v1/counselor-relations/students",
+                        headers=winning_headers,
+                        params={"text": "not-a-student"},
+                    )
+                ).json()["data"]["items"] == []
+
+                default_curriculum = next(
+                    item
+                    for item in DIRECTORY_MANIFESTS.academic.curricula
+                    if item.curriculum_id == DEFAULT_CURRICULUM_ID
+                )
+                other_curriculum = next(
+                    item
+                    for item in DIRECTORY_MANIFESTS.academic.curricula
+                    if item.grade_id != default_curriculum.grade_id
+                )
+                grade_match = await client.get(
+                    "/v1/counselor-relations/students",
+                    headers=winning_headers,
+                    params=[
+                        ("grade_ids", str(other_curriculum.grade_id)),
+                        ("grade_ids", str(default_curriculum.grade_id)),
+                    ],
+                )
+                assert grade_match.status_code == 200
+                assert [
+                    item["student_id"]
+                    for item in grade_match.json()["data"]["items"]
+                ] == [str(student)]
+                invalid_grade = await client.get(
+                    "/v1/counselor-relations/students",
+                    headers=winning_headers,
+                    params={"grade_ids": str(uuid4())},
+                )
+                assert invalid_grade.status_code == 422
+
+                changed_curriculum = await client.put(
+                    "/v1/users/me/curriculum",
+                    headers=student_headers,
+                    json={"curriculum_id": str(other_curriculum.curriculum_id)},
+                )
+                assert changed_curriculum.status_code == 200
+                load_handler_modules()
+                consumer = EventConsumer(
+                    repo=PostgresEventRepo(),
+                    session_maker=session_maker,
+                    redis_client=redis_client,
+                    registry=DEFAULT_REGISTRY,
+                    batch_size=100,
+                    lease_seconds=30,
+                    retry_policy=RetryPolicy(
+                        max_attempts=3,
+                        base_delay_seconds=0.01,
+                        backoff_multiplier=2,
+                        max_delay_seconds=0.1,
+                        jitter_ratio=0,
+                    ),
+                )
+                consumed = await consumer.run_once()
+                assert consumed.completed_deliveries >= 1
+                changed_grade_match = await client.get(
+                    "/v1/counselor-relations/students",
+                    headers=winning_headers,
+                    params={"grade_ids": str(other_curriculum.grade_id)},
+                )
+                assert [
+                    item["curriculum_id"]
+                    for item in changed_grade_match.json()["data"]["items"]
+                ] == [str(other_curriculum.curriculum_id)]
+
+                projection_service = (
+                    relations_application.StudentProfileProjectionService(
+                        repo=CounselorRelationRepository(),
+                        session_maker=session_maker,
+                    )
+                )
+                newest_at = datetime.now(UTC)
+                newest_event_id = uuid4()
+                await projection_service.project_changed_profile(
+                    event_id=newest_event_id,
+                    student_id=relations_domain.StudentId(student),
+                    first_name="زهرا",
+                    last_name="کریمی",
+                    curriculum_id=relations_domain.CurriculumId(
+                        other_curriculum.curriculum_id
+                    ),
+                    occurred_at=newest_at,
+                )
+                await projection_service.project_changed_profile(
+                    event_id=newest_event_id,
+                    student_id=relations_domain.StudentId(student),
+                    first_name="زهرا",
+                    last_name="کریمی",
+                    curriculum_id=relations_domain.CurriculumId(
+                        other_curriculum.curriculum_id
+                    ),
+                    occurred_at=newest_at,
+                )
+                await projection_service.project_changed_profile(
+                    event_id=uuid4(),
+                    student_id=relations_domain.StudentId(student),
+                    first_name="Stale",
+                    last_name="Name",
+                    curriculum_id=relations_domain.CurriculumId(
+                        DEFAULT_CURRICULUM_ID
+                    ),
+                    occurred_at=newest_at - timedelta(seconds=1),
+                )
+                newest_profile = await client.get(
+                    "/v1/counselor-relations/students",
+                    headers=winning_headers,
+                    params={"text": "زهرا"},
+                )
+                assert [
+                    item["full_name"]
+                    for item in newest_profile.json()["data"]["items"]
+                ] == ["زهرا کریمی"]
                 assert (
                     await client.post(
                         "/v1/counselor-relations/invitations",
@@ -357,6 +544,18 @@ def test_identity_lookup_and_counselor_relation_workflows(
                         json={"student_user_id": str(student)},
                     )
                 ).status_code == 409
+
+                operation = app.openapi()["paths"][
+                    "/v1/counselor-relations/students"
+                ]["get"]
+                assert operation["summary"] == "List assigned students"
+                assert set(operation["responses"]) >= {
+                    "200",
+                    "400",
+                    "401",
+                    "403",
+                    "422",
+                }
 
                 rejected = await client.post(
                     "/v1/counselor-relations/invitations",

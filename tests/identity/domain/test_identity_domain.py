@@ -103,11 +103,37 @@ def test_counselor_profile_rejects_curriculum() -> None:
 @pytest.mark.domain
 def test_student_can_change_curriculum() -> None:
     aggregate = user()
+    aggregate.collect_events()
     curriculum_id = domain.CurriculumId(uuid4())
     changed_at = NOW + timedelta(minutes=2)
     aggregate.change_curriculum(curriculum_id, at=changed_at)
     assert aggregate.curriculum_id == curriculum_id
     assert aggregate.updated_at == changed_at
+    recorded = aggregate.collect_events()
+    assert len(recorded) == 1
+    event = recorded[0]
+    assert isinstance(event, domain.StudentProfileChanged)
+    assert event.user_id == aggregate.user_id
+    assert event.first_name == "Ali"
+    assert event.last_name == "Ahmadi"
+    assert event.curriculum_id == curriculum_id
+    assert event.occurred_at == changed_at
+
+
+@pytest.mark.domain
+def test_reselecting_current_curriculum_is_an_idempotent_no_op() -> None:
+    aggregate = user()
+    aggregate.collect_events()
+    original_curriculum_id = aggregate.curriculum_id
+    original_updated_at = aggregate.updated_at
+    assert original_curriculum_id is not None
+
+    aggregate.change_curriculum(
+        original_curriculum_id, at=NOW + timedelta(minutes=2)
+    )
+
+    assert aggregate.updated_at == original_updated_at
+    assert aggregate.collect_events() == []
 
 
 @pytest.mark.domain

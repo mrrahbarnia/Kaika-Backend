@@ -5,9 +5,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.modules.events import OutboxWriter
 from src.modules.events.infrastructure import PostgresEventRepo
-from src.modules.identity.application import StudentEligibilityLookup
+from src.modules.identity.application import ActiveStudentProfileLookup
 from src.modules.identity.entrypoint.api.v1.dependencies import (
-    get_student_eligibility_lookup,
+    get_active_student_profile_lookup,
+)
+from src.modules.learning_directory.application import CurriculumLookup
+from src.modules.learning_directory.entrypoint.api.v1.dependencies import (
+    get_curriculum_lookup,
 )
 from src.shared.entrypoint.dependencies import get_session_maker
 
@@ -25,7 +29,7 @@ def get_service(
     ],
     repo: Annotated[CounselorRelationRepository, Depends(get_repo)],
     student_lookup: Annotated[
-        StudentEligibilityLookup, Depends(get_student_eligibility_lookup)
+        ActiveStudentProfileLookup, Depends(get_active_student_profile_lookup)
     ],
 ) -> CounselorRelationService:
     return CounselorRelationService(
@@ -41,5 +45,10 @@ def get_query_service(
         async_sessionmaker[AsyncSession], Depends(get_session_maker)
     ],
     repo: Annotated[CounselorRelationRepository, Depends(get_repo)],
+    curriculum_lookup: Annotated[CurriculumLookup, Depends(get_curriculum_lookup)],
 ) -> CounselorRelationQueryService:
-    return CounselorRelationQueryService(repo=repo, session_maker=session_maker)
+    return CounselorRelationQueryService(
+        repo=repo,
+        curriculum_lookup=curriculum_lookup,
+        session_maker=session_maker,
+    )

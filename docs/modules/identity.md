@@ -220,11 +220,11 @@ curriculum UUID through `GET /v1/users/{user_id}/curriculum`. The lookup does no
 require a counselor assignment. Missing, inactive, and non-student accounts are all
 treated as not found, and the response exposes no other profile data.
 
-Identity also exposes the narrow application-owned `StudentEligibilityLookup`
-contract, which accepts a UUID and reports whether it belongs to an active `USER`.
-CounselorRelations is explicitly approved to call this contract in the caller's
-transaction when creating an invitation. The contract returns no phone or profile
-data and does not permit the consumer to access Identity persistence directly.
+Identity exposes `ActiveStudentProfileLookup` exclusively to CounselorRelations for
+initializing its assigned-student search projection. The transaction-scoped contract
+returns an active student's ID, names, curriculum UUID, and Identity update timestamp
+under a shared read. It exposes no aggregate, credential, phone number, ORM model,
+or repository.
 
 Identity additionally exposes `StudentCurriculumLookup`. Given an active student
 UUID and the caller's transaction, it returns only the student's current curriculum
@@ -300,6 +300,11 @@ An active student may read or replace the current selection through authenticate
 last-write-wins and idempotent, and the new curriculum must currently be selectable.
 Counselors and administrators cannot assign themselves a student curriculum.
 Changing a curriculum does not rewrite historical plans or exam analyses.
+An effective curriculum replacement records `StudentProfileChanged` with the
+student's complete names and current curriculum UUID. Replacing a curriculum with
+the same UUID is an idempotent no-op. CounselorRelations consumes this fact to keep
+its non-authoritative search projection current. Any future name-edit workflow must
+record the same complete-snapshot fact.
 
 ## Authentication
 
@@ -323,6 +328,9 @@ defined by this specification.
   replacement OTP challenge.
 - `UserActivated`: the account completed its first transition to active. This is
   the public fact Gamification consumes to initialize its profile.
+- `StudentProfileChanged`: an active student's projected names or curriculum changed.
+  The schema-version-1 fact contains a complete student-profile snapshot for
+  idempotent projection consumers.
 - `InvitedUserActivated`: an invited account completed its first activation and
   credits its inviter. It contains both inviter and invitee identifiers.
 

@@ -8,22 +8,37 @@ Approved domain specification for the CounselorRelations bounded context.
 
 CounselorRelations owns counselor-to-student invitations, their decisions, and the
 current exclusive counselor assignment for a student. It does not own accounts,
-phone numbers, names, platform roles, authentication, external notifications, or
-study activity. Identity user identifiers are translated into CounselorRelations
+phone numbers, names, curricula, platform roles, authentication, external
+notifications, or study activity. It owns a non-authoritative student-profile read
+projection containing the minimum Identity data needed to list and filter assigned
+students. Identity user identifiers are translated into CounselorRelations
 identifiers and are stored without cross-context foreign keys.
 
 ## Identity Boundary
 
 Identity exposes an authenticated exact-phone lookup for counselors and admins. It
-returns an active student's user ID and names, but CounselorRelations never receives
-or persists those names or the phone number.
+returns an active student's user ID and names. CounselorRelations never receives or
+persists the phone number.
 
 CounselorRelations is explicitly approved to synchronously call Identity's narrow
-`StudentEligibilityLookup` application contract when creating an invitation. The
-contract accepts only a user UUID and reports whether it identifies an active
-`USER`. The caller supplies its transaction; CounselorRelations must not import
-Identity domain or persistence models, query Identity tables, or create an Identity
-foreign key.
+`ActiveStudentProfileLookup` application contract when creating an invitation. The
+contract accepts only a user UUID and returns the active student's names, curriculum
+UUID, and source update timestamp. Its shared read prevents a concurrent Identity
+profile update from being lost while the relation and projection are committed. The
+caller supplies its transaction; CounselorRelations must not import Identity domain
+or persistence models, query Identity tables, or create an Identity foreign key.
+
+The projection is created or repaired with the first invitation and stores the
+composed full name, a Persian-aware normalized search name, and curriculum UUID.
+Identity remains authoritative. CounselorRelations consumes `StudentProfileChanged`
+with at-least-once delivery and accepts only a newer source timestamp/event ID.
+Projection columns are not aggregate state and do not participate in relation
+invariants.
+
+For grade filtering, CounselorRelations may call Learning Directory's narrow
+`CurriculumLookup` operation that validates active grade UUIDs and returns all
+retained curricula associated with them. CounselorRelations stores no grade or
+Learning Directory foreign key.
 
 CounselorRelations also exposes the application-owned `CounselorAssignmentLookup`.
 Study Planning, Study's assigned-student planned-block progress query, and Exam
@@ -64,9 +79,12 @@ All endpoints require Identity authentication. Counselors and admins may create
 invitations, list pending invitations they sent, and list student IDs assigned to
 their own user ID. Within CounselorRelations, an admin performing these actions is
 represented by the existing `CounselorId`; admins receive no global-assignment or
-other dashboard privileges. Users may check whether they have an assigned counselor,
-list their pending received invitations, and accept or reject them. Responses contain
-relation identifiers, state, and UTC timestamps only, with cursor pagination for
+other dashboard privileges. The assigned-student list returns the projected full
+name and curriculum UUID, supports Persian-aware full-name substring search and
+multi-grade filtering, and remains ordered by newest assignment. Users may check
+whether they have an assigned counselor, list their pending received invitations,
+and accept or reject them. Other responses
+contain relation identifiers, state, and UTC timestamps, with cursor pagination for
 lists.
 
 An in-app persisted record is the complete meaning of sending an invitation in this

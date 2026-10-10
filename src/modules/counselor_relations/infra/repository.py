@@ -1,3 +1,4 @@
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -8,7 +9,19 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import domain
-from .db_models import CounselorInvitationModel, StudentRelationModel
+from .db_models import (
+    CounselorInvitationModel,
+    StudentProfileProjectionModel,
+    StudentRelationModel,
+)
+
+_PERSIAN_CHARACTER_TRANSLATION = str.maketrans({"ي": "ی", "ى": "ی", "ك": "ک"})
+
+
+def _normalize_search_text(value: str) -> str:
+    normalized = unicodedata.normalize("NFKC", value)
+    normalized = normalized.translate(_PERSIAN_CHARACTER_TRANSLATION).casefold()
+    return " ".join(normalized.split())
 
 
 @dataclass(frozen=True)
@@ -23,6 +36,15 @@ class InvitationRecord:
 
 @dataclass(frozen=True)
 class AssignmentRecord:
+    counselor_id: domain.CounselorId
+    student_id: domain.StudentId
+    full_name: str
+    curriculum_id: domain.CurriculumId
+    assigned_at: datetime
+
+
+@dataclass(frozen=True)
+class StudentCounselorRecord:
     counselor_id: domain.CounselorId
     student_id: domain.StudentId
     assigned_at: datetime
@@ -48,6 +70,112 @@ class PostgresCounselorAssignmentLookup:
 
 
 class CounselorRelationRepository:
+    async def add_student_profile(
+        self,
+        session: AsyncSession,
+        *,
+        student_id: domain.StudentId,
+        first_name: str,
+        last_name: str,
+        curriculum_id: domain.CurriculumId,
+        identity_updated_at: datetime,
+        at: datetime,
+    ) -> None:
+        full_name = f"{first_name.strip()} {last_name.strip()}"
+        statement = pg_insert(StudentProfileProjectionModel).values(
+            {
+                StudentProfileProjectionModel.student_id: student_id,
+                StudentProfileProjectionModel.full_name: full_name,
+                StudentProfileProjectionModel.normalized_full_name: (
+                    _normalize_search_text(full_name)
+                ),
+                StudentProfileProjectionModel.curriculum_id: curriculum_id,
+                StudentProfileProjectionModel.identity_updated_at: (
+                    identity_updated_at
+                ),
+                StudentProfileProjectionModel.identity_event_id: None,
+                StudentProfileProjectionModel.created_at: at,
+                StudentProfileProjectionModel.updated_at: at,
+            }
+        )
+        excluded = statement.excluded
+        newer = excluded.identity_updated_at > (
+            StudentProfileProjectionModel.identity_updated_at
+        )
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[StudentProfileProjectionModel.student_id],
+                set_={
+                    StudentProfileProjectionModel.full_name: sa.case(
+                        (newer, excluded.full_name),
+                        else_=StudentProfileProjectionModel.full_name,
+                    ),
+                    StudentProfileProjectionModel.normalized_full_name: sa.case(
+                        (newer, excluded.normalized_full_name),
+                        else_=StudentProfileProjectionModel.normalized_full_name,
+                    ),
+                    StudentProfileProjectionModel.curriculum_id: sa.case(
+                        (newer, excluded.curriculum_id),
+                        else_=StudentProfileProjectionModel.curriculum_id,
+                    ),
+                    StudentProfileProjectionModel.identity_updated_at: sa.case(
+                        (newer, excluded.identity_updated_at),
+                        else_=StudentProfileProjectionModel.identity_updated_at,
+                    ),
+                    StudentProfileProjectionModel.identity_event_id: sa.case(
+                        (newer, excluded.identity_event_id),
+                        else_=StudentProfileProjectionModel.identity_event_id,
+                    ),
+                    StudentProfileProjectionModel.updated_at: sa.case(
+                        (newer, excluded.updated_at),
+                        else_=StudentProfileProjectionModel.updated_at,
+                    ),
+                },
+            )
+        )
+
+    async def update_student_profile(
+        self,
+        session: AsyncSession,
+        *,
+        student_id: domain.StudentId,
+        first_name: str,
+        last_name: str,
+        curriculum_id: domain.CurriculumId,
+        occurred_at: datetime,
+        event_id: UUID,
+    ) -> None:
+        full_name = f"{first_name.strip()} {last_name.strip()}"
+        newer = sa.or_(
+            StudentProfileProjectionModel.identity_updated_at < occurred_at,
+            sa.and_(
+                StudentProfileProjectionModel.identity_updated_at == occurred_at,
+                sa.or_(
+                    StudentProfileProjectionModel.identity_event_id.is_(None),
+                    StudentProfileProjectionModel.identity_event_id < event_id,
+                ),
+            ),
+        )
+        await session.execute(
+            sa.update(StudentProfileProjectionModel)
+            .where(
+                StudentProfileProjectionModel.student_id == student_id,
+                newer,
+            )
+            .values(
+                {
+                    StudentProfileProjectionModel.full_name: full_name,
+                    StudentProfileProjectionModel.normalized_full_name: (
+                        _normalize_search_text(full_name)
+                    ),
+                    StudentProfileProjectionModel.curriculum_id: curriculum_id,
+                    StudentProfileProjectionModel.identity_updated_at: occurred_at,
+                    StudentProfileProjectionModel.identity_event_id: event_id,
+                    StudentProfileProjectionModel.updated_at: occurred_at,
+                }
+            )
+        )
+
     async def get_or_create_locked(
         self,
         session: AsyncSession,
@@ -162,14 +290,32 @@ class CounselorRelationRepository:
         session: AsyncSession,
         *,
         counselor_id: domain.CounselorId,
+        text: str | None,
+        curriculum_ids: frozenset[domain.CurriculumId] | None,
         cursor: tuple[datetime, domain.StudentId] | None,
         limit: int,
     ) -> list[AssignmentRecord]:
         statement = sa.select(
             StudentRelationModel.assigned_counselor_id,
             StudentRelationModel.student_id,
+            StudentProfileProjectionModel.full_name,
+            StudentProfileProjectionModel.curriculum_id,
             StudentRelationModel.assigned_at,
+        ).join(
+            StudentProfileProjectionModel,
+            StudentProfileProjectionModel.student_id == StudentRelationModel.student_id,
         ).where(StudentRelationModel.assigned_counselor_id == counselor_id)
+        normalized_text = _normalize_search_text(text) if text is not None else ""
+        if normalized_text:
+            statement = statement.where(
+                StudentProfileProjectionModel.normalized_full_name.ilike(
+                    f"%{normalized_text}%"
+                )
+            )
+        if curriculum_ids is not None:
+            statement = statement.where(
+                StudentProfileProjectionModel.curriculum_id.in_(curriculum_ids)
+            )
         if cursor is not None:
             statement = statement.where(
                 sa.tuple_(
@@ -194,15 +340,17 @@ class CounselorRelationRepository:
             AssignmentRecord(
                 counselor_id=domain.CounselorId(row[0]),
                 student_id=domain.StudentId(row[1]),
-                assigned_at=row[2],
+                full_name=row[2],
+                curriculum_id=domain.CurriculumId(row[3]),
+                assigned_at=row[4],
             )
             for row in rows
-            if (row[0] is not None) and (row[2] is not None)
+            if (row[0] is not None) and (row[4] is not None)
         ]
 
     async def find_assignment_by_student(
         self, session: AsyncSession, *, student_id: domain.StudentId
-    ) -> AssignmentRecord | None:
+    ) -> StudentCounselorRecord | None:
         statement = sa.select(
             StudentRelationModel.assigned_counselor_id,
             StudentRelationModel.assigned_at,
@@ -214,7 +362,7 @@ class CounselorRelationRepository:
         if (row is None) or (row[0] is None) or (row[1] is None):
             return None
 
-        return AssignmentRecord(
+        return StudentCounselorRecord(
             counselor_id=domain.CounselorId(row[0]),
             student_id=student_id,
             assigned_at=row[1],

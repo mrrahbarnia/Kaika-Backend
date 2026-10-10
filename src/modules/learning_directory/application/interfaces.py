@@ -39,6 +39,10 @@ class CurriculumLookup(Protocol):
 
     async def exists(self, session: AsyncSession, curriculum_id: UUID) -> bool: ...
 
+    async def curriculum_ids_for_active_grades(
+        self, session: AsyncSession, grade_ids: frozenset[UUID]
+    ) -> frozenset[UUID] | None: ...
+
     async def relevant_active_ids(
         self,
         session: AsyncSession,

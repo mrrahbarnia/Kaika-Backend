@@ -15,10 +15,11 @@ from .errors import (
     UserProfilesNotFound,
 )
 from .interfaces import (
+    ActiveStudentProfile,
+    ActiveStudentProfileLookup,
     NotificationRecipient,
     NotificationRecipientDirectory,
     StudentCurriculumLookup,
-    StudentEligibilityLookup,
 )
 from .models import (
     ChangeCurriculumCommand,
@@ -39,6 +40,8 @@ from .services import AuthService, IdentityQueryService
 
 __all__ = [
     "ActivationRequired",
+    "ActiveStudentProfile",
+    "ActiveStudentProfileLookup",
     "AuthService",
     "AuthenticationFailed",
     "ChangeCurriculumCommand",
@@ -63,7 +66,6 @@ __all__ = [
     "RegistrationStateConflict",
     "StartRegistrationCommand",
     "StudentCurriculumLookup",
-    "StudentEligibilityLookup",
     "StudentNotFound",
     "StudentProfile",
     "TokenIdentity",

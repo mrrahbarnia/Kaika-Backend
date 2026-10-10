@@ -63,7 +63,7 @@ async def create_feedback(
     except Exception as error:
         _raise_http(error)
 
-    return HTTPResponse(
+    return HTTPResponse[dtos.FeedbackOut](
         success=True,
         message="Feedback submitted.",
         data=dtos.FeedbackOut.model_validate(feedback, from_attributes=True),
@@ -98,7 +98,7 @@ async def list_feedback(
     except Exception as error:
         _raise_http(error)
 
-    return HTTPResponse(
+    return HTTPResponse[dtos.FeedbackPageOut](
         success=True,
         message="Feedback submissions retrieved.",
         data=dtos.FeedbackPageOut.model_validate(page, from_attributes=True),

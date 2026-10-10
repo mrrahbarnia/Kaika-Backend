@@ -12,7 +12,7 @@ from .events import (
     StudentInvitedByCounselor,
 )
 from .relation import CounselorInvitation, InvitationStatus, StudentCounselorRelation
-from .types import CounselorId, InvitationId, StudentId
+from .types import CounselorId, CurriculumId, InvitationId, StudentId
 
 __all__ = [
     "CounselorId",
@@ -20,6 +20,7 @@ __all__ = [
     "CounselorInvitationAccepted",
     "CounselorInvitationCancelled",
     "CounselorInvitationRejected",
+    "CurriculumId",
     "InvalidCounselorRelation",
     "InvitationDecisionNotAllowed",
     "InvitationId",

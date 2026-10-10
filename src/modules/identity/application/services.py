@@ -352,6 +352,11 @@ class AuthService:
             user.change_curriculum(command.curriculum_id, at=_now())
             if not await self._repo.update_curriculum(session, user):
                 raise errors.AuthenticationFailed()
+            await self._outbox_writer.write(
+                session=session,
+                events=user.collect_events(),
+                schema_version=1,
+            )
         return CurriculumSelection(curriculum_id=command.curriculum_id)
 
     async def login(self, command: LoginCommand) -> TokenPair:

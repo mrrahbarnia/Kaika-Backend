@@ -98,12 +98,11 @@ class DirectoryManifests:
     academic: domain.AcademicStructureManifest
 
 
-def _parse_manifest[T: BaseModel](
-    resource: Traversable, model_type: type[T]
-) -> T:
+def _parse_manifest[T: BaseModel](resource: Traversable, model_type: type[T]) -> T:
     try:
         payload = resource.read_text(encoding="utf-8")
         return model_type.model_validate_json(payload, strict=True)
+
     except (OSError, UnicodeError, ValidationError) as error:
         raise ManifestLoadError(
             f"learning directory manifest {resource.name!r} is invalid"
@@ -197,8 +196,7 @@ def _academic_structure(
                     else None
                 ),
                 catalog_ids=tuple(
-                    domain.CatalogItemId(catalog_id)
-                    for catalog_id in item.catalog_ids
+                    domain.CatalogItemId(catalog_id) for catalog_id in item.catalog_ids
                 ),
             )
             for item in manifest.curricula
@@ -225,9 +223,7 @@ def _instructors(
 
 
 def _resources(root: Traversable) -> tuple[domain.ResourceManifestItem, ...]:
-    manifest = _parse_manifest(
-        root.joinpath("resources.json"), _ResourceManifestModel
-    )
+    manifest = _parse_manifest(root.joinpath("resources.json"), _ResourceManifestModel)
     return tuple(
         domain.ResourceManifestItem(
             resource_id=domain.ResourceId(item.resource_id), name=item.name

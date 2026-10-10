@@ -15,20 +15,20 @@ from src.shared.entrypoint.dependencies import get_redis_client
 from src.shared.infra import SESSION_MAKER
 
 from ....application import (
+    ActiveStudentProfileLookup,
     AuthService,
     IdentityQueryService,
     NotificationRecipientDirectory,
     StudentCurriculumLookup,
-    StudentEligibilityLookup,
 )
 from ....infra import (
     JWT,
     HMACOTPCodeCodec,
     PasswordEncryptor,
+    PostgresActiveStudentProfileLookup,
     PostgresNotificationRecipientDirectory,
     PostgresRegistrationRepository,
     PostgresStudentCurriculumLookup,
-    PostgresStudentEligibilityLookup,
     PostgresUserRepository,
     RedisOTPStore,
 )
@@ -106,8 +106,8 @@ def get_identity_query_service(
     return IdentityQueryService(repo=repo, session_maker=session_maker)
 
 
-def get_student_eligibility_lookup() -> StudentEligibilityLookup:
-    return PostgresStudentEligibilityLookup()
+def get_active_student_profile_lookup() -> ActiveStudentProfileLookup:
+    return PostgresActiveStudentProfileLookup()
 
 
 def get_student_curriculum_lookup() -> StudentCurriculumLookup:

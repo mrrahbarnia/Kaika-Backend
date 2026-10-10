@@ -224,7 +224,7 @@ async def list_period_windows(
     except Exception as error:
         _raise_http(error)
 
-    return HTTPResponse(
+    return HTTPResponse[dtos.PeriodWindowPageOut](
         success=True,
         message="Exam period windows retrieved.",
         data=dtos.PeriodWindowPageOut(
@@ -347,8 +347,7 @@ async def list_own_exam_analyses(
         message="Exam analyses retrieved.",
         data=dtos.ExamAnalysisSummaryPageOut(
             items=tuple(
-                dtos.ExamAnalysisSummaryOut.model_validate(item)
-                for item in page.items
+                dtos.ExamAnalysisSummaryOut.model_validate(item) for item in page.items
             ),
             next_cursor=page.next_cursor,
         ),
@@ -527,9 +526,7 @@ async def compare_exam_analyses(
     return HTTPResponse[dtos.ExamComparisonOut](
         success=True,
         message="Exam analyses compared.",
-        data=dtos.ExamComparisonOut.model_validate(
-            comparison, from_attributes=True
-        ),
+        data=dtos.ExamComparisonOut.model_validate(comparison, from_attributes=True),
     )
 
 

@@ -24,6 +24,8 @@ class InvitationView:
 class AssignmentView:
     counselor_id: domain.CounselorId
     student_id: domain.StudentId
+    full_name: str
+    curriculum_id: domain.CurriculumId
     assigned_at: datetime
 
 

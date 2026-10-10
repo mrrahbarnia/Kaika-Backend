@@ -5,9 +5,12 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.modules.learning_directory.application import CurriculumLookup
+
 from .. import domain
 from ..infra import CounselorRelationRepository
 from ..infra.repository import InvitationRecord
+from . import errors
 from .models import AssignmentView, CursorPage, InvitationView, StudentCounselorView
 
 
@@ -37,9 +40,11 @@ class CounselorRelationQueryService:
         self,
         *,
         repo: CounselorRelationRepository,
+        curriculum_lookup: CurriculumLookup,
         session_maker: async_sessionmaker[AsyncSession],
     ) -> None:
         self._repo = repo
+        self._curriculum_lookup = curriculum_lookup
         self._session_maker = session_maker
 
     async def list_sent(
@@ -90,6 +95,8 @@ class CounselorRelationQueryService:
         self,
         counselor_id: domain.CounselorId,
         *,
+        text: str | None,
+        grade_ids: frozenset[UUID],
         cursor: str | None,
         limit: int,
     ) -> CursorPage[AssignmentView]:
@@ -98,9 +105,28 @@ class CounselorRelationQueryService:
             (decoded[0], domain.StudentId(decoded[1])) if decoded is not None else None
         )
         async with self._session_maker() as session:
+            resolved_curriculum_ids = (
+                await self._curriculum_lookup.curriculum_ids_for_active_grades(
+                    session, grade_ids
+                )
+                if grade_ids
+                else None
+            )
+            if grade_ids and resolved_curriculum_ids is None:
+                raise errors.InvalidStudentGradeFilter()
+
+            curriculum_ids = (
+                frozenset(
+                    domain.CurriculumId(value) for value in resolved_curriculum_ids
+                )
+                if resolved_curriculum_ids is not None
+                else None
+            )
             records = await self._repo.list_assignments(
                 session,
                 counselor_id=counselor_id,
+                text=text,
+                curriculum_ids=curriculum_ids,
                 cursor=typed_cursor,
                 limit=limit + 1,
             )
@@ -116,6 +142,8 @@ class CounselorRelationQueryService:
                 AssignmentView(
                     counselor_id=record.counselor_id,
                     student_id=record.student_id,
+                    full_name=record.full_name,
+                    curriculum_id=record.curriculum_id,
                     assigned_at=record.assigned_at,
                 )
                 for record in visible

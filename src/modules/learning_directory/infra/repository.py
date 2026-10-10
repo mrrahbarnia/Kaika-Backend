@@ -747,18 +747,22 @@ class LearningDirectoryRepository:
 
         instructor_ids = tuple(model.id for model in models)
         relationships = (
-            await session.execute(
-                sa.select(
-                    InstructorCatalogItemModel.instructor_id,
-                    InstructorCatalogItemModel.catalog_id,
-                )
-                .where(InstructorCatalogItemModel.instructor_id.in_(instructor_ids))
-                .order_by(
-                    InstructorCatalogItemModel.instructor_id.asc(),
-                    InstructorCatalogItemModel.catalog_id.asc(),
+            (
+                await session.execute(
+                    sa.select(
+                        InstructorCatalogItemModel.instructor_id,
+                        InstructorCatalogItemModel.catalog_id,
+                    )
+                    .where(InstructorCatalogItemModel.instructor_id.in_(instructor_ids))
+                    .order_by(
+                        InstructorCatalogItemModel.instructor_id.asc(),
+                        InstructorCatalogItemModel.catalog_id.asc(),
+                    )
                 )
             )
-        ).tuples().all()
+            .tuples()
+            .all()
+        )
 
         catalogs_by_instructor: dict[
             domain.InstructorId, list[domain.CatalogItemId]
@@ -860,12 +864,9 @@ class PostgresCatalogItemLookup:
 
 
 class PostgresCurriculumLookup:
-    async def is_selectable(
-        self, session: AsyncSession, curriculum_id: UUID
-    ) -> bool:
+    async def is_selectable(self, session: AsyncSession, curriculum_id: UUID) -> bool:
         value = await session.scalar(
-            sa.select(CurriculumModel.id)
-            .where(
+            sa.select(CurriculumModel.id).where(
                 CurriculumModel.id == curriculum_id,
                 CurriculumModel.is_active.is_(True),
             )
@@ -874,10 +875,40 @@ class PostgresCurriculumLookup:
 
     async def exists(self, session: AsyncSession, curriculum_id: UUID) -> bool:
         value = await session.scalar(
-            sa.select(CurriculumModel.id)
-            .where(CurriculumModel.id == curriculum_id)
+            sa.select(CurriculumModel.id).where(CurriculumModel.id == curriculum_id)
         )
         return value is not None
+
+    async def curriculum_ids_for_active_grades(
+        self, session: AsyncSession, grade_ids: frozenset[UUID]
+    ) -> frozenset[UUID] | None:
+        if not grade_ids:
+            return frozenset()
+
+        active_grade_ids = frozenset(
+            UUID(str(value))
+            for value in (
+                await session.scalars(
+                    sa.select(GradeModel.id).where(
+                        GradeModel.id.in_(grade_ids),
+                        GradeModel.is_active.is_(True),
+                    )
+                )
+            ).all()
+        )
+        if active_grade_ids != grade_ids:
+            return None
+
+        return frozenset(
+            UUID(str(value))
+            for value in (
+                await session.scalars(
+                    sa.select(CurriculumModel.id).where(
+                        CurriculumModel.grade_id.in_(grade_ids)
+                    )
+                )
+            ).all()
+        )
 
     async def relevant_active_ids(
         self,

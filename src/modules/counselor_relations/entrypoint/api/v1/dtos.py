@@ -32,6 +32,16 @@ class InvitationPageOut(BaseModel):
 class AssignmentOut(BaseModel):
     counselor_id: domain.CounselorId
     student_id: domain.StudentId
+    full_name: str
+    curriculum_id: Annotated[
+        domain.CurriculumId,
+        Field(
+            description=(
+                "Current projected curriculum ID; resolve its grade and track through "
+                "the Learning Directory academic structure."
+            )
+        ),
+    ]
     assigned_at: datetime
 
 
