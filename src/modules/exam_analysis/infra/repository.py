@@ -55,6 +55,26 @@ class ExamSubjectDetailRecord:
 
 
 class ExamAnalysisRepo:
+    async def student_ids_with_unread_completed_analysis(
+        self,
+        session: AsyncSession,
+        *,
+        student_ids: tuple[domain.UserId, ...],
+    ) -> frozenset[domain.UserId]:
+        if not student_ids:
+            return frozenset()
+
+        statement = (
+            sa.select(ExamAnalysisModel.student_id)
+            .where(
+                ExamAnalysisModel.student_id.in_(student_ids),
+                ExamAnalysisModel.status == domain.ExamAnalysisStatus.COMPLETED,
+                ExamAnalysisModel.counselor_read_at.is_(None),
+            )
+            .distinct()
+        )
+        return frozenset((await session.scalars(statement)).all())
+
     async def add(
         self,
         session: AsyncSession,
@@ -103,9 +123,7 @@ class ExamAnalysisRepo:
         session: AsyncSession,
         analysis_id: domain.ExamAnalysisId,
     ) -> bool:
-        statement = sa.select(
-            sa.exists().where(ExamAnalysisModel.id == analysis_id)
-        )
+        statement = sa.select(sa.exists().where(ExamAnalysisModel.id == analysis_id))
         return bool(await session.scalar(statement))
 
     async def get_subject_detail(
@@ -147,8 +165,7 @@ class ExamAnalysisRepo:
             await session.scalars(
                 sa.select(ExamQuestionAnalysisModel)
                 .where(
-                    ExamQuestionAnalysisModel.exam_subject_result_id
-                    == subject_model.id
+                    ExamQuestionAnalysisModel.exam_subject_result_id == subject_model.id
                 )
                 .order_by(ExamQuestionAnalysisModel.question_number)
             )

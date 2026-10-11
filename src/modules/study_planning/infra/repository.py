@@ -278,6 +278,32 @@ def _question_result(value: object) -> QuestionResultRecord:
 
 
 class StudyPlanRepo:
+    async def student_ids_with_complete_week_plan(
+        self,
+        session: AsyncSession,
+        *,
+        student_ids: tuple[domain.StudentId, ...],
+        creator_id: domain.CreatorId,
+        week_start: date,
+        week_end: date,
+    ) -> frozenset[domain.StudentId]:
+        if not student_ids:
+            return frozenset()
+
+        statement = (
+            sa.select(StudyPlanModel.student_id)
+            .where(
+                StudyPlanModel.student_id.in_(student_ids),
+                StudyPlanModel.creator_id == creator_id,
+                StudyPlanModel.source == domain.PlanSource.COUNSELOR,
+                StudyPlanModel.plan_date >= week_start,
+                StudyPlanModel.plan_date <= week_end,
+            )
+            .group_by(StudyPlanModel.student_id)
+            .having(sa.func.count(sa.distinct(StudyPlanModel.plan_date)) == 7)
+        )
+        return frozenset((await session.scalars(statement)).all())
+
     async def add(self, session: AsyncSession, plan: domain.StudyPlan) -> None:
         await session.execute(sa.insert(StudyPlanModel).values(self._plan_values(plan)))
         await self._insert_todos(session, plan)

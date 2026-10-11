@@ -172,6 +172,14 @@ The detail response nests nullable report objects on todos and blocks. Authentic
 item PUT endpoints replace todo, activity, learning, and question-result reports subject to
 row-level authorship, timing, and block-completion rules.
 
+`POST /v1/study-planning/students/weekly-plan-status/query` accepts 1–100
+unique student IDs from a counselor or administrator and returns one ordered boolean
+status per submitted ID. The complete-week status is true only when the caller
+authored a `COUNSELOR` plan for every Gregorian date in the current Saturday-through-
+Friday week interpreted in `Asia/Tehran`. Self plans, plans authored by another
+counselor, and partial weeks do not count. Every requested student must currently be
+assigned to the caller or the entire request is forbidden.
+
 ## Read projections
 
 - Study Planning read projections are designed for their specific response and

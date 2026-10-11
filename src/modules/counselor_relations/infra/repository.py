@@ -68,6 +68,21 @@ class PostgresCounselorAssignmentLookup:
         )
         return (await session.scalar(statement)) is not None
 
+    async def assigned_student_ids(
+        self,
+        session: AsyncSession,
+        *,
+        counselor_id: UUID,
+        student_ids: tuple[UUID, ...],
+    ) -> frozenset[UUID]:
+        if not student_ids:
+            return frozenset()
+        statement = sa.select(StudentRelationModel.student_id).where(
+            StudentRelationModel.student_id.in_(student_ids),
+            StudentRelationModel.assigned_counselor_id == counselor_id,
+        )
+        return frozenset((await session.scalars(statement)).all())
+
 
 class CounselorRelationRepository:
     async def add_student_profile(

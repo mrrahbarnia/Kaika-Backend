@@ -607,6 +607,51 @@ async def list_student_plans(
     )
 
 
+@router.post(
+    "/students/weekly-plan-status/query",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.StudentWeeklyPlanStatusQueryOut],
+    response_description="Assigned students' current-week plan statuses retrieved.",
+    summary="Query assigned-student weekly plan statuses",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: (
+                "A counselor or administrator assigned to every requested student "
+                "is required."
+            ),
+        }
+    ),
+)
+async def query_student_weekly_plan_statuses(
+    payload: dtos.StudentWeeklyPlanStatusQueryIn,
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    query: Annotated[
+        application.StudyPlanQueryService, Depends(dependencies.get_query_service)
+    ],
+) -> HTTPResponse[dtos.StudentWeeklyPlanStatusQueryOut]:
+    try:
+        views = await query.query_weekly_plan_statuses(
+            _actor(identity, allow_admin_as_counselor=True),
+            tuple(payload.student_ids),
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse[dtos.StudentWeeklyPlanStatusQueryOut](
+        success=True,
+        message="Weekly plan statuses retrieved.",
+        data=dtos.StudentWeeklyPlanStatusQueryOut(
+            items=tuple(
+                dtos.StudentWeeklyPlanStatusOut.model_validate(
+                    view, from_attributes=True
+                )
+                for view in views
+            )
+        ),
+    )
+
+
 @router.get(
     "/plans/{plan_id}",
     status_code=status.HTTP_200_OK,

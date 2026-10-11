@@ -46,6 +46,12 @@ Analysis' completed-report and completed-analysis list queries are approved to c
 it with the caller's transaction when current assignment is required for
 authorization. The result contains no relation model.
 
+The lookup also exposes a bounded batch operation returning the subset of up to 100
+submitted student IDs currently assigned to one counselor. Study Planning and Exam
+Analysis use it for student-card batch reads without issuing one assignment query
+per student. Consumers reject the entire request unless every submitted ID is in
+the returned subset.
+
 ## Model and Invariants
 
 - `StudentCounselorRelation` is the aggregate and concurrency boundary for one

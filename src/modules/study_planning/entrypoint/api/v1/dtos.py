@@ -1,7 +1,7 @@
 from datetime import date, datetime, time
 from typing import Annotated, Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from src.shared.utils import StrippedStr
 
@@ -104,11 +104,7 @@ class QuestionsBlockIn(BaseModel):
 
 
 type PlanBlockIn = Annotated[
-    ActivityBlockIn
-    | StudyBlockIn
-    | ReviewBlockIn
-    | VideoBlockIn
-    | QuestionsBlockIn,
+    ActivityBlockIn | StudyBlockIn | ReviewBlockIn | VideoBlockIn | QuestionsBlockIn,
     Field(discriminator="kind"),
 ]
 
@@ -481,3 +477,29 @@ class PlanSummaryOut(BaseModel):
 
 class PlanSummaryListOut(BaseModel):
     items: tuple[PlanSummaryOut, ...]
+
+
+class StudentWeeklyPlanStatusQueryIn(BaseModel):
+    student_ids: Annotated[
+        list[domain.StudentId],
+        Field(min_length=1, max_length=100),
+    ]
+
+    @field_validator("student_ids")
+    @classmethod
+    def validate_unique_student_ids(
+        cls, student_ids: list[domain.StudentId]
+    ) -> list[domain.StudentId]:
+        if len(student_ids) != len(set(student_ids)):
+            raise ValueError("student_ids must be unique")
+
+        return student_ids
+
+
+class StudentWeeklyPlanStatusOut(BaseModel):
+    student_id: domain.StudentId
+    has_complete_week_plan: bool
+
+
+class StudentWeeklyPlanStatusQueryOut(BaseModel):
+    items: tuple[StudentWeeklyPlanStatusOut, ...]

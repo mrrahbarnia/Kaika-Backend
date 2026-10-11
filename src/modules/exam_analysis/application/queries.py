@@ -30,6 +30,7 @@ from .models import (
     ExamComparisonView,
     ExamDateRange,
     StudentExamAnalysisStatus,
+    StudentUnreadExamAnalysisStatusView,
     SubjectQuestionDetailView,
     SubjectQuestionView,
     to_exam_analysis_detail_view,
@@ -106,6 +107,43 @@ class ExamAnalysisQueryService:
         self._repo = repo
         self._counselor_lookup = counselor_lookup
         self._outbox_writer = outbox_writer
+
+    async def query_unread_statuses(
+        self,
+        actor: ActorContext,
+        student_ids: tuple[domain.UserId, ...],
+    ) -> tuple[StudentUnreadExamAnalysisStatusView, ...]:
+        if not (actor.is_counselor or actor.is_platform_admin):
+            raise errors.ExamAnalysisAccessDenied(
+                "a counselor or administrator account is required"
+            )
+
+        raw_student_ids = tuple(UUID(str(student_id)) for student_id in student_ids)
+        async with self._session_maker() as session:
+            assigned_ids = await self._counselor_lookup.assigned_student_ids(
+                session,
+                counselor_id=actor.user_id,
+                student_ids=raw_student_ids,
+            )
+            if assigned_ids != frozenset(raw_student_ids):
+                raise errors.ExamAnalysisAccessDenied(
+                    "one or more students are not assigned to this counselor"
+                )
+
+            unread_student_ids = (
+                await self._repo.student_ids_with_unread_completed_analysis(
+                    session,
+                    student_ids=student_ids,
+                )
+            )
+
+        return tuple(
+            StudentUnreadExamAnalysisStatusView(
+                student_id=student_id,
+                has_unread_exam_analysis=student_id in unread_student_ids,
+            )
+            for student_id in student_ids
+        )
 
     async def list_own_exam_analyses(
         self,

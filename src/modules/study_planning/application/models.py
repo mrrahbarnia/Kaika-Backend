@@ -14,6 +14,12 @@ class ActorContext:
     is_admin: bool = False
 
 
+@dataclass(frozen=True)
+class StudentWeeklyPlanStatusView:
+    student_id: domain.StudentId
+    has_complete_week_plan: bool
+
+
 @dataclass(frozen=True, kw_only=True)
 class ActivityBlockInput:
     start_time: ClockTime

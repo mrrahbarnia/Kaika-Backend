@@ -203,6 +203,33 @@ class CounselorExamAnalysisSummaryPageOut(BaseModel):
     ]
 
 
+class StudentUnreadExamAnalysisStatusQueryIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    student_ids: Annotated[
+        list[domain.UserId],
+        Field(min_length=1, max_length=100),
+    ]
+
+    @field_validator("student_ids")
+    @classmethod
+    def validate_unique_student_ids(
+        cls, student_ids: list[domain.UserId]
+    ) -> list[domain.UserId]:
+        if len(student_ids) != len(set(student_ids)):
+            raise ValueError("student_ids must be unique")
+        return student_ids
+
+
+class StudentUnreadExamAnalysisStatusOut(BaseModel):
+    student_id: domain.UserId
+    has_unread_exam_analysis: bool
+
+
+class StudentUnreadExamAnalysisStatusQueryOut(BaseModel):
+    items: tuple[StudentUnreadExamAnalysisStatusOut, ...]
+
+
 class ExamAnalysisReportSummaryOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

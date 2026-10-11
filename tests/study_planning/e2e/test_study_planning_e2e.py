@@ -1,5 +1,6 @@
 import asyncio
 from datetime import UTC, datetime, time, timedelta
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -28,8 +29,10 @@ from src.modules.learning_directory.infra import (
 )
 from src.modules.study.application import services as study_services
 from src.modules.study_planning import domain as planning_domain
+from src.modules.study_planning.application import queries as planning_queries
 from src.modules.study_planning.application import report_services
 from src.modules.study_planning.application import services as planning_services
+from src.modules.study_planning.infra.db_models import StudyPlanModel
 from src.shared.entrypoint.dependencies import get_redis_client, get_session_maker
 
 from .support import ContainerEndpoints
@@ -1862,6 +1865,10 @@ def test_daily_plans_and_planned_session_flow(
                         "403",
                         "422",
                     },
+                    (
+                        "/v1/study-planning/students/weekly-plan-status/query",
+                        "post",
+                    ): {"200", "401", "403", "422"},
                     ("/v1/study-planning/plans/{plan_id}", "get"): {
                         "200",
                         "401",
@@ -1928,5 +1935,242 @@ def test_daily_plans_and_planned_session_flow(
         finally:
             app.dependency_overrides.clear()
             await redis_client.aclose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.e2e
+def test_batch_weekly_plan_statuses(
+    study_planning_containers: ContainerEndpoints,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session_maker = _configure(study_planning_containers)
+
+    async def scenario() -> None:
+        counselor_id = uuid4()
+        other_counselor_id = uuid4()
+        complete_student_id = uuid4()
+        partial_student_id = uuid4()
+        self_only_student_id = uuid4()
+        other_author_student_id = uuid4()
+        unassigned_student_id = uuid4()
+        fixed_now = datetime(2026, 10, 8, 12, tzinfo=UTC)
+        week_start = fixed_now.date() - timedelta(days=5)
+        monkeypatch.setattr(planning_queries, "utc_now", lambda: fixed_now)
+
+        assigned_student_ids = (
+            complete_student_id,
+            partial_student_id,
+            self_only_student_id,
+            other_author_student_id,
+        )
+        async with session_maker.begin() as session:
+            relation_values: list[dict[object, object]] = [
+                {
+                    StudentRelationModel.student_id: relations_domain.StudentId(
+                        student_id
+                    ),
+                    StudentRelationModel.assigned_counselor_id: (
+                        relations_domain.CounselorId(counselor_id)
+                    ),
+                    StudentRelationModel.assigned_at: fixed_now,
+                    StudentRelationModel.created_at: fixed_now,
+                    StudentRelationModel.updated_at: fixed_now,
+                }
+                for student_id in assigned_student_ids
+            ]
+            await session.execute(sa.insert(StudentRelationModel).values(relation_values))
+
+            plan_values: list[dict[object, object]] = []
+            for offset in range(7):
+                plan_date = week_start + timedelta(days=offset)
+                plan_values.append(
+                    {
+                        StudyPlanModel.id: planning_domain.PlanId(uuid4()),
+                        StudyPlanModel.student_id: planning_domain.StudentId(
+                            complete_student_id
+                        ),
+                        StudyPlanModel.source: planning_domain.PlanSource.COUNSELOR,
+                        StudyPlanModel.creator_id: planning_domain.CreatorId(
+                            counselor_id
+                        ),
+                        StudyPlanModel.plan_date: plan_date,
+                        StudyPlanModel.revision: 1,
+                        StudyPlanModel.created_at: fixed_now,
+                        StudyPlanModel.updated_at: fixed_now,
+                    }
+                )
+                if offset < 6:
+                    plan_values.append(
+                        {
+                            StudyPlanModel.id: planning_domain.PlanId(uuid4()),
+                            StudyPlanModel.student_id: planning_domain.StudentId(
+                                partial_student_id
+                            ),
+                            StudyPlanModel.source: planning_domain.PlanSource.COUNSELOR,
+                            StudyPlanModel.creator_id: planning_domain.CreatorId(
+                                counselor_id
+                            ),
+                            StudyPlanModel.plan_date: plan_date,
+                            StudyPlanModel.revision: 1,
+                            StudyPlanModel.created_at: fixed_now,
+                            StudyPlanModel.updated_at: fixed_now,
+                        }
+                    )
+                plan_values.extend(
+                    [
+                        {
+                            StudyPlanModel.id: planning_domain.PlanId(uuid4()),
+                            StudyPlanModel.student_id: planning_domain.StudentId(
+                                self_only_student_id
+                            ),
+                            StudyPlanModel.source: planning_domain.PlanSource.SELF,
+                            StudyPlanModel.creator_id: planning_domain.CreatorId(
+                                self_only_student_id
+                            ),
+                            StudyPlanModel.plan_date: plan_date,
+                            StudyPlanModel.revision: 1,
+                            StudyPlanModel.created_at: fixed_now,
+                            StudyPlanModel.updated_at: fixed_now,
+                        },
+                        {
+                            StudyPlanModel.id: planning_domain.PlanId(uuid4()),
+                            StudyPlanModel.student_id: planning_domain.StudentId(
+                                other_author_student_id
+                            ),
+                            StudyPlanModel.source: planning_domain.PlanSource.COUNSELOR,
+                            StudyPlanModel.creator_id: planning_domain.CreatorId(
+                                other_counselor_id
+                            ),
+                            StudyPlanModel.plan_date: plan_date,
+                            StudyPlanModel.revision: 1,
+                            StudyPlanModel.created_at: fixed_now,
+                            StudyPlanModel.updated_at: fixed_now,
+                        },
+                    ]
+                )
+            await session.execute(sa.insert(StudyPlanModel).values(plan_values))
+
+        endpoint = "/v1/study-planning/students/weekly-plan-status/query"
+        counselor_headers = _headers(
+            counselor_id, identity_domain.PlatformRole.COUNSELOR
+        )
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+            app.dependency_overrides[get_session_maker] = lambda: session_maker
+            try:
+                payload: dict[str, object] = {
+                    "student_ids": [
+                        str(partial_student_id),
+                        str(complete_student_id),
+                        str(self_only_student_id),
+                        str(other_author_student_id),
+                    ]
+                }
+                response = await client.post(
+                    endpoint, headers=counselor_headers, json=payload
+                )
+                assert response.status_code == 200, response.text
+                assert response.json()["data"]["items"] == [
+                    {
+                        "student_id": str(partial_student_id),
+                        "has_complete_week_plan": False,
+                    },
+                    {
+                        "student_id": str(complete_student_id),
+                        "has_complete_week_plan": True,
+                    },
+                    {
+                        "student_id": str(self_only_student_id),
+                        "has_complete_week_plan": False,
+                    },
+                    {
+                        "student_id": str(other_author_student_id),
+                        "has_complete_week_plan": False,
+                    },
+                ]
+
+                async with session_maker.begin() as session:
+                    await session.execute(sa.text("SET LOCAL enable_seqscan = off"))
+                    explain_params: dict[str, Any] = {
+                        "creator_id": counselor_id,
+                        "student_a": complete_student_id,
+                        "student_b": partial_student_id,
+                        "week_start": week_start,
+                        "week_end": week_start + timedelta(days=6),
+                    }
+                    explain_rows = (
+                        (
+                            await session.execute(
+                                sa.text(
+                                    "EXPLAIN (ANALYZE, BUFFERS) "
+                                    "SELECT student_id FROM study_plans "
+                                    "WHERE creator_id = :creator_id "
+                                    "AND student_id IN (:student_a, :student_b) "
+                                    "AND source = 'COUNSELOR' "
+                                    "AND plan_date >= :week_start "
+                                    "AND plan_date <= :week_end "
+                                    "GROUP BY student_id "
+                                    "HAVING count(DISTINCT plan_date) = 7"
+                                ),
+                                explain_params,
+                            )
+                        )
+                        .tuples()
+                        .all()
+                    )
+                    explain_plan = "\n".join(row[0] for row in explain_rows)
+                    assert "Index" in explain_plan
+
+                unauthorized_payload: dict[str, object] = {
+                    "student_ids": [
+                        str(complete_student_id),
+                        str(unassigned_student_id),
+                    ]
+                }
+                unauthorized = await client.post(
+                    endpoint, headers=counselor_headers, json=unauthorized_payload
+                )
+                assert unauthorized.status_code == 403
+
+                student_forbidden = await client.post(
+                    endpoint,
+                    headers=_headers(
+                        complete_student_id, identity_domain.PlatformRole.USER
+                    ),
+                    json={"student_ids": [str(complete_student_id)]},
+                )
+                assert student_forbidden.status_code == 403
+
+                invalid_payloads: tuple[dict[str, object], ...] = (
+                    {"student_ids": []},
+                    {
+                        "student_ids": [
+                            str(complete_student_id),
+                            str(complete_student_id),
+                        ]
+                    },
+                    {"student_ids": [str(uuid4()) for _ in range(101)]},
+                )
+                for invalid_payload in invalid_payloads:
+                    invalid = await client.post(
+                        endpoint, headers=counselor_headers, json=invalid_payload
+                    )
+                    assert invalid.status_code == 422
+
+                next_week = datetime(2026, 10, 10, 0, tzinfo=UTC)
+                monkeypatch.setattr(planning_queries, "utc_now", lambda: next_week)
+                rollover = await client.post(
+                    endpoint,
+                    headers=counselor_headers,
+                    json={"student_ids": [str(complete_student_id)]},
+                )
+                assert rollover.status_code == 200, rollover.text
+                assert rollover.json()["data"]["items"][0][
+                    "has_complete_week_plan"
+                ] is False
+            finally:
+                app.dependency_overrides.pop(get_session_maker, None)
 
     asyncio.run(scenario())

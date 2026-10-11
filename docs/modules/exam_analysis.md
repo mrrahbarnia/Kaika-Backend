@@ -194,6 +194,13 @@ To provide ultra-fast reads without repeated joins, groupings, and scoring recal
 - Read state remains set after counselor reassignment. There is no read reversal,
   per-counselor state, unread-only filter, or unread count. Notification consumption
   of the event is outside the current scope.
+- `POST /v1/exam-analyses/students/unread-status/query` accepts 1–100 unique
+  student IDs and returns one ordered boolean status per submitted ID. A status is
+  true when that student has at least one `COMPLETED` analysis whose
+  `counselor_read_at` is null. Draft, processing, and failed analyses do not count.
+  The batch read never marks reports read or emits events. Every requested student
+  must currently be assigned to the counselor or administrator caller, otherwise
+  the entire request is forbidden.
 
 ## Subject Question Detail Reads
 

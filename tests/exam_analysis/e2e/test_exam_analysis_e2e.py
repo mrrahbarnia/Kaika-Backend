@@ -1779,6 +1779,7 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 assert "/v1/exam-analyses/{exam_analysis_id}/complete" in paths
                 assert "/v1/exam-analyses/{exam_analysis_id}/report" in paths
                 assert "/v1/exam-analyses/students/{student_id}" in paths
+                assert "/v1/exam-analyses/students/unread-status/query" in paths
 
                 own_list_operation: dict[str, Any] = paths["/v1/exam-analyses"][
                     "get"
@@ -1829,6 +1830,15 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 assert set(student_list_operation["responses"]) >= {
                     "200",
                     "400",
+                    "401",
+                    "403",
+                    "422",
+                }
+                unread_status_operation: dict[str, Any] = paths[
+                    "/v1/exam-analyses/students/unread-status/query"
+                ]["post"]
+                assert set(unread_status_operation["responses"]) == {
+                    "200",
                     "401",
                     "403",
                     "422",
@@ -2393,6 +2403,216 @@ def test_completed_exam_comparison(
                 assert comparison_success_schema["$ref"].endswith(
                     "HTTPResponse_ExamComparisonOut_"
                 )
+        finally:
+            app.dependency_overrides.pop(get_session_maker, None)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.e2e
+def test_batch_unread_exam_analysis_statuses(
+    exam_analysis_containers: ContainerEndpoints,
+) -> None:
+    session_maker = _configure(exam_analysis_containers)
+
+    async def scenario() -> None:
+        counselor_id = uuid4()
+        unread_student_id = uuid4()
+        read_student_id = uuid4()
+        draft_student_id = uuid4()
+        empty_student_id = uuid4()
+        unassigned_student_id = uuid4()
+        now = datetime.now(UTC)
+        assigned_student_ids = (
+            unread_student_id,
+            read_student_id,
+            draft_student_id,
+            empty_student_id,
+        )
+        unread_analysis_id = exam_domain.ExamAnalysisId(uuid4())
+
+        async with session_maker.begin() as session:
+            relation_values: list[dict[object, object]] = [
+                {
+                    StudentRelationModel.student_id: relations_domain.StudentId(
+                        student_id
+                    ),
+                    StudentRelationModel.assigned_counselor_id: (
+                        relations_domain.CounselorId(counselor_id)
+                    ),
+                    StudentRelationModel.assigned_at: now,
+                    StudentRelationModel.created_at: now,
+                    StudentRelationModel.updated_at: now,
+                }
+                for student_id in assigned_student_ids
+            ]
+            await session.execute(sa.insert(StudentRelationModel).values(relation_values))
+
+            analysis_values: list[dict[object, object]] = [
+                {
+                    ExamAnalysisModel.id: unread_analysis_id,
+                    ExamAnalysisModel.student_id: exam_domain.UserId(
+                        unread_student_id
+                    ),
+                    ExamAnalysisModel.title: "Unread completed exam",
+                    ExamAnalysisModel.exam_date: now.date(),
+                    ExamAnalysisModel.status: exam_domain.ExamAnalysisStatus.COMPLETED,
+                    ExamAnalysisModel.version: 1,
+                    ExamAnalysisModel.completed_at: now,
+                    ExamAnalysisModel.counselor_read_at: None,
+                    ExamAnalysisModel.created_at: now,
+                    ExamAnalysisModel.updated_at: now,
+                },
+                {
+                    ExamAnalysisModel.id: exam_domain.ExamAnalysisId(uuid4()),
+                    ExamAnalysisModel.student_id: exam_domain.UserId(read_student_id),
+                    ExamAnalysisModel.title: "Read completed exam",
+                    ExamAnalysisModel.exam_date: now.date(),
+                    ExamAnalysisModel.status: exam_domain.ExamAnalysisStatus.COMPLETED,
+                    ExamAnalysisModel.version: 1,
+                    ExamAnalysisModel.completed_at: now,
+                    ExamAnalysisModel.counselor_read_at: now,
+                    ExamAnalysisModel.created_at: now,
+                    ExamAnalysisModel.updated_at: now,
+                },
+                {
+                    ExamAnalysisModel.id: exam_domain.ExamAnalysisId(uuid4()),
+                    ExamAnalysisModel.student_id: exam_domain.UserId(draft_student_id),
+                    ExamAnalysisModel.title: "Draft exam",
+                    ExamAnalysisModel.exam_date: now.date(),
+                    ExamAnalysisModel.status: exam_domain.ExamAnalysisStatus.DRAFT,
+                    ExamAnalysisModel.version: 1,
+                    ExamAnalysisModel.completed_at: None,
+                    ExamAnalysisModel.counselor_read_at: None,
+                    ExamAnalysisModel.created_at: now,
+                    ExamAnalysisModel.updated_at: now,
+                },
+            ]
+            await session.execute(sa.insert(ExamAnalysisModel).values(analysis_values))
+
+        endpoint = "/v1/exam-analyses/students/unread-status/query"
+        counselor_headers = _headers(
+            counselor_id, identity_domain.PlatformRole.COUNSELOR
+        )
+        app.dependency_overrides[get_session_maker] = lambda: session_maker
+        try:
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://testserver"
+            ) as client:
+                payload: dict[str, object] = {
+                    "student_ids": [
+                        str(read_student_id),
+                        str(unread_student_id),
+                        str(draft_student_id),
+                        str(empty_student_id),
+                    ]
+                }
+                response = await client.post(
+                    endpoint, headers=counselor_headers, json=payload
+                )
+                assert response.status_code == 200, response.text
+                assert response.json()["data"]["items"] == [
+                    {
+                        "student_id": str(read_student_id),
+                        "has_unread_exam_analysis": False,
+                    },
+                    {
+                        "student_id": str(unread_student_id),
+                        "has_unread_exam_analysis": True,
+                    },
+                    {
+                        "student_id": str(draft_student_id),
+                        "has_unread_exam_analysis": False,
+                    },
+                    {
+                        "student_id": str(empty_student_id),
+                        "has_unread_exam_analysis": False,
+                    },
+                ]
+
+                async with session_maker() as session:
+                    assert await session.scalar(
+                        sa.select(ExamAnalysisModel.counselor_read_at).where(
+                            ExamAnalysisModel.id == unread_analysis_id
+                        )
+                    ) is None
+
+                async with session_maker.begin() as session:
+                    await session.execute(sa.text("SET LOCAL enable_seqscan = off"))
+                    explain_params: dict[str, Any] = {
+                        "student_a": unread_student_id,
+                        "student_b": read_student_id,
+                    }
+                    explain_rows = (
+                        (
+                            await session.execute(
+                                sa.text(
+                                    "EXPLAIN (ANALYZE, BUFFERS) "
+                                    "SELECT DISTINCT student_id FROM exam_analyses "
+                                    "WHERE student_id IN (:student_a, :student_b) "
+                                    "AND status = 'COMPLETED' "
+                                    "AND counselor_read_at IS NULL"
+                                ),
+                                explain_params,
+                            )
+                        )
+                        .tuples()
+                        .all()
+                    )
+                    explain_plan = "\n".join(row[0] for row in explain_rows)
+                    assert "ix_exam_analyses_student_status" in explain_plan
+
+                unauthorized_payload: dict[str, object] = {
+                    "student_ids": [
+                        str(unread_student_id),
+                        str(unassigned_student_id),
+                    ]
+                }
+                unauthorized = await client.post(
+                    endpoint, headers=counselor_headers, json=unauthorized_payload
+                )
+                assert unauthorized.status_code == 403
+
+                student_forbidden = await client.post(
+                    endpoint,
+                    headers=_headers(
+                        unread_student_id, identity_domain.PlatformRole.USER
+                    ),
+                    json={"student_ids": [str(unread_student_id)]},
+                )
+                assert student_forbidden.status_code == 403
+
+                invalid_payloads: tuple[dict[str, object], ...] = (
+                    {"student_ids": []},
+                    {
+                        "student_ids": [
+                            str(unread_student_id),
+                            str(unread_student_id),
+                        ]
+                    },
+                    {"student_ids": [str(uuid4()) for _ in range(101)]},
+                )
+                for invalid_payload in invalid_payloads:
+                    invalid = await client.post(
+                        endpoint, headers=counselor_headers, json=invalid_payload
+                    )
+                    assert invalid.status_code == 422
+
+                async with session_maker.begin() as session:
+                    await session.execute(
+                        sa.update(ExamAnalysisModel)
+                        .where(ExamAnalysisModel.id == unread_analysis_id)
+                        .values({ExamAnalysisModel.counselor_read_at: now})
+                    )
+                after_read = await client.post(
+                    endpoint,
+                    headers=counselor_headers,
+                    json={"student_ids": [str(unread_student_id)]},
+                )
+                assert after_read.status_code == 200, after_read.text
+                assert after_read.json()["data"]["items"][0][
+                    "has_unread_exam_analysis"
+                ] is False
         finally:
             app.dependency_overrides.pop(get_session_maker, None)
 

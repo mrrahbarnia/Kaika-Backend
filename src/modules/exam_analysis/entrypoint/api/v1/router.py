@@ -432,6 +432,53 @@ async def list_student_exam_analyses(
 
 
 @router.post(
+    "/students/unread-status/query",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.StudentUnreadExamAnalysisStatusQueryOut],
+    response_description="Assigned students' unread exam-analysis statuses retrieved.",
+    summary="Query assigned-student unread exam-analysis statuses",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: (
+                "Authentication credentials were not provided."
+            ),
+            status.HTTP_403_FORBIDDEN: (
+                "A counselor or administrator assigned to every requested student "
+                "is required."
+            ),
+        }
+    ),
+)
+async def query_student_unread_exam_analysis_statuses(
+    payload: dtos.StudentUnreadExamAnalysisStatusQueryIn,
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    query_service: Annotated[
+        application.ExamAnalysisQueryService,
+        Depends(dependencies.get_exam_analysis_query_service),
+    ],
+) -> HTTPResponse[dtos.StudentUnreadExamAnalysisStatusQueryOut]:
+    try:
+        views = await query_service.query_unread_statuses(
+            _actor(identity), tuple(payload.student_ids)
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse[dtos.StudentUnreadExamAnalysisStatusQueryOut](
+        success=True,
+        message="Unread exam-analysis statuses retrieved.",
+        data=dtos.StudentUnreadExamAnalysisStatusQueryOut(
+            items=tuple(
+                dtos.StudentUnreadExamAnalysisStatusOut.model_validate(
+                    view, from_attributes=True
+                )
+                for view in views
+            )
+        ),
+    )
+
+
+@router.post(
     "",
     status_code=status.HTTP_201_CREATED,
     response_model=HTTPResponse[dtos.ExamAnalysisDetailOut],

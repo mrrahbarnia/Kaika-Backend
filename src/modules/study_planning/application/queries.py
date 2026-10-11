@@ -1,5 +1,6 @@
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -33,10 +34,24 @@ from .models import (
     QuestionsBlockView,
     ReviewBlockView,
     SleepTodoView,
+    StudentWeeklyPlanStatusView,
     StudyBlockView,
     VideoBlockView,
     WakeUpTodoView,
 )
+
+_TEHRAN = ZoneInfo("Asia/Tehran")
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _current_tehran_week(at: datetime) -> tuple[date, date]:
+    local_date = at.astimezone(_TEHRAN).date()
+    days_since_saturday = (local_date.weekday() - 5) % 7
+    week_start = local_date - timedelta(days=days_since_saturday)
+    return week_start, week_start + timedelta(days=6)
 
 
 class StudyPlanQueryService:
@@ -50,6 +65,45 @@ class StudyPlanQueryService:
         self._repo = repo
         self._counselor_lookup = counselor_lookup
         self._session_maker = session_maker
+
+    async def query_weekly_plan_statuses(
+        self,
+        actor: ActorContext,
+        student_ids: tuple[domain.StudentId, ...],
+    ) -> tuple[StudentWeeklyPlanStatusView, ...]:
+        if not actor.is_counselor:
+            raise errors.StudyPlanningAccessDenied(
+                "a counselor or administrator account is required"
+            )
+
+        week_start, week_end = _current_tehran_week(utc_now())
+        raw_student_ids = tuple(UUID(str(student_id)) for student_id in student_ids)
+        async with self._session_maker() as session:
+            assigned_ids = await self._counselor_lookup.assigned_student_ids(
+                session,
+                counselor_id=actor.user_id,
+                student_ids=raw_student_ids,
+            )
+            if assigned_ids != frozenset(raw_student_ids):
+                raise errors.StudyPlanningAccessDenied(
+                    "one or more students are not assigned to this counselor"
+                )
+
+            complete_ids = await self._repo.student_ids_with_complete_week_plan(
+                session,
+                student_ids=student_ids,
+                creator_id=actor.user_id,
+                week_start=week_start,
+                week_end=week_end,
+            )
+
+        return tuple(
+            StudentWeeklyPlanStatusView(
+                student_id=student_id,
+                has_complete_week_plan=student_id in complete_ids,
+            )
+            for student_id in student_ids
+        )
 
     async def list_own(
         self,

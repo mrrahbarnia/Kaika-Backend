@@ -192,6 +192,12 @@ class CounselorExamAnalysisSummaryView:
 
 
 @dataclass(frozen=True, kw_only=True)
+class StudentUnreadExamAnalysisStatusView:
+    student_id: domain.UserId
+    has_unread_exam_analysis: bool
+
+
+@dataclass(frozen=True, kw_only=True)
 class ExamAnalysisReportView:
     exam_analysis_id: domain.ExamAnalysisId
     student_id: domain.UserId
