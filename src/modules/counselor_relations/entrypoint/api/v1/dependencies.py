@@ -5,9 +5,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.modules.events import OutboxWriter
 from src.modules.events.infrastructure import PostgresEventRepo
-from src.modules.identity.application import ActiveStudentProfileLookup
+from src.modules.identity.application import (
+    ActiveStudentProfileLookup,
+    CounselorInvitationRecipientLookup,
+)
 from src.modules.identity.entrypoint.api.v1.dependencies import (
     get_active_student_profile_lookup,
+    get_counselor_invitation_recipient_lookup,
 )
 from src.modules.learning_directory.application import CurriculumLookup
 from src.modules.learning_directory.entrypoint.api.v1.dependencies import (
@@ -31,10 +35,15 @@ def get_service(
     student_lookup: Annotated[
         ActiveStudentProfileLookup, Depends(get_active_student_profile_lookup)
     ],
+    counselor_lookup: Annotated[
+        CounselorInvitationRecipientLookup,
+        Depends(get_counselor_invitation_recipient_lookup),
+    ],
 ) -> CounselorRelationService:
     return CounselorRelationService(
         repo=repo,
         student_lookup=student_lookup,
+        counselor_lookup=counselor_lookup,
         session_maker=session_maker,
         outbox_writer=OutboxWriter(PostgresEventRepo()),
     )

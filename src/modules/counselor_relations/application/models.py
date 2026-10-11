@@ -6,8 +6,8 @@ from .. import domain
 
 
 @dataclass(frozen=True, kw_only=True)
-class InviteStudentCommand:
-    student_id: domain.StudentId
+class InviteCounselorCommand:
+    counselor_id: domain.CounselorId
 
 
 @dataclass(frozen=True)

@@ -17,6 +17,7 @@ from .errors import (
 from .interfaces import (
     ActiveStudentProfile,
     ActiveStudentProfileLookup,
+    CounselorInvitationRecipientLookup,
     NotificationRecipient,
     NotificationRecipientDirectory,
     StudentCurriculumLookup,
@@ -46,6 +47,7 @@ __all__ = [
     "AuthenticationFailed",
     "ChangeCurriculumCommand",
     "CompleteRegistrationCommand",
+    "CounselorInvitationRecipientLookup",
     "CurriculumSelection",
     "IdentityAccessDenied",
     "IdentityApplicationError",

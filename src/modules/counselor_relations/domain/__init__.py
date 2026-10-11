@@ -6,20 +6,16 @@ from .errors import (
     StudentAlreadyAssigned,
 )
 from .events import (
-    CounselorInvitationAccepted,
-    CounselorInvitationCancelled,
-    CounselorInvitationRejected,
-    StudentInvitedByCounselor,
+    StudentInvitationAccepted,
+    StudentInvitationCancelled,
+    StudentInvitationRejected,
+    StudentInvitedCounselor,
 )
-from .relation import CounselorInvitation, InvitationStatus, StudentCounselorRelation
+from .relation import InvitationStatus, StudentCounselorRelation, StudentInvitation
 from .types import CounselorId, CurriculumId, InvitationId, StudentId
 
 __all__ = [
     "CounselorId",
-    "CounselorInvitation",
-    "CounselorInvitationAccepted",
-    "CounselorInvitationCancelled",
-    "CounselorInvitationRejected",
     "CurriculumId",
     "InvalidCounselorRelation",
     "InvitationDecisionNotAllowed",
@@ -30,5 +26,9 @@ __all__ = [
     "StudentAlreadyAssigned",
     "StudentCounselorRelation",
     "StudentId",
-    "StudentInvitedByCounselor",
+    "StudentInvitation",
+    "StudentInvitationAccepted",
+    "StudentInvitationCancelled",
+    "StudentInvitationRejected",
+    "StudentInvitedCounselor",
 ]

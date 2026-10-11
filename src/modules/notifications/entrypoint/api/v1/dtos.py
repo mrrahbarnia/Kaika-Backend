@@ -34,10 +34,10 @@ class NotificationOut(BaseModel):
             description="""
             Stable kind-specific metadata. Use `kind` to select the shape:
 
-            - `counselor_invitation_received`: `invitation_id` (string UUID),
-              `counselor_id` (string UUID).
-            - `counselor_invitation_answered`: `invitation_id` (string UUID),
-              `student_id` (string UUID), `decision` (string: `accepted` or
+            - `student_invitation_received`: `invitation_id` (string UUID),
+              `student_id` (string UUID).
+            - `student_invitation_answered`: `invitation_id` (string UUID),
+              `counselor_id` (string UUID), `decision` (string: `accepted` or
               `rejected`).
             - `study_room_join_requested`: `room_id` (string UUID),
               `request_id` (string UUID), `requester_id` (string UUID).

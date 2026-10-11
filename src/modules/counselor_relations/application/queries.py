@@ -49,8 +49,9 @@ class CounselorRelationQueryService:
 
     async def list_sent(
         self,
-        counselor_id: domain.CounselorId,
+        student_id: domain.StudentId,
         *,
+        status: domain.InvitationStatus | None,
         cursor: str | None,
         limit: int,
     ) -> CursorPage[InvitationView]:
@@ -61,18 +62,21 @@ class CounselorRelationQueryService:
             else None
         )
         async with self._session_maker() as session:
-            records = await self._repo.list_pending_sent(
+            records = await self._repo.list_by_student(
                 session,
-                counselor_id=counselor_id,
+                student_id=student_id,
+                status=status,
                 cursor=typed_cursor,
                 limit=limit + 1,
             )
+
         return self._invitation_page(records, limit)
 
     async def list_received(
         self,
-        student_id: domain.StudentId,
+        counselor_id: domain.CounselorId,
         *,
+        status: domain.InvitationStatus,
         cursor: str | None,
         limit: int,
     ) -> CursorPage[InvitationView]:
@@ -83,12 +87,14 @@ class CounselorRelationQueryService:
             else None
         )
         async with self._session_maker() as session:
-            records = await self._repo.list_pending_received(
+            records = await self._repo.list_by_counselor(
                 session,
-                student_id=student_id,
+                counselor_id=counselor_id,
+                status=status,
                 cursor=typed_cursor,
                 limit=limit + 1,
             )
+
         return self._invitation_page(records, limit)
 
     async def list_students(
@@ -173,6 +179,7 @@ class CounselorRelationQueryService:
             if has_more
             else None
         )
+
         return CursorPage(items=items, next_cursor=next_cursor)
 
     async def get_student_counselor(

@@ -25,11 +25,17 @@ def _raise_http(error: Exception) -> NoReturn:
         code = status.HTTP_400_BAD_REQUEST
     elif isinstance(error, application.InvalidStudentGradeFilter):
         code = status.HTTP_422_UNPROCESSABLE_CONTENT
-    elif isinstance(error, application.CounselorRelationsAccessDenied):
+    elif isinstance(
+        error,
+        (
+            application.CounselorRelationsAccessDenied,
+            application.StudentNotEligible,
+        ),
+    ):
         code = status.HTTP_403_FORBIDDEN
     elif isinstance(
         error,
-        (application.CounselorInvitationNotFound, application.StudentNotEligible),
+        (application.CounselorNotEligible, application.StudentInvitationNotFound),
     ):
         code = status.HTTP_404_NOT_FOUND
     elif isinstance(
@@ -59,34 +65,37 @@ def _require_any_role(
     "/invitations",
     status_code=status.HTTP_201_CREATED,
     response_model=HTTPResponse[dtos.InvitationOut],
-    response_description="Counselor invitation created.",
+    response_description="Student invitation sent to the counselor.",
+    summary="Invite a counselor",
     responses=documented_errors(
         {
             status.HTTP_400_BAD_REQUEST: "The invitation data is invalid.",
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_403_FORBIDDEN: "A counselor or administrator account is required.",
-            status.HTTP_404_NOT_FOUND: "The student is not eligible for invitation.",
-            status.HTTP_409_CONFLICT: "The student is assigned or already has a pending invitation.",
+            status.HTTP_403_FORBIDDEN: "An eligible student account is required.",
+            status.HTTP_404_NOT_FOUND: "The counselor is not eligible for invitation.",
+            status.HTTP_409_CONFLICT: "The student is assigned or already invited this counselor.",
         }
-    ),
+    )
+    | {
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "model": HTTPErrorResponse | HTTPValidationErrorResponse,
+            "description": "The request body failed validation.",
+        }
+    },
 )
-async def invite_student(
-    payload: dtos.InviteStudentIn,
+async def invite_counselor(
+    payload: dtos.InviteCounselorIn,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
     service: Annotated[
         application.CounselorRelationService, Depends(dependencies.get_service)
     ],
 ) -> HTTPResponse[dtos.InvitationOut]:
-    _require_any_role(
-        identity,
-        identity_domain.PlatformRole.COUNSELOR,
-        identity_domain.PlatformRole.ADMIN,
-    )
+    _require_any_role(identity, identity_domain.PlatformRole.USER)
     try:
         invitation = await service.invite(
-            domain.CounselorId(identity.user_id),
-            application.InviteStudentCommand(
-                student_id=domain.StudentId(payload.student_user_id)
+            domain.StudentId(identity.user_id),
+            application.InviteCounselorCommand(
+                counselor_id=domain.CounselorId(payload.counselor_user_id)
             ),
         )
     except Exception as error:
@@ -94,7 +103,7 @@ async def invite_student(
 
     return HTTPResponse[dtos.InvitationOut](
         success=True,
-        message="Student invitation created.",
+        message="Counselor invitation created.",
         data=dtos.InvitationOut.model_validate(invitation, from_attributes=True),
     )
 
@@ -103,14 +112,21 @@ async def invite_student(
     "/invitations/sent",
     status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.InvitationPageOut],
-    response_description="Pending sent invitations retrieved.",
+    response_description="Sent invitations retrieved.",
+    summary="List sent counselor invitations",
     responses=documented_errors(
         {
             status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid.",
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_403_FORBIDDEN: "A counselor or administrator account is required.",
+            status.HTTP_403_FORBIDDEN: "A student account is required.",
         }
-    ),
+    )
+    | {
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "model": HTTPErrorResponse | HTTPValidationErrorResponse,
+            "description": "The query parameters failed validation.",
+        }
+    },
 )
 async def list_sent_invitations(
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
@@ -118,6 +134,72 @@ async def list_sent_invitations(
         application.CounselorRelationQueryService,
         Depends(dependencies.get_query_service),
     ],
+    invitation_status: Annotated[
+        domain.InvitationStatus | None,
+        Query(
+            alias="status",
+            description=(
+                "Optional invitation lifecycle status. Omit to include all statuses."
+            ),
+        ),
+    ] = None,
+    cursor: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> HTTPResponse[dtos.InvitationPageOut]:
+    _require_any_role(identity, identity_domain.PlatformRole.USER)
+    try:
+        page = await query.list_sent(
+            domain.StudentId(identity.user_id),
+            status=invitation_status,
+            cursor=cursor,
+            limit=limit,
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse[dtos.InvitationPageOut](
+        success=True,
+        message="Sent invitations retrieved.",
+        data=dtos.InvitationPageOut.model_validate(page, from_attributes=True),
+    )
+
+
+@router.get(
+    "/invitations/received",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.InvitationPageOut],
+    response_description="Received invitations retrieved.",
+    summary="List received student invitations",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "A counselor or administrator account is required.",
+        }
+    )
+    | {
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "model": HTTPErrorResponse | HTTPValidationErrorResponse,
+            "description": "The query parameters failed validation.",
+        }
+    },
+)
+async def list_received_invitations(
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    query: Annotated[
+        application.CounselorRelationQueryService,
+        Depends(dependencies.get_query_service),
+    ],
+    invitation_status: Annotated[
+        domain.InvitationStatus,
+        Query(
+            alias="status",
+            description=(
+                "Invitation lifecycle status to include. Keep this value unchanged "
+                "when following a pagination cursor."
+            ),
+        ),
+    ] = domain.InvitationStatus.PENDING,
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> HTTPResponse[dtos.InvitationPageOut]:
@@ -127,52 +209,18 @@ async def list_sent_invitations(
         identity_domain.PlatformRole.ADMIN,
     )
     try:
-        page = await query.list_sent(
-            domain.CounselorId(identity.user_id), cursor=cursor, limit=limit
-        )
-    except Exception as error:
-        _raise_http(error)
-
-    return HTTPResponse[dtos.InvitationPageOut](
-        success=True,
-        message="Pending sent invitations retrieved.",
-        data=dtos.InvitationPageOut.model_validate(page, from_attributes=True),
-    )
-
-
-@router.get(
-    "/invitations/received",
-    status_code=status.HTTP_200_OK,
-    response_model=HTTPResponse[dtos.InvitationPageOut],
-    response_description="Pending received invitations retrieved.",
-    responses=documented_errors(
-        {
-            status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid.",
-            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_403_FORBIDDEN: "A student account is required.",
-        }
-    ),
-)
-async def list_received_invitations(
-    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
-    query: Annotated[
-        application.CounselorRelationQueryService,
-        Depends(dependencies.get_query_service),
-    ],
-    cursor: str | None = None,
-    limit: Annotated[int, Query(ge=1, le=100)] = 20,
-) -> HTTPResponse[dtos.InvitationPageOut]:
-    _require_any_role(identity, identity_domain.PlatformRole.USER)
-    try:
         page = await query.list_received(
-            domain.StudentId(identity.user_id), cursor=cursor, limit=limit
+            domain.CounselorId(identity.user_id),
+            status=invitation_status,
+            cursor=cursor,
+            limit=limit,
         )
     except Exception as error:
         _raise_http(error)
 
     return HTTPResponse[dtos.InvitationPageOut](
         success=True,
-        message="Pending received invitations retrieved.",
+        message="Received invitations retrieved.",
         data=dtos.InvitationPageOut.model_validate(page, from_attributes=True),
     )
 
@@ -181,16 +229,23 @@ async def list_received_invitations(
     "/invitations/{invitation_id}/accept",
     status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.InvitationOut],
-    response_description="Counselor invitation accepted.",
+    response_description="Student invitation accepted.",
+    summary="Accept a student invitation",
     responses=documented_errors(
         {
             status.HTTP_400_BAD_REQUEST: "The invitation state is invalid.",
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_403_FORBIDDEN: "The caller cannot accept this invitation.",
+            status.HTTP_403_FORBIDDEN: "An addressed counselor or administrator is required.",
             status.HTTP_404_NOT_FOUND: "The invitation was not found.",
             status.HTTP_409_CONFLICT: "The invitation can no longer be accepted.",
         }
-    ),
+    )
+    | {
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "model": HTTPErrorResponse | HTTPValidationErrorResponse,
+            "description": "The invitation ID failed validation.",
+        }
+    },
 )
 async def accept_invitation(
     invitation_id: domain.InvitationId,
@@ -199,17 +254,21 @@ async def accept_invitation(
         application.CounselorRelationService, Depends(dependencies.get_service)
     ],
 ) -> HTTPResponse[dtos.InvitationOut]:
-    _require_any_role(identity, identity_domain.PlatformRole.USER)
+    _require_any_role(
+        identity,
+        identity_domain.PlatformRole.COUNSELOR,
+        identity_domain.PlatformRole.ADMIN,
+    )
     try:
         invitation = await service.accept(
-            domain.StudentId(identity.user_id), invitation_id
+            domain.CounselorId(identity.user_id), invitation_id
         )
     except Exception as error:
         _raise_http(error)
 
     return HTTPResponse[dtos.InvitationOut](
         success=True,
-        message="Counselor invitation accepted.",
+        message="Student invitation accepted.",
         data=dtos.InvitationOut.model_validate(invitation, from_attributes=True),
     )
 
@@ -218,16 +277,23 @@ async def accept_invitation(
     "/invitations/{invitation_id}/reject",
     status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.InvitationOut],
-    response_description="Counselor invitation rejected.",
+    response_description="Student invitation rejected.",
+    summary="Reject a student invitation",
     responses=documented_errors(
         {
             status.HTTP_400_BAD_REQUEST: "The invitation state is invalid.",
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_403_FORBIDDEN: "The caller cannot reject this invitation.",
+            status.HTTP_403_FORBIDDEN: "An addressed counselor or administrator is required.",
             status.HTTP_404_NOT_FOUND: "The invitation was not found.",
             status.HTTP_409_CONFLICT: "The invitation can no longer be rejected.",
         }
-    ),
+    )
+    | {
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "model": HTTPErrorResponse | HTTPValidationErrorResponse,
+            "description": "The invitation ID failed validation.",
+        }
+    },
 )
 async def reject_invitation(
     invitation_id: domain.InvitationId,
@@ -236,17 +302,21 @@ async def reject_invitation(
         application.CounselorRelationService, Depends(dependencies.get_service)
     ],
 ) -> HTTPResponse[dtos.InvitationOut]:
-    _require_any_role(identity, identity_domain.PlatformRole.USER)
+    _require_any_role(
+        identity,
+        identity_domain.PlatformRole.COUNSELOR,
+        identity_domain.PlatformRole.ADMIN,
+    )
     try:
         invitation = await service.reject(
-            domain.StudentId(identity.user_id), invitation_id
+            domain.CounselorId(identity.user_id), invitation_id
         )
     except Exception as error:
         _raise_http(error)
 
     return HTTPResponse[dtos.InvitationOut](
         success=True,
-        message="Counselor invitation rejected.",
+        message="Student invitation rejected.",
         data=dtos.InvitationOut.model_validate(invitation, from_attributes=True),
     )
 
@@ -326,6 +396,7 @@ async def list_students(
     status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.StudentCounselorOut],
     response_description="Counselor assignment status retrieved.",
+    summary="Get counselor assignment status",
     responses=documented_errors(
         {
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",

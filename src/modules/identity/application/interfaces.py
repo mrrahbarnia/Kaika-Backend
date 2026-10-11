@@ -44,6 +44,12 @@ class ActiveStudentProfileLookup(Protocol):
     ) -> ActiveStudentProfile | None: ...
 
 
+class CounselorInvitationRecipientLookup(Protocol):
+    async def is_eligible_recipient(
+        self, session: AsyncSession, user_id: UUID
+    ) -> bool: ...
+
+
 class StudentCurriculumLookup(Protocol):
     async def get_active_student_curriculum_id(
         self, session: AsyncSession, user_id: UUID

@@ -14,8 +14,8 @@ class PendingInvitationAlreadyExists(DomainError):
 
 
 class InvitationNotFound(DomainError):
-    default_message = "counselor invitation not found"
+    default_message = "student invitation not found"
 
 
 class InvitationDecisionNotAllowed(DomainError):
-    default_message = "counselor invitation cannot be decided"
+    default_message = "student invitation cannot be decided"

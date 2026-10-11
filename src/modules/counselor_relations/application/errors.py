@@ -13,8 +13,12 @@ class StudentNotEligible(CounselorRelationsApplicationError):
     default_message = "student is not eligible for a counselor invitation"
 
 
-class CounselorInvitationNotFound(CounselorRelationsApplicationError):
-    default_message = "counselor invitation not found"
+class CounselorNotEligible(CounselorRelationsApplicationError):
+    default_message = "counselor is not eligible for an invitation"
+
+
+class StudentInvitationNotFound(CounselorRelationsApplicationError):
+    default_message = "student invitation not found"
 
 
 class InvalidStudentGradeFilter(CounselorRelationsApplicationError):

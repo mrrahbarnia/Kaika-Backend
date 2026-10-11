@@ -31,8 +31,8 @@ class NotificationKind(StrEnum):
     # ACHIEVEMENT_EARNED = auto()
     # FROZEN_DAYS_REFILLED = auto()
     # ADMIN_BROADCAST = auto()
-    COUNSELOR_INVITATION_RECEIVED = auto()
-    COUNSELOR_INVITATION_ANSWERED = auto()
+    STUDENT_INVITATION_RECEIVED = auto()
+    STUDENT_INVITATION_ANSWERED = auto()
     STUDY_ROOM_JOIN_REQUESTED = auto()
     STUDY_ROOM_USER_JOINED = auto()
     STUDY_ROOM_USER_LEFT = auto()
@@ -55,7 +55,7 @@ class CampaignStatus(StrEnum):
 
 _ACTIONABLE_NOTIFICATION_KINDS = frozenset(
     {
-        NotificationKind.COUNSELOR_INVITATION_RECEIVED,
+        NotificationKind.STUDENT_INVITATION_RECEIVED,
         NotificationKind.STUDY_ROOM_JOIN_REQUESTED,
     }
 )

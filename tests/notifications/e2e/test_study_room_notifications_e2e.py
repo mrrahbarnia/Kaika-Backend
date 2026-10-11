@@ -938,10 +938,10 @@ def test_study_room_join_notifications_route_through_outbox(
                 assert all(not item["is_read"] for item in unread_only_next_items)
 
                 async def deliver_counselor_event(
-                    event: counselor_domain.StudentInvitedByCounselor
-                    | counselor_domain.CounselorInvitationAccepted
-                    | counselor_domain.CounselorInvitationRejected
-                    | counselor_domain.CounselorInvitationCancelled,
+                    event: counselor_domain.StudentInvitedCounselor
+                    | counselor_domain.StudentInvitationAccepted
+                    | counselor_domain.StudentInvitationRejected
+                    | counselor_domain.StudentInvitationCancelled,
                 ) -> None:
                     async with session_maker.begin() as session:
                         await OutboxWriter(PostgresEventRepo()).write(
@@ -953,51 +953,73 @@ def test_study_room_join_notifications_route_through_outbox(
                     assert result.dead_lettered_events == 0
                     assert result.dead_lettered_deliveries == 0
 
-                invitation_id = counselor_domain.InvitationId(uuid4())
-                invited_event = counselor_domain.StudentInvitedByCounselor(
-                    invitation_id=invitation_id,
+                student_invitation_id = counselor_domain.InvitationId(uuid4())
+                await deliver_counselor_event(
+                    counselor_domain.StudentInvitedCounselor(
+                        invitation_id=student_invitation_id,
+                        counselor_id=counselor_domain.CounselorId(owner_id),
+                        student_id=counselor_domain.StudentId(requester_id),
+                    )
+                )
+                owner_page = await client.get(
+                    "/v1/notifications", headers=owner_headers
+                )
+                received_item = next(
+                    item
+                    for item in owner_page.json()["data"]["items"]
+                    if item["metadata"].get("invitation_id")
+                    == str(student_invitation_id)
+                )
+                assert received_item["kind"] == "student_invitation_received"
+                assert received_item["metadata"]["student_id"] == str(requester_id)
+                assert received_item["action_status"] == "pending"
+
+                accepted_student_event = counselor_domain.StudentInvitationAccepted(
+                    invitation_id=student_invitation_id,
                     counselor_id=counselor_domain.CounselorId(owner_id),
                     student_id=counselor_domain.StudentId(requester_id),
                 )
-                accepted_event = counselor_domain.CounselorInvitationAccepted(
-                    invitation_id=invitation_id,
-                    counselor_id=counselor_domain.CounselorId(owner_id),
-                    student_id=counselor_domain.StudentId(requester_id),
+                await deliver_counselor_event(accepted_student_event)
+                await deliver_counselor_event(accepted_student_event)
+                owner_page = await client.get(
+                    "/v1/notifications", headers=owner_headers
                 )
-                await deliver_counselor_event(invited_event)
-                await deliver_counselor_event(accepted_event)
-                await deliver_counselor_event(accepted_event)
-                requester_page = await client.get(
-                    "/v1/notifications", headers=requester_headers
-                )
-                accepted_items = requester_page.json()["data"]["items"]
-                accepted_item = next(
-                    item
-                    for item in accepted_items
-                    if item["metadata"].get("invitation_id") == str(invitation_id)
-                )
-                assert accepted_item["action_status"] == "accepted"
-                assert accepted_item["is_read"] is True
-                owner_page = await client.get("/v1/notifications", headers=owner_headers)
-                answered_item = next(
+                received_item = next(
                     item
                     for item in owner_page.json()["data"]["items"]
-                    if item["metadata"].get("invitation_id") == str(invitation_id)
+                    if item["metadata"].get("invitation_id")
+                    == str(student_invitation_id)
                 )
-                assert answered_item["kind"] == "counselor_invitation_answered"
-                assert answered_item["action_status"] is None
+                assert received_item["action_status"] == "accepted"
+                assert received_item["is_read"] is True
+                requester_page = await client.get(
+                    "/v1/notifications", headers=requester_headers
+                )
+                student_answer = next(
+                    item
+                    for item in requester_page.json()["data"]["items"]
+                    if item["kind"] == "student_invitation_answered"
+                    and item["metadata"].get("invitation_id")
+                    == str(student_invitation_id)
+                )
+                assert student_answer["metadata"] == {
+                    "invitation_id": str(student_invitation_id),
+                    "counselor_id": str(owner_id),
+                    "decision": "accepted",
+                }
+                assert student_answer["action_status"] is None
 
-                rejected_id = counselor_domain.InvitationId(uuid4())
+                student_rejected_id = counselor_domain.InvitationId(uuid4())
                 await deliver_counselor_event(
-                    counselor_domain.StudentInvitedByCounselor(
-                        invitation_id=rejected_id,
+                    counselor_domain.StudentInvitedCounselor(
+                        invitation_id=student_rejected_id,
                         counselor_id=counselor_domain.CounselorId(owner_id),
                         student_id=counselor_domain.StudentId(requester_id),
                     )
                 )
                 await deliver_counselor_event(
-                    counselor_domain.CounselorInvitationRejected(
-                        invitation_id=rejected_id,
+                    counselor_domain.StudentInvitationRejected(
+                        invitation_id=student_rejected_id,
                         counselor_id=counselor_domain.CounselorId(owner_id),
                         student_id=counselor_domain.StudentId(requester_id),
                     )
@@ -1005,44 +1027,41 @@ def test_study_room_join_notifications_route_through_outbox(
                 requester_page = await client.get(
                     "/v1/notifications", headers=requester_headers
                 )
-                rejected_item = next(
+                rejected_student_answer = next(
                     item
                     for item in requester_page.json()["data"]["items"]
-                    if item["metadata"].get("invitation_id") == str(rejected_id)
+                    if item["kind"] == "student_invitation_answered"
+                    and item["metadata"].get("invitation_id")
+                    == str(student_rejected_id)
                 )
-                assert rejected_item["action_status"] == "rejected"
-                assert rejected_item["is_read"] is True
+                assert rejected_student_answer["metadata"]["decision"] == "rejected"
 
-                canceled_id = counselor_domain.InvitationId(uuid4())
+                student_canceled_id = counselor_domain.InvitationId(uuid4())
                 await deliver_counselor_event(
-                    counselor_domain.StudentInvitedByCounselor(
-                        invitation_id=canceled_id,
+                    counselor_domain.StudentInvitedCounselor(
+                        invitation_id=student_canceled_id,
                         counselor_id=counselor_domain.CounselorId(owner_id),
                         student_id=counselor_domain.StudentId(requester_id),
                     )
                 )
                 await deliver_counselor_event(
-                    counselor_domain.CounselorInvitationCancelled(
-                        invitation_id=canceled_id,
+                    counselor_domain.StudentInvitationCancelled(
+                        invitation_id=student_canceled_id,
                         counselor_id=counselor_domain.CounselorId(owner_id),
                         student_id=counselor_domain.StudentId(requester_id),
                     )
                 )
-                requester_page = await client.get(
-                    "/v1/notifications", headers=requester_headers
+                owner_page = await client.get(
+                    "/v1/notifications", headers=owner_headers
                 )
-                canceled_item = next(
+                canceled_student_item = next(
                     item
-                    for item in requester_page.json()["data"]["items"]
-                    if item["metadata"].get("invitation_id") == str(canceled_id)
-                )
-                assert canceled_item["action_status"] == "canceled"
-                assert canceled_item["is_read"] is True
-                owner_page = await client.get("/v1/notifications", headers=owner_headers)
-                assert all(
-                    item["metadata"].get("invitation_id") != str(canceled_id)
                     for item in owner_page.json()["data"]["items"]
+                    if item["metadata"].get("invitation_id")
+                    == str(student_canceled_id)
                 )
+                assert canceled_student_item["action_status"] == "canceled"
+                assert canceled_student_item["is_read"] is True
 
                 schema = app.openapi()
                 properties = cast(
@@ -1068,6 +1087,8 @@ def test_study_room_join_notifications_route_through_outbox(
                     schema["components"]["schemas"]["NotificationKind"]["enum"],
                 )
                 assert {
+                    "student_invitation_received",
+                    "student_invitation_answered",
                     "study_room_user_joined",
                     "study_room_user_left",
                     "study_room_user_removed_by_admin",

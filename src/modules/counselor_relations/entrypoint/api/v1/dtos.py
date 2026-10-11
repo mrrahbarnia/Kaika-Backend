@@ -6,8 +6,8 @@ from pydantic import BaseModel, Field
 from .... import domain
 
 
-class InviteStudentIn(BaseModel):
-    student_user_id: domain.StudentId
+class InviteCounselorIn(BaseModel):
+    counselor_user_id: domain.CounselorId
 
 
 class InvitationOut(BaseModel):

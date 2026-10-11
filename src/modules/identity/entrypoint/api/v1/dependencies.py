@@ -17,6 +17,7 @@ from src.shared.infra import SESSION_MAKER
 from ....application import (
     ActiveStudentProfileLookup,
     AuthService,
+    CounselorInvitationRecipientLookup,
     IdentityQueryService,
     NotificationRecipientDirectory,
     StudentCurriculumLookup,
@@ -26,6 +27,7 @@ from ....infra import (
     HMACOTPCodeCodec,
     PasswordEncryptor,
     PostgresActiveStudentProfileLookup,
+    PostgresCounselorInvitationRecipientLookup,
     PostgresNotificationRecipientDirectory,
     PostgresRegistrationRepository,
     PostgresStudentCurriculumLookup,
@@ -108,6 +110,12 @@ def get_identity_query_service(
 
 def get_active_student_profile_lookup() -> ActiveStudentProfileLookup:
     return PostgresActiveStudentProfileLookup()
+
+
+def get_counselor_invitation_recipient_lookup() -> (
+    CounselorInvitationRecipientLookup
+):
+    return PostgresCounselorInvitationRecipientLookup()
 
 
 def get_student_curriculum_lookup() -> StudentCurriculumLookup:

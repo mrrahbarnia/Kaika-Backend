@@ -6,7 +6,7 @@ Approved domain specification for the CounselorRelations bounded context.
 
 ## Responsibility
 
-CounselorRelations owns counselor-to-student invitations, their decisions, and the
+CounselorRelations owns student-to-counselor invitations, their decisions, and the
 current exclusive counselor assignment for a student. It does not own accounts,
 phone numbers, names, curricula, platform roles, authentication, external
 notifications, or study activity. It owns a non-authoritative student-profile read
@@ -17,11 +17,13 @@ identifiers and are stored without cross-context foreign keys.
 ## Identity Boundary
 
 Identity exposes an authenticated exact-phone lookup for counselors and admins. It
-returns an active student's user ID and names. CounselorRelations never receives or
-persists the phone number.
+returns an active student's user ID and names. That lookup is separate from the
+student-initiated invitation flow. CounselorRelations never receives or persists
+the phone number.
 
 CounselorRelations is explicitly approved to synchronously call Identity's narrow
-`ActiveStudentProfileLookup` application contract when creating an invitation. The
+`ActiveStudentProfileLookup` application contract when a student creates an
+invitation. The
 contract accepts only a user UUID and returns the active student's names, curriculum
 UUID, and source update timestamp. Its shared read prevents a concurrent Identity
 profile update from being lost while the relation and projection are committed. The
@@ -34,6 +36,12 @@ Identity remains authoritative. CounselorRelations consumes `StudentProfileChang
 with at-least-once delivery and accepts only a newer source timestamp/event ID.
 Projection columns are not aggregate state and do not participate in relation
 invariants.
+
+CounselorRelations is also explicitly approved to synchronously call Identity's
+narrow `CounselorInvitationRecipientLookup` application contract when creating an
+invitation. Given a user UUID and the caller's transaction, it reports whether the
+account is active and has the `COUNSELOR` or `ADMIN` role under a shared read. It
+exposes no Identity aggregate, credential, profile, ORM model, or repository.
 
 For grade filtering, CounselorRelations may call Learning Directory's narrow
 `CurriculumLookup` operation that validates active grade UUIDs and returns all
@@ -56,13 +64,14 @@ the returned subset.
 
 - `StudentCounselorRelation` is the aggregate and concurrency boundary for one
   student.
-- A student may have many competing pending invitations but at most one pending
-  invitation from the same counselor.
+- A student may send many competing pending invitations but at most one pending
+  invitation to the same counselor or administrator.
 - A student may have at most one accepted counselor assignment.
-- Assigned students cannot receive new invitations.
-- Only the addressed student may accept or reject a pending invitation.
-- Acceptance assigns the sending counselor and cancels all competing pending
-  invitations atomically.
+- Assigned students cannot send new invitations.
+- Only the addressed counselor or administrator may accept or reject a pending
+  invitation.
+- Acceptance assigns the addressed counselor or administrator and cancels all
+  competing pending invitations atomically.
 - Rejection is terminal but does not prevent a later new invitation.
 - Invitations do not expire. Revocation, unassignment, and transfer are not defined.
 
@@ -73,25 +82,27 @@ validation.
 
 ## Events and Transactions
 
-The aggregate records `StudentInvitedByCounselor`,
-`CounselorInvitationAccepted`, `CounselorInvitationRejected`, and
-`CounselorInvitationCancelled`. Application services persist aggregate changes and
-schema-version-1 Outbox rows in the same transaction. These event identities and
-payloads are public deployment contracts.
+The aggregate records `StudentInvitedCounselor`, `StudentInvitationAccepted`,
+`StudentInvitationRejected`, and `StudentInvitationCancelled`. Application services
+persist aggregate changes and schema-version-1 Outbox rows in the same transaction.
+These event identities and payloads are public deployment contracts.
 
 ## HTTP API
 
-All endpoints require Identity authentication. Counselors and admins may create
-invitations, list pending invitations they sent, and list student IDs assigned to
-their own user ID. Within CounselorRelations, an admin performing these actions is
-represented by the existing `CounselorId`; admins receive no global-assignment or
-other dashboard privileges. The assigned-student list returns the projected full
-name and curriculum UUID, supports Persian-aware full-name substring search and
-multi-grade filtering, and remains ordered by newest assignment. Users may check
-whether they have an assigned counselor, list their pending received invitations,
-and accept or reject them. Other responses
-contain relation identifiers, state, and UTC timestamps, with cursor pagination for
-lists.
+All endpoints require Identity authentication. Students may create invitations for
+active counselors or administrators and list all their sent invitations, optionally
+filtered to one invitation status. Omitting the status filter returns every status.
+Counselors and administrators may list invitations addressed to their own user ID,
+filtered to one invitation status; omitting the filter returns pending invitations.
+They may accept or reject pending invitations and list student IDs assigned to their
+own user ID. Within CounselorRelations, an administrator performing these actions is
+represented by the existing `CounselorId`; administrators receive no
+global-assignment or other dashboard privileges. The assigned-student list returns
+the projected full name and curriculum UUID, supports Persian-aware full-name
+substring search and multi-grade filtering, and remains ordered by newest
+assignment. Students may check whether they have an assigned counselor. Other
+responses contain relation identifiers, state, and UTC timestamps, with cursor
+pagination for lists.
 
 An in-app persisted record is the complete meaning of sending an invitation in this
 version; SMS, email, and push delivery are outside this context.

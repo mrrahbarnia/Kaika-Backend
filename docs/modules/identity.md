@@ -226,6 +226,12 @@ returns an active student's ID, names, curriculum UUID, and Identity update time
 under a shared read. It exposes no aggregate, credential, phone number, ORM model,
 or repository.
 
+Identity exposes `CounselorInvitationRecipientLookup` exclusively to
+CounselorRelations. Given a user UUID and the caller's transaction, it reports
+whether the account is active and has the `COUNSELOR` or `ADMIN` role under a shared
+read. It exposes no aggregate, credential, profile, phone number, ORM model, or
+repository.
+
 Identity additionally exposes `StudentCurriculumLookup`. Given an active student
 UUID and the caller's transaction, it returns only the student's current curriculum
 UUID. Study Planning and Exam Analysis are explicitly approved consumers. The

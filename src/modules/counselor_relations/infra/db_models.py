@@ -104,6 +104,19 @@ class CounselorInvitationModel(BaseModel):
             sa.text("id DESC"),
             postgresql_where=sa.text("status = 'PENDING'"),
         ),
+        sa.Index(
+            "ix_counselor_relation_student_invitation_history",
+            "student_id",
+            sa.text("created_at DESC"),
+            sa.text("id DESC"),
+        ),
+        sa.Index(
+            "ix_counselor_relation_counselor_status_page",
+            "counselor_id",
+            "status",
+            sa.text("created_at DESC"),
+            sa.text("id DESC"),
+        ),
     )
 
     id: so.Mapped[domain.InvitationId] = so.mapped_column(

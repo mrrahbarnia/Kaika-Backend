@@ -22,8 +22,8 @@ interface; MVP uses a console implementation and adds no external provider.
 ## Notification Model
 
 Automated notification kinds are `ACHIEVEMENT_EARNED`,
-`FROZEN_DAYS_REFILLED`, `COUNSELOR_INVITATION_RECEIVED`, and
-`COUNSELOR_INVITATION_ANSWERED`, plus `STUDY_ROOM_JOIN_REQUESTED`,
+`FROZEN_DAYS_REFILLED`, `STUDENT_INVITATION_RECEIVED`, and
+`STUDENT_INVITATION_ANSWERED`, plus `STUDY_ROOM_JOIN_REQUESTED`,
 `STUDY_ROOM_USER_JOINED`, `STUDY_ROOM_USER_LEFT`,
 `STUDY_ROOM_USER_REMOVED_BY_ADMIN`, `STUDY_ROOM_JOIN_REQUEST_REJECTED`, and
 `STUDY_ROOM_JOIN_REQUEST_REJECTED_BY_ADMIN`.
@@ -39,18 +39,19 @@ lifecycle enums with genuinely closed state sets continue using native enums.
 
 Actionable notifications expose nullable `action_status` and `action_entity_id`
 projection fields. Both are null for notifications without a frontend action.
-`COUNSELOR_INVITATION_RECEIVED` and `STUDY_ROOM_JOIN_REQUESTED` are created with
+`STUDENT_INVITATION_RECEIVED` and `STUDY_ROOM_JOIN_REQUESTED` are created with
 `PENDING`, correlated by the invitation ID and join-request ID respectively.
 Action status is persisted as a bounded string rather than a PostgreSQL enum so
 additional states can be added without a database enum migration. The correlation
 UUID is internal projection data; the same identifier remains in kind-specific
-metadata for client navigation. When a counselor invitation is accepted or
-rejected, Notifications creates the actionless counselor answer notification,
-transitions the student's matching invitation notification to `ACCEPTED` or
-`REJECTED`, and marks it read in one transaction. When a competing invitation is
-canceled, Notifications transitions and reads the matching student notification to
-`CANCELED` without sending a counselor notification. These handlers are idempotent
-and retry atomically when the original projection is not yet available.
+metadata for client navigation. When a student invitation is accepted or rejected,
+Notifications creates an actionless answer notification for the student,
+transitions the addressed counselor's or administrator's matching invitation
+notification to `ACCEPTED` or `REJECTED`, and marks it read in one transaction.
+When a competing invitation is canceled, Notifications transitions and reads the
+matching recipient notification to `CANCELED` without sending another notification.
+These handlers are idempotent and retry atomically when the original projection is
+not yet available.
 When a study-room join request is accepted, `UserJoinedStudyRoom` carries its
 request ID; Notifications transitions the matching request projection to
 `ACCEPTED` and marks it read. Rejection events similarly transition it to
@@ -72,8 +73,8 @@ Stable automated metadata is:
 
 - `ACHIEVEMENT_EARNED`: `achievement_code`, `achievement_level`.
 - `FROZEN_DAYS_REFILLED`: `frozen_days`.
-- `COUNSELOR_INVITATION_RECEIVED`: `invitation_id`, `counselor_id`.
-- `COUNSELOR_INVITATION_ANSWERED`: `invitation_id`, `student_id`, `decision`.
+- `STUDENT_INVITATION_RECEIVED`: `invitation_id`, `student_id`.
+- `STUDENT_INVITATION_ANSWERED`: `invitation_id`, `counselor_id`, `decision`.
 - `STUDY_ROOM_JOIN_REQUESTED`: `room_id`, `request_id`, `requester_id`.
 - `STUDY_ROOM_USER_JOINED`: `room_id`, `user_id`, plus `accepted_by` when a room
   administrator accepted the request.
@@ -101,9 +102,8 @@ Identity repositories, ORM mappings, or unrestricted account queries.
 ## Events and Idempotency
 
 Notifications consumes `AchievementEarned`, `FrozenDaysRefilled`,
-`StudentInvitedByCounselor`, `CounselorInvitationAccepted`, and
-`CounselorInvitationRejected`, `CounselorInvitationCancelled`, plus
-`StudyRoomJoinRequested`,
+`StudentInvitedCounselor`, `StudentInvitationAccepted`,
+`StudentInvitationRejected`, `StudentInvitationCancelled`, `StudyRoomJoinRequested`,
 `UserJoinedStudyRoom`, `UserLeftStudyRoom`, `UserRemovedFromStudyRoom`, and
 `StudyRoomJoinRequestRejected`. A room join request
 targets the `owner_id` captured by Study when the request occurred; a legacy event

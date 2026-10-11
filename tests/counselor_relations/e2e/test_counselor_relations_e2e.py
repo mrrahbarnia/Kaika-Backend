@@ -1,5 +1,6 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -39,7 +40,7 @@ DIRECTORY_MANIFESTS = get_bundled_directory_manifests()
 DEFAULT_CURRICULUM_ID = DIRECTORY_MANIFESTS.academic.curricula[0].curriculum_id
 
 
-def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession]:
+def _configure_environment(endpoints: ContainerEndpoints) -> None:
     ENVS.POSTGRESQL.HOST = endpoints.postgres_host
     ENVS.POSTGRESQL.PORT = str(endpoints.postgres_port)
     ENVS.POSTGRESQL.USERNAME = endpoints.postgres_user
@@ -47,6 +48,10 @@ def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession
     ENVS.POSTGRESQL.DATABASE = endpoints.postgres_database
     ENVS.REDIS.HOST = endpoints.redis_host
     ENVS.REDIS.PORT = endpoints.redis_port
+
+
+def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession]:
+    _configure_environment(endpoints)
 
     config = Config("alembic.ini")
     command.upgrade(config, "head")
@@ -257,39 +262,53 @@ def test_identity_lookup_and_counselor_relation_workflows(
                 assert (
                     await client.post(
                         "/v1/counselor-relations/invitations",
-                        headers=student_headers,
-                        json={"student_user_id": str(admin_student)},
+                        headers=counselor_one_headers,
+                        json={"counselor_user_id": str(counselor_two)},
                     )
                 ).status_code == 403
                 assert (
                     await client.get(
                         "/v1/counselor-relations/invitations/sent",
-                        headers=student_headers,
+                        headers=counselor_one_headers,
                     )
                 ).status_code == 403
+                for unavailable_counselor_id in (
+                    student,
+                    pending_student,
+                    uuid4(),
+                ):
+                    unavailable = await client.post(
+                        "/v1/counselor-relations/invitations",
+                        headers=rejected_headers,
+                        json={
+                            "counselor_user_id": str(unavailable_counselor_id)
+                        },
+                    )
+                    assert unavailable.status_code == 404
 
                 admin_invitation = await client.post(
                     "/v1/counselor-relations/invitations",
-                    headers=admin_headers,
-                    json={"student_user_id": str(admin_student)},
+                    headers=admin_student_headers,
+                    json={"counselor_user_id": str(admin)},
                 )
                 assert admin_invitation.status_code == 201
                 assert admin_invitation.json()["data"]["counselor_id"] == str(admin)
                 admin_invitation_id = admin_invitation.json()["data"]["invitation_id"]
 
-                admin_sent = await client.get(
-                    "/v1/counselor-relations/invitations/sent",
+                admin_received = await client.get(
+                    "/v1/counselor-relations/invitations/received",
                     headers=admin_headers,
                 )
-                assert admin_sent.status_code == 200
+                assert admin_received.status_code == 200
                 assert [
-                    item["invitation_id"] for item in admin_sent.json()["data"]["items"]
+                    item["invitation_id"]
+                    for item in admin_received.json()["data"]["items"]
                 ] == [admin_invitation_id]
 
                 assert (
                     await client.post(
                         f"/v1/counselor-relations/invitations/{admin_invitation_id}/accept",
-                        headers=admin_student_headers,
+                        headers=admin_headers,
                     )
                 ).status_code == 200
                 admin_students = await client.get(
@@ -305,56 +324,137 @@ def test_identity_lookup_and_counselor_relation_workflows(
                     app.openapi()["paths"]["/v1/counselor-relations/invitations"][
                         "post"
                     ]["responses"]["403"]["description"]
-                    == "A counselor or administrator account is required."
+                    == "An eligible student account is required."
                 )
                 assert (
                     app.openapi()["paths"]["/v1/counselor-relations/invitations/sent"][
                         "get"
                     ]["responses"]["403"]["description"]
-                    == "A counselor or administrator account is required."
+                    == "A student account is required."
                 )
+                sent_operation: dict[str, Any] = app.openapi()["paths"][
+                    "/v1/counselor-relations/invitations/sent"
+                ]["get"]
+                sent_parameters: list[dict[str, Any]] = sent_operation["parameters"]
+                status_parameter = next(
+                    parameter
+                    for parameter in sent_parameters
+                    if parameter["name"] == "status"
+                )
+                assert status_parameter["required"] is False
+                assert app.openapi()["components"]["schemas"]["InvitationStatus"][
+                    "enum"
+                ] == ["pending", "accepted", "rejected", "cancelled"]
+                received_operation: dict[str, Any] = app.openapi()["paths"][
+                    "/v1/counselor-relations/invitations/received"
+                ]["get"]
+                received_parameters: list[dict[str, Any]] = received_operation[
+                    "parameters"
+                ]
+                received_status_parameter = next(
+                    parameter
+                    for parameter in received_parameters
+                    if parameter["name"] == "status"
+                )
+                assert received_status_parameter["required"] is False
+                assert received_status_parameter["schema"]["default"] == "pending"
 
                 first = await client.post(
                     "/v1/counselor-relations/invitations",
-                    headers=counselor_one_headers,
-                    json={"student_user_id": str(student)},
+                    headers=student_headers,
+                    json={"counselor_user_id": str(counselor_one)},
                 )
                 assert first.status_code == 201
                 first_id = first.json()["data"]["invitation_id"]
                 duplicate = await client.post(
                     "/v1/counselor-relations/invitations",
-                    headers=counselor_one_headers,
-                    json={"student_user_id": str(student)},
+                    headers=student_headers,
+                    json={"counselor_user_id": str(counselor_one)},
                 )
                 assert duplicate.status_code == 409
                 second = await client.post(
                     "/v1/counselor-relations/invitations",
-                    headers=counselor_two_headers,
-                    json={"student_user_id": str(student)},
+                    headers=student_headers,
+                    json={"counselor_user_id": str(counselor_two)},
                 )
                 assert second.status_code == 201
                 second_id = second.json()["data"]["invitation_id"]
 
                 sent = await client.get(
                     "/v1/counselor-relations/invitations/sent",
-                    headers=counselor_one_headers,
+                    headers=student_headers,
                 )
                 received = await client.get(
                     "/v1/counselor-relations/invitations/received",
-                    headers=student_headers,
+                    headers=counselor_one_headers,
                 )
                 assert sent.status_code == 200
-                assert len(sent.json()["data"]["items"]) == 1
-                assert len(received.json()["data"]["items"]) == 2
+                assert len(sent.json()["data"]["items"]) == 2
+                assert {item["status"] for item in sent.json()["data"]["items"]} == {
+                    "pending"
+                }
+                assert len(received.json()["data"]["items"]) == 1
+                explicit_pending_received = await client.get(
+                    "/v1/counselor-relations/invitations/received",
+                    headers=counselor_one_headers,
+                    params={"status": "pending"},
+                )
+                assert explicit_pending_received.status_code == 200
+                assert (
+                    explicit_pending_received.json()["data"] == received.json()["data"]
+                )
+                invalid_received_status = await client.get(
+                    "/v1/counselor-relations/invitations/received",
+                    headers=counselor_one_headers,
+                    params={"status": "unknown"},
+                )
+                assert invalid_received_status.status_code == 422
+                invalid_status = await client.get(
+                    "/v1/counselor-relations/invitations/sent",
+                    headers=student_headers,
+                    params={"status": "unknown"},
+                )
+                assert invalid_status.status_code == 422
+
+                first_pending_page = await client.get(
+                    "/v1/counselor-relations/invitations/sent",
+                    headers=student_headers,
+                    params={"status": "pending", "limit": 1},
+                )
+                assert first_pending_page.status_code == 200
+                assert len(first_pending_page.json()["data"]["items"]) == 1
+                assert first_pending_page.json()["data"]["next_cursor"] is not None
+                second_pending_page = await client.get(
+                    "/v1/counselor-relations/invitations/sent",
+                    headers=student_headers,
+                    params={
+                        "status": "pending",
+                        "limit": 1,
+                        "cursor": first_pending_page.json()["data"]["next_cursor"],
+                    },
+                )
+                assert second_pending_page.status_code == 200
+                assert second_pending_page.json()["data"]["next_cursor"] is None
+                assert {
+                    first_pending_page.json()["data"]["items"][0]["invitation_id"],
+                    second_pending_page.json()["data"]["items"][0]["invitation_id"],
+                } == {first_id, second_id}
+
+                assert (
+                    await client.post(
+                        f"/v1/counselor-relations/invitations/{first_id}/accept",
+                        headers=counselor_two_headers,
+                    )
+                ).status_code == 403
 
                 decisions = await asyncio.gather(
                     client.post(
                         f"/v1/counselor-relations/invitations/{first_id}/accept",
-                        headers=student_headers,
+                        headers=counselor_one_headers,
                     ),
                     client.post(
                         f"/v1/counselor-relations/invitations/{second_id}/accept",
-                        headers=student_headers,
+                        headers=counselor_two_headers,
                     ),
                 )
                 assert sorted(response.status_code for response in decisions) == [
@@ -364,7 +464,7 @@ def test_identity_lookup_and_counselor_relation_workflows(
                 assert (
                     await client.get(
                         "/v1/counselor-relations/invitations/received",
-                        headers=student_headers,
+                        headers=counselor_one_headers,
                     )
                 ).json()["data"]["items"] == []
 
@@ -394,6 +494,71 @@ def test_identity_lookup_and_counselor_relation_workflows(
                     if assigned_data["counselor_id"] == str(counselor_one)
                     else counselor_two_headers
                 )
+                losing_headers = (
+                    counselor_two_headers
+                    if assigned_data["counselor_id"] == str(counselor_one)
+                    else counselor_one_headers
+                )
+                winning_invitation_id = (
+                    first_id
+                    if assigned_data["counselor_id"] == str(counselor_one)
+                    else second_id
+                )
+                losing_invitation_id = (
+                    second_id if winning_invitation_id == first_id else first_id
+                )
+                accepted_received = await client.get(
+                    "/v1/counselor-relations/invitations/received",
+                    headers=winning_headers,
+                    params={"status": "accepted"},
+                )
+                assert [
+                    item["invitation_id"]
+                    for item in accepted_received.json()["data"]["items"]
+                ] == [winning_invitation_id]
+                cancelled_received = await client.get(
+                    "/v1/counselor-relations/invitations/received",
+                    headers=losing_headers,
+                    params={"status": "cancelled"},
+                )
+                assert [
+                    item["invitation_id"]
+                    for item in cancelled_received.json()["data"]["items"]
+                ] == [losing_invitation_id]
+                sent_history = await client.get(
+                    "/v1/counselor-relations/invitations/sent",
+                    headers=student_headers,
+                )
+                assert sent_history.status_code == 200
+                history_status_by_id: dict[str, str] = {
+                    item["invitation_id"]: item["status"]
+                    for item in sent_history.json()["data"]["items"]
+                }
+                assert history_status_by_id == {
+                    winning_invitation_id: "accepted",
+                    losing_invitation_id: "cancelled",
+                }
+                for invitation_status, expected_id in (
+                    ("accepted", winning_invitation_id),
+                    ("cancelled", losing_invitation_id),
+                ):
+                    filtered_history = await client.get(
+                        "/v1/counselor-relations/invitations/sent",
+                        headers=student_headers,
+                        params={"status": invitation_status},
+                    )
+                    assert filtered_history.status_code == 200
+                    assert [
+                        item["invitation_id"]
+                        for item in filtered_history.json()["data"]["items"]
+                    ] == [expected_id]
+                pending_history = await client.get(
+                    "/v1/counselor-relations/invitations/sent",
+                    headers=student_headers,
+                    params={"status": "pending"},
+                )
+                assert pending_history.status_code == 200
+                assert pending_history.json()["data"]["items"] == []
                 assigned_students = await client.get(
                     "/v1/counselor-relations/students", headers=winning_headers
                 )
@@ -480,6 +645,52 @@ def test_identity_lookup_and_counselor_relation_workflows(
                 )
                 consumed = await consumer.run_once()
                 assert consumed.completed_deliveries >= 1
+                for _ in range(3):
+                    await asyncio.sleep(0.02)
+                    follow_up = await consumer.run_once()
+                    assert follow_up.dead_lettered_events == 0
+                    assert follow_up.dead_lettered_deliveries == 0
+                winning_notifications = await client.get(
+                    "/v1/notifications", headers=winning_headers
+                )
+                winning_invitation_notification = next(
+                    item
+                    for item in winning_notifications.json()["data"]["items"]
+                    if item["metadata"].get("invitation_id")
+                    == winning_invitation_id
+                )
+                assert winning_invitation_notification["kind"] == (
+                    "student_invitation_received"
+                )
+                assert winning_invitation_notification["action_status"] == "accepted"
+                assert winning_invitation_notification["is_read"] is True
+                losing_notifications = await client.get(
+                    "/v1/notifications", headers=losing_headers
+                )
+                losing_invitation_notification = next(
+                    item
+                    for item in losing_notifications.json()["data"]["items"]
+                    if item["metadata"].get("invitation_id") == losing_invitation_id
+                )
+                assert losing_invitation_notification["action_status"] == "canceled"
+                assert losing_invitation_notification["is_read"] is True
+                student_notifications = await client.get(
+                    "/v1/notifications", headers=student_headers
+                )
+                student_answer_notification = next(
+                    item
+                    for item in student_notifications.json()["data"]["items"]
+                    if item["metadata"].get("invitation_id")
+                    == winning_invitation_id
+                )
+                assert student_answer_notification["kind"] == (
+                    "student_invitation_answered"
+                )
+                assert student_answer_notification["metadata"] == {
+                    "invitation_id": winning_invitation_id,
+                    "counselor_id": assigned_data["counselor_id"],
+                    "decision": "accepted",
+                }
                 changed_grade_match = await client.get(
                     "/v1/counselor-relations/students",
                     headers=winning_headers,
@@ -540,8 +751,8 @@ def test_identity_lookup_and_counselor_relation_workflows(
                 assert (
                     await client.post(
                         "/v1/counselor-relations/invitations",
-                        headers=counselor_one_headers,
-                        json={"student_user_id": str(student)},
+                        headers=student_headers,
+                        json={"counselor_user_id": str(counselor_one)},
                     )
                 ).status_code == 409
 
@@ -556,19 +767,63 @@ def test_identity_lookup_and_counselor_relation_workflows(
                     "403",
                     "422",
                 }
+                for path, method in (
+                    ("/v1/counselor-relations/invitations", "post"),
+                    ("/v1/counselor-relations/invitations/sent", "get"),
+                    ("/v1/counselor-relations/invitations/received", "get"),
+                    (
+                        "/v1/counselor-relations/invitations/{invitation_id}/accept",
+                        "post",
+                    ),
+                    (
+                        "/v1/counselor-relations/invitations/{invitation_id}/reject",
+                        "post",
+                    ),
+                ):
+                    invitation_operation = app.openapi()["paths"][path][method]
+                    assert invitation_operation["summary"]
+                    assert "422" in invitation_operation["responses"]
 
                 rejected = await client.post(
                     "/v1/counselor-relations/invitations",
-                    headers=counselor_one_headers,
-                    json={"student_user_id": str(rejected_student)},
+                    headers=rejected_headers,
+                    json={"counselor_user_id": str(counselor_one)},
                 )
                 rejected_id = rejected.json()["data"]["invitation_id"]
                 assert (
                     await client.post(
                         f"/v1/counselor-relations/invitations/{rejected_id}/reject",
-                        headers=rejected_headers,
+                        headers=counselor_one_headers,
                     )
                 ).status_code == 200
+                rejected_consumed = await consumer.run_once()
+                assert rejected_consumed.dead_lettered_events == 0
+                assert rejected_consumed.dead_lettered_deliveries == 0
+                for _ in range(3):
+                    await asyncio.sleep(0.02)
+                    rejected_follow_up = await consumer.run_once()
+                    assert rejected_follow_up.dead_lettered_events == 0
+                    assert rejected_follow_up.dead_lettered_deliveries == 0
+                rejected_student_notifications = await client.get(
+                    "/v1/notifications", headers=rejected_headers
+                )
+                rejected_answer_notification = next(
+                    item
+                    for item in rejected_student_notifications.json()["data"]["items"]
+                    if item["metadata"].get("invitation_id") == rejected_id
+                )
+                assert rejected_answer_notification["metadata"]["decision"] == (
+                    "rejected"
+                )
+                rejected_received = await client.get(
+                    "/v1/counselor-relations/invitations/received",
+                    headers=counselor_one_headers,
+                    params={"status": "rejected"},
+                )
+                assert [
+                    item["invitation_id"]
+                    for item in rejected_received.json()["data"]["items"]
+                ] == [rejected_id]
 
                 rejected_counselor_resp = await client.get(
                     "/v1/counselor-relations/counselor",
@@ -581,38 +836,108 @@ def test_identity_lookup_and_counselor_relation_workflows(
                     "assigned_at": None,
                 }
 
+                reinvited = await client.post(
+                    "/v1/counselor-relations/invitations",
+                    headers=rejected_headers,
+                    json={"counselor_user_id": str(counselor_one)},
+                )
+                assert reinvited.status_code == 201
+                reinvited_id = reinvited.json()["data"]["invitation_id"]
+                rejected_history = await client.get(
+                    "/v1/counselor-relations/invitations/sent",
+                    headers=rejected_headers,
+                )
+                rejected_history_status_by_id: dict[str, str] = {
+                    item["invitation_id"]: item["status"]
+                    for item in rejected_history.json()["data"]["items"]
+                }
+                assert rejected_history_status_by_id == {
+                    rejected_id: "rejected",
+                    reinvited_id: "pending",
+                }
+                rejected_only = await client.get(
+                    "/v1/counselor-relations/invitations/sent",
+                    headers=rejected_headers,
+                    params={"status": "rejected"},
+                )
+                assert [
+                    item["invitation_id"]
+                    for item in rejected_only.json()["data"]["items"]
+                ] == [rejected_id]
+                default_received = await client.get(
+                    "/v1/counselor-relations/invitations/received",
+                    headers=counselor_one_headers,
+                )
+                assert [
+                    item["invitation_id"]
+                    for item in default_received.json()["data"]["items"]
+                ] == [reinvited_id]
                 assert (
                     await client.post(
-                        "/v1/counselor-relations/invitations",
+                        f"/v1/counselor-relations/invitations/{reinvited_id}/accept",
                         headers=counselor_one_headers,
-                        json={"student_user_id": str(rejected_student)},
                     )
-                ).status_code == 201
+                ).status_code == 200
 
                 race_first = await client.post(
                     "/v1/counselor-relations/invitations",
-                    headers=counselor_one_headers,
-                    json={"student_user_id": str(race_student)},
+                    headers=race_headers,
+                    json={"counselor_user_id": str(counselor_one)},
                 )
                 race_first_id = race_first.json()["data"]["invitation_id"]
                 invite_result, accept_result = await asyncio.gather(
                     client.post(
                         "/v1/counselor-relations/invitations",
-                        headers=counselor_two_headers,
-                        json={"student_user_id": str(race_student)},
+                        headers=race_headers,
+                        json={"counselor_user_id": str(counselor_two)},
                     ),
                     client.post(
                         f"/v1/counselor-relations/invitations/{race_first_id}/accept",
-                        headers=race_headers,
+                        headers=counselor_one_headers,
                     ),
                 )
                 assert accept_result.status_code == 200
                 assert invite_result.status_code in (201, 409)
                 race_inbox = await client.get(
-                    "/v1/counselor-relations/invitations/received",
+                    "/v1/counselor-relations/invitations/sent",
                     headers=race_headers,
                 )
-                assert race_inbox.json()["data"]["items"] == []
+                race_status_by_id: dict[str, str] = {
+                    item["invitation_id"]: item["status"]
+                    for item in race_inbox.json()["data"]["items"]
+                }
+                assert race_status_by_id[race_first_id] == "accepted"
+                if invite_result.status_code == 201:
+                    assert (
+                        race_status_by_id[invite_result.json()["data"]["invitation_id"]]
+                        == "cancelled"
+                    )
+                else:
+                    assert len(race_status_by_id) == 1
+
+                accepted_received_ids: set[str] = set()
+                accepted_cursor: str | None = None
+                while True:
+                    accepted_params: dict[str, str | int] = {
+                        "status": "accepted",
+                        "limit": 1,
+                    }
+                    if accepted_cursor is not None:
+                        accepted_params["cursor"] = accepted_cursor
+                    accepted_page = await client.get(
+                        "/v1/counselor-relations/invitations/received",
+                        headers=counselor_one_headers,
+                        params=accepted_params,
+                    )
+                    assert accepted_page.status_code == 200
+                    accepted_received_ids.update(
+                        item["invitation_id"]
+                        for item in accepted_page.json()["data"]["items"]
+                    )
+                    accepted_cursor = accepted_page.json()["data"]["next_cursor"]
+                    if accepted_cursor is None:
+                        break
+                assert {reinvited_id, race_first_id} <= accepted_received_ids
 
             async with session_maker() as session:
                 outbox_count = await session.scalar(

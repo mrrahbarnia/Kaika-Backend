@@ -5,19 +5,22 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from uuid6 import uuid7
 
 from src.modules.events import OutboxWriter
-from src.modules.identity.application import ActiveStudentProfileLookup
+from src.modules.identity.application import (
+    ActiveStudentProfileLookup,
+    CounselorInvitationRecipientLookup,
+)
 
 from .. import domain
 from ..infra import CounselorRelationRepository
 from . import errors
-from .models import InvitationView, InviteStudentCommand
+from .models import InvitationView, InviteCounselorCommand
 
 
 def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _view(invitation: domain.CounselorInvitation) -> InvitationView:
+def _view(invitation: domain.StudentInvitation) -> InvitationView:
     return InvitationView(
         invitation_id=invitation.invitation_id,
         counselor_id=invitation.counselor_id,
@@ -34,44 +37,52 @@ class CounselorRelationService:
         *,
         repo: CounselorRelationRepository,
         student_lookup: ActiveStudentProfileLookup,
+        counselor_lookup: CounselorInvitationRecipientLookup,
         session_maker: async_sessionmaker[AsyncSession],
         outbox_writer: OutboxWriter,
     ) -> None:
         self._repo = repo
         self._student_lookup = student_lookup
+        self._counselor_lookup = counselor_lookup
         self._session_maker = session_maker
         self._outbox_writer = outbox_writer
 
     async def invite(
         self,
-        counselor_id: domain.CounselorId,
-        command: InviteStudentCommand,
+        student_id: domain.StudentId,
+        command: InviteCounselorCommand,
     ) -> InvitationView:
         created_at = _now()
         async with self._session_maker.begin() as session:
             student_profile = await self._student_lookup.get_active_student_profile(
-                session, command.student_id
+                session, student_id
             )
             if student_profile is None:
                 raise errors.StudentNotEligible()
 
+            counselor_is_eligible = await self._counselor_lookup.is_eligible_recipient(
+                session, command.counselor_id
+            )
+            if not counselor_is_eligible:
+                raise errors.CounselorNotEligible()
+
             relation = await self._repo.get_or_create_locked(
                 session,
-                student_id=command.student_id,
+                student_id=student_id,
                 created_at=created_at,
             )
             await self._repo.add_student_profile(
                 session,
-                student_id=command.student_id,
+                student_id=student_id,
                 first_name=student_profile.first_name,
                 last_name=student_profile.last_name,
                 curriculum_id=domain.CurriculumId(student_profile.curriculum_id),
                 identity_updated_at=student_profile.updated_at,
                 at=created_at,
             )
-            invitation = relation.invite(
+            invitation = relation.invite_counselor(
                 invitation_id=domain.InvitationId(uuid7()),
-                counselor_id=counselor_id,
+                counselor_id=command.counselor_id,
                 at=created_at,
             )
             await self._repo.update(session, relation)
@@ -80,26 +91,27 @@ class CounselorRelationService:
                 events=relation.collect_events(),
                 schema_version=1,
             )
+
         return _view(invitation)
 
     async def accept(
         self,
-        student_id: domain.StudentId,
+        counselor_id: domain.CounselorId,
         invitation_id: domain.InvitationId,
     ) -> InvitationView:
         return await self._decide(
-            student_id=student_id,
+            counselor_id=counselor_id,
             invitation_id=invitation_id,
             accept=True,
         )
 
     async def reject(
         self,
-        student_id: domain.StudentId,
+        counselor_id: domain.CounselorId,
         invitation_id: domain.InvitationId,
     ) -> InvitationView:
         return await self._decide(
-            student_id=student_id,
+            counselor_id=counselor_id,
             invitation_id=invitation_id,
             accept=False,
         )
@@ -107,7 +119,7 @@ class CounselorRelationService:
     async def _decide(
         self,
         *,
-        student_id: domain.StudentId,
+        counselor_id: domain.CounselorId,
         invitation_id: domain.InvitationId,
         accept: bool,
     ) -> InvitationView:
@@ -115,25 +127,31 @@ class CounselorRelationService:
         async with self._session_maker.begin() as session:
             relation = await self._repo.get_locked_by_invitation(session, invitation_id)
             if relation is None:
-                raise errors.CounselorInvitationNotFound()
-            if relation.student_id != student_id:
-                raise errors.CounselorRelationsAccessDenied()
+                raise errors.StudentInvitationNotFound()
 
-            if accept:
-                relation.accept(invitation_id=invitation_id, at=decided_at)
-            else:
-                relation.reject(invitation_id=invitation_id, at=decided_at)
             invitation = next(
                 item
                 for item in relation.invitations
                 if item.invitation_id == invitation_id
             )
+            if invitation.counselor_id != counselor_id:
+                raise errors.CounselorRelationsAccessDenied()
+
+            if accept:
+                relation.accept_student_invitation(
+                    invitation_id=invitation_id, at=decided_at
+                )
+            else:
+                relation.reject_student_invitation(
+                    invitation_id=invitation_id, at=decided_at
+                )
             await self._repo.update(session, relation)
             await self._outbox_writer.write(
                 session=session,
                 events=relation.collect_events(),
                 schema_version=1,
             )
+
         return _view(invitation)
 
 

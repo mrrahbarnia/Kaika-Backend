@@ -223,6 +223,7 @@ class CounselorRelationRepository:
         )
         if student_id is None:
             return None
+
         return await self._get_locked_by_student(
             session,
             domain.StudentId(student_id),
@@ -272,32 +273,35 @@ class CounselorRelationRepository:
             )
         )
 
-    async def list_pending_sent(
+    async def list_by_counselor(
         self,
         session: AsyncSession,
         *,
         counselor_id: domain.CounselorId,
+        status: domain.InvitationStatus,
         cursor: tuple[datetime, domain.InvitationId] | None,
         limit: int,
     ) -> list[InvitationRecord]:
         statement = self._invitation_record_statement().where(
             CounselorInvitationModel.counselor_id == counselor_id,
-            CounselorInvitationModel.status == domain.InvitationStatus.PENDING,
+            CounselorInvitationModel.status == status,
         )
         return await self._invitation_page(session, statement, cursor, limit)
 
-    async def list_pending_received(
+    async def list_by_student(
         self,
         session: AsyncSession,
         *,
         student_id: domain.StudentId,
+        status: domain.InvitationStatus | None,
         cursor: tuple[datetime, domain.InvitationId] | None,
         limit: int,
     ) -> list[InvitationRecord]:
         statement = self._invitation_record_statement().where(
-            CounselorInvitationModel.student_id == student_id,
-            CounselorInvitationModel.status == domain.InvitationStatus.PENDING,
+            CounselorInvitationModel.student_id == student_id
         )
+        if status is not None:
+            statement = statement.where(CounselorInvitationModel.status == status)
         return await self._invitation_page(session, statement, cursor, limit)
 
     async def list_assignments(
@@ -310,16 +314,21 @@ class CounselorRelationRepository:
         cursor: tuple[datetime, domain.StudentId] | None,
         limit: int,
     ) -> list[AssignmentRecord]:
-        statement = sa.select(
-            StudentRelationModel.assigned_counselor_id,
-            StudentRelationModel.student_id,
-            StudentProfileProjectionModel.full_name,
-            StudentProfileProjectionModel.curriculum_id,
-            StudentRelationModel.assigned_at,
-        ).join(
-            StudentProfileProjectionModel,
-            StudentProfileProjectionModel.student_id == StudentRelationModel.student_id,
-        ).where(StudentRelationModel.assigned_counselor_id == counselor_id)
+        statement = (
+            sa.select(
+                StudentRelationModel.assigned_counselor_id,
+                StudentRelationModel.student_id,
+                StudentProfileProjectionModel.full_name,
+                StudentProfileProjectionModel.curriculum_id,
+                StudentRelationModel.assigned_at,
+            )
+            .join(
+                StudentProfileProjectionModel,
+                StudentProfileProjectionModel.student_id
+                == StudentRelationModel.student_id,
+            )
+            .where(StudentRelationModel.assigned_counselor_id == counselor_id)
+        )
         normalized_text = _normalize_search_text(text) if text is not None else ""
         if normalized_text:
             statement = statement.where(
@@ -415,6 +424,7 @@ class CounselorRelationRepository:
                 .order_by(CounselorInvitationModel.id)
             )
         ).all()
+
         return domain.StudentCounselorRelation.rehydrate(
             student_id=domain.StudentId(state.student_id),
             assigned_counselor_id=(
@@ -429,8 +439,8 @@ class CounselorRelationRepository:
         )
 
     @staticmethod
-    def _to_domain(model: CounselorInvitationModel) -> domain.CounselorInvitation:
-        return domain.CounselorInvitation(
+    def _to_domain(model: CounselorInvitationModel) -> domain.StudentInvitation:
+        return domain.StudentInvitation(
             invitation_id=domain.InvitationId(model.id),
             counselor_id=domain.CounselorId(model.counselor_id),
             student_id=domain.StudentId(model.student_id),
@@ -466,6 +476,7 @@ class CounselorRelationRepository:
                 ).limit(limit)
             )
         ).all()
+
         return [
             InvitationRecord(
                 id=domain.InvitationId(model.id),

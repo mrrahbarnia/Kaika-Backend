@@ -29,7 +29,7 @@ def test_inviting_records_pending_invitation_and_event() -> None:
     counselor_id = cid()
     invitation_id = iid()
 
-    invitation = aggregate.invite(
+    invitation = aggregate.invite_counselor(
         invitation_id=invitation_id,
         counselor_id=counselor_id,
         at=NOW + timedelta(minutes=1),
@@ -37,20 +37,20 @@ def test_inviting_records_pending_invitation_and_event() -> None:
 
     assert invitation.status is domain.InvitationStatus.PENDING
     assert invitation.student_id == aggregate.student_id
-    assert isinstance(aggregate.events[-1], domain.StudentInvitedByCounselor)
+    assert isinstance(aggregate.events[-1], domain.StudentInvitedCounselor)
 
 
 def test_duplicate_pending_invitation_is_rejected() -> None:
     aggregate = relation()
     counselor_id = cid()
-    aggregate.invite(
+    aggregate.invite_counselor(
         invitation_id=iid(),
         counselor_id=counselor_id,
         at=NOW + timedelta(minutes=1),
     )
 
     with pytest.raises(domain.PendingInvitationAlreadyExists):
-        aggregate.invite(
+        aggregate.invite_counselor(
             invitation_id=iid(),
             counselor_id=counselor_id,
             at=NOW + timedelta(minutes=2),
@@ -61,12 +61,12 @@ def test_accept_assigns_one_counselor_and_cancels_competitors() -> None:
     aggregate = relation()
     accepted_id, cancelled_id = iid(), iid()
     accepted_counselor, cancelled_counselor = cid(), cid()
-    aggregate.invite(
+    aggregate.invite_counselor(
         invitation_id=accepted_id,
         counselor_id=accepted_counselor,
         at=NOW + timedelta(minutes=1),
     )
-    aggregate.invite(
+    aggregate.invite_counselor(
         invitation_id=cancelled_id,
         counselor_id=cancelled_counselor,
         at=NOW + timedelta(minutes=2),
@@ -74,7 +74,9 @@ def test_accept_assigns_one_counselor_and_cancels_competitors() -> None:
     aggregate.collect_events()
 
     decided_at = NOW + timedelta(minutes=3)
-    aggregate.accept(invitation_id=accepted_id, at=decided_at)
+    aggregate.accept_student_invitation(
+        invitation_id=accepted_id, at=decided_at
+    )
 
     assert aggregate.assigned_counselor_id == accepted_counselor
     assert aggregate.assigned_at == decided_at
@@ -87,8 +89,8 @@ def test_accept_assigns_one_counselor_and_cancels_competitors() -> None:
         cancelled_id: domain.InvitationStatus.CANCELLED,
     }
     assert [type(event) for event in aggregate.events] == [
-        domain.CounselorInvitationAccepted,
-        domain.CounselorInvitationCancelled,
+        domain.StudentInvitationAccepted,
+        domain.StudentInvitationCancelled,
     ]
 
 
@@ -96,20 +98,24 @@ def test_reject_is_terminal_and_allows_a_later_invitation() -> None:
     aggregate = relation()
     counselor_id = cid()
     first_id = iid()
-    aggregate.invite(
+    aggregate.invite_counselor(
         invitation_id=first_id,
         counselor_id=counselor_id,
         at=NOW + timedelta(minutes=1),
     )
     aggregate.collect_events()
-    aggregate.reject(invitation_id=first_id, at=NOW + timedelta(minutes=2))
+    aggregate.reject_student_invitation(
+        invitation_id=first_id, at=NOW + timedelta(minutes=2)
+    )
 
     assert aggregate.invitations[0].status is domain.InvitationStatus.REJECTED
-    assert isinstance(aggregate.events[-1], domain.CounselorInvitationRejected)
+    assert isinstance(aggregate.events[-1], domain.StudentInvitationRejected)
     with pytest.raises(domain.InvitationDecisionNotAllowed):
-        aggregate.accept(invitation_id=first_id, at=NOW + timedelta(minutes=3))
+        aggregate.accept_student_invitation(
+            invitation_id=first_id, at=NOW + timedelta(minutes=3)
+        )
 
-    second = aggregate.invite(
+    second = aggregate.invite_counselor(
         invitation_id=iid(),
         counselor_id=counselor_id,
         at=NOW + timedelta(minutes=4),
@@ -120,15 +126,17 @@ def test_reject_is_terminal_and_allows_a_later_invitation() -> None:
 def test_assigned_student_cannot_be_invited_again() -> None:
     aggregate = relation()
     invitation_id = iid()
-    aggregate.invite(
+    aggregate.invite_counselor(
         invitation_id=invitation_id,
         counselor_id=cid(),
         at=NOW + timedelta(minutes=1),
     )
-    aggregate.accept(invitation_id=invitation_id, at=NOW + timedelta(minutes=2))
+    aggregate.accept_student_invitation(
+        invitation_id=invitation_id, at=NOW + timedelta(minutes=2)
+    )
 
     with pytest.raises(domain.StudentAlreadyAssigned):
-        aggregate.invite(
+        aggregate.invite_counselor(
             invitation_id=iid(),
             counselor_id=cid(),
             at=NOW + timedelta(minutes=3),
@@ -143,7 +151,7 @@ def test_naive_and_backdated_timestamps_are_rejected() -> None:
 
     aggregate = relation()
     with pytest.raises(domain.InvalidCounselorRelation):
-        aggregate.invite(
+        aggregate.invite_counselor(
             invitation_id=iid(),
             counselor_id=cid(),
             at=NOW - timedelta(seconds=1),

@@ -6,28 +6,28 @@ from .types import CounselorId, InvitationId, StudentId
 
 
 @dataclass(frozen=True, kw_only=True)
-class StudentInvitedByCounselor(DomainEvent):
+class StudentInvitedCounselor(DomainEvent):
     invitation_id: InvitationId
     counselor_id: CounselorId
     student_id: StudentId
 
 
 @dataclass(frozen=True, kw_only=True)
-class CounselorInvitationAccepted(DomainEvent):
+class StudentInvitationAccepted(DomainEvent):
     invitation_id: InvitationId
     counselor_id: CounselorId
     student_id: StudentId
 
 
 @dataclass(frozen=True, kw_only=True)
-class CounselorInvitationRejected(DomainEvent):
+class StudentInvitationRejected(DomainEvent):
     invitation_id: InvitationId
     counselor_id: CounselorId
     student_id: StudentId
 
 
 @dataclass(frozen=True, kw_only=True)
-class CounselorInvitationCancelled(DomainEvent):
+class StudentInvitationCancelled(DomainEvent):
     invitation_id: InvitationId
     counselor_id: CounselorId
     student_id: StudentId

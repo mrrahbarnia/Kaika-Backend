@@ -31,9 +31,6 @@ from src.modules.identity.infra.db_models import AccountModel, ProfileModel
 from src.modules.notifications import application, domain
 from src.modules.notifications.application.event_handlers import (
     notify_achievement_earned,
-    notify_counselor_invitation_accepted,
-    notify_counselor_invitation_received,
-    notify_counselor_invitation_rejected,
     notify_frozen_days_refilled,
 )
 from src.modules.notifications.infra import NotificationRepository
@@ -273,30 +270,8 @@ def test_notifications_api_events_and_batched_sms(
                 frozen_event = gamification_domain.FrozenDaysRefilled(
                     user_id=gamification_domain.UserId(student), frozen_days=3
                 )
-                invitation_id = counselor_domain.InvitationId(uuid4())
-                invited_event = counselor_domain.StudentInvitedByCounselor(
-                    invitation_id=invitation_id,
-                    counselor_id=counselor_domain.CounselorId(counselor),
-                    student_id=counselor_domain.StudentId(student),
-                )
-                accepted_event = counselor_domain.CounselorInvitationAccepted(
-                    invitation_id=invitation_id,
-                    counselor_id=counselor_domain.CounselorId(counselor),
-                    student_id=counselor_domain.StudentId(student),
-                )
-                rejected_event = counselor_domain.CounselorInvitationRejected(
-                    invitation_id=counselor_domain.InvitationId(uuid4()),
-                    counselor_id=counselor_domain.CounselorId(counselor),
-                    student_id=counselor_domain.StudentId(student),
-                )
                 await notify_frozen_days_refilled(frozen_event, context)
                 await notify_frozen_days_refilled(frozen_event, context)
-                await notify_counselor_invitation_received(invited_event, context)
-                await notify_counselor_invitation_received(invited_event, context)
-                await notify_counselor_invitation_accepted(accepted_event, context)
-                await notify_counselor_invitation_accepted(accepted_event, context)
-                await notify_counselor_invitation_rejected(rejected_event, context)
-                await notify_counselor_invitation_rejected(rejected_event, context)
                 page = await client.get(
                     "/v1/notifications?limit=1", headers=student_headers
                 )

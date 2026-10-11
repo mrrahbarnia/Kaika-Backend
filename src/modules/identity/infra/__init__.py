@@ -4,6 +4,7 @@ from .otp import HMACOTPCodeCodec, RedisOTPStore
 from .password_encryptor import PasswordEncryptor
 from .repository import (
     PostgresActiveStudentProfileLookup,
+    PostgresCounselorInvitationRecipientLookup,
     PostgresNotificationRecipientDirectory,
     PostgresRegistrationRepository,
     PostgresStudentCurriculumLookup,
@@ -17,6 +18,7 @@ __all__ = [
     "InvalidRegistrationToken",
     "PasswordEncryptor",
     "PostgresActiveStudentProfileLookup",
+    "PostgresCounselorInvitationRecipientLookup",
     "PostgresNotificationRecipientDirectory",
     "PostgresRegistrationRepository",
     "PostgresStudentCurriculumLookup",

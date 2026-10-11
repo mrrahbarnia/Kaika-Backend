@@ -248,7 +248,7 @@ class NotificationRepository:
             .on_conflict_do_nothing()
         )
 
-    async def finalize_action(
+    async def finalize_actionable_notification(
         self,
         session: AsyncSession,
         *,
@@ -256,6 +256,7 @@ class NotificationRepository:
         action_entity_id: UUID,
         status: domain.NotificationActionStatus,
     ) -> FinalizedActionRecord | None:
+        """Set a pending projection to its terminal status, allowing safe retries."""
         row = (
             (
                 await session.execute(

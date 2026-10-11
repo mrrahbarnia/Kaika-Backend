@@ -287,9 +287,7 @@ class PostgresUserRepository:
         )
         return domain.CurriculumId(value) if value is not None else None
 
-    async def update_curriculum(
-        self, session: AsyncSession, user: domain.User
-    ) -> bool:
+    async def update_curriculum(self, session: AsyncSession, user: domain.User) -> bool:
         account_id = await session.scalar(
             sa.update(AccountModel)
             .where(
@@ -504,6 +502,7 @@ class PostgresActiveStudentProfileLookup:
         )
         if row is None or row[3] is None:
             return None
+
         return ActiveStudentProfileRecord(
             user_id=domain.UserId(row[0]),
             first_name=row[1],
@@ -511,6 +510,25 @@ class PostgresActiveStudentProfileLookup:
             curriculum_id=domain.CurriculumId(row[3]),
             updated_at=row[4],
         )
+
+
+class PostgresCounselorInvitationRecipientLookup:
+    async def is_eligible_recipient(self, session: AsyncSession, user_id: UUID) -> bool:
+        account_id = await session.scalar(
+            sa.select(AccountModel.id)
+            .where(
+                AccountModel.id == user_id,
+                AccountModel.status == domain.AccountStatus.ACTIVE,
+                AccountModel.role.in_(
+                    (
+                        domain.PlatformRole.COUNSELOR,
+                        domain.PlatformRole.ADMIN,
+                    )
+                ),
+            )
+            .with_for_update(read=True)
+        )
+        return account_id is not None
 
 
 class PostgresStudentCurriculumLookup:

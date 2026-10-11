@@ -182,7 +182,7 @@ class AutomatedNotificationService:
         )
         return await self._repo.add_automated(session, message)
 
-    async def finalize_action(
+    async def finalize_actionable_notification(
         self,
         session: AsyncSession,
         *,
@@ -191,7 +191,8 @@ class AutomatedNotificationService:
         status: domain.NotificationActionStatus,
         read_at: datetime,
     ) -> None:
-        finalized = await self._repo.finalize_action(
+        """Finalize and read the notification projection, not its source entity."""
+        finalized = await self._repo.finalize_actionable_notification(
             session,
             kind=kind,
             action_entity_id=action_entity_id,
