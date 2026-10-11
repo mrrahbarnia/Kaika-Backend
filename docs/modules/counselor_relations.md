@@ -94,6 +94,9 @@ active counselors or administrators and list all their sent invitations, optiona
 filtered to one invitation status. Omitting the status filter returns every status.
 Counselors and administrators may list invitations addressed to their own user ID,
 filtered to one invitation status; omitting the filter returns pending invitations.
+The received-invitation list includes each student's current projected full name and
+curriculum UUID and supports the same Persian-aware full-name substring search as
+the assigned-student list.
 They may accept or reject pending invitations and list student IDs assigned to their
 own user ID. Within CounselorRelations, an administrator performing these actions is
 represented by the existing `CounselorId`; administrators receive no

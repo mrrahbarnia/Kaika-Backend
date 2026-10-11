@@ -35,6 +35,18 @@ class InvitationRecord:
 
 
 @dataclass(frozen=True)
+class ReceivedInvitationRecord:
+    id: domain.InvitationId
+    counselor_id: domain.CounselorId
+    student_id: domain.StudentId
+    status: domain.InvitationStatus
+    full_name: str
+    curriculum_id: domain.CurriculumId
+    created_at: datetime
+    decided_at: datetime | None
+
+
+@dataclass(frozen=True)
 class AssignmentRecord:
     counselor_id: domain.CounselorId
     student_id: domain.StudentId
@@ -279,14 +291,71 @@ class CounselorRelationRepository:
         *,
         counselor_id: domain.CounselorId,
         status: domain.InvitationStatus,
+        text: str | None,
         cursor: tuple[datetime, domain.InvitationId] | None,
         limit: int,
-    ) -> list[InvitationRecord]:
-        statement = self._invitation_record_statement().where(
-            CounselorInvitationModel.counselor_id == counselor_id,
-            CounselorInvitationModel.status == status,
+    ) -> list[ReceivedInvitationRecord]:
+        statement = (
+            sa.select(
+                CounselorInvitationModel.id,
+                CounselorInvitationModel.counselor_id,
+                CounselorInvitationModel.student_id,
+                CounselorInvitationModel.status,
+                StudentProfileProjectionModel.full_name,
+                StudentProfileProjectionModel.curriculum_id,
+                CounselorInvitationModel.created_at,
+                CounselorInvitationModel.decided_at,
+            )
+            .join(
+                StudentProfileProjectionModel,
+                StudentProfileProjectionModel.student_id
+                == CounselorInvitationModel.student_id,
+            )
+            .where(
+                CounselorInvitationModel.counselor_id == counselor_id,
+                CounselorInvitationModel.status == status,
+            )
         )
-        return await self._invitation_page(session, statement, cursor, limit)
+        normalized_text = _normalize_search_text(text) if text is not None else ""
+        if normalized_text:
+            statement = statement.where(
+                StudentProfileProjectionModel.normalized_full_name.ilike(
+                    f"%{normalized_text}%"
+                )
+            )
+        if cursor is not None:
+            statement = statement.where(
+                sa.tuple_(
+                    CounselorInvitationModel.created_at,
+                    CounselorInvitationModel.id,
+                )
+                < cursor
+            )
+        rows = (
+            (
+                await session.execute(
+                    statement.order_by(
+                        CounselorInvitationModel.created_at.desc(),
+                        CounselorInvitationModel.id.desc(),
+                    ).limit(limit)
+                )
+            )
+            .tuples()
+            .all()
+        )
+        return [
+            ReceivedInvitationRecord(
+                id=domain.InvitationId(row[0]),
+                counselor_id=domain.CounselorId(row[1]),
+                student_id=domain.StudentId(row[2]),
+                status=row[3],
+                full_name=row[4],
+                curriculum_id=domain.CurriculumId(row[5]),
+                created_at=row[6],
+                decided_at=row[7],
+            )
+            for row in rows
+        ]
 
     async def list_by_student(
         self,

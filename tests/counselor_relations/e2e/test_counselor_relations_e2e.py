@@ -358,6 +358,25 @@ def test_identity_lookup_and_counselor_relation_workflows(
                 )
                 assert received_status_parameter["required"] is False
                 assert received_status_parameter["schema"]["default"] == "pending"
+                received_text_parameter = next(
+                    parameter
+                    for parameter in received_parameters
+                    if parameter["name"] == "text"
+                )
+                assert received_text_parameter["required"] is False
+                received_text_variants: list[dict[str, Any]] = (
+                    received_text_parameter["schema"]["anyOf"]
+                )
+                assert any(
+                    variant.get("maxLength") == 255
+                    for variant in received_text_variants
+                )
+                received_item_schema: dict[str, Any] = app.openapi()["components"][
+                    "schemas"
+                ]["ReceivedInvitationOut"]
+                assert {"full_name", "curriculum_id"} <= set(
+                    received_item_schema["properties"]
+                )
 
                 first = await client.post(
                     "/v1/counselor-relations/invitations",
@@ -394,6 +413,29 @@ def test_identity_lookup_and_counselor_relation_workflows(
                     "pending"
                 }
                 assert len(received.json()["data"]["items"]) == 1
+                received_item: dict[str, Any] = received.json()["data"]["items"][0]
+                assert received_item["full_name"] == "علي كريمي"
+                assert received_item["curriculum_id"] == str(DEFAULT_CURRICULUM_ID)
+                normalized_received = await client.get(
+                    "/v1/counselor-relations/invitations/received",
+                    headers=counselor_one_headers,
+                    params={"text": "  علی   کری  "},
+                )
+                assert normalized_received.status_code == 200
+                assert normalized_received.json()["data"] == received.json()["data"]
+                unmatched_received = await client.get(
+                    "/v1/counselor-relations/invitations/received",
+                    headers=counselor_one_headers,
+                    params={"text": "not-a-student"},
+                )
+                assert unmatched_received.status_code == 200
+                assert unmatched_received.json()["data"]["items"] == []
+                overlong_received_text = await client.get(
+                    "/v1/counselor-relations/invitations/received",
+                    headers=counselor_one_headers,
+                    params={"text": "x" * 256},
+                )
+                assert overlong_received_text.status_code == 422
                 explicit_pending_received = await client.get(
                     "/v1/counselor-relations/invitations/received",
                     headers=counselor_one_headers,
@@ -920,6 +962,7 @@ def test_identity_lookup_and_counselor_relation_workflows(
                 while True:
                     accepted_params: dict[str, str | int] = {
                         "status": "accepted",
+                        "text": "first",
                         "limit": 1,
                     }
                     if accepted_cursor is not None:

@@ -167,7 +167,7 @@ async def list_sent_invitations(
 @router.get(
     "/invitations/received",
     status_code=status.HTTP_200_OK,
-    response_model=HTTPResponse[dtos.InvitationPageOut],
+    response_model=HTTPResponse[dtos.ReceivedInvitationPageOut],
     response_description="Received invitations retrieved.",
     summary="List received student invitations",
     responses=documented_errors(
@@ -195,14 +195,24 @@ async def list_received_invitations(
         Query(
             alias="status",
             description=(
-                "Invitation lifecycle status to include. Keep this value unchanged "
-                "when following a pagination cursor."
+                "Invitation lifecycle status to include. Keep this and the text "
+                "filter unchanged when following a pagination cursor."
             ),
         ),
     ] = domain.InvitationStatus.PENDING,
+    text: Annotated[
+        str | None,
+        Query(
+            max_length=255,
+            description=(
+                "Persian-aware substring filter over the student's current "
+                "projected full name."
+            ),
+        ),
+    ] = None,
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
-) -> HTTPResponse[dtos.InvitationPageOut]:
+) -> HTTPResponse[dtos.ReceivedInvitationPageOut]:
     _require_any_role(
         identity,
         identity_domain.PlatformRole.COUNSELOR,
@@ -212,16 +222,17 @@ async def list_received_invitations(
         page = await query.list_received(
             domain.CounselorId(identity.user_id),
             status=invitation_status,
+            text=text,
             cursor=cursor,
             limit=limit,
         )
     except Exception as error:
         _raise_http(error)
 
-    return HTTPResponse[dtos.InvitationPageOut](
+    return HTTPResponse[dtos.ReceivedInvitationPageOut](
         success=True,
         message="Received invitations retrieved.",
-        data=dtos.InvitationPageOut.model_validate(page, from_attributes=True),
+        data=dtos.ReceivedInvitationPageOut.model_validate(page, from_attributes=True),
     )
 
 

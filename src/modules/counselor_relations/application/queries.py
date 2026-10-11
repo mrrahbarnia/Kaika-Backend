@@ -9,9 +9,15 @@ from src.modules.learning_directory.application import CurriculumLookup
 
 from .. import domain
 from ..infra import CounselorRelationRepository
-from ..infra.repository import InvitationRecord
+from ..infra.repository import InvitationRecord, ReceivedInvitationRecord
 from . import errors
-from .models import AssignmentView, CursorPage, InvitationView, StudentCounselorView
+from .models import (
+    AssignmentView,
+    CursorPage,
+    InvitationView,
+    ReceivedInvitationView,
+    StudentCounselorView,
+)
 
 
 def _encode_cursor(timestamp: datetime, identifier: UUID) -> str:
@@ -77,9 +83,10 @@ class CounselorRelationQueryService:
         counselor_id: domain.CounselorId,
         *,
         status: domain.InvitationStatus,
+        text: str | None,
         cursor: str | None,
         limit: int,
-    ) -> CursorPage[InvitationView]:
+    ) -> CursorPage[ReceivedInvitationView]:
         decoded = _decode_cursor(cursor)
         typed_cursor = (
             (decoded[0], domain.InvitationId(decoded[1]))
@@ -91,11 +98,12 @@ class CounselorRelationQueryService:
                 session,
                 counselor_id=counselor_id,
                 status=status,
+                text=text,
                 cursor=typed_cursor,
                 limit=limit + 1,
             )
 
-        return self._invitation_page(records, limit)
+        return self._received_invitation_page(records, limit)
 
     async def list_students(
         self,
@@ -180,6 +188,32 @@ class CounselorRelationQueryService:
             else None
         )
 
+        return CursorPage(items=items, next_cursor=next_cursor)
+
+    @staticmethod
+    def _received_invitation_page(
+        records: list[ReceivedInvitationRecord], limit: int
+    ) -> CursorPage[ReceivedInvitationView]:
+        has_more = len(records) > limit
+        visible = records[:limit]
+        items = tuple(
+            ReceivedInvitationView(
+                invitation_id=record.id,
+                counselor_id=record.counselor_id,
+                student_id=record.student_id,
+                status=record.status,
+                full_name=record.full_name,
+                curriculum_id=record.curriculum_id,
+                created_at=record.created_at,
+                decided_at=record.decided_at,
+            )
+            for record in visible
+        )
+        next_cursor = (
+            _encode_cursor(items[-1].created_at, items[-1].invitation_id)
+            if has_more
+            else None
+        )
         return CursorPage(items=items, next_cursor=next_cursor)
 
     async def get_student_counselor(

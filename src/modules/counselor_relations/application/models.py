@@ -21,6 +21,18 @@ class InvitationView:
 
 
 @dataclass(frozen=True)
+class ReceivedInvitationView:
+    invitation_id: domain.InvitationId
+    counselor_id: domain.CounselorId
+    student_id: domain.StudentId
+    status: domain.InvitationStatus
+    full_name: str
+    curriculum_id: domain.CurriculumId
+    created_at: datetime
+    decided_at: datetime | None
+
+
+@dataclass(frozen=True)
 class AssignmentView:
     counselor_id: domain.CounselorId
     student_id: domain.StudentId
