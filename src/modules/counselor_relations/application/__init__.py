@@ -8,6 +8,7 @@ from .errors import (
 )
 from .interfaces import CounselorAssignmentLookup
 from .models import (
+    AssignmentPage,
     AssignmentView,
     CursorPage,
     InvitationView,
@@ -19,6 +20,7 @@ from .queries import CounselorRelationQueryService
 from .services import CounselorRelationService, StudentProfileProjectionService
 
 __all__ = [
+    "AssignmentPage",
     "AssignmentView",
     "CounselorAssignmentLookup",
     "CounselorNotEligible",

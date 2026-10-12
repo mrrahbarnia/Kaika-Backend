@@ -529,7 +529,9 @@ def test_identity_lookup_and_counselor_relation_workflows(
                         "/v1/counselor-relations/students", headers=headers
                     )
                     assert response.status_code == 200
-                    assigned_counts.append(len(response.json()["data"]["items"]))
+                    response_data: dict[str, Any] = response.json()["data"]
+                    assert response_data["total_count"] == len(response_data["items"])
+                    assigned_counts.append(response_data["total_count"])
                 assert sorted(assigned_counts) == [0, 1]
                 winning_headers = (
                     counselor_one_headers
@@ -605,6 +607,7 @@ def test_identity_lookup_and_counselor_relation_workflows(
                     "/v1/counselor-relations/students", headers=winning_headers
                 )
                 assert assigned_students.status_code == 200
+                assert assigned_students.json()["data"]["total_count"] == 1
                 assert assigned_students.json()["data"]["items"] == [
                     {
                         "counselor_id": assigned_data["counselor_id"],
@@ -621,17 +624,18 @@ def test_identity_lookup_and_counselor_relation_workflows(
                     params={"text": "  علی   کری  "},
                 )
                 assert normalized_name_match.status_code == 200
+                assert normalized_name_match.json()["data"]["total_count"] == 1
                 assert [
                     item["student_id"]
                     for item in normalized_name_match.json()["data"]["items"]
                 ] == [str(student)]
-                assert (
-                    await client.get(
-                        "/v1/counselor-relations/students",
-                        headers=winning_headers,
-                        params={"text": "not-a-student"},
-                    )
-                ).json()["data"]["items"] == []
+                no_name_match = await client.get(
+                    "/v1/counselor-relations/students",
+                    headers=winning_headers,
+                    params={"text": "not-a-student"},
+                )
+                assert no_name_match.json()["data"]["items"] == []
+                assert no_name_match.json()["data"]["total_count"] == 0
 
                 default_curriculum = next(
                     item
@@ -652,6 +656,7 @@ def test_identity_lookup_and_counselor_relation_workflows(
                     ],
                 )
                 assert grade_match.status_code == 200
+                assert grade_match.json()["data"]["total_count"] == 1
                 assert [
                     item["student_id"]
                     for item in grade_match.json()["data"]["items"]
@@ -809,6 +814,19 @@ def test_identity_lookup_and_counselor_relation_workflows(
                     "403",
                     "422",
                 }
+                assignment_page_schema: dict[str, Any] = app.openapi()["components"][
+                    "schemas"
+                ]["AssignmentPageOut"]
+                assert "total_count" in assignment_page_schema["required"]
+                assert assignment_page_schema["properties"]["total_count"] == {
+                    "description": (
+                        "Total assigned students matching the filters before "
+                        "pagination."
+                    ),
+                    "minimum": 0,
+                    "title": "Total Count",
+                    "type": "integer",
+                }
                 for path, method in (
                     ("/v1/counselor-relations/invitations", "post"),
                     ("/v1/counselor-relations/invitations/sent", "get"),
@@ -956,6 +974,35 @@ def test_identity_lookup_and_counselor_relation_workflows(
                     )
                 else:
                     assert len(race_status_by_id) == 1
+
+                first_student_page = await client.get(
+                    "/v1/counselor-relations/students",
+                    headers=counselor_one_headers,
+                    params={"text": "First", "limit": 1},
+                )
+                assert first_student_page.status_code == 200
+                first_student_page_data: dict[str, Any] = first_student_page.json()[
+                    "data"
+                ]
+                assert len(first_student_page_data["items"]) == 1
+                assert first_student_page_data["total_count"] == 2
+                assert first_student_page_data["next_cursor"] is not None
+                second_student_page = await client.get(
+                    "/v1/counselor-relations/students",
+                    headers=counselor_one_headers,
+                    params={
+                        "text": "First",
+                        "limit": 1,
+                        "cursor": first_student_page_data["next_cursor"],
+                    },
+                )
+                assert second_student_page.status_code == 200
+                second_student_page_data: dict[str, Any] = second_student_page.json()[
+                    "data"
+                ]
+                assert len(second_student_page_data["items"]) == 1
+                assert second_student_page_data["total_count"] == 2
+                assert second_student_page_data["next_cursor"] is None
 
                 accepted_received_ids: set[str] = set()
                 accepted_cursor: str | None = None

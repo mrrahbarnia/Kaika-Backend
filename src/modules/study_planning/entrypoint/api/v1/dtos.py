@@ -479,7 +479,7 @@ class PlanSummaryListOut(BaseModel):
     items: tuple[PlanSummaryOut, ...]
 
 
-class StudentWeeklyPlanStatusQueryIn(BaseModel):
+class StudentFuturePlanStatusQueryIn(BaseModel):
     student_ids: Annotated[
         list[domain.StudentId],
         Field(min_length=1, max_length=100),
@@ -496,10 +496,24 @@ class StudentWeeklyPlanStatusQueryIn(BaseModel):
         return student_ids
 
 
-class StudentWeeklyPlanStatusOut(BaseModel):
+class StudentFuturePlanStatusOut(BaseModel):
     student_id: domain.StudentId
-    has_complete_week_plan: bool
+    has_complete_future_plan: bool = Field(
+        description=(
+            "Whether the requesting counselor authored a counselor plan for every "
+            "configured future Tehran calendar date, excluding today."
+        )
+    )
 
 
-class StudentWeeklyPlanStatusQueryOut(BaseModel):
-    items: tuple[StudentWeeklyPlanStatusOut, ...]
+class StudentFuturePlanStatusQueryOut(BaseModel):
+    future_days: Annotated[
+        int,
+        Field(
+            description=(
+                "Number of consecutive future Tehran calendar dates evaluated, "
+                "excluding today."
+            )
+        ),
+    ]
+    items: tuple[StudentFuturePlanStatusOut, ...]

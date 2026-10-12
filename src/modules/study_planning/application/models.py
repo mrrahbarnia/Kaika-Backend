@@ -15,9 +15,15 @@ class ActorContext:
 
 
 @dataclass(frozen=True)
-class StudentWeeklyPlanStatusView:
+class StudentFuturePlanStatusView:
     student_id: domain.StudentId
-    has_complete_week_plan: bool
+    has_complete_future_plan: bool
+
+
+@dataclass(frozen=True)
+class StudentFuturePlanStatusQueryResult:
+    future_days: int
+    items: tuple[StudentFuturePlanStatusView, ...]
 
 
 @dataclass(frozen=True, kw_only=True)

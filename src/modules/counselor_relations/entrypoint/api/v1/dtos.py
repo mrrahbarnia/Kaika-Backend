@@ -65,6 +65,15 @@ class AssignmentOut(BaseModel):
 
 class AssignmentPageOut(BaseModel):
     items: tuple[AssignmentOut, ...]
+    total_count: Annotated[
+        int,
+        Field(
+            ge=0,
+            description=(
+                "Total assigned students matching the filters before pagination."
+            ),
+        ),
+    ]
     next_cursor: Annotated[
         str | None,
         Field(

@@ -42,6 +42,13 @@ class AssignmentView:
 
 
 @dataclass(frozen=True)
+class AssignmentPage:
+    items: tuple[AssignmentView, ...]
+    next_cursor: str | None
+    total_count: int
+
+
+@dataclass(frozen=True)
 class StudentCounselorView:
     has_counselor: bool
     counselor_id: domain.CounselorId | None = None

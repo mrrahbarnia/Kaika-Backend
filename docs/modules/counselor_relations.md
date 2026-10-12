@@ -102,8 +102,9 @@ own user ID. Within CounselorRelations, an administrator performing these action
 represented by the existing `CounselorId`; administrators receive no
 global-assignment or other dashboard privileges. The assigned-student list returns
 the projected full name and curriculum UUID, supports Persian-aware full-name
-substring search and multi-grade filtering, and remains ordered by newest
-assignment. Students may check whether they have an assigned counselor. Other
+substring search and multi-grade filtering, remains ordered by newest assignment,
+and includes the total number of matching assigned students before cursor
+pagination. Students may check whether they have an assigned counselor. Other
 responses contain relation identifiers, state, and UTC timestamps, with cursor
 pagination for lists.
 

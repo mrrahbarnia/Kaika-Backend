@@ -278,29 +278,33 @@ def _question_result(value: object) -> QuestionResultRecord:
 
 
 class StudyPlanRepo:
-    async def student_ids_with_complete_week_plan(
+    async def student_ids_with_complete_plan_range(
         self,
         session: AsyncSession,
         *,
         student_ids: tuple[domain.StudentId, ...],
         creator_id: domain.CreatorId,
-        week_start: date,
-        week_end: date,
+        range_start: date,
+        range_end: date,
     ) -> frozenset[domain.StudentId]:
         if not student_ids:
             return frozenset()
 
+        required_day_count = (range_end - range_start).days + 1
         statement = (
             sa.select(StudyPlanModel.student_id)
             .where(
                 StudyPlanModel.student_id.in_(student_ids),
                 StudyPlanModel.creator_id == creator_id,
                 StudyPlanModel.source == domain.PlanSource.COUNSELOR,
-                StudyPlanModel.plan_date >= week_start,
-                StudyPlanModel.plan_date <= week_end,
+                StudyPlanModel.plan_date >= range_start,
+                StudyPlanModel.plan_date <= range_end,
             )
             .group_by(StudyPlanModel.student_id)
-            .having(sa.func.count(sa.distinct(StudyPlanModel.plan_date)) == 7)
+            .having(
+                sa.func.count(sa.distinct(StudyPlanModel.plan_date))
+                == required_day_count
+            )
         )
         return frozenset((await session.scalars(statement)).all())
 

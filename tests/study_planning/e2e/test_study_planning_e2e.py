@@ -1866,7 +1866,7 @@ def test_daily_plans_and_planned_session_flow(
                         "422",
                     },
                     (
-                        "/v1/study-planning/students/weekly-plan-status/query",
+                        "/v1/study-planning/students/future-plan-status/query",
                         "post",
                     ): {"200", "401", "403", "422"},
                     ("/v1/study-planning/plans/{plan_id}", "get"): {
@@ -1940,7 +1940,7 @@ def test_daily_plans_and_planned_session_flow(
 
 
 @pytest.mark.e2e
-def test_batch_weekly_plan_statuses(
+def test_batch_future_plan_statuses(
     study_planning_containers: ContainerEndpoints,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1954,9 +1954,13 @@ def test_batch_weekly_plan_statuses(
         self_only_student_id = uuid4()
         other_author_student_id = uuid4()
         unassigned_student_id = uuid4()
-        fixed_now = datetime(2026, 10, 8, 12, tzinfo=UTC)
-        week_start = fixed_now.date() - timedelta(days=5)
+        fixed_now = datetime(2026, 10, 5, 12, tzinfo=UTC)
+        today = fixed_now.astimezone(planning_domain.TEHRAN).date()
+        future_dates = tuple(today + timedelta(days=offset) for offset in range(1, 5))
+        range_start = future_dates[0]
+        range_end = future_dates[-1]
         monkeypatch.setattr(planning_queries, "utc_now", lambda: fixed_now)
+        monkeypatch.setattr(ENVS.STUDY_PLANNING, "FUTURE_PLAN_DAYS", 4)
 
         assigned_student_ids = (
             complete_student_id,
@@ -1979,11 +1983,12 @@ def test_batch_weekly_plan_statuses(
                 }
                 for student_id in assigned_student_ids
             ]
-            await session.execute(sa.insert(StudentRelationModel).values(relation_values))
+            await session.execute(
+                sa.insert(StudentRelationModel).values(relation_values)
+            )
 
             plan_values: list[dict[object, object]] = []
-            for offset in range(7):
-                plan_date = week_start + timedelta(days=offset)
+            for plan_date in future_dates:
                 plan_values.append(
                     {
                         StudyPlanModel.id: planning_domain.PlanId(uuid4()),
@@ -2000,23 +2005,6 @@ def test_batch_weekly_plan_statuses(
                         StudyPlanModel.updated_at: fixed_now,
                     }
                 )
-                if offset < 6:
-                    plan_values.append(
-                        {
-                            StudyPlanModel.id: planning_domain.PlanId(uuid4()),
-                            StudyPlanModel.student_id: planning_domain.StudentId(
-                                partial_student_id
-                            ),
-                            StudyPlanModel.source: planning_domain.PlanSource.COUNSELOR,
-                            StudyPlanModel.creator_id: planning_domain.CreatorId(
-                                counselor_id
-                            ),
-                            StudyPlanModel.plan_date: plan_date,
-                            StudyPlanModel.revision: 1,
-                            StudyPlanModel.created_at: fixed_now,
-                            StudyPlanModel.updated_at: fixed_now,
-                        }
-                    )
                 plan_values.extend(
                     [
                         {
@@ -2049,9 +2037,26 @@ def test_batch_weekly_plan_statuses(
                         },
                     ]
                 )
+            for plan_date in (today, *future_dates[:-1]):
+                plan_values.append(
+                    {
+                        StudyPlanModel.id: planning_domain.PlanId(uuid4()),
+                        StudyPlanModel.student_id: planning_domain.StudentId(
+                            partial_student_id
+                        ),
+                        StudyPlanModel.source: planning_domain.PlanSource.COUNSELOR,
+                        StudyPlanModel.creator_id: planning_domain.CreatorId(
+                            counselor_id
+                        ),
+                        StudyPlanModel.plan_date: plan_date,
+                        StudyPlanModel.revision: 1,
+                        StudyPlanModel.created_at: fixed_now,
+                        StudyPlanModel.updated_at: fixed_now,
+                    }
+                )
             await session.execute(sa.insert(StudyPlanModel).values(plan_values))
 
-        endpoint = "/v1/study-planning/students/weekly-plan-status/query"
+        endpoint = "/v1/study-planning/students/future-plan-status/query"
         counselor_headers = _headers(
             counselor_id, identity_domain.PlatformRole.COUNSELOR
         )
@@ -2072,22 +2077,23 @@ def test_batch_weekly_plan_statuses(
                     endpoint, headers=counselor_headers, json=payload
                 )
                 assert response.status_code == 200, response.text
+                assert response.json()["data"]["future_days"] == 4
                 assert response.json()["data"]["items"] == [
                     {
                         "student_id": str(partial_student_id),
-                        "has_complete_week_plan": False,
+                        "has_complete_future_plan": False,
                     },
                     {
                         "student_id": str(complete_student_id),
-                        "has_complete_week_plan": True,
+                        "has_complete_future_plan": True,
                     },
                     {
                         "student_id": str(self_only_student_id),
-                        "has_complete_week_plan": False,
+                        "has_complete_future_plan": False,
                     },
                     {
                         "student_id": str(other_author_student_id),
-                        "has_complete_week_plan": False,
+                        "has_complete_future_plan": False,
                     },
                 ]
 
@@ -2097,8 +2103,8 @@ def test_batch_weekly_plan_statuses(
                         "creator_id": counselor_id,
                         "student_a": complete_student_id,
                         "student_b": partial_student_id,
-                        "week_start": week_start,
-                        "week_end": week_start + timedelta(days=6),
+                        "range_start": range_start,
+                        "range_end": range_end,
                     }
                     explain_rows = (
                         (
@@ -2109,10 +2115,10 @@ def test_batch_weekly_plan_statuses(
                                     "WHERE creator_id = :creator_id "
                                     "AND student_id IN (:student_a, :student_b) "
                                     "AND source = 'COUNSELOR' "
-                                    "AND plan_date >= :week_start "
-                                    "AND plan_date <= :week_end "
+                                    "AND plan_date >= :range_start "
+                                    "AND plan_date <= :range_end "
                                     "GROUP BY student_id "
-                                    "HAVING count(DISTINCT plan_date) = 7"
+                                    "HAVING count(DISTINCT plan_date) = 4"
                                 ),
                                 explain_params,
                             )
@@ -2159,17 +2165,20 @@ def test_batch_weekly_plan_statuses(
                     )
                     assert invalid.status_code == 422
 
-                next_week = datetime(2026, 10, 10, 0, tzinfo=UTC)
-                monkeypatch.setattr(planning_queries, "utc_now", lambda: next_week)
-                rollover = await client.post(
+                monkeypatch.setattr(ENVS.STUDY_PLANNING, "FUTURE_PLAN_DAYS", 3)
+                configured_range = await client.post(
                     endpoint,
                     headers=counselor_headers,
-                    json={"student_ids": [str(complete_student_id)]},
+                    json={"student_ids": [str(partial_student_id)]},
                 )
-                assert rollover.status_code == 200, rollover.text
-                assert rollover.json()["data"]["items"][0][
-                    "has_complete_week_plan"
-                ] is False
+                assert configured_range.status_code == 200, configured_range.text
+                assert configured_range.json()["data"]["future_days"] == 3
+                assert (
+                    configured_range.json()["data"]["items"][0][
+                        "has_complete_future_plan"
+                    ]
+                    is True
+                )
             finally:
                 app.dependency_overrides.pop(get_session_maker, None)
 

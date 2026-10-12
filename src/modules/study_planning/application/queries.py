@@ -34,7 +34,8 @@ from .models import (
     QuestionsBlockView,
     ReviewBlockView,
     SleepTodoView,
-    StudentWeeklyPlanStatusView,
+    StudentFuturePlanStatusQueryResult,
+    StudentFuturePlanStatusView,
     StudyBlockView,
     VideoBlockView,
     WakeUpTodoView,
@@ -47,11 +48,9 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def _current_tehran_week(at: datetime) -> tuple[date, date]:
+def _future_tehran_plan_range(at: datetime, *, future_days: int) -> tuple[date, date]:
     local_date = at.astimezone(_TEHRAN).date()
-    days_since_saturday = (local_date.weekday() - 5) % 7
-    week_start = local_date - timedelta(days=days_since_saturday)
-    return week_start, week_start + timedelta(days=6)
+    return local_date + timedelta(days=1), local_date + timedelta(days=future_days)
 
 
 class StudyPlanQueryService:
@@ -61,22 +60,26 @@ class StudyPlanQueryService:
         repo: StudyPlanRepo,
         counselor_lookup: CounselorAssignmentLookup,
         session_maker: async_sessionmaker[AsyncSession],
+        future_plan_days: int,
     ) -> None:
         self._repo = repo
         self._counselor_lookup = counselor_lookup
         self._session_maker = session_maker
+        self._future_plan_days = future_plan_days
 
-    async def query_weekly_plan_statuses(
+    async def query_future_plan_statuses(
         self,
         actor: ActorContext,
         student_ids: tuple[domain.StudentId, ...],
-    ) -> tuple[StudentWeeklyPlanStatusView, ...]:
+    ) -> StudentFuturePlanStatusQueryResult:
         if not actor.is_counselor:
             raise errors.StudyPlanningAccessDenied(
                 "a counselor or administrator account is required"
             )
 
-        week_start, week_end = _current_tehran_week(utc_now())
+        range_start, range_end = _future_tehran_plan_range(
+            utc_now(), future_days=self._future_plan_days
+        )
         raw_student_ids = tuple(UUID(str(student_id)) for student_id in student_ids)
         async with self._session_maker() as session:
             assigned_ids = await self._counselor_lookup.assigned_student_ids(
@@ -89,20 +92,23 @@ class StudyPlanQueryService:
                     "one or more students are not assigned to this counselor"
                 )
 
-            complete_ids = await self._repo.student_ids_with_complete_week_plan(
+            complete_ids = await self._repo.student_ids_with_complete_plan_range(
                 session,
                 student_ids=student_ids,
                 creator_id=actor.user_id,
-                week_start=week_start,
-                week_end=week_end,
+                range_start=range_start,
+                range_end=range_end,
             )
 
-        return tuple(
-            StudentWeeklyPlanStatusView(
-                student_id=student_id,
-                has_complete_week_plan=student_id in complete_ids,
-            )
-            for student_id in student_ids
+        return StudentFuturePlanStatusQueryResult(
+            future_days=self._future_plan_days,
+            items=tuple(
+                StudentFuturePlanStatusView(
+                    student_id=student_id,
+                    has_complete_future_plan=student_id in complete_ids,
+                )
+                for student_id in student_ids
+            ),
         )
 
     async def list_own(

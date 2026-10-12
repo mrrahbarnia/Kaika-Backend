@@ -12,6 +12,7 @@ from ..infra import CounselorRelationRepository
 from ..infra.repository import InvitationRecord, ReceivedInvitationRecord
 from . import errors
 from .models import (
+    AssignmentPage,
     AssignmentView,
     CursorPage,
     InvitationView,
@@ -113,7 +114,7 @@ class CounselorRelationQueryService:
         grade_ids: frozenset[UUID],
         cursor: str | None,
         limit: int,
-    ) -> CursorPage[AssignmentView]:
+    ) -> AssignmentPage:
         decoded = _decode_cursor(cursor)
         typed_cursor = (
             (decoded[0], domain.StudentId(decoded[1])) if decoded is not None else None
@@ -136,6 +137,12 @@ class CounselorRelationQueryService:
                 if resolved_curriculum_ids is not None
                 else None
             )
+            total_count = await self._repo.count_assignments(
+                session,
+                counselor_id=counselor_id,
+                text=text,
+                curriculum_ids=curriculum_ids,
+            )
             records = await self._repo.list_assignments(
                 session,
                 counselor_id=counselor_id,
@@ -151,7 +158,7 @@ class CounselorRelationQueryService:
             if has_more
             else None
         )
-        return CursorPage(
+        return AssignmentPage(
             items=tuple(
                 AssignmentView(
                     counselor_id=record.counselor_id,
@@ -163,6 +170,7 @@ class CounselorRelationQueryService:
                 for record in visible
             ),
             next_cursor=next_cursor,
+            total_count=total_count,
         )
 
     @staticmethod

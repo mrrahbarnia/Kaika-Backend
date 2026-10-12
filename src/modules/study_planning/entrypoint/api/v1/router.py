@@ -608,11 +608,11 @@ async def list_student_plans(
 
 
 @router.post(
-    "/students/weekly-plan-status/query",
+    "/students/future-plan-status/query",
     status_code=status.HTTP_200_OK,
-    response_model=HTTPResponse[dtos.StudentWeeklyPlanStatusQueryOut],
-    response_description="Assigned students' current-week plan statuses retrieved.",
-    summary="Query assigned-student weekly plan statuses",
+    response_model=HTTPResponse[dtos.StudentFuturePlanStatusQueryOut],
+    response_description="Assigned students' future plan statuses retrieved.",
+    summary="Query assigned-student future plan statuses",
     responses=documented_errors(
         {
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
@@ -623,31 +623,32 @@ async def list_student_plans(
         }
     ),
 )
-async def query_student_weekly_plan_statuses(
-    payload: dtos.StudentWeeklyPlanStatusQueryIn,
+async def query_student_future_plan_statuses(
+    payload: dtos.StudentFuturePlanStatusQueryIn,
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
     query: Annotated[
         application.StudyPlanQueryService, Depends(dependencies.get_query_service)
     ],
-) -> HTTPResponse[dtos.StudentWeeklyPlanStatusQueryOut]:
+) -> HTTPResponse[dtos.StudentFuturePlanStatusQueryOut]:
     try:
-        views = await query.query_weekly_plan_statuses(
+        result = await query.query_future_plan_statuses(
             _actor(identity, allow_admin_as_counselor=True),
             tuple(payload.student_ids),
         )
     except Exception as error:
         _raise_http(error)
 
-    return HTTPResponse[dtos.StudentWeeklyPlanStatusQueryOut](
+    return HTTPResponse[dtos.StudentFuturePlanStatusQueryOut](
         success=True,
-        message="Weekly plan statuses retrieved.",
-        data=dtos.StudentWeeklyPlanStatusQueryOut(
+        message="Future plan statuses retrieved.",
+        data=dtos.StudentFuturePlanStatusQueryOut(
+            future_days=result.future_days,
             items=tuple(
-                dtos.StudentWeeklyPlanStatusOut.model_validate(
+                dtos.StudentFuturePlanStatusOut.model_validate(
                     view, from_attributes=True
                 )
-                for view in views
-            )
+                for view in result.items
+            ),
         ),
     )
 

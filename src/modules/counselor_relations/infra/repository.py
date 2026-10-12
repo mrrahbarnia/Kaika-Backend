@@ -441,6 +441,36 @@ class CounselorRelationRepository:
             if (row[0] is not None) and (row[4] is not None)
         ]
 
+    async def count_assignments(
+        self,
+        session: AsyncSession,
+        *,
+        counselor_id: domain.CounselorId,
+        text: str | None,
+        curriculum_ids: frozenset[domain.CurriculumId] | None,
+    ) -> int:
+        statement = (
+            sa.select(sa.func.count(StudentRelationModel.student_id))
+            .join(
+                StudentProfileProjectionModel,
+                StudentProfileProjectionModel.student_id
+                == StudentRelationModel.student_id,
+            )
+            .where(StudentRelationModel.assigned_counselor_id == counselor_id)
+        )
+        normalized_text = _normalize_search_text(text) if text is not None else ""
+        if normalized_text:
+            statement = statement.where(
+                StudentProfileProjectionModel.normalized_full_name.ilike(
+                    f"%{normalized_text}%"
+                )
+            )
+        if curriculum_ids is not None:
+            statement = statement.where(
+                StudentProfileProjectionModel.curriculum_id.in_(curriculum_ids)
+            )
+        return int(await session.scalar(statement) or 0)
+
     async def find_assignment_by_student(
         self, session: AsyncSession, *, student_id: domain.StudentId
     ) -> StudentCounselorRecord | None:

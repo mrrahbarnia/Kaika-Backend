@@ -136,6 +136,7 @@ def get_query_service(
         repo=repo,
         counselor_lookup=counselor_lookup,
         session_maker=session_maker,
+        future_plan_days=ENVS.STUDY_PLANNING.FUTURE_PLAN_DAYS,
     )
 
 
