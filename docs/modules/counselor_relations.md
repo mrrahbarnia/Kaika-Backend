@@ -93,7 +93,8 @@ All endpoints require Identity authentication. Students may create invitations f
 active counselors or administrators and list all their sent invitations, optionally
 filtered to one invitation status. Omitting the status filter returns every status.
 Counselors and administrators may list invitations addressed to their own user ID,
-filtered to one invitation status; omitting the filter returns pending invitations.
+optionally filtered to one invitation status. Omitting the filter returns every
+status.
 The received-invitation list includes each student's current projected full name and
 curriculum UUID and supports the same Persian-aware full-name substring search as
 the assigned-student list.

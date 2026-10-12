@@ -83,7 +83,7 @@ class CounselorRelationQueryService:
         self,
         counselor_id: domain.CounselorId,
         *,
-        status: domain.InvitationStatus,
+        status: domain.InvitationStatus | None,
         text: str | None,
         cursor: str | None,
         limit: int,

@@ -357,7 +357,7 @@ def test_identity_lookup_and_counselor_relation_workflows(
                     if parameter["name"] == "status"
                 )
                 assert received_status_parameter["required"] is False
-                assert received_status_parameter["schema"]["default"] == "pending"
+                assert "default" not in received_status_parameter["schema"]
                 received_text_parameter = next(
                     parameter
                     for parameter in received_parameters
@@ -503,12 +503,14 @@ def test_identity_lookup_and_counselor_relation_workflows(
                     200,
                     409,
                 ]
-                assert (
-                    await client.get(
-                        "/v1/counselor-relations/invitations/received",
-                        headers=counselor_one_headers,
-                    )
-                ).json()["data"]["items"] == []
+                counselor_one_history = await client.get(
+                    "/v1/counselor-relations/invitations/received",
+                    headers=counselor_one_headers,
+                )
+                assert [
+                    item["invitation_id"]
+                    for item in counselor_one_history.json()["data"]["items"]
+                ] == [first_id]
 
                 assigned_counselor_resp = await client.get(
                     "/v1/counselor-relations/counselor",
@@ -931,7 +933,31 @@ def test_identity_lookup_and_counselor_relation_workflows(
                 assert [
                     item["invitation_id"]
                     for item in default_received.json()["data"]["items"]
+                ] == [reinvited_id, rejected_id, first_id]
+                first_received_page = await client.get(
+                    "/v1/counselor-relations/invitations/received",
+                    headers=counselor_one_headers,
+                    params={"limit": 1},
+                )
+                assert [
+                    item["invitation_id"]
+                    for item in first_received_page.json()["data"]["items"]
                 ] == [reinvited_id]
+                received_cursor = first_received_page.json()["data"]["next_cursor"]
+                assert received_cursor is not None
+                second_received_params: dict[str, str | int] = {
+                    "cursor": received_cursor,
+                    "limit": 1,
+                }
+                second_received_page = await client.get(
+                    "/v1/counselor-relations/invitations/received",
+                    headers=counselor_one_headers,
+                    params=second_received_params,
+                )
+                assert [
+                    item["invitation_id"]
+                    for item in second_received_page.json()["data"]["items"]
+                ] == [rejected_id]
                 assert (
                     await client.post(
                         f"/v1/counselor-relations/invitations/{reinvited_id}/accept",

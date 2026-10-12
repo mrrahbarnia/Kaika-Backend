@@ -191,15 +191,16 @@ async def list_received_invitations(
         Depends(dependencies.get_query_service),
     ],
     invitation_status: Annotated[
-        domain.InvitationStatus,
+        domain.InvitationStatus | None,
         Query(
             alias="status",
             description=(
-                "Invitation lifecycle status to include. Keep this and the text "
-                "filter unchanged when following a pagination cursor."
+                "Optional invitation lifecycle status. Omit to include all "
+                "statuses. Keep this and the text filter unchanged when following "
+                "a pagination cursor."
             ),
         ),
-    ] = domain.InvitationStatus.PENDING,
+    ] = None,
     text: Annotated[
         str | None,
         Query(

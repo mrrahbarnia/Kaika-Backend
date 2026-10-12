@@ -290,7 +290,7 @@ class CounselorRelationRepository:
         session: AsyncSession,
         *,
         counselor_id: domain.CounselorId,
-        status: domain.InvitationStatus,
+        status: domain.InvitationStatus | None,
         text: str | None,
         cursor: tuple[datetime, domain.InvitationId] | None,
         limit: int,
@@ -311,11 +311,10 @@ class CounselorRelationRepository:
                 StudentProfileProjectionModel.student_id
                 == CounselorInvitationModel.student_id,
             )
-            .where(
-                CounselorInvitationModel.counselor_id == counselor_id,
-                CounselorInvitationModel.status == status,
-            )
+            .where(CounselorInvitationModel.counselor_id == counselor_id)
         )
+        if status is not None:
+            statement = statement.where(CounselorInvitationModel.status == status)
         normalized_text = _normalize_search_text(text) if text is not None else ""
         if normalized_text:
             statement = statement.where(
