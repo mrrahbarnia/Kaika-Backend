@@ -4,6 +4,7 @@ from .errors import (
     CounselorRelationsApplicationError,
     InvalidStudentGradeFilter,
     StudentInvitationNotFound,
+    StudentNotAssignedToCounselor,
     StudentNotEligible,
 )
 from .interfaces import CounselorAssignmentLookup
@@ -35,6 +36,7 @@ __all__ = [
     "ReceivedInvitationView",
     "StudentCounselorView",
     "StudentInvitationNotFound",
+    "StudentNotAssignedToCounselor",
     "StudentNotEligible",
     "StudentProfileProjectionService",
 ]

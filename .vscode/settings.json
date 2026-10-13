@@ -18,6 +18,7 @@
     ],
 
     "ruff.fixAll": true,
-    "ruff.organizeImports": true
+    "ruff.organizeImports": true,
+    "python.terminal.useEnvFile": true
 }
 

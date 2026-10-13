@@ -39,6 +39,7 @@ class NotificationKind(StrEnum):
     STUDY_ROOM_USER_REMOVED_BY_ADMIN = auto()
     STUDY_ROOM_JOIN_REQUEST_REJECTED = auto()
     STUDY_ROOM_JOIN_REQUEST_REJECTED_BY_ADMIN = auto()
+    COUNSELOR_RELATION_DISCONNECTED = auto()
 
 
 class AudienceKind(StrEnum):

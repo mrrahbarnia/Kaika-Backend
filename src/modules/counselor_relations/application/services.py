@@ -40,12 +40,14 @@ class CounselorRelationService:
         counselor_lookup: CounselorInvitationRecipientLookup,
         session_maker: async_sessionmaker[AsyncSession],
         outbox_writer: OutboxWriter,
+        max_pending_invitations: int = 5,
     ) -> None:
         self._repo = repo
         self._student_lookup = student_lookup
         self._counselor_lookup = counselor_lookup
         self._session_maker = session_maker
         self._outbox_writer = outbox_writer
+        self._max_pending_invitations = max_pending_invitations
 
     async def invite(
         self,
@@ -84,6 +86,7 @@ class CounselorRelationService:
                 invitation_id=domain.InvitationId(uuid7()),
                 counselor_id=command.counselor_id,
                 at=created_at,
+                max_pending_invitations=self._max_pending_invitations,
             )
             await self._repo.update(session, relation)
             await self._outbox_writer.write(
@@ -153,6 +156,44 @@ class CounselorRelationService:
             )
 
         return _view(invitation)
+
+    async def disconnect_by_student(self, student_id: domain.StudentId) -> None:
+        at = _now()
+        async with self._session_maker.begin() as session:
+            relation = await self._repo.get_locked_for_disconnection(
+                session, student_id
+            )
+            if relation is None:
+                raise domain.StudentNotAssigned()
+
+            relation.disconnect_counselor(actor_id=student_id, at=at)
+            await self._repo.update(session, relation)
+            await self._outbox_writer.write(
+                session=session,
+                events=relation.collect_events(),
+                schema_version=1,
+            )
+
+    async def disconnect_by_counselor(
+        self,
+        counselor_id: domain.CounselorId,
+        student_id: domain.StudentId,
+    ) -> None:
+        at = _now()
+        async with self._session_maker.begin() as session:
+            relation = await self._repo.get_locked_for_disconnection(
+                session, student_id
+            )
+            if relation is None or relation.assigned_counselor_id != counselor_id:
+                raise errors.StudentNotAssignedToCounselor()
+
+            relation.disconnect_counselor(actor_id=counselor_id, at=at)
+            await self._repo.update(session, relation)
+            await self._outbox_writer.write(
+                session=session,
+                events=relation.collect_events(),
+                schema_version=1,
+            )
 
 
 class StudentProfileProjectionService:

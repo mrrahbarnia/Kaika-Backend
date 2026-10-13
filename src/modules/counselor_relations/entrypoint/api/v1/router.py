@@ -35,14 +35,21 @@ def _raise_http(error: Exception) -> NoReturn:
         code = status.HTTP_403_FORBIDDEN
     elif isinstance(
         error,
-        (application.CounselorNotEligible, application.StudentInvitationNotFound),
+        (
+            application.CounselorNotEligible,
+            application.StudentInvitationNotFound,
+            domain.StudentNotAssigned,
+            application.StudentNotAssignedToCounselor,
+        ),
     ):
         code = status.HTTP_404_NOT_FOUND
+
     elif isinstance(
         error,
         (
             domain.StudentAlreadyAssigned,
             domain.PendingInvitationAlreadyExists,
+            domain.MaxPendingInvitationsReached,
             domain.InvitationDecisionNotAllowed,
         ),
     ):
@@ -73,7 +80,7 @@ def _require_any_role(
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
             status.HTTP_403_FORBIDDEN: "An eligible student account is required.",
             status.HTTP_404_NOT_FOUND: "The counselor is not eligible for invitation.",
-            status.HTTP_409_CONFLICT: "The student is assigned or already invited this counselor.",
+            status.HTTP_409_CONFLICT: "The student is assigned, already invited this counselor, or reached max pending invitations.",
         }
     )
     | {
@@ -433,4 +440,88 @@ async def get_counselor(
         success=True,
         message="Counselor assignment status retrieved.",
         data=dtos.StudentCounselorOut.model_validate(view, from_attributes=True),
+    )
+
+
+@router.delete(
+    "/counselor",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[None],
+    response_description="Counselor relation disconnected.",
+    summary="Disconnect assigned counselor",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "A student account is required.",
+            status.HTTP_404_NOT_FOUND: "No counselor is currently assigned.",
+        }
+    ),
+)
+async def disconnect_counselor(
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.CounselorRelationService, Depends(dependencies.get_service)
+    ],
+) -> HTTPResponse[None]:
+    _require_any_role(identity, identity_domain.PlatformRole.USER)
+    try:
+        await service.disconnect_by_student(domain.StudentId(identity.user_id))
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse[None](
+        success=True,
+        message="Counselor relation disconnected.",
+        data=None,
+    )
+
+
+@router.delete(
+    "/students/{student_id}",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[None],
+    response_description="Counselor relation disconnected.",
+    summary="Disconnect assigned student",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: (
+                "A counselor or administrator account is required."
+            ),
+            status.HTTP_404_NOT_FOUND: (
+                "The student is not assigned to this counselor."
+            ),
+        }
+    )
+    | {
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "model": HTTPErrorResponse | HTTPValidationErrorResponse,
+            "description": "The student ID failed validation.",
+        }
+    },
+)
+async def disconnect_student(
+    student_id: domain.StudentId,
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.CounselorRelationService, Depends(dependencies.get_service)
+    ],
+) -> HTTPResponse[None]:
+    _require_any_role(
+        identity,
+        identity_domain.PlatformRole.COUNSELOR,
+        identity_domain.PlatformRole.ADMIN,
+    )
+    try:
+        await service.disconnect_by_counselor(
+            counselor_id=domain.CounselorId(identity.user_id),
+            student_id=student_id,
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse[None](
+        success=True,
+        message="Counselor relation disconnected.",
+        data=None,
     )

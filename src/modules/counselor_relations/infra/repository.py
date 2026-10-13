@@ -242,6 +242,39 @@ class CounselorRelationRepository:
             include_invitation_id=invitation_id,
         )
 
+    async def get_locked_for_disconnection(
+        self, session: AsyncSession, student_id: domain.StudentId
+    ) -> domain.StudentCounselorRelation | None:
+        state = await session.scalar(
+            sa.select(StudentRelationModel)
+            .where(StudentRelationModel.student_id == student_id)
+            .with_for_update()
+        )
+        if (state is None) or (state.assigned_counselor_id is None):
+            return None
+
+        invitation_models = (
+            await session.scalars(
+                sa.select(CounselorInvitationModel)
+                .where(
+                    CounselorInvitationModel.student_id == student_id,
+                    CounselorInvitationModel.counselor_id
+                    == state.assigned_counselor_id,
+                    CounselorInvitationModel.status == domain.InvitationStatus.ACCEPTED,
+                )
+                .order_by(CounselorInvitationModel.created_at.desc())
+            )
+        ).all()
+
+        return domain.StudentCounselorRelation.rehydrate(
+            student_id=domain.StudentId(state.student_id),
+            assigned_counselor_id=domain.CounselorId(state.assigned_counselor_id),
+            assigned_at=state.assigned_at,
+            created_at=state.created_at,
+            updated_at=state.updated_at,
+            invitations=[self._to_domain(model) for model in invitation_models],
+        )
+
     async def update(
         self, session: AsyncSession, relation: domain.StudentCounselorRelation
     ) -> None:
@@ -250,9 +283,7 @@ class CounselorRelationRepository:
             .where(StudentRelationModel.student_id == relation.student_id)
             .values(
                 {
-                    StudentRelationModel.assigned_counselor_id: (
-                        relation.assigned_counselor_id
-                    ),
+                    StudentRelationModel.assigned_counselor_id: relation.assigned_counselor_id,
                     StudentRelationModel.assigned_at: relation.assigned_at,
                     StudentRelationModel.updated_at: relation.updated_at,
                 }

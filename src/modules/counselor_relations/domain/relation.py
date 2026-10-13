@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum, auto
+from uuid import UUID
 
 from src.shared.const import AggregateRoot
 
@@ -13,6 +14,7 @@ class InvitationStatus(StrEnum):
     ACCEPTED = auto()
     REJECTED = auto()
     CANCELLED = auto()
+    DISCONNECTED = auto()
 
 
 def _validate_utc(value: datetime) -> None:
@@ -95,6 +97,7 @@ class StudentCounselorRelation(AggregateRoot):
         invitation_id: InvitationId,
         counselor_id: CounselorId,
         at: datetime,
+        max_pending_invitations: int = 5,
     ) -> StudentInvitation:
         _validate_utc(at)
         if at < self.created_at:
@@ -111,6 +114,14 @@ class StudentCounselorRelation(AggregateRoot):
             for invitation in self.invitations
         ):
             raise errors.PendingInvitationAlreadyExists()
+
+        pending_count = sum(
+            1
+            for invitation in self.invitations
+            if invitation.status is InvitationStatus.PENDING
+        )
+        if pending_count >= max_pending_invitations:
+            raise errors.MaxPendingInvitationsReached()
 
         invitation = StudentInvitation(
             invitation_id=invitation_id,
@@ -185,6 +196,43 @@ class StudentCounselorRelation(AggregateRoot):
                 occurred_at=at,
             )
         )
+
+    def disconnect_counselor(
+        self, *, actor_id: UUID, at: datetime
+    ) -> StudentInvitation:
+        _validate_utc(at)
+        if self.assigned_counselor_id is None:
+            raise errors.StudentNotAssigned()
+
+        counselor_id = self.assigned_counselor_id
+        invitation = next(
+            (
+                item
+                for item in self.invitations
+                if item.counselor_id == counselor_id
+                and item.status is InvitationStatus.ACCEPTED
+            ),
+            None,
+        )
+        if invitation is None:
+            raise errors.InvitationNotFound()
+
+        invitation.status = InvitationStatus.DISCONNECTED
+        invitation.decided_at = at
+        self.assigned_counselor_id = None
+        self.assigned_at = None
+        self.updated_at = at
+        self._record(
+            events.CounselorRelationDisconnected(
+                invitation_id=invitation.invitation_id,
+                counselor_id=counselor_id,
+                student_id=self.student_id,
+                disconnected_by=actor_id,
+                occurred_at=at,
+            )
+        )
+
+        return invitation
 
     def _pending_invitation(self, invitation_id: InvitationId) -> StudentInvitation:
         invitation = next(

@@ -52,9 +52,12 @@ class NotificationOut(BaseModel):
             - `study_room_join_request_rejected_by_admin`: `room_id` (string
               UUID), `request_id` (string UUID), `requester_id` (string UUID),
               `rejected_by` (string UUID).
+            - `counselor_relation_disconnected`: `student_id` (string UUID),
+              `counselor_id` (string UUID), `disconnected_by` (string UUID).
 
             Automated notification metadata is intended for client-side copy and
             navigation. UUID values are serialized as strings.
+
             """
         ),
     ]
@@ -76,9 +79,7 @@ class NotificationPageOut(BaseModel):
     ]
     next_cursor: Annotated[
         str | None,
-        Field(
-            description="Opaque cursor for the next page; null on the last page."
-        ),
+        Field(description="Opaque cursor for the next page; null on the last page."),
     ]
 
 

@@ -171,6 +171,25 @@ class StudyPlanService:
                 schema_version=1,
             )
 
+    async def delete_future_plans_for_disconnected_counselor(
+        self,
+        *,
+        student_id: domain.StudentId,
+        counselor_id: domain.CreatorId,
+        occurred_at: datetime,
+    ) -> None:
+        tehran_date = occurred_at.astimezone(domain.TEHRAN).date()
+        current_tehran_date = self._clock().astimezone(domain.TEHRAN).date()
+        cutoff_date = max(tehran_date, current_tehran_date)
+        async with self._session_maker.begin() as session:
+            await self._repo.delete_future_counselor_plans(
+                session,
+                student_id=student_id,
+                creator_id=counselor_id,
+                cutoff_date=cutoff_date,
+                created_before_or_at=occurred_at,
+            )
+
     async def _create(
         self,
         *,

@@ -19,3 +19,11 @@ class InvitationNotFound(DomainError):
 
 class InvitationDecisionNotAllowed(DomainError):
     default_message = "student invitation cannot be decided"
+
+
+class StudentNotAssigned(DomainError):
+    default_message = "student does not have an assigned counselor"
+
+
+class MaxPendingInvitationsReached(DomainError):
+    default_message = "maximum pending counselor invitations reached"

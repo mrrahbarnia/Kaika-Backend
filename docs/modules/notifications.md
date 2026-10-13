@@ -23,10 +23,11 @@ interface; MVP uses a console implementation and adds no external provider.
 
 Automated notification kinds are `ACHIEVEMENT_EARNED`,
 `FROZEN_DAYS_REFILLED`, `STUDENT_INVITATION_RECEIVED`, and
-`STUDENT_INVITATION_ANSWERED`, plus `STUDY_ROOM_JOIN_REQUESTED`,
-`STUDY_ROOM_USER_JOINED`, `STUDY_ROOM_USER_LEFT`,
+`STUDENT_INVITATION_ANSWERED`, plus `COUNSELOR_RELATION_DISCONNECTED`,
+`STUDY_ROOM_JOIN_REQUESTED`, `STUDY_ROOM_USER_JOINED`, `STUDY_ROOM_USER_LEFT`,
 `STUDY_ROOM_USER_REMOVED_BY_ADMIN`, `STUDY_ROOM_JOIN_REQUEST_REJECTED`, and
 `STUDY_ROOM_JOIN_REQUEST_REJECTED_BY_ADMIN`.
+
 Administrator messages use `ADMIN_BROADCAST`. Automated notifications persist only
 a stable kind and typed reference metadata; clients render their visible copy.
 Each automated message belongs to one recipient. The pair of source event ID and
@@ -75,6 +76,7 @@ Stable automated metadata is:
 - `FROZEN_DAYS_REFILLED`: `frozen_days`.
 - `STUDENT_INVITATION_RECEIVED`: `invitation_id`, `student_id`.
 - `STUDENT_INVITATION_ANSWERED`: `invitation_id`, `counselor_id`, `decision`.
+- `COUNSELOR_RELATION_DISCONNECTED`: `student_id`, `counselor_id`, `disconnected_by`.
 - `STUDY_ROOM_JOIN_REQUESTED`: `room_id`, `request_id`, `requester_id`.
 - `STUDY_ROOM_USER_JOINED`: `room_id`, `user_id`, plus `accepted_by` when a room
   administrator accepted the request.
@@ -103,9 +105,11 @@ Identity repositories, ORM mappings, or unrestricted account queries.
 
 Notifications consumes `AchievementEarned`, `FrozenDaysRefilled`,
 `StudentInvitedCounselor`, `StudentInvitationAccepted`,
-`StudentInvitationRejected`, `StudentInvitationCancelled`, `StudyRoomJoinRequested`,
+`StudentInvitationRejected`, `StudentInvitationCancelled`,
+`CounselorRelationDisconnected`, `StudyRoomJoinRequested`,
 `UserJoinedStudyRoom`, `UserLeftStudyRoom`, `UserRemovedFromStudyRoom`, and
 `StudyRoomJoinRequestRejected`. A room join request
+
 targets the `owner_id` captured by Study when the request occurred; a legacy event
 without that additive field produces no notification. A direct open-room join
 notifies the owner captured at admission time. An accepted join request notifies

@@ -64,8 +64,9 @@ the returned subset.
 
 - `StudentCounselorRelation` is the aggregate and concurrency boundary for one
   student.
-- A student may send many competing pending invitations but at most one pending
-  invitation to the same counselor or administrator.
+- A student may send competing pending invitations up to a configurable maximum
+  (default 5, configured via `COUNSELOR_RELATIONS__MAX_PENDING_INVITATIONS`) but at
+  most one pending invitation to the same counselor or administrator.
 - A student may have at most one accepted counselor assignment.
 - Assigned students cannot send new invitations.
 - Only the addressed counselor or administrator may accept or reject a pending
@@ -73,19 +74,17 @@ the returned subset.
 - Acceptance assigns the addressed counselor or administrator and cancels all
   competing pending invitations atomically.
 - Rejection is terminal but does not prevent a later new invitation.
-- Invitations do not expire. Revocation, unassignment, and transfer are not defined.
+- A relation may be disconnected by either the assigned student or the assigned counselor. Disconnection transitions the accepted invitation to `DISCONNECTED`, clears the student's current counselor assignment, and allows the student to send new invitations. Transfer is not defined.
 
-Student state lives on one stable row that is locked for invitation creation and
-decisions. Invitation rows retain terminal history. PostgreSQL partial uniqueness
-enforces the pending-pair and accepted-student invariants in addition to domain
-validation.
+Student state lives on one stable row that is locked for invitation creation, decisions, and disconnection. Invitation rows retain terminal history. PostgreSQL partial uniqueness enforces the pending-pair and accepted-student invariants in addition to domain validation.
 
 ## Events and Transactions
 
 The aggregate records `StudentInvitedCounselor`, `StudentInvitationAccepted`,
-`StudentInvitationRejected`, and `StudentInvitationCancelled`. Application services
-persist aggregate changes and schema-version-1 Outbox rows in the same transaction.
-These event identities and payloads are public deployment contracts.
+`StudentInvitationRejected`, `StudentInvitationCancelled`, and
+`CounselorRelationDisconnected`. Application services persist aggregate changes and
+schema-version-1 Outbox rows in the same transaction. These event identities and
+payloads are public deployment contracts.
 
 ## HTTP API
 
@@ -105,9 +104,13 @@ global-assignment or other dashboard privileges. The assigned-student list retur
 the projected full name and curriculum UUID, supports Persian-aware full-name
 substring search and multi-grade filtering, remains ordered by newest assignment,
 and includes the total number of matching assigned students before cursor
-pagination. Students may check whether they have an assigned counselor. Other
-responses contain relation identifiers, state, and UTC timestamps, with cursor
+pagination. Students may check whether they have an assigned counselor. Students may
+disconnect their assigned counselor via `DELETE /v1/counselor-relations/counselor`.
+Counselors and administrators may disconnect an assigned student via
+`DELETE /v1/counselor-relations/students/{student_id}`.
+Other responses contain relation identifiers, state, and UTC timestamps, with cursor
 pagination for lists.
 
 An in-app persisted record is the complete meaning of sending an invitation in this
 version; SMS, email, and push delivery are outside this context.
+

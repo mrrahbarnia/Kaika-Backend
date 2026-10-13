@@ -23,3 +23,7 @@ class StudentInvitationNotFound(CounselorRelationsApplicationError):
 
 class InvalidStudentGradeFilter(CounselorRelationsApplicationError):
     default_message = "one or more student grade filters are invalid"
+
+
+class StudentNotAssignedToCounselor(CounselorRelationsApplicationError):
+    default_message = "the student is not assigned to this counselor"

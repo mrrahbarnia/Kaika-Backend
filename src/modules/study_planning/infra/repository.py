@@ -511,6 +511,24 @@ class StudyPlanRepo:
         )
         return deleted_plan_id is not None
 
+    async def delete_future_counselor_plans(
+        self,
+        session: AsyncSession,
+        *,
+        student_id: domain.StudentId,
+        creator_id: domain.CreatorId,
+        cutoff_date: date,
+        created_before_or_at: datetime,
+    ) -> None:
+        statement = sa.delete(StudyPlanModel).where(
+            StudyPlanModel.student_id == student_id,
+            StudyPlanModel.creator_id == creator_id,
+            StudyPlanModel.source == domain.PlanSource.COUNSELOR,
+            StudyPlanModel.plan_date > cutoff_date,
+            StudyPlanModel.created_at <= created_before_or_at,
+        )
+        await session.execute(statement)
+
     async def resolve_study_block_catalog(
         self,
         session: AsyncSession,

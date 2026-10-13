@@ -1,4 +1,5 @@
 from src.modules.counselor_relations.domain import (
+    CounselorRelationDisconnected,
     StudentInvitationAccepted,
     StudentInvitationCancelled,
     StudentInvitationRejected,
@@ -111,6 +112,31 @@ async def finalize_student_invitation_cancellation(
             action_entity_id=event.invitation_id,
             status=domain.NotificationActionStatus.CANCELED,
             read_at=event.occurred_at,
+        )
+
+
+@register_handler(CounselorRelationDisconnected)
+async def notify_counselor_relation_disconnected(
+    event: CounselorRelationDisconnected, context: EventHandlerContext
+) -> None:
+    recipient_id = (
+        event.counselor_id
+        if event.disconnected_by == event.student_id
+        else event.student_id
+    )
+    metadata: domain.NotificationMetadata = {
+        "student_id": str(event.student_id),
+        "counselor_id": str(event.counselor_id),
+        "disconnected_by": str(event.disconnected_by),
+    }
+    async with context.session_maker.begin() as session:
+        await _service().create(
+            session,
+            source_event_id=event.event_id,
+            recipient_id=domain.RecipientId(recipient_id),
+            kind=domain.NotificationKind.COUNSELOR_RELATION_DISCONNECTED,
+            metadata=metadata,
+            published_at=event.occurred_at,
         )
 
 

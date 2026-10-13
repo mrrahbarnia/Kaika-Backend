@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.core.config import ENVS
 from src.modules.events import OutboxWriter
 from src.modules.events.infrastructure import PostgresEventRepo
 from src.modules.identity.application import (
@@ -46,6 +47,7 @@ def get_service(
         counselor_lookup=counselor_lookup,
         session_maker=session_maker,
         outbox_writer=OutboxWriter(PostgresEventRepo()),
+        max_pending_invitations=ENVS.COUNSELOR_RELATIONS.MAX_PENDING_INVITATIONS,
     )
 
 

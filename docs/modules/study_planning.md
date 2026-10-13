@@ -95,6 +95,14 @@ session seconds for a planned learning block. Study Planning remains authoritati
 for block ownership, kind, report windows, block-end eligibility, the 90% threshold,
 report persistence, and report Outbox facts.
 
+Study Planning consumes CounselorRelations' `CounselorRelationDisconnected` domain
+event with at-least-once delivery. On consumption, it lock-free deletes future
+counselor-authored plans (`plan_date` strictly after the current date in
+`Asia/Tehran`) prepared by that counselor for that student without publishing
+additional Outbox events. Past and current-day plans remain immutable for
+historical reporting.
+
+
 ## Daily reporting
 
 - Reports are mutable, last-write-wins JSONB values stored on their immutable todo

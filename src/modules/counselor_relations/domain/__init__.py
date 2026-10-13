@@ -2,10 +2,13 @@ from .errors import (
     InvalidCounselorRelation,
     InvitationDecisionNotAllowed,
     InvitationNotFound,
+    MaxPendingInvitationsReached,
     PendingInvitationAlreadyExists,
     StudentAlreadyAssigned,
+    StudentNotAssigned,
 )
 from .events import (
+    CounselorRelationDisconnected,
     StudentInvitationAccepted,
     StudentInvitationCancelled,
     StudentInvitationRejected,
@@ -16,12 +19,14 @@ from .types import CounselorId, CurriculumId, InvitationId, StudentId
 
 __all__ = [
     "CounselorId",
+    "CounselorRelationDisconnected",
     "CurriculumId",
     "InvalidCounselorRelation",
     "InvitationDecisionNotAllowed",
     "InvitationId",
     "InvitationNotFound",
     "InvitationStatus",
+    "MaxPendingInvitationsReached",
     "PendingInvitationAlreadyExists",
     "StudentAlreadyAssigned",
     "StudentCounselorRelation",
@@ -31,4 +36,5 @@ __all__ = [
     "StudentInvitationCancelled",
     "StudentInvitationRejected",
     "StudentInvitedCounselor",
+    "StudentNotAssigned",
 ]
