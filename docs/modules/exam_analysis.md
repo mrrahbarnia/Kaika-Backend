@@ -175,7 +175,8 @@ To provide ultra-fast reads without repeated joins, groupings, and scoring recal
 - `GET /v1/exam-analyses/students/{student_id}` lists only `COMPLETED` analyses for
   a student currently assigned to the calling counselor or administrator. It
   supports the same repeated date ranges and cursor pagination but no
-  caller-selected status.
+  caller-selected lifecycle status. It supports an optional `read_filter` query
+  parameter accepting `all`, `read`, or `unread` (defaulting to `all`).
 - Student list items contain only the analysis ID, title, lifecycle status, and exam
   date. Assigned-student list items also contain `is_read`, which reports whether
   any assigned counselor or administrator has successfully retrieved that completed
@@ -192,8 +193,9 @@ To provide ultra-fast reads without repeated joins, groupings, and scoring recal
   failed reads, and later counselor reads do not change the timestamp or emit the
   event.
 - Read state remains set after counselor reassignment. There is no read reversal,
-  per-counselor state, unread-only filter, or unread count. Notification consumption
-  of the event is outside the current scope.
+  per-counselor state, or unread count; filtering by counselor read status is supported
+  via `read_filter` on the student list endpoint. Notification consumption of the event
+  is outside the current scope.
 - `POST /v1/exam-analyses/students/unread-status/query` accepts 1–100 unique
   student IDs and returns one ordered boolean status per submitted ID. A status is
   true when that student has at least one `COMPLETED` analysis whose

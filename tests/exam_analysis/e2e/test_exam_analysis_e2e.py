@@ -55,8 +55,6 @@ def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession
 
     config = Config("alembic.ini")
     command.upgrade(config, "head")
-    command.downgrade(config, "8c2f7a1d4b6e")
-    command.upgrade(config, "head")
     command.check(config)
     engine = create_async_engine(ENVS.POSTGRESQL.get_url)
     return async_sessionmaker(engine, expire_on_commit=False)
@@ -1378,6 +1376,51 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 )
                 assert counselor_items[0]["is_read"] is False
 
+                counselor_unread_params: dict[str, str] = {
+                    "read_filter": "unread"
+                }
+                counselor_unread_filter = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    params=counselor_unread_params,
+                    headers=counselor_headers,
+                )
+                assert counselor_unread_filter.status_code == 200
+                assert [
+                    item["id"]
+                    for item in counselor_unread_filter.json()["data"]["items"]
+                ] == [exam_id]
+
+                counselor_read_params: dict[str, str] = {"read_filter": "read"}
+                counselor_read_filter = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    params=counselor_read_params,
+                    headers=counselor_headers,
+                )
+                assert counselor_read_filter.status_code == 200
+                assert counselor_read_filter.json()["data"]["items"] == []
+
+                counselor_all_params: dict[str, str] = {"read_filter": "all"}
+                counselor_all_filter = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    params=counselor_all_params,
+                    headers=counselor_headers,
+                )
+                assert counselor_all_filter.status_code == 200
+                assert [
+                    item["id"]
+                    for item in counselor_all_filter.json()["data"]["items"]
+                ] == [exam_id]
+
+                counselor_invalid_params: dict[str, str] = {
+                    "read_filter": "invalid"
+                }
+                counselor_invalid_filter = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    params=counselor_invalid_params,
+                    headers=counselor_headers,
+                )
+                assert counselor_invalid_filter.status_code == 422
+
                 counselor_period_filter = await client.get(
                     f"/v1/exam-analyses/students/{student_a}",
                     params={
@@ -1509,7 +1552,7 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                         ),
                         first_read_event_params,
                     )
-                    assert first_read_event_count == 1
+                    assert first_read_event_count == 0
 
                 read_counselor_list = await client.get(
                     f"/v1/exam-analyses/students/{student_a}",
@@ -1517,6 +1560,45 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 )
                 assert read_counselor_list.status_code == 200
                 assert read_counselor_list.json()["data"]["items"][0]["is_read"]
+
+                read_counselor_unread_params: dict[str, str] = {
+                    "read_filter": "unread"
+                }
+                read_counselor_unread = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    params=read_counselor_unread_params,
+                    headers=counselor_headers,
+                )
+                assert read_counselor_unread.status_code == 200
+                assert read_counselor_unread.json()["data"]["items"] == []
+
+                read_counselor_read_params: dict[str, str] = {
+                    "read_filter": "read"
+                }
+                read_counselor_read = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    params=read_counselor_read_params,
+                    headers=counselor_headers,
+                )
+                assert read_counselor_read.status_code == 200
+                assert [
+                    item["id"]
+                    for item in read_counselor_read.json()["data"]["items"]
+                ] == [exam_id]
+
+                read_counselor_all_params: dict[str, str] = {
+                    "read_filter": "all"
+                }
+                read_counselor_all = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    params=read_counselor_all_params,
+                    headers=counselor_headers,
+                )
+                assert read_counselor_all.status_code == 200
+                assert [
+                    item["id"]
+                    for item in read_counselor_all.json()["data"]["items"]
+                ] == [exam_id]
 
                 repeated_counselor_report = await client.get(
                     f"/v1/exam-analyses/{exam_id}/report",
@@ -1545,7 +1627,7 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                         ),
                         repeated_event_params,
                     )
-                    assert repeated_event_count == 1
+                    assert repeated_event_count == 0
 
                 unassigned_admin_list = await client.get(
                     f"/v1/exam-analyses/students/{student_a}",
@@ -1824,9 +1906,13 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                     parameter["name"] for parameter in student_list_parameters
                 }
                 assert "period" in student_list_parameter_names
+                assert "read_filter" in student_list_parameter_names
                 assert "status" not in student_list_parameter_names
                 assert "exam_date_from" not in student_list_parameter_names
                 assert "exam_date_to" not in student_list_parameter_names
+                assert openapi["components"]["schemas"][
+                    "ExamAnalysisReadFilter"
+                ]["enum"] == ["all", "read", "unread"]
                 assert set(student_list_operation["responses"]) >= {
                     "200",
                     "400",

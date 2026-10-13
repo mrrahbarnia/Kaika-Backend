@@ -22,6 +22,7 @@ from .models import (
     CounselorExamAnalysisSummaryView,
     CursorPage,
     ExamAnalysisDetailView,
+    ExamAnalysisReadFilter,
     ExamAnalysisReportView,
     ExamAnalysisSummaryView,
     ExamComparisonExamView,
@@ -172,6 +173,7 @@ class ExamAnalysisQueryService:
         actor: ActorContext,
         student_id: domain.UserId,
         *,
+        read_filter: ExamAnalysisReadFilter = ExamAnalysisReadFilter.ALL,
         periods: tuple[ExamDateRange, ...] | None,
         cursor: str | None,
         limit: int,
@@ -199,6 +201,7 @@ class ExamAnalysisQueryService:
             records = await self._repo.list_counselor_summaries(
                 session,
                 student_id=student_id,
+                is_read=self._is_read_filter(read_filter),
                 exam_date_ranges=self._repo_date_ranges(periods),
                 cursor=decoded_cursor,
                 limit=limit + 1,
@@ -244,6 +247,14 @@ class ExamAnalysisQueryService:
                 domain.ExamAnalysisStatus.FAILED,
             )
         return (domain.ExamAnalysisStatus(status.value),)
+
+    @staticmethod
+    def _is_read_filter(read_filter: ExamAnalysisReadFilter) -> bool | None:
+        if read_filter is ExamAnalysisReadFilter.READ:
+            return True
+        if read_filter is ExamAnalysisReadFilter.UNREAD:
+            return False
+        return None
 
     @staticmethod
     def _validate_page_request(

@@ -91,6 +91,12 @@ class StudentExamAnalysisStatus(StrEnum):
     COMPLETED = auto()
 
 
+class ExamAnalysisReadFilter(StrEnum):
+    ALL = auto()
+    READ = auto()
+    UNREAD = auto()
+
+
 @dataclass(frozen=True, kw_only=True)
 class ExamDateRange:
     start_date: date

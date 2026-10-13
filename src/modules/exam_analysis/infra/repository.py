@@ -724,6 +724,7 @@ class ExamAnalysisRepo:
         session: AsyncSession,
         *,
         student_id: domain.UserId,
+        is_read: bool | None = None,
         exam_date_ranges: tuple[tuple[date, date], ...] | None,
         cursor: tuple[date, domain.ExamAnalysisId] | None,
         limit: int,
@@ -738,6 +739,14 @@ class ExamAnalysisRepo:
             ExamAnalysisModel.student_id == student_id,
             ExamAnalysisModel.status == domain.ExamAnalysisStatus.COMPLETED,
         )
+        if is_read is True:
+            statement = statement.where(
+                ExamAnalysisModel.counselor_read_at.is_not(None)
+            )
+        elif is_read is False:
+            statement = statement.where(
+                ExamAnalysisModel.counselor_read_at.is_(None)
+            )
         if exam_date_ranges is not None:
             statement = statement.where(
                 sa.or_(

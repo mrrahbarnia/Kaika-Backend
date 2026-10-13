@@ -386,6 +386,15 @@ async def list_student_exam_analyses(
         application.ExamAnalysisQueryService,
         Depends(dependencies.get_exam_analysis_query_service),
     ],
+    read_filter: Annotated[
+        application.ExamAnalysisReadFilter,
+        Query(
+            description=(
+                "Optional filter by counselor read status. Accepts 'all', "
+                "'read', or 'unread'. Defaults to 'all'."
+            ),
+        ),
+    ] = application.ExamAnalysisReadFilter.ALL,
     period: Annotated[
         list[str] | None,
         Query(
@@ -411,6 +420,7 @@ async def list_student_exam_analyses(
         page = await query_service.list_student_exam_analyses(
             _actor(identity),
             student_id,
+            read_filter=read_filter,
             periods=_parse_periods(period),
             cursor=cursor,
             limit=limit,
