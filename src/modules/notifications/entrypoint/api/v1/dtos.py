@@ -54,6 +54,8 @@ class NotificationOut(BaseModel):
               `rejected_by` (string UUID).
             - `counselor_relation_disconnected`: `student_id` (string UUID),
               `counselor_id` (string UUID), `disconnected_by` (string UUID).
+            - `exam_analysis_completed`: `exam_analysis_id` (string UUID),
+              `student_id` (string UUID).
 
             Automated notification metadata is intended for client-side copy and
             navigation. UUID values are serialized as strings.

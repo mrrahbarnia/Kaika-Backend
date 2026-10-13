@@ -138,12 +138,12 @@ To provide ultra-fast reads without repeated joins, groupings, and scoring recal
 ## Outbox and Cross-Module Integration
 
 - Events:
-  - `ExamAnalysisCompleted(exam_analysis_id=...)`: Emitted on `DRAFT -> COMPLETED`.
+  - `ExamAnalysisCompleted(exam_analysis_id=..., student_id=...)`: Emitted on `DRAFT -> COMPLETED`.
   - `ExamAnalysisReadByCounselor(exam_analysis_id=...)`: Emitted only when
     `counselor_read_at` changes from `None` on the first assigned counselor/admin
     report read.
-- Event payloads contain only `exam_analysis_id` as thin synchronization signals.
-- Consuming modules retrieve latest authoritative state in-process via `ExamAnalysisReader` / application query services.
+- `ExamAnalysisCompleted` carries the analysis ID and the owning student ID; consuming
+  modules retrieve additional authoritative state in-process via `ExamAnalysisReader` / application query services.
 - Exam Analysis is explicitly approved to call Identity's application-owned
   `StudentCurriculumLookup` and Learning Directory's application-owned
   `CurriculumLookup` in the caller's transaction. It receives UUIDs and relevant

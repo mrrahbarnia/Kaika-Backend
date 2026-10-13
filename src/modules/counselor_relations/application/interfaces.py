@@ -20,3 +20,10 @@ class CounselorAssignmentLookup(Protocol):
         counselor_id: UUID,
         student_ids: tuple[UUID, ...],
     ) -> frozenset[UUID]: ...
+
+    async def find_counselor_for_student(
+        self,
+        session: AsyncSession,
+        *,
+        student_id: UUID,
+    ) -> UUID | None: ...

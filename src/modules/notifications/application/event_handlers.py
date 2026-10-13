@@ -1,3 +1,4 @@
+from src.modules.counselor_relations.application import CounselorAssignmentLookup
 from src.modules.counselor_relations.domain import (
     CounselorRelationDisconnected,
     StudentInvitationAccepted,
@@ -5,7 +6,9 @@ from src.modules.counselor_relations.domain import (
     StudentInvitationRejected,
     StudentInvitedCounselor,
 )
+from src.modules.counselor_relations.infra import PostgresCounselorAssignmentLookup
 from src.modules.events import EventHandlerContext, register_handler
+from src.modules.exam_analysis.domain import ExamAnalysisCompleted
 from src.modules.study.domain import (
     StudyRoomJoinRequested,
     StudyRoomJoinRequestRejected,
@@ -22,6 +25,10 @@ from .services import AutomatedNotificationService
 
 def _service() -> AutomatedNotificationService:
     return AutomatedNotificationService(repo=NotificationRepository())
+
+
+def _counselor_lookup() -> CounselorAssignmentLookup:
+    return PostgresCounselorAssignmentLookup()
 
 
 # @register_handler(AchievementEarned)
@@ -326,5 +333,31 @@ async def notify_study_room_join_request_rejected(
             recipient_id=domain.RecipientId(event.owner_id),
             kind=domain.NotificationKind.STUDY_ROOM_JOIN_REQUEST_REJECTED_BY_ADMIN,
             metadata=owner_metadata,
+            published_at=event.occurred_at,
+        )
+
+
+@register_handler(ExamAnalysisCompleted)
+async def notify_exam_analysis_completed(
+    event: ExamAnalysisCompleted, context: EventHandlerContext
+) -> None:
+    async with context.session_maker.begin() as session:
+        counselor_lookup = _counselor_lookup()
+        counselor_id = await counselor_lookup.find_counselor_for_student(
+            session, student_id=event.student_id
+        )
+        if counselor_id is None:
+            return
+
+        metadata: domain.NotificationMetadata = {
+            "exam_analysis_id": str(event.exam_analysis_id),
+            "student_id": str(event.student_id),
+        }
+        await _service().create(
+            session,
+            source_event_id=event.event_id,
+            recipient_id=domain.RecipientId(counselor_id),
+            kind=domain.NotificationKind.EXAM_ANALYSIS_COMPLETED,
+            metadata=metadata,
             published_at=event.occurred_at,
         )

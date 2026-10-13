@@ -40,6 +40,7 @@ class NotificationKind(StrEnum):
     STUDY_ROOM_JOIN_REQUEST_REJECTED = auto()
     STUDY_ROOM_JOIN_REQUEST_REJECTED_BY_ADMIN = auto()
     COUNSELOR_RELATION_DISCONNECTED = auto()
+    EXAM_ANALYSIS_COMPLETED = auto()
 
 
 class AudienceKind(StrEnum):

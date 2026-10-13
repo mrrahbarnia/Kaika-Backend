@@ -25,8 +25,7 @@ Automated notification kinds are `ACHIEVEMENT_EARNED`,
 `FROZEN_DAYS_REFILLED`, `STUDENT_INVITATION_RECEIVED`, and
 `STUDENT_INVITATION_ANSWERED`, plus `COUNSELOR_RELATION_DISCONNECTED`,
 `STUDY_ROOM_JOIN_REQUESTED`, `STUDY_ROOM_USER_JOINED`, `STUDY_ROOM_USER_LEFT`,
-`STUDY_ROOM_USER_REMOVED_BY_ADMIN`, `STUDY_ROOM_JOIN_REQUEST_REJECTED`, and
-`STUDY_ROOM_JOIN_REQUEST_REJECTED_BY_ADMIN`.
+`STUDY_ROOM_USER_REMOVED_BY_ADMIN`, `STUDY_ROOM_JOIN_REQUEST_REJECTED_BY_ADMIN`, and `EXAM_ANALYSIS_COMPLETED`.
 
 Administrator messages use `ADMIN_BROADCAST`. Automated notifications persist only
 a stable kind and typed reference metadata; clients render their visible copy.
@@ -85,6 +84,7 @@ Stable automated metadata is:
 - `STUDY_ROOM_JOIN_REQUEST_REJECTED`: `room_id`, `request_id`.
 - `STUDY_ROOM_JOIN_REQUEST_REJECTED_BY_ADMIN`: `room_id`, `request_id`,
   `requester_id`, `rejected_by`.
+- `EXAM_ANALYSIS_COMPLETED`: `exam_analysis_id`, `student_id`.
 
 Administrator broadcasts use one shared message and campaign row. The MVP audience
 is `ALL_ACTIVE`, meaning every user, counselor, and administrator active when the
@@ -106,7 +106,7 @@ Identity repositories, ORM mappings, or unrestricted account queries.
 Notifications consumes `AchievementEarned`, `FrozenDaysRefilled`,
 `StudentInvitedCounselor`, `StudentInvitationAccepted`,
 `StudentInvitationRejected`, `StudentInvitationCancelled`,
-`CounselorRelationDisconnected`, `StudyRoomJoinRequested`,
+`CounselorRelationDisconnected`, `ExamAnalysisCompleted`, `StudyRoomJoinRequested`,
 `UserJoinedStudyRoom`, `UserLeftStudyRoom`, `UserRemovedFromStudyRoom`, and
 `StudyRoomJoinRequestRejected`. A room join request
 

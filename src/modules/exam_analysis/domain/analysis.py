@@ -296,22 +296,35 @@ class ExamAnalysis(AggregateRoot):
                 "only draft exam analyses can be deleted"
             )
 
+    def assert_can_complete(self) -> None:
+        if self.status is types.ExamAnalysisStatus.COMPLETED:
+            raise errors.ExamAnalysisAlreadyCompleted(
+                "exam analysis is already completed"
+            )
+
+        if self.status is not types.ExamAnalysisStatus.DRAFT:
+            raise errors.ExamAnalysisCannotBeModified(
+                "only draft exam analyses can be completed"
+            )
+
     def mark_read_by_counselor(self, *, at: datetime | None = None) -> bool:
         if self.status is not types.ExamAnalysisStatus.COMPLETED:
             raise errors.ExamAnalysisCannotBeModified(
                 "only completed exam analyses can be marked as read"
             )
+
         if self.counselor_read_at is not None:
             return False
 
         now = at or _now()
         self.counselor_read_at = now
-        self._record(
-            events.ExamAnalysisReadByCounselor(
-                exam_analysis_id=self.id,
-                occurred_at=now,
-            )
-        )
+        # TODO - Later I will implement event recording for this action. For now, it's commented out.
+        # self._record(
+        #     events.ExamAnalysisReadByCounselor(
+        #         exam_analysis_id=self.id,
+        #         occurred_at=now,
+        #     )
+        # )
         return True
 
     def upsert_subject(
@@ -524,14 +537,7 @@ class ExamAnalysis(AggregateRoot):
         at: datetime | None = None,
     ) -> dict[str, Any]:
         now = at or _now()
-        if self.status is types.ExamAnalysisStatus.COMPLETED:
-            raise errors.ExamAnalysisAlreadyCompleted(
-                "exam analysis is already completed"
-            )
-        if self.status is not types.ExamAnalysisStatus.DRAFT:
-            raise errors.ExamAnalysisCannotBeModified(
-                "only draft exam analyses can be completed"
-            )
+        self.assert_can_complete()
 
         if not self.subjects:
             raise errors.ExamAnalysisIncomplete(
@@ -555,5 +561,10 @@ class ExamAnalysis(AggregateRoot):
         self.version += 1
         self.updated_at = now
 
-        self._record(events.ExamAnalysisCompleted(exam_analysis_id=self.id))
+        self._record(
+            events.ExamAnalysisCompleted(
+                exam_analysis_id=self.id,
+                student_id=self.student_id,
+            )
+        )
         return report

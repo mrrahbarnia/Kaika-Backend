@@ -195,6 +195,7 @@ class ExamAnalysisQueryService:
                 raise errors.ExamAnalysisAccessDenied(
                     "counselor is not assigned to this student"
                 )
+
             records = await self._repo.list_counselor_summaries(
                 session,
                 student_id=student_id,

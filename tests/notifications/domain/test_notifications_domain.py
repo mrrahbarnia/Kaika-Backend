@@ -95,6 +95,12 @@ def test_notification_action_fields_match_notification_kind() -> None:
     assert actionless.action_status is None
     assert actionless.action_entity_id is None
 
+    exam_completed = _automated_message(
+        kind=domain.NotificationKind.EXAM_ANALYSIS_COMPLETED,
+    )
+    assert exam_completed.action_status is None
+    assert exam_completed.action_entity_id is None
+
 
 @pytest.mark.domain
 def test_campaign_requires_channels_and_derives_initial_state() -> None:

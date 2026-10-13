@@ -747,6 +747,7 @@ def test_complete_succeeds_when_all_questions_analyzed() -> None:
     completed_event = events[0]
     assert isinstance(completed_event, domain.ExamAnalysisCompleted)
     assert completed_event.exam_analysis_id == analysis.id
+    assert completed_event.student_id == analysis.student_id
     # Event list is cleared after collect_events
     assert analysis.events == []
 

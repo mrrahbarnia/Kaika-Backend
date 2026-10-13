@@ -403,15 +403,7 @@ class ExamAnalysisService:
             if analysis.student_id != actor.user_id:
                 raise errors.ExamAnalysisAccessDenied("access denied to exam analysis")
 
-            if analysis.status is domain.ExamAnalysisStatus.COMPLETED:
-                raise domain.ExamAnalysisAlreadyCompleted(
-                    "exam analysis is already completed"
-                )
-
-            if analysis.status is not domain.ExamAnalysisStatus.DRAFT:
-                raise domain.ExamAnalysisCannotBeModified(
-                    "only draft exam analyses can be completed"
-                )
+            analysis.assert_can_complete()
 
             if command.version is not None and analysis.version != command.version:
                 raise errors.ExamAnalysisVersionConflict(
