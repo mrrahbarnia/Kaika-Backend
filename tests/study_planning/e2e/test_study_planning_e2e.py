@@ -50,6 +50,14 @@ def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession
     ENVS.REDIS.PORT = endpoints.redis_port
     ENVS.JWT.SECRET_KEY = "study-planning-e2e-secret-at-least-32-bytes"
 
+    async def _init_extensions() -> None:
+        temp_engine = create_async_engine(ENVS.POSTGRESQL.get_url)
+        async with temp_engine.begin() as conn:
+            await conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS pg_trgm;"))
+        await temp_engine.dispose()
+
+    asyncio.run(_init_extensions())
+
     config = Config("alembic.ini")
     command.upgrade(config, "head")
     command.check(config)
@@ -529,38 +537,13 @@ def test_daily_plans_and_planned_session_flow(
                         "plan_date": (target_date + timedelta(days=3)).isoformat(),
                     },
                 )
-                assert counselor_self.status_code == 201, counselor_self.text
-                counselor_self_id = counselor_self.json()["data"]["plan_id"]
+                assert counselor_self.status_code == 403, counselor_self.text
                 counselor_self_list = await client.get(
                     "/v1/study-planning/plans",
                     params={"date": (target_date + timedelta(days=3)).isoformat()},
                     headers=counselor_headers,
                 )
-                assert counselor_self_list.status_code == 200
-                assert [
-                    item["plan_id"]
-                    for item in counselor_self_list.json()["data"]["items"]
-                ] == [counselor_self_id]
-                assert (
-                    await client.get(
-                        f"/v1/study-planning/plans/{counselor_self_id}",
-                        headers=counselor_headers,
-                    )
-                ).status_code == 200
-                counselor_self_replaced = await client.put(
-                    f"/v1/study-planning/plans/{counselor_self_id}",
-                    headers=counselor_headers,
-                    json={
-                        "expected_revision": 1,
-                        "todos": [{"kind": "other", "text": "Counselor self"}],
-                    },
-                )
-                assert counselor_self_replaced.status_code == 200
-                counselor_self_deleted = await client.delete(
-                    f"/v1/study-planning/plans/{counselor_self_id}",
-                    headers=counselor_headers,
-                )
-                assert counselor_self_deleted.status_code == 200
+                assert counselor_self_list.status_code == 403
 
                 admin_self = await client.post(
                     "/v1/study-planning/plans/self",
@@ -570,20 +553,13 @@ def test_daily_plans_and_planned_session_flow(
                         "plan_date": (target_date + timedelta(days=4)).isoformat(),
                     },
                 )
-                assert admin_self.status_code == 201, admin_self.text
-                admin_self_id = admin_self.json()["data"]["plan_id"]
-                assert (
-                    await client.get(
-                        f"/v1/study-planning/plans/{admin_self_id}",
-                        headers=admin_headers,
-                    )
-                ).status_code == 200
-                assert (
-                    await client.delete(
-                        f"/v1/study-planning/plans/{admin_self_id}",
-                        headers=admin_headers,
-                    )
-                ).status_code == 200
+                assert admin_self.status_code == 403, admin_self.text
+                admin_self_list = await client.get(
+                    "/v1/study-planning/plans",
+                    params={"date": (target_date + timedelta(days=4)).isoformat()},
+                    headers=admin_headers,
+                )
+                assert admin_self_list.status_code == 403
                 admin_student = await client.post(
                     f"/v1/study-planning/students/{other_student_id}/plans",
                     headers=admin_headers,
@@ -1702,45 +1678,7 @@ def test_daily_plans_and_planned_session_flow(
                         ],
                     },
                 )
-                assert counselor_plan.status_code == 201
-                c_data = counselor_plan.json()["data"]
-                c_todo_id = c_data["todos"][0]["todo_id"]
-                c_block_id = c_data["blocks"][0]["block_id"]
-
-                c_reporting_at = datetime.combine(
-                    target_date + timedelta(days=2), time(10), planning_domain.TEHRAN
-                ).astimezone(UTC)
-                monkeypatch.setattr(report_services, "utc_now", lambda: c_reporting_at)
-
-                c_todo_reported = await client.put(
-                    f"/v1/study-planning/todos/{c_todo_id}/report",
-                    headers=counselor_headers,
-                    json={"completed": True, "note": "Done by counselor"},
-                )
-                assert c_todo_reported.status_code == 200
-
-                c_block_reported = await client.put(
-                    f"/v1/study-planning/activity-blocks/{c_block_id}/report",
-                    headers=counselor_headers,
-                    json={"completed": True, "note": "Done block by counselor"},
-                )
-                assert c_block_reported.status_code == 200
-
-                assert (
-                    await client.put(
-                        f"/v1/study-planning/todos/{c_todo_id}/report",
-                        headers=student_headers,
-                        json={"completed": False},
-                    )
-                ).status_code == 403
-
-                assert (
-                    await client.put(
-                        f"/v1/study-planning/todos/{c_todo_id}/report",
-                        headers=admin_headers,
-                        json={"completed": False},
-                    )
-                ).status_code == 403
+                assert counselor_plan.status_code == 403
 
                 async with session_maker() as session:
                     explained = await session.execute(
@@ -1841,6 +1779,7 @@ def test_daily_plans_and_planned_session_flow(
                         "201",
                         "400",
                         "401",
+                        "403",
                         "404",
                         "409",
                         "422",
@@ -1857,6 +1796,7 @@ def test_daily_plans_and_planned_session_flow(
                     ("/v1/study-planning/plans", "get"): {
                         "200",
                         "401",
+                        "403",
                         "422",
                     },
                     ("/v1/study-planning/students/{student_id}/plans", "get"): {

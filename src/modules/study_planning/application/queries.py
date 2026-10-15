@@ -117,6 +117,11 @@ class StudyPlanQueryService:
         plan_dates: tuple[date, ...],
         source: domain.PlanSource = domain.PlanSource.SELF,
     ) -> tuple[PlanSummaryView, ...]:
+        if not actor.is_student:
+            raise errors.StudyPlanningAccessDenied(
+                "only students may retrieve own study plans"
+            )
+
         async with self._session_maker.begin() as session:
             creator_id = actor.user_id if source is domain.PlanSource.SELF else None
             plans = await self._repo.list_summaries_for_dates(
@@ -162,6 +167,7 @@ class StudyPlanQueryService:
                 if (
                     root.source is domain.PlanSource.COUNSELOR
                     and actor.user_id == root.student_id
+                    and actor.is_student
                 ):
                     pass
                 else:
@@ -170,6 +176,10 @@ class StudyPlanQueryService:
                 if not actor.is_counselor:
                     raise errors.StudyPlanningAccessDenied()
                 await self._require_assignment(session, actor.user_id, root.student_id)
+            elif not actor.is_student:
+                raise errors.StudyPlanningAccessDenied(
+                    "only students may retrieve self study plans"
+                )
 
             return self._detail_view(await self._repo.get_detail(session, root))
 

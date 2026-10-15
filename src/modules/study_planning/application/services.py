@@ -79,6 +79,11 @@ class StudyPlanService:
     async def create_self(
         self, actor: ActorContext, schedule: PlanScheduleInput
     ) -> PlanView:
+        if not actor.is_student:
+            raise errors.StudyPlanningAccessDenied(
+                "only students may create self study plans"
+            )
+
         return await self._create(
             actor=actor,
             student_id=domain.StudentId(actor.user_id),
@@ -131,9 +136,7 @@ class StudyPlanService:
                 session,
                 blocks,
                 student_id=candidate.student_id,
-                enforce_curriculum=(
-                    candidate.source is domain.PlanSource.COUNSELOR or actor.is_student
-                ),
+                enforce_curriculum=True,
             )
             plan = candidate.revise(
                 actor_id=domain.CreatorId(actor.user_id),
@@ -241,9 +244,7 @@ class StudyPlanService:
             session,
             blocks,
             student_id=student_id,
-            enforce_curriculum=(
-                source is domain.PlanSource.COUNSELOR or actor.is_student
-            ),
+            enforce_curriculum=True,
         )
         await self._repo.add(session, plan)
         await self._outbox_writer.write(
@@ -487,6 +488,10 @@ class StudyPlanService:
                 raise errors.StudyPlanningAccessDenied()
 
             await self._require_assignment(session, actor.user_id, plan.student_id)
+        elif not actor.is_student:
+            raise errors.StudyPlanningAccessDenied(
+                "only students may modify self plans"
+            )
 
     async def _require_assignment(
         self,

@@ -12,10 +12,13 @@ counselor assignments, the Learning Directory, study rooms, or study sessions.
 
 ## Model and invariants
 
-- An account may have one `SELF` plan per Tehran calendar date for itself.
-  A student may also have one `COUNSELOR` plan per date.
-- Any authenticated account may create a self plan. Only a counselor or
-  administrator currently assigned to a student may create a counselor plan.
+- A student may have one `SELF` plan per Tehran calendar date for itself, and may
+  also have one `COUNSELOR` plan per date. Counselors and administrators do not have
+  daily study plans for themselves.
+- Only a student may create a self plan (`POST /v1/study-planning/plans/self`).
+  Only a counselor or administrator currently assigned to a student may create a
+  counselor plan for that student (`POST /v1/study-planning/students/{student_id}/plans`).
+  Counselors and administrators cannot create study plans for themselves.
 - A plan can be created, replaced, or hard-deleted only before 00:00
   `Asia/Tehran` on its target date. Only its creator may replace or delete it.
 - A plan contains at least one todo or block. Todos preserve creator submission
@@ -75,13 +78,12 @@ Directory's `CurriculumLookup`, and Learning Directory's bulk active
 resource/instructor lookup using the caller's transaction. It stores external UUIDs
 without cross-context foreign keys and never queries another context's tables.
 
-For a student self-plan or a counselor-created/replaced student plan, every learning
-block catalog ID must be active and relevant to the target student's current
-curriculum. A replacement validates the entire submitted plan against the current
-selection. Counselor and administrator self-plans remain curriculum-neutral and
-require only active catalog references; owner-only favorite templates are also
-curriculum-neutral. Existing plans remain readable after a curriculum change and
-are neither rewritten nor deleted.
+For every daily study plan (whether student self-plan or counselor-created/replaced
+student plan), every learning block catalog ID must be active and relevant to the
+target student's current curriculum. A replacement validates the entire submitted plan
+against the student's current curriculum. Owner-only favorite templates are
+curriculum-neutral and require only active catalog references. Existing plans remain
+readable after a curriculum change and are neither rewritten nor deleted.
 
 Study Planning exposes the application-owned `PlannedStudyBlockLookup`. Study uses
 it with the session transaction to resolve an owned `STUDY`, `REVIEW`, `VIDEO`, or
@@ -109,11 +111,12 @@ historical reporting.
   or block rows. No report revision or exclusive lock is used. A questions report
   contains independent learning and question-result facets so either workflow can
   update without replacing the other.
-- Any authenticated account may write reports on their own self plan (`source=SELF`).
-  A student may also write reports on a plan created for them by an assigned counselor
-  (`source=COUNSELOR`). Counselors and administrators cannot submit reports on plans
-  created for students. The student and their currently assigned counselor may read them
-  in plan detail; administrators have no implicit access. List projections never contain reports.
+- Daily reporting is strictly student-only. Only the student owning the plan may
+  submit reports on their own self plan (`source=SELF`) or on a plan created for them
+  by an assigned counselor (`source=COUNSELOR`). Counselors and administrators cannot
+  submit reports on daily study plans. The student and their currently assigned counselor
+  may read them in plan detail; administrators have no implicit access. List projections
+  never contain reports.
 - Todo and activity reports distinguish no report from an explicit
   `completed=false`; each accepts an optional nonblank general note.
 - Learning reports accept a general note and an optional incomplete reason. An
@@ -164,11 +167,14 @@ Authenticated endpoints under `/v1/study-planning` create self and assigned-
 student plans, retrieve lightweight plan summaries for one or more repeated
 `date` query parameters and an optional `source` query parameter (`self` or `counselor`,
 default `self`), retrieve one complete plan by ID, replace a complete
-plan using an expected revision, and delete a future plan. Summaries contain plan
-identity, source, date, and ordered block times/kinds, with activity types for
+plan using an expected revision, and delete a future plan. `POST /v1/study-planning/plans/self`
+and `GET /v1/study-planning/plans` are student-only endpoints; counselors and administrators
+receive 403 Forbidden as they do not have daily study plans for themselves. Counselors and administrators
+create and list plans for their assigned students via `/v1/study-planning/students/{student_id}/plans`.
+Summaries contain plan identity, source, date, and ordered block times/kinds, with activity types for
 activity blocks and catalog IDs only for learning blocks; they omit todos and
-other semantic block details. Plan lists queried by the caller filter by the requested
-source: `self` returns plans created by the caller for itself, while `counselor`
+other semantic block details. Plan lists queried by the student caller filter by the requested
+source: `self` returns plans created by the student for itself, while `counselor`
 returns plans created for the student by an assigned counselor. Counselor/admin
 student-plan lists and details require both matching authorship and a current assignment;
 one counselor cannot access another counselor's plans. Write requests use Tehran-local calendar and clock values;

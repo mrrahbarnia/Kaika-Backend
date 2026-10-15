@@ -292,6 +292,7 @@ SELF_CREATE_ERRORS = documented_errors(
     {
         status.HTTP_400_BAD_REQUEST: "The complete plan content is invalid.",
         status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+        status.HTTP_403_FORBIDDEN: "Only students may create self study plans.",
         status.HTTP_404_NOT_FOUND: (
             "The catalog item, resource, or instructor was not found."
         ),
@@ -515,6 +516,7 @@ async def create_student_plan(
     responses=documented_errors(
         {
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "Only students may retrieve their study plans.",
         }
     ),
 )

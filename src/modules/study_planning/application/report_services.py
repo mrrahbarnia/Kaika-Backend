@@ -211,16 +211,7 @@ class StudyPlanReportService:
 
     @staticmethod
     def _require_report_access(actor: ActorContext, target: ReportTargetRecord) -> None:
-        if actor.is_student:
-            if actor.user_id != target.student_id:
-                raise errors.StudyPlanningAccessDenied(
-                    "only the student owning the plan may submit reports"
-                )
-
-        else:
-            if (actor.user_id != target.student_id) or (
-                target.source is not domain.PlanSource.SELF
-            ):
-                raise errors.StudyPlanningAccessDenied(
-                    "counselors and administrators may only report on their own self plans"
-                )
+        if not actor.is_student or actor.user_id != target.student_id:
+            raise errors.StudyPlanningAccessDenied(
+                "only the student owning the plan may submit reports"
+            )
