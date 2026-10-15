@@ -146,6 +146,7 @@ For MVP, each room's invitation code is constant and does not expire or rotate a
 
 ### Membership and capacity
 
+- Room joining is restricted to students (`PlatformRole.USER`). Counselors and platform administrators may create rooms (becoming the room owner) but cannot join other rooms as ordinary members.
 - Only accepted, active members count toward room capacity.
 - A `null` capacity means unlimited membership. A configured capacity must be a
   positive integer.
@@ -179,6 +180,7 @@ For MVP, each room's invitation code is constant and does not expire or rotate a
 
 ### Study sessions
 
+- Only students (`PlatformRole.USER`) may start, complete, or have active study sessions, and only students may submit or answer session reflections. Counselors and platform administrators cannot start or complete study sessions.
 - A session belongs to exactly one user and one room.
 - A session may store one optional Study-owned `CatalogId`. When supplied at start,
   it must identify any currently active Learning Directory catalog item; no root/leaf policy
@@ -369,10 +371,16 @@ does not expose this field.
 The `/v1/study` API exposes room discovery/creation/detail/editing, room joining by
 room ID, membership listing/leaving/owner removal/role changes, pending-request
 decisions, archive/soft-delete transitions, and session start/active/complete
-operations. `POST /rooms/{room_id}/join` creates membership immediately for an
-`OPEN` room or a pending request for an `APPROVAL_REQUIRED` room; visibility does
-not change that behavior. `GET /rooms/{room_id}/sessions/active` is publicly readable for every
-active room, including hidden rooms, and returns the active-member count plus the
+operations. Room joining (`POST /rooms/{room_id}/join`), starting a session
+(`POST /rooms/{room_id}/sessions`), completing a session (`POST /sessions/{session_id}/complete`),
+getting the caller's active session (`GET /sessions/active`), and submitting or answering
+reflections (`POST /sessions/{session_id}/reflection`, `POST /reflections/{reflection_id}/answer`)
+strictly require a student account (`PlatformRole.USER`) and return HTTP 403 Forbidden
+(`StudyAccessDenied`) for counselors or platform administrators. `GET /sessions/active`
+only permits students to view their own active session. `POST /rooms/{room_id}/join` creates
+membership immediately for an `OPEN` room or a pending request for an `APPROVAL_REQUIRED` room;
+visibility does not change that behavior. `GET /rooms/{room_id}/sessions/active` is publicly
+readable for every active room, including hidden rooms, and returns the active-member count plus the
 five longest current sessions in complete elapsed minutes. It requires both an
 active membership and an active session for a user to be counted. Archived,
 soft-deleted, or missing rooms return not found. Completing a session returns its session ID. Submitting the lesson and

@@ -42,9 +42,15 @@ def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession
     ENVS.REDIS.PORT = endpoints.redis_port
     ENVS.JWT.SECRET_KEY = "study-e2e-secret-at-least-32-bytes"
 
+    async def _init_extensions() -> None:
+        temp_engine = create_async_engine(ENVS.POSTGRESQL.get_url)
+        async with temp_engine.begin() as conn:
+            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm;"))
+        await temp_engine.dispose()
+
+    asyncio.run(_init_extensions())
+
     config = Config("alembic.ini")
-    command.upgrade(config, "head")
-    command.downgrade(config, "base")
     command.upgrade(config, "head")
     command.check(config)
     engine = create_async_engine(ENVS.POSTGRESQL.get_url)
@@ -82,14 +88,22 @@ def test_study_api_history_membership_sessions_and_outbox(
         owner_id = uuid7()
         member_id = uuid7()
         outsider_id = uuid7()
-        owner_headers = {
+        counselor_id = uuid7()
+        admin_id = uuid7()
+        owner_headers: dict[str, str] = {
             "Authorization": f"Bearer {_token(owner_id, identity_domain.PlatformRole.USER)}"
         }
-        member_headers = {
+        member_headers: dict[str, str] = {
             "Authorization": f"Bearer {_token(member_id, identity_domain.PlatformRole.USER)}"
         }
-        outsider_headers = {
+        outsider_headers: dict[str, str] = {
             "Authorization": f"Bearer {_token(outsider_id, identity_domain.PlatformRole.USER)}"
+        }
+        counselor_headers: dict[str, str] = {
+            "Authorization": f"Bearer {_token(counselor_id, identity_domain.PlatformRole.COUNSELOR)}"
+        }
+        admin_headers: dict[str, str] = {
+            "Authorization": f"Bearer {_token(admin_id, identity_domain.PlatformRole.ADMIN)}"
         }
         redis_client = Redis.from_url(  # # type: ignore
             ENVS.REDIS.get_url, decode_responses=False
@@ -199,6 +213,54 @@ def test_study_api_history_membership_sessions_and_outbox(
                 )
                 assert noop.status_code == 200
 
+                counselor_room = await client.post(
+                    "/v1/study/rooms",
+                    json={
+                        "name": "Counselor Room",
+                        "image": "counselor-room-image",
+                        "visibility": "visible",
+                        "join_policy": "open",
+                    },
+                    headers=counselor_headers,
+                )
+                assert counselor_room.status_code == 201
+                counselor_room_id = counselor_room.json()["data"]["room_id"]
+                archive_counselor = await client.post(
+                    f"/v1/study/rooms/{counselor_room_id}/archive",
+                    headers=counselor_headers,
+                )
+                assert archive_counselor.status_code == 200
+
+                admin_room = await client.post(
+                    "/v1/study/rooms",
+                    json={
+                        "name": "Admin Room",
+                        "image": "admin-room-image",
+                        "visibility": "visible",
+                        "join_policy": "open",
+                    },
+                    headers=admin_headers,
+                )
+                assert admin_room.status_code == 201
+                admin_room_id = admin_room.json()["data"]["room_id"]
+                archive_admin = await client.post(
+                    f"/v1/study/rooms/{admin_room_id}/archive",
+                    headers=admin_headers,
+                )
+                assert archive_admin.status_code == 200
+
+                counselor_join = await client.post(
+                    f"/v1/study/rooms/{room_id}/join",
+                    headers=counselor_headers,
+                )
+                assert counselor_join.status_code == 403
+
+                admin_join = await client.post(
+                    f"/v1/study/rooms/{room_id}/join",
+                    headers=admin_headers,
+                )
+                assert admin_join.status_code == 403
+
                 joined = await client.post(
                     f"/v1/study/rooms/{room_id}/join",
                     headers=member_headers,
@@ -278,6 +340,20 @@ def test_study_api_history_membership_sessions_and_outbox(
                 )
                 assert invalid_catalog.status_code == 404
 
+                counselor_start = await client.post(
+                    f"/v1/study/rooms/{room_id}/sessions",
+                    json={"mode": "open_ended"},
+                    headers=counselor_headers,
+                )
+                assert counselor_start.status_code == 403
+
+                admin_start = await client.post(
+                    f"/v1/study/rooms/{room_id}/sessions",
+                    json={"mode": "open_ended"},
+                    headers=admin_headers,
+                )
+                assert admin_start.status_code == 403
+
                 selected_catalog_id = DIRECTORY_MANIFESTS.catalog[0].item_id
                 start = await client.post(
                     f"/v1/study/rooms/{room_id}/sessions",
@@ -315,6 +391,36 @@ def test_study_api_history_membership_sessions_and_outbox(
                 assert active_session.json()["data"]["catalog_id"] == str(
                     selected_catalog_id
                 )
+                counselor_active = await client.get(
+                    "/v1/study/sessions/active",
+                    headers=counselor_headers,
+                )
+                assert counselor_active.status_code == 403
+
+                admin_active = await client.get(
+                    "/v1/study/sessions/active",
+                    headers=admin_headers,
+                )
+                assert admin_active.status_code == 403
+
+                other_active = await client.get(
+                    f"/v1/study/sessions/active?user_id={outsider_id}",
+                    headers=owner_headers,
+                )
+                assert other_active.status_code == 403
+
+                counselor_complete = await client.post(
+                    f"/v1/study/sessions/{session_id}/complete",
+                    headers=counselor_headers,
+                )
+                assert counselor_complete.status_code == 403
+
+                admin_complete = await client.post(
+                    f"/v1/study/sessions/{session_id}/complete",
+                    headers=admin_headers,
+                )
+                assert admin_complete.status_code == 403
+
                 second_start = await client.post(
                     f"/v1/study/rooms/{room_id}/sessions",
                     json={"mode": "open_ended"},
@@ -490,6 +596,26 @@ def test_study_api_history_membership_sessions_and_outbox(
                 )
                 assert invalid_subject.status_code == 400
 
+                counselor_reflection = await client.post(
+                    f"/v1/study/sessions/{session_id}/reflection",
+                    json={
+                        "lesson_key": "mathematics",
+                        "subject_keys": ["integral"],
+                    },
+                    headers=counselor_headers,
+                )
+                assert counselor_reflection.status_code == 403
+
+                admin_reflection = await client.post(
+                    f"/v1/study/sessions/{session_id}/reflection",
+                    json={
+                        "lesson_key": "mathematics",
+                        "subject_keys": ["integral"],
+                    },
+                    headers=admin_headers,
+                )
+                assert admin_reflection.status_code == 403
+
                 reflected = await client.post(
                     f"/v1/study/sessions/{session_id}/reflection",
                     json={
@@ -545,6 +671,18 @@ def test_study_api_history_membership_sessions_and_outbox(
                     headers=outsider_headers,
                 )
                 assert forbidden_answer.status_code == 403
+                counselor_answer = await client.post(
+                    f"/v1/study/reflections/{reflection_id}/answer",
+                    json={"answer_key": valid_answer},
+                    headers=counselor_headers,
+                )
+                assert counselor_answer.status_code == 403
+                admin_answer = await client.post(
+                    f"/v1/study/reflections/{reflection_id}/answer",
+                    json={"answer_key": valid_answer},
+                    headers=admin_headers,
+                )
+                assert admin_answer.status_code == 403
                 answered = await client.post(
                     f"/v1/study/reflections/{reflection_id}/answer",
                     json={"answer_key": valid_answer},
@@ -803,6 +941,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 "deleted_at": None,
                 "deleted_by": None,
                 "configuration_version": 1,
+                "member_count": 1,
             },
             {
                 "id": beta_id,
@@ -820,6 +959,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 "deleted_at": None,
                 "deleted_by": None,
                 "configuration_version": 1,
+                "member_count": 4,
             },
             {
                 "id": hidden_id,
@@ -837,6 +977,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 "deleted_at": None,
                 "deleted_by": None,
                 "configuration_version": 1,
+                "member_count": 1,
             },
             {
                 "id": archived_id,
@@ -854,6 +995,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 "deleted_at": None,
                 "deleted_by": None,
                 "configuration_version": 1,
+                "member_count": 1,
             },
             {
                 "id": deleted_id,
@@ -871,6 +1013,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 "deleted_at": now - timedelta(minutes=30),
                 "deleted_by": admin_id,
                 "configuration_version": 1,
+                "member_count": 1,
             },
             {
                 "id": collision_id,
@@ -888,6 +1031,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 "deleted_at": None,
                 "deleted_by": None,
                 "configuration_version": 1,
+                "member_count": 1,
             },
         ]
         membership_rows: list[dict[str, object]] = [
@@ -1017,10 +1161,10 @@ def test_study_room_search_sort_projections_and_cursors(
                     "INSERT INTO study_rooms (id, owner_id, name, image, description, "
                     "visibility, join_policy, capacity, invitation_code, status, "
                     "created_at, archived_at, deleted_at, deleted_by, "
-                    "configuration_version) VALUES (:id, :owner_id, :name, "
+                    "configuration_version, member_count) VALUES (:id, :owner_id, :name, "
                     ":image, :description, :visibility, :join_policy, :capacity, "
                     ":invitation_code, :status, :created_at, "
-                    ":archived_at, :deleted_at, :deleted_by, :configuration_version)"
+                    ":archived_at, :deleted_at, :deleted_by, :configuration_version, :member_count)"
                 ),
                 room_rows,
             )
@@ -1323,9 +1467,9 @@ def test_study_room_search_sort_projections_and_cursors(
                     for item in mine.json()["data"]["items"]
                 }
                 assert mine_visibility == {
-                    str(alpha_id): "VISIBLE",
-                    str(hidden_id): "HIDDEN",
-                    str(archived_id): "HIDDEN",
+                    str(alpha_id): "visible",
+                    str(hidden_id): "hidden",
+                    str(archived_id): "hidden",
                 }
                 mine_name_search = await client.get(
                     "/v1/study/rooms/mine",
@@ -1458,6 +1602,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 assert set(join_operation["responses"]) == {
                     "201",
                     "401",
+                    "403",
                     "404",
                     "409",
                     "422",
@@ -1473,6 +1618,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 assert set(start_operation["responses"]) == {
                     "201",
                     "401",
+                    "403",
                     "404",
                     "409",
                     "422",

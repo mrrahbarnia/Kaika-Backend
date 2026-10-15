@@ -94,6 +94,9 @@ class RoomService:
     async def admit(
         self, actor: ActorContext, command: JoinRoomCommand
     ) -> AdmissionResult:
+        if not actor.is_student:
+            raise errors.StudyAccessDenied("a student account is required")
+
         async with self._session_maker.begin() as session:
             room = await self._required_room_for_update(
                 session,
@@ -381,6 +384,9 @@ class SessionService:
     async def start(
         self, actor: ActorContext, command: StartSessionCommand
     ) -> StartSessionResult:
+        if not actor.is_student:
+            raise errors.StudyAccessDenied("a student account is required")
+
         session_id = domain.SessionId(uuid7())
         started_at = _now()
         if (
@@ -391,6 +397,7 @@ class SessionService:
             raise ValueError(
                 f"planned duration cannot exceed {self._max_timer_minutes} minutes"
             )
+
         try:
             async with self._session_maker.begin() as session:
                 room = await self._room_repo.get_session_start_room(
@@ -495,6 +502,9 @@ class SessionService:
     async def complete(
         self, actor: ActorContext, session_id: domain.SessionId
     ) -> domain.SessionId:
+        if not actor.is_student:
+            raise errors.StudyAccessDenied("a student account is required")
+
         became_stale = False
         async with self._session_maker.begin() as session:
             study_session = await self._session_repo.get_by_id(
@@ -539,10 +549,13 @@ class SessionService:
     async def get_active_session(
         self, actor: ActorContext, user_id: domain.UserId | None = None
     ) -> SessionView | None:
-        requested_user = user_id or actor.user_id
-        if (requested_user != actor.user_id) and (not actor.is_platform_admin):
+        if not actor.is_student:
+            raise errors.StudyAccessDenied("a student account is required")
+
+        if (user_id is not None) and (user_id != actor.user_id):
             raise errors.StudyAccessDenied("users may only view their own sessions")
 
+        requested_user = actor.user_id
         at = _now()
         async with self._session_maker.begin() as session:
             study_session = await self._session_repo.get_active_for_user(
@@ -588,6 +601,9 @@ class SessionService:
     async def submit_reflection(
         self, actor: ActorContext, command: SubmitSessionReflectionCommand
     ) -> SubmitSessionReflectionResult:
+        if not actor.is_student:
+            raise errors.StudyAccessDenied("a student account is required")
+
         async with self._session_maker.begin() as session:
             study_session = await self._session_repo.get_by_id(
                 session, command.session_id, db_lock=DBLock(is_active=True)
@@ -657,6 +673,9 @@ class SessionService:
     async def answer_reflection(
         self, actor: ActorContext, command: AnswerSessionReflectionCommand
     ) -> None:
+        if not actor.is_student:
+            raise errors.StudyAccessDenied("a student account is required")
+
         async with self._session_maker.begin() as session:
             reflection = await self._reflection_repo.get_by_id(
                 session, command.reflection_id, db_lock=DBLock(is_active=True)

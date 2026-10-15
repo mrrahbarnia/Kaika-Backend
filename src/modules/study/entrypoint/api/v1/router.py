@@ -365,6 +365,7 @@ async def edit_room(
     responses=documented_errors(
         {
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "A student account is required to join a room.",
             status.HTTP_404_NOT_FOUND: "The study room was not found.",
             status.HTTP_409_CONFLICT: (
                 "The room state, capacity, or existing membership or request "
@@ -648,6 +649,7 @@ async def soft_delete_room(
     responses=documented_errors(
         {
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "A student account is required to start a session.",
             status.HTTP_404_NOT_FOUND: (
                 "The room or learning-directory catalog item was not found."
             ),
@@ -793,7 +795,10 @@ async def get_active_room_session_summary(
     responses=documented_errors(
         {
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_403_FORBIDDEN: "The caller cannot view the requested user's session.",
+            status.HTTP_403_FORBIDDEN: (
+                "A student account is required, or the caller cannot view the requested "
+                "user's session."
+            ),
         }
     ),
 )
@@ -829,7 +834,9 @@ async def get_active_session(
     responses=documented_errors(
         {
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_403_FORBIDDEN: "The study session belongs to another user.",
+            status.HTTP_403_FORBIDDEN: (
+                "A student account is required, or the study session belongs to another user."
+            ),
             status.HTTP_404_NOT_FOUND: "The study session was not found.",
             status.HTTP_409_CONFLICT: "The session cannot be completed in its current state.",
         }
@@ -862,7 +869,9 @@ async def complete_session(
         {
             status.HTTP_400_BAD_REQUEST: "The reflection lesson or subjects are invalid.",
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_403_FORBIDDEN: "The study session belongs to another user.",
+            status.HTTP_403_FORBIDDEN: (
+                "A student account is required, or the study session belongs to another user."
+            ),
             status.HTTP_404_NOT_FOUND: "The study session was not found.",
             status.HTTP_409_CONFLICT: "A reflection cannot be submitted in the current state.",
         }
@@ -907,7 +916,9 @@ async def submit_session_reflection(
         {
             status.HTTP_400_BAD_REQUEST: "The answer key is invalid for the question.",
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_403_FORBIDDEN: "The reflection belongs to another user.",
+            status.HTTP_403_FORBIDDEN: (
+                "A student account is required, or the reflection belongs to another user."
+            ),
             status.HTTP_404_NOT_FOUND: "The reflection was not found.",
             status.HTTP_409_CONFLICT: "The reflection was already answered.",
         }
