@@ -28,6 +28,7 @@ from .report import (
 from .scoring import ExamScoringPolicy, NegativeMarkingScoringPolicy
 from .types import (
     REASON_TO_CATEGORY,
+    CounselorExamReadStatus,
     ExamAnalysisId,
     ExamAnalysisStatus,
     PeriodWindowId,
@@ -44,6 +45,7 @@ from .types import (
 
 __all__ = [
     "REASON_TO_CATEGORY",
+    "CounselorExamReadStatus",
     "ExamAnalysis",
     "ExamAnalysisAlreadyCompleted",
     "ExamAnalysisCannotBeModified",

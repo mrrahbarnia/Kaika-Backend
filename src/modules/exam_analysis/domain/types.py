@@ -18,6 +18,12 @@ class ExamAnalysisStatus(StrEnum):
     FAILED = auto()
 
 
+class CounselorExamReadStatus(StrEnum):
+    READ = auto()
+    UNREAD = auto()
+    UNASSIGNED = auto()
+
+
 class ResponseStatus(StrEnum):
     WRONG = auto()
     UNANSWERED = auto()

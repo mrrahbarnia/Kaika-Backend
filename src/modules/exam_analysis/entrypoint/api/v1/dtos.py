@@ -187,7 +187,7 @@ class ExamAnalysisSummaryPageOut(BaseModel):
 
 
 class CounselorExamAnalysisSummaryOut(ExamAnalysisSummaryOut):
-    is_read: bool
+    read_status: domain.CounselorExamReadStatus
 
 
 class CounselorExamAnalysisSummaryPageOut(BaseModel):

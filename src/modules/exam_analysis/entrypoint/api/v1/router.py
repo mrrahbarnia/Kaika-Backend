@@ -387,11 +387,11 @@ async def list_student_exam_analyses(
         Depends(dependencies.get_exam_analysis_query_service),
     ],
     read_filter: Annotated[
-        application.ExamAnalysisReadFilter,
+        application.ExamAnalysisReadFilter | None,
         Query(
             description=(
                 "Optional filter by counselor read status. Accepts 'all', "
-                "'read', or 'unread'. Defaults to 'all'."
+                "'read', 'unread', or 'unassigned'. Defaults to 'all'."
             ),
         ),
     ] = application.ExamAnalysisReadFilter.ALL,

@@ -80,6 +80,23 @@ class PostgresCounselorAssignmentLookup:
         )
         return (await session.scalar(statement)) is not None
 
+    async def get_assigned_at(
+        self,
+        session: AsyncSession,
+        *,
+        counselor_id: UUID,
+        student_id: UUID,
+    ) -> datetime | None:
+        statement = (
+            sa.select(StudentRelationModel.assigned_at)
+            .where(
+                StudentRelationModel.student_id == student_id,
+                StudentRelationModel.assigned_counselor_id == counselor_id,
+            )
+            .with_for_update(read=True, key_share=True)
+        )
+        return await session.scalar(statement)
+
     async def assigned_student_ids(
         self,
         session: AsyncSession,
@@ -89,11 +106,35 @@ class PostgresCounselorAssignmentLookup:
     ) -> frozenset[UUID]:
         if not student_ids:
             return frozenset()
+
         statement = sa.select(StudentRelationModel.student_id).where(
             StudentRelationModel.student_id.in_(student_ids),
             StudentRelationModel.assigned_counselor_id == counselor_id,
         )
         return frozenset((await session.scalars(statement)).all())
+
+    async def assigned_student_assignments(
+        self,
+        session: AsyncSession,
+        *,
+        counselor_id: UUID,
+        student_ids: tuple[UUID, ...],
+    ) -> dict[UUID, datetime]:
+        if not student_ids:
+            result_empty: dict[UUID, datetime] = {}
+            return result_empty
+
+        statement = sa.select(
+            StudentRelationModel.student_id, StudentRelationModel.assigned_at
+        ).where(
+            StudentRelationModel.student_id.in_(student_ids),
+            StudentRelationModel.assigned_counselor_id == counselor_id,
+        )
+        rows = (await session.execute(statement)).tuples().all()
+        result: dict[UUID, datetime] = {
+            row[0]: row[1] for row in rows if row[1] is not None
+        }
+        return result
 
     async def find_counselor_for_student(
         self,
@@ -105,7 +146,10 @@ class PostgresCounselorAssignmentLookup:
             StudentRelationModel.student_id == student_id,
             StudentRelationModel.assigned_counselor_id.is_not(None),
         )
-        return await session.scalar(statement)
+        counselor_id = await session.scalar(statement)
+        if counselor_id is None:
+            return None
+        return UUID(str(counselor_id))
 
 
 class CounselorRelationRepository:

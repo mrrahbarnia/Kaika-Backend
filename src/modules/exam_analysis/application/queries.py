@@ -121,20 +121,23 @@ class ExamAnalysisQueryService:
 
         raw_student_ids = tuple(UUID(str(student_id)) for student_id in student_ids)
         async with self._session_maker() as session:
-            assigned_ids = await self._counselor_lookup.assigned_student_ids(
+            assignments_raw = await self._counselor_lookup.assigned_student_assignments(
                 session,
                 counselor_id=actor.user_id,
                 student_ids=raw_student_ids,
             )
-            if assigned_ids != frozenset(raw_student_ids):
+            if frozenset(assignments_raw.keys()) != frozenset(raw_student_ids):
                 raise errors.ExamAnalysisAccessDenied(
                     "one or more students are not assigned to this counselor"
                 )
 
+            assignments: dict[domain.UserId, datetime] = {
+                domain.UserId(sid): at for sid, at in assignments_raw.items()
+            }
             unread_student_ids = (
                 await self._repo.student_ids_with_unread_completed_analysis(
                     session,
-                    student_ids=student_ids,
+                    assignments=assignments,
                 )
             )
 
@@ -173,7 +176,7 @@ class ExamAnalysisQueryService:
         actor: ActorContext,
         student_id: domain.UserId,
         *,
-        read_filter: ExamAnalysisReadFilter = ExamAnalysisReadFilter.ALL,
+        read_filter: ExamAnalysisReadFilter | None = ExamAnalysisReadFilter.ALL,
         periods: tuple[ExamDateRange, ...] | None,
         cursor: str | None,
         limit: int,
@@ -189,11 +192,12 @@ class ExamAnalysisQueryService:
         )
         decoded_cursor = _decode_cursor(cursor)
         async with self._session_maker() as session:
-            if not await self._counselor_lookup.is_assigned(
+            assigned_at = await self._counselor_lookup.get_assigned_at(
                 session,
                 counselor_id=actor.user_id,
                 student_id=student_id,
-            ):
+            )
+            if assigned_at is None:
                 raise errors.ExamAnalysisAccessDenied(
                     "counselor is not assigned to this student"
                 )
@@ -201,7 +205,8 @@ class ExamAnalysisQueryService:
             records = await self._repo.list_counselor_summaries(
                 session,
                 student_id=student_id,
-                is_read=self._is_read_filter(read_filter),
+                assigned_at=assigned_at,
+                read_filter=self._domain_read_filter(read_filter),
                 exam_date_ranges=self._repo_date_ranges(periods),
                 cursor=decoded_cursor,
                 limit=limit + 1,
@@ -249,11 +254,21 @@ class ExamAnalysisQueryService:
         return (domain.ExamAnalysisStatus(status.value),)
 
     @staticmethod
-    def _is_read_filter(read_filter: ExamAnalysisReadFilter) -> bool | None:
+    def _domain_read_filter(
+        read_filter: ExamAnalysisReadFilter | None,
+    ) -> domain.CounselorExamReadStatus | None:
+        if read_filter is None or read_filter is ExamAnalysisReadFilter.ALL:
+            return None
+
         if read_filter is ExamAnalysisReadFilter.READ:
-            return True
+            return domain.CounselorExamReadStatus.READ
+
         if read_filter is ExamAnalysisReadFilter.UNREAD:
-            return False
+            return domain.CounselorExamReadStatus.UNREAD
+
+        if read_filter is ExamAnalysisReadFilter.UNASSIGNED:
+            return domain.CounselorExamReadStatus.UNASSIGNED
+
         return None
 
     @staticmethod
@@ -274,6 +289,7 @@ class ExamAnalysisQueryService:
     ) -> tuple[tuple[date, date], ...] | None:
         if periods is None:
             return None
+
         return tuple((period.start_date, period.end_date) for period in periods)
 
     @staticmethod
@@ -311,7 +327,7 @@ class ExamAnalysisQueryService:
                 title=record.title,
                 status=to_student_exam_analysis_status(record.status),
                 exam_date=record.exam_date,
-                is_read=record.is_read,
+                read_status=record.read_status,
             )
             for record in visible
         )

@@ -1371,10 +1371,10 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 assert all(item["status"] == "completed" for item in counselor_items)
                 assert all(
                     set(item)
-                    == {"id", "title", "status", "exam_date", "is_read"}
+                    == {"id", "title", "status", "exam_date", "read_status"}
                     for item in counselor_items
                 )
-                assert counselor_items[0]["is_read"] is False
+                assert counselor_items[0]["read_status"] == "unread"
 
                 counselor_unread_params: dict[str, str] = {
                     "read_filter": "unread"
@@ -1399,6 +1399,17 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 assert counselor_read_filter.status_code == 200
                 assert counselor_read_filter.json()["data"]["items"] == []
 
+                counselor_unassigned_params: dict[str, str] = {
+                    "read_filter": "unassigned"
+                }
+                counselor_unassigned_filter = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    params=counselor_unassigned_params,
+                    headers=counselor_headers,
+                )
+                assert counselor_unassigned_filter.status_code == 200
+                assert counselor_unassigned_filter.json()["data"]["items"] == []
+
                 counselor_all_params: dict[str, str] = {"read_filter": "all"}
                 counselor_all_filter = await client.get(
                     f"/v1/exam-analyses/students/{student_a}",
@@ -1410,6 +1421,130 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                     item["id"]
                     for item in counselor_all_filter.json()["data"]["items"]
                 ] == [exam_id]
+
+                # Test pre-assignment completed exam lifecycle
+                pre_assignment_exam_id = str(uuid4())
+                pre_exam_date = (now - timedelta(days=2)).date()
+                async with session_maker.begin() as session:
+                    await session.execute(
+                        sa.insert(ExamAnalysisModel).values(
+                            {
+                                ExamAnalysisModel.id: exam_domain.ExamAnalysisId(
+                                    UUID(pre_assignment_exam_id)
+                                ),
+                                ExamAnalysisModel.student_id: exam_domain.UserId(
+                                    student_a
+                                ),
+                                ExamAnalysisModel.title: "Pre-assignment exam",
+                                ExamAnalysisModel.exam_date: pre_exam_date,
+                                ExamAnalysisModel.status: (
+                                    exam_domain.ExamAnalysisStatus.COMPLETED
+                                ),
+                                ExamAnalysisModel.version: 1,
+                                ExamAnalysisModel.completed_at: now - timedelta(days=2),
+                                ExamAnalysisModel.counselor_read_at: None,
+                                ExamAnalysisModel.created_at: now - timedelta(days=2),
+                                ExamAnalysisModel.updated_at: now - timedelta(days=2),
+                            }
+                        )
+                    )
+                    existing_report_data = (
+                        await session.scalar(
+                            sa.select(ExamAnalysisReportModel.report_data).where(
+                                ExamAnalysisReportModel.exam_analysis_id
+                                == exam_domain.ExamAnalysisId(UUID(exam_id))
+                            )
+                        )
+                    ) or {}
+                    await session.execute(
+                        sa.insert(ExamAnalysisReportModel).values(
+                            {
+                                ExamAnalysisReportModel.exam_analysis_id: (
+                                    exam_domain.ExamAnalysisId(
+                                        UUID(pre_assignment_exam_id)
+                                    )
+                                ),
+                                ExamAnalysisReportModel.student_id: (
+                                    exam_domain.UserId(student_a)
+                                ),
+                                ExamAnalysisReportModel.exam_date: pre_exam_date,
+                                ExamAnalysisReportModel.report_data: existing_report_data,
+                                ExamAnalysisReportModel.created_at: now - timedelta(days=2),
+                                ExamAnalysisReportModel.updated_at: now - timedelta(days=2),
+                            }
+                        )
+                    )
+
+                # Without filter: returns both exams with appropriate read_status
+                both_list = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    headers=counselor_headers,
+                )
+                assert both_list.status_code == 200
+                both_items: list[dict[str, Any]] = both_list.json()["data"]["items"]
+                assert len(both_items) == 2
+                items_by_id = {item["id"]: item for item in both_items}
+                assert items_by_id[exam_id]["read_status"] == "unread"
+                assert items_by_id[pre_assignment_exam_id]["read_status"] == "unassigned"
+
+                # Filter unassigned: returns only pre_assignment_exam_id
+                unassigned_only = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    params={"read_filter": "unassigned"},
+                    headers=counselor_headers,
+                )
+                assert unassigned_only.status_code == 200
+                assert [
+                    item["id"] for item in unassigned_only.json()["data"]["items"]
+                ] == [pre_assignment_exam_id]
+                assert unassigned_only.json()["data"]["items"][0]["read_status"] == "unassigned"
+
+                # Filter unread: returns only post-assignment exam_id
+                unread_only = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    params={"read_filter": "unread"},
+                    headers=counselor_headers,
+                )
+                assert unread_only.status_code == 200
+                assert [
+                    item["id"] for item in unread_only.json()["data"]["items"]
+                ] == [exam_id]
+
+                # Counselor reads pre-assignment exam report -> transitions to read
+                pre_exam_report = await client.get(
+                    f"/v1/exam-analyses/{pre_assignment_exam_id}/report",
+                    headers=counselor_headers,
+                )
+                assert pre_exam_report.status_code == 200
+
+                # After read: unassigned filter now returns empty, read filter returns it
+                after_read_unassigned = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    params={"read_filter": "unassigned"},
+                    headers=counselor_headers,
+                )
+                assert after_read_unassigned.status_code == 200
+                assert after_read_unassigned.json()["data"]["items"] == []
+
+                after_read_list = await client.get(
+                    f"/v1/exam-analyses/students/{student_a}",
+                    params={"read_filter": "read"},
+                    headers=counselor_headers,
+                )
+                assert after_read_list.status_code == 200
+                assert [
+                    item["id"] for item in after_read_list.json()["data"]["items"]
+                ] == [pre_assignment_exam_id]
+                assert after_read_list.json()["data"]["items"][0]["read_status"] == "read"
+
+                # Clean up pre-assignment exam so subsequent test assertions remain untouched
+                async with session_maker.begin() as session:
+                    await session.execute(
+                        sa.delete(ExamAnalysisModel).where(
+                            ExamAnalysisModel.id
+                            == exam_domain.ExamAnalysisId(UUID(pre_assignment_exam_id))
+                        )
+                    )
 
                 counselor_invalid_params: dict[str, str] = {
                     "read_filter": "invalid"
@@ -1559,7 +1694,10 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                     headers=counselor_headers,
                 )
                 assert read_counselor_list.status_code == 200
-                assert read_counselor_list.json()["data"]["items"][0]["is_read"]
+                assert (
+                    read_counselor_list.json()["data"]["items"][0]["read_status"]
+                    == "read"
+                )
 
                 read_counselor_unread_params: dict[str, str] = {
                     "read_filter": "unread"
@@ -1676,7 +1814,10 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                     item["id"]
                     for item in assigned_admin_list.json()["data"]["items"]
                 ] == [exam_id]
-                assert assigned_admin_list.json()["data"]["items"][0]["is_read"]
+                assert (
+                    assigned_admin_list.json()["data"]["items"][0]["read_status"]
+                    == "read"
+                )
 
                 former_counselor_report = await client.get(
                     f"/v1/exam-analyses/{exam_id}/report",
@@ -1912,7 +2053,7 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 assert "exam_date_to" not in student_list_parameter_names
                 assert openapi["components"]["schemas"][
                     "ExamAnalysisReadFilter"
-                ]["enum"] == ["all", "read", "unread"]
+                ]["enum"] == ["all", "read", "unread", "unassigned"]
                 assert set(student_list_operation["responses"]) >= {
                     "200",
                     "400",
@@ -2507,6 +2648,7 @@ def test_batch_unread_exam_analysis_statuses(
         read_student_id = uuid4()
         draft_student_id = uuid4()
         empty_student_id = uuid4()
+        pre_assignment_unread_student_id = uuid4()
         unassigned_student_id = uuid4()
         now = datetime.now(UTC)
         assigned_student_ids = (
@@ -2514,6 +2656,7 @@ def test_batch_unread_exam_analysis_statuses(
             read_student_id,
             draft_student_id,
             empty_student_id,
+            pre_assignment_unread_student_id,
         )
         unread_analysis_id = exam_domain.ExamAnalysisId(uuid4())
 
@@ -2548,6 +2691,20 @@ def test_batch_unread_exam_analysis_statuses(
                     ExamAnalysisModel.counselor_read_at: None,
                     ExamAnalysisModel.created_at: now,
                     ExamAnalysisModel.updated_at: now,
+                },
+                {
+                    ExamAnalysisModel.id: exam_domain.ExamAnalysisId(uuid4()),
+                    ExamAnalysisModel.student_id: exam_domain.UserId(
+                        pre_assignment_unread_student_id
+                    ),
+                    ExamAnalysisModel.title: "Pre-assignment unread exam",
+                    ExamAnalysisModel.exam_date: (now - timedelta(days=1)).date(),
+                    ExamAnalysisModel.status: exam_domain.ExamAnalysisStatus.COMPLETED,
+                    ExamAnalysisModel.version: 1,
+                    ExamAnalysisModel.completed_at: now - timedelta(days=1),
+                    ExamAnalysisModel.counselor_read_at: None,
+                    ExamAnalysisModel.created_at: now - timedelta(days=1),
+                    ExamAnalysisModel.updated_at: now - timedelta(days=1),
                 },
                 {
                     ExamAnalysisModel.id: exam_domain.ExamAnalysisId(uuid4()),
@@ -2591,6 +2748,7 @@ def test_batch_unread_exam_analysis_statuses(
                         str(unread_student_id),
                         str(draft_student_id),
                         str(empty_student_id),
+                        str(pre_assignment_unread_student_id),
                     ]
                 }
                 response = await client.post(
@@ -2612,6 +2770,10 @@ def test_batch_unread_exam_analysis_statuses(
                     },
                     {
                         "student_id": str(empty_student_id),
+                        "has_unread_exam_analysis": False,
+                    },
+                    {
+                        "student_id": str(pre_assignment_unread_student_id),
                         "has_unread_exam_analysis": False,
                     },
                 ]

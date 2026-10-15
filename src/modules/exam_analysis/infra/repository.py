@@ -34,7 +34,7 @@ class CounselorExamAnalysisSummaryRecord:
     title: str
     status: domain.ExamAnalysisStatus
     exam_date: date
-    is_read: bool
+    read_status: domain.CounselorExamReadStatus
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -59,17 +59,25 @@ class ExamAnalysisRepo:
         self,
         session: AsyncSession,
         *,
-        student_ids: tuple[domain.UserId, ...],
+        assignments: dict[domain.UserId, datetime],
     ) -> frozenset[domain.UserId]:
-        if not student_ids:
+        if not assignments:
             return frozenset()
+
+        student_predicates = [
+            sa.and_(
+                ExamAnalysisModel.student_id == student_id,
+                ExamAnalysisModel.completed_at >= assigned_at,
+            )
+            for student_id, assigned_at in assignments.items()
+        ]
 
         statement = (
             sa.select(ExamAnalysisModel.student_id)
             .where(
-                ExamAnalysisModel.student_id.in_(student_ids),
                 ExamAnalysisModel.status == domain.ExamAnalysisStatus.COMPLETED,
                 ExamAnalysisModel.counselor_read_at.is_(None),
+                sa.or_(*student_predicates),
             )
             .distinct()
         )
@@ -724,28 +732,46 @@ class ExamAnalysisRepo:
         session: AsyncSession,
         *,
         student_id: domain.UserId,
-        is_read: bool | None = None,
+        assigned_at: datetime,
+        read_filter: domain.CounselorExamReadStatus | None = None,
         exam_date_ranges: tuple[tuple[date, date], ...] | None,
         cursor: tuple[date, domain.ExamAnalysisId] | None,
         limit: int,
     ) -> list[CounselorExamAnalysisSummaryRecord]:
+        read_status_expr = sa.case(
+            (
+                ExamAnalysisModel.counselor_read_at.is_not(None),
+                sa.literal(domain.CounselorExamReadStatus.READ.value),
+            ),
+            (
+                ExamAnalysisModel.completed_at < assigned_at,
+                sa.literal(domain.CounselorExamReadStatus.UNASSIGNED.value),
+            ),
+            else_=sa.literal(domain.CounselorExamReadStatus.UNREAD.value),
+        )
         statement = sa.select(
             ExamAnalysisModel.id,
             ExamAnalysisModel.title,
             ExamAnalysisModel.status,
             ExamAnalysisModel.exam_date,
-            ExamAnalysisModel.counselor_read_at.is_not(None),
+            read_status_expr,
         ).where(
             ExamAnalysisModel.student_id == student_id,
             ExamAnalysisModel.status == domain.ExamAnalysisStatus.COMPLETED,
         )
-        if is_read is True:
+        if read_filter is domain.CounselorExamReadStatus.READ:
             statement = statement.where(
                 ExamAnalysisModel.counselor_read_at.is_not(None)
             )
-        elif is_read is False:
+        elif read_filter is domain.CounselorExamReadStatus.UNREAD:
             statement = statement.where(
-                ExamAnalysisModel.counselor_read_at.is_(None)
+                ExamAnalysisModel.counselor_read_at.is_(None),
+                ExamAnalysisModel.completed_at >= assigned_at,
+            )
+        elif read_filter is domain.CounselorExamReadStatus.UNASSIGNED:
+            statement = statement.where(
+                ExamAnalysisModel.counselor_read_at.is_(None),
+                ExamAnalysisModel.completed_at < assigned_at,
             )
         if exam_date_ranges is not None:
             statement = statement.where(
@@ -782,7 +808,7 @@ class ExamAnalysisRepo:
                 title=row[1],
                 status=row[2],
                 exam_date=row[3],
-                is_read=row[4],
+                read_status=domain.CounselorExamReadStatus(row[4]),
             )
             for row in rows
         ]

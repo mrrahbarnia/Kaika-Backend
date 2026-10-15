@@ -95,6 +95,7 @@ class ExamAnalysisReadFilter(StrEnum):
     ALL = auto()
     READ = auto()
     UNREAD = auto()
+    UNASSIGNED = auto()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -194,7 +195,7 @@ class CounselorExamAnalysisSummaryView:
     title: str
     status: StudentExamAnalysisStatus
     exam_date: date
-    is_read: bool
+    read_status: domain.CounselorExamReadStatus
 
 
 @dataclass(frozen=True, kw_only=True)

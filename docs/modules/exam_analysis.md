@@ -176,11 +176,13 @@ To provide ultra-fast reads without repeated joins, groupings, and scoring recal
   a student currently assigned to the calling counselor or administrator. It
   supports the same repeated date ranges and cursor pagination but no
   caller-selected lifecycle status. It supports an optional `read_filter` query
-  parameter accepting `all`, `read`, or `unread` (defaulting to `all`).
+  parameter accepting `all`, `read`, `unread`, or `unassigned` (defaulting to `all`).
+  When omitted or set to `all`, completed exams across all read statuses are returned.
 - Student list items contain only the analysis ID, title, lifecycle status, and exam
-  date. Assigned-student list items also contain `is_read`, which reports whether
-  any assigned counselor or administrator has successfully retrieved that completed
-  report.
+  date. Assigned-student list items also contain `read_status`, which reports
+  `READ` (report retrieved by an assigned counselor), `UNREAD` (completed during
+  the calling counselor's assignment and unread), or `UNASSIGNED` (completed prior to
+  the calling counselor's assignment and unread).
 
 ## Counselor Report Read State
 
@@ -192,14 +194,19 @@ To provide ultra-fast reads without repeated joins, groupings, and scoring recal
   ID and persists it through the transactional Outbox. Student reads, denied reads,
   failed reads, and later counselor reads do not change the timestamp or emit the
   event.
-- Read state remains set after counselor reassignment. There is no read reversal,
-  per-counselor state, or unread count; filtering by counselor read status is supported
-  via `read_filter` on the student list endpoint. Notification consumption of the event
+- Read state remains set after counselor reassignment. When a newly assigned counselor
+  views completed exams, unread exams completed prior to their assignment timestamp
+  (`completed_at < assigned_at`) are reported with `read_status: UNASSIGNED`. Reading
+  an `UNASSIGNED` exam report sets `counselor_read_at` and transitions it to `READ`.
+  Filtering by counselor read status is supported via `read_filter` (`all`, `read`,
+  `unread`, `unassigned`) on the student list endpoint. Notification consumption of the event
   is outside the current scope.
 - `POST /v1/exam-analyses/students/unread-status/query` accepts 1–100 unique
   student IDs and returns one ordered boolean status per submitted ID. A status is
   true when that student has at least one `COMPLETED` analysis whose
-  `counselor_read_at` is null. Draft, processing, and failed analyses do not count.
+  `counselor_read_at` is null and which was completed during the calling counselor's
+  assignment (`completed_at >= assigned_at`). Draft, processing, failed, and pre-assignment
+  analyses do not count toward this unread status.
   The batch read never marks reports read or emits events. Every requested student
   must currently be assigned to the counselor or administrator caller, otherwise
   the entire request is forbidden.

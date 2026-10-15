@@ -52,15 +52,18 @@ CounselorRelations also exposes the application-owned `CounselorAssignmentLookup
 Study Planning, Study's assigned-student planned-block progress query, and Exam
 Analysis' completed-report and completed-analysis list queries are approved to call
 it with the caller's transaction when current assignment is required for
-authorization. Notifications event handlers are approved to call its
-`find_counselor_for_student` operation in the caller's transaction to resolve the
-assigned counselor recipient. The result contains no relation model.
+authorization. The lookup exposes `is_assigned` and `get_assigned_at` (returning
+`assigned_at` timestamp if currently assigned) for single-student checks. Notifications
+event handlers are approved to call its `find_counselor_for_student` operation in the
+caller's transaction to resolve the assigned counselor recipient. The result contains no
+relation model.
 
-The lookup also exposes a bounded batch operation returning the subset of up to 100
-submitted student IDs currently assigned to one counselor. Study Planning and Exam
-Analysis use it for student-card batch reads without issuing one assignment query
-per student. Consumers reject the entire request unless every submitted ID is in
-the returned subset.
+The lookup also exposes bounded batch operations returning the subset of up to 100
+submitted student IDs currently assigned to one counselor (`assigned_student_ids`),
+as well as `assigned_student_assignments` returning `{student_id: assigned_at}` for
+currently assigned students. Study Planning and Exam Analysis use these for student-card
+and unread-status batch reads without issuing one assignment query per student. Consumers
+reject the entire request unless every submitted ID is in the returned subset.
 
 ## Model and Invariants
 
