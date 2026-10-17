@@ -18,7 +18,7 @@ uses no Redis state.
 
 ## Leaderboards
 
-Every projected Study room has enabled `OVERALL_STUDY_TIME`, `CONSISTENCY`, and
+Every projected Study room has enabled `OVERALL_STUDY_TIME` and
 `PROGRESSION` leaderboards. A leaderboard definition is separate from its metric
 contribution data so later leaderboard kinds can reuse room access, membership
 projection, weekly-window calculation, pagination, and delivery idempotency while
@@ -38,7 +38,12 @@ copy names from Identity without a separately approved public event contract.
 - Only the latest membership cycle counts across every leaderboard. Leaving removes
   the user from all rankings. A rejoin replaces the previous join boundary, resets
   every score to zero, and excludes contributions before that latest join.
-- Room creation is also the owner's initial join at the room creation time.
+- Room creators/owners (typically counselors or platform administrators) cannot start
+  study sessions and are not enrolled in `ranking_room_members`. Only students who join
+  via `UserJoinedStudyRoom` (including student room administrators) are enrolled as
+  ranked members.
+- When an unranked user (such as the room owner) or an anonymous caller queries leaderboard
+  endpoints, `current_user_context` is `None`, and `/progression/me` returns `is_eligible: false`.
 
 Membership and room lifecycle handlers compare `(occurred_at, event_id)` before
 updating their current projection. Late delivery therefore cannot replace newer
@@ -56,16 +61,18 @@ join boundary. Overlaps are summed before the result is truncated to whole secon
 Equal scores use competition ranking (`1, 2, 2, 4`). Rows are ordered by score
 descending and then user ID ascending.
 
-## Consistency Rules
+## Consistency Tracking
 
 Ranking consumes Gamification's public `StreakAdvanced` fact and stores one
-immutable contribution per user and Tehran activity date. A consistency score is
-the number of distinct advanced dates inside the current week, no later than
-the calculation date, and on or after the Tehran calendar date of the member's
-latest join. An advancement on the join date counts regardless of join time.
+immutable contribution per user and Tehran activity date. Consistency activity
+is tracked as an input to the Progression Leaderboard and `/progression/me`.
+A consistency score is the number of distinct advanced dates inside the window,
+no later than the calculation date, and on or after the Tehran calendar date of
+the member's latest join. An advancement on the join date counts regardless of
+join time.
 
 The event's cumulative `streak_days` value is retained for audit but does not
-replace the weekly score. Recovery restoration, frozen days, and planned rests do
+replace the window score. Recovery restoration, frozen days, and planned rests do
 not contribute unless Gamification emits `StreakAdvanced` for a date.
 
 ## Progression Rules
@@ -89,9 +96,9 @@ zero. Scores therefore remain between `-100` and `+100`.
 A member is eligible when at least one enabled metric has a nonzero value in the
 previous comparison window. The latest membership-cycle boundary applies to both
 windows, so a new or recently rejoined member without an eligible baseline does
-not appear and receives no current-user context. Enabled metric weights are global
-Ranking configuration stored as positive basis points totaling 10,000. Adding a
-metric requires a calculator and a configuration row, not a table redesign.
+not appear and receives no current-user context. Progression weights are fixed
+in domain policy at 70% (7,000 basis points) study-time progression and 30%
+(3,000 basis points) consistency progression.
 
 ## Weekly Window
 
@@ -140,6 +147,15 @@ calculation time, score unit, generic ranked `(rank, user_id, score)` rows, and
 the previous week's podium. The response does not repeat the leaderboard kind,
 which is implied by the endpoint. Any legacy `period` query parameter is rejected
 as invalid input.
+
+`GET /v1/ranking/rooms/{room_id}/leaderboards/progression/me` provides the
+authenticated member's comparison breakdown between the current week and the
+equivalent partial span of the previous week. When the caller is an active room
+member with an eligible previous-window baseline, it returns their current and
+previous study time (seconds), current and previous consistent days, overall
+progression score, calculation timestamp, and week start timestamps. If the caller
+is not an active room member or lacks an eligible baseline, it returns `is_eligible: false`
+without extra metrics. An unauthenticated request is rejected with 401.
 
 ## Persistence and Concurrency
 

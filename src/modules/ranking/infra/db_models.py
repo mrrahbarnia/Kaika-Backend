@@ -50,26 +50,6 @@ class RankingLeaderboardModel(BaseModel):
     created_at: so.Mapped[datetime]
 
 
-class RankingProgressionMetricModel(BaseModel):
-    __tablename__ = "ranking_progression_metrics"
-    __table_args__ = (
-        sa.CheckConstraint(
-            "kind <> 'PROGRESSION'",
-            name="ck_ranking_progression_metric_not_recursive",
-        ),
-        sa.CheckConstraint(
-            "weight_basis_points > 0 AND weight_basis_points <= 10000",
-            name="ck_ranking_progression_metric_weight",
-        ),
-    )
-
-    kind: so.Mapped[LeaderboardKind] = so.mapped_column(
-        sa.Enum(LeaderboardKind), primary_key=True
-    )
-    weight_basis_points: so.Mapped[int]
-    enabled: so.Mapped[bool] = so.mapped_column(server_default=sa.true())
-
-
 class RankingRoomMemberModel(BaseModel):
     __tablename__ = "ranking_room_members"
     __table_args__ = (

@@ -5,15 +5,19 @@ from zoneinfo import ZoneInfo
 from . import errors
 from .models import (
     ConsistencyContribution,
-    ProgressionMetricWeight,
     RankedUserScore,
     StudyContribution,
+    UserProgressionMetrics,
     UserScore,
     WeekWindow,
 )
 
 TEHRAN_TIMEZONE_NAME = "Asia/Tehran"
 TEHRAN_TIMEZONE = ZoneInfo(TEHRAN_TIMEZONE_NAME)
+
+PROGRESSION_STUDY_TIME_WEIGHT_BASIS_POINTS: int = 7000
+PROGRESSION_CONSISTENCY_WEIGHT_BASIS_POINTS: int = 3000
+PROGRESSION_TOTAL_WEIGHT_BASIS_POINTS: int = 10000
 
 
 def current_week_window(*, at: datetime) -> WeekWindow:
@@ -39,53 +43,66 @@ def corresponding_previous_week_at(*, at: datetime) -> datetime:
     return (local_at - timedelta(days=7)).astimezone(UTC)
 
 
-def calculate_metric_progression(
-    *, current_score: int, previous_score: int
-) -> Decimal:
+def calculate_metric_progression(*, current_score: int, previous_score: int) -> Decimal:
     if (current_score < 0) or (previous_score < 0):
         raise ValueError("progression inputs cannot be negative")
+
     denominator = max(current_score, previous_score)
     if denominator == 0:
         return Decimal(0)
-    return (
-        Decimal(100) * Decimal(current_score - previous_score) / Decimal(denominator)
-    )
+
+    return Decimal(100) * Decimal(current_score - previous_score) / Decimal(denominator)
 
 
 def has_progression_baseline(previous_scores: tuple[int, ...]) -> bool:
     if any(score < 0 for score in previous_scores):
         raise ValueError("progression baselines cannot be negative")
+
     return any(score > 0 for score in previous_scores)
 
 
-def validate_progression_weights(
-    weights: tuple[ProgressionMetricWeight, ...],
-) -> None:
-    if not weights:
-        raise ValueError("progression requires at least one enabled metric")
-    if len({weight.kind for weight in weights}) != len(weights):
-        raise ValueError("progression metric kinds must be unique")
-    if sum(weight.weight_basis_points for weight in weights) != 10_000:
-        raise ValueError("progression metric weights must total 10000 basis points")
-
-
 def calculate_progression_score(
-    metrics: tuple[tuple[ProgressionMetricWeight, int, int], ...],
+    *,
+    study_time_progression: Decimal,
+    consistency_progression: Decimal,
 ) -> int:
-    weights = tuple(metric[0] for metric in metrics)
-    validate_progression_weights(weights)
-    weighted_score = sum(
-        (
-            calculate_metric_progression(
-                current_score=current_score,
-                previous_score=previous_score,
-            )
-            * weight.weight_basis_points
-            for weight, current_score, previous_score in metrics
-        ),
-        start=Decimal(0),
-    ) / Decimal(10_000)
+    weighted_score = (
+        study_time_progression * PROGRESSION_STUDY_TIME_WEIGHT_BASIS_POINTS
+        + consistency_progression * PROGRESSION_CONSISTENCY_WEIGHT_BASIS_POINTS
+    ) / Decimal(PROGRESSION_TOTAL_WEIGHT_BASIS_POINTS)
     return int(weighted_score.quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
+def calculate_user_progression_metrics(
+    *,
+    current_study_seconds: int,
+    previous_study_seconds: int,
+    current_consistent_days: int,
+    previous_consistent_days: int,
+) -> UserProgressionMetrics:
+    if not has_progression_baseline((previous_study_seconds, previous_consistent_days)):
+        return UserProgressionMetrics(is_eligible=False)
+
+    study_progression = calculate_metric_progression(
+        current_score=current_study_seconds,
+        previous_score=previous_study_seconds,
+    )
+    consistency_progression = calculate_metric_progression(
+        current_score=current_consistent_days,
+        previous_score=previous_consistent_days,
+    )
+    progression_score = calculate_progression_score(
+        study_time_progression=study_progression,
+        consistency_progression=consistency_progression,
+    )
+    return UserProgressionMetrics(
+        is_eligible=True,
+        current_study_time_seconds=current_study_seconds,
+        previous_study_time_seconds=previous_study_seconds,
+        current_consistent_days=current_consistent_days,
+        previous_consistent_days=previous_consistent_days,
+        progression_score=progression_score,
+    )
 
 
 def calculate_study_time_seconds(

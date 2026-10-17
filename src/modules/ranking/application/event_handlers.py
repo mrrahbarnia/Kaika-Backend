@@ -28,7 +28,6 @@ async def project_room_created(
     await _service(context).project_room_created(
         event_id=event.event_id,
         room_id=domain.RoomId(event.room_id),
-        owner_id=domain.UserId(event.owner_id),
         occurred_at=event.occurred_at,
     )
 

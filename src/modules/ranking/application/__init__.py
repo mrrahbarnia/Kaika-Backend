@@ -10,6 +10,7 @@ from .models import (
     LeaderboardEntryView,
     LeaderboardPageView,
     PreviousWeekTopView,
+    UserProgressionMetricsView,
 )
 from .queries import RankingQueryService
 from .services import RankingProjectionService
@@ -26,4 +27,5 @@ __all__ = [
     "RankingProjectionService",
     "RankingQueryService",
     "RankingRoomNotFound",
+    "UserProgressionMetricsView",
 ]

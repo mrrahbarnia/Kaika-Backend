@@ -1,12 +1,11 @@
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Any
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import CTE
 
 from .. import domain
@@ -14,11 +13,12 @@ from .db_models import (
     RankingConsistencyContributionModel,
     RankingEventReceiptModel,
     RankingLeaderboardModel,
-    RankingProgressionMetricModel,
     RankingRoomMemberModel,
     RankingRoomModel,
     RankingStudyContributionModel,
 )
+
+_TEHRAN = ZoneInfo(domain.TEHRAN_TIMEZONE_NAME)
 
 
 @dataclass(frozen=True)
@@ -132,7 +132,6 @@ class PostgresRankingRepository:
         session: AsyncSession,
         *,
         overall_study_time_id: domain.LeaderboardId,
-        consistency_id: domain.LeaderboardId,
         progression_id: domain.LeaderboardId,
         room_id: domain.RoomId,
         created_at: datetime,
@@ -145,13 +144,6 @@ class PostgresRankingRepository:
                         RankingLeaderboardModel.id: overall_study_time_id,
                         RankingLeaderboardModel.room_id: room_id,
                         RankingLeaderboardModel.kind: domain.LeaderboardKind.OVERALL_STUDY_TIME,
-                        RankingLeaderboardModel.enabled: True,
-                        RankingLeaderboardModel.created_at: created_at,
-                    },
-                    {
-                        RankingLeaderboardModel.id: consistency_id,
-                        RankingLeaderboardModel.room_id: room_id,
-                        RankingLeaderboardModel.kind: domain.LeaderboardKind.CONSISTENCY,
                         RankingLeaderboardModel.enabled: True,
                         RankingLeaderboardModel.created_at: created_at,
                     },
@@ -170,31 +162,6 @@ class PostgresRankingRepository:
                     RankingLeaderboardModel.kind,
                 ]
             )
-        )
-
-    async def get_progression_metric_weights(
-        self, session: AsyncSession
-    ) -> tuple[domain.ProgressionMetricWeight, ...]:
-        rows = (
-            (
-                await session.execute(
-                    sa.select(
-                        RankingProgressionMetricModel.kind,
-                        RankingProgressionMetricModel.weight_basis_points,
-                    )
-                    .where(RankingProgressionMetricModel.enabled.is_(True))
-                    .order_by(RankingProgressionMetricModel.kind)
-                )
-            )
-            .tuples()
-            .all()
-        )
-        return tuple(
-            domain.ProgressionMetricWeight(
-                kind=domain.LeaderboardKind(kind),
-                weight_basis_points=weight_basis_points,
-            )
-            for kind, weight_basis_points in rows
         )
 
     async def project_membership(
@@ -425,55 +392,6 @@ class PostgresRankingRepository:
             session, scores=scores, limit=limit, focus_user_id=focus_user_id
         )
 
-    async def ranked_consistency_scores(
-        self,
-        session: AsyncSession,
-        *,
-        room_id: domain.RoomId,
-        starts_on: date,
-        ends_on: date,
-        calculated_on: date,
-        limit: int,
-        focus_user_id: domain.UserId | None,
-    ) -> list[RankedScoreRecord]:
-        joined_on = sa.cast(
-            sa.func.timezone(
-                domain.TEHRAN_TIMEZONE_NAME,
-                RankingRoomMemberModel.latest_joined_at,
-            ),
-            sa.Date,
-        )
-        contributions = sa.and_(
-            RankingConsistencyContributionModel.user_id
-            == RankingRoomMemberModel.user_id,
-            RankingConsistencyContributionModel.activity_date >= starts_on,
-            RankingConsistencyContributionModel.activity_date < ends_on,
-            RankingConsistencyContributionModel.activity_date <= calculated_on,
-            RankingConsistencyContributionModel.activity_date >= joined_on,
-        )
-        score = sa.cast(
-            sa.func.count(RankingConsistencyContributionModel.source_event_id),
-            sa.BigInteger,
-        ).label("score")
-        scores = (
-            sa.select(
-                RankingRoomMemberModel.user_id.label("user_id"),
-                score,
-            )
-            .select_from(RankingRoomMemberModel)
-            .outerjoin(RankingConsistencyContributionModel, contributions)
-            .where(
-                RankingRoomMemberModel.room_id == room_id,
-                RankingRoomMemberModel.status == domain.RankingMembershipStatus.ACTIVE,
-                RankingRoomMemberModel.latest_joined_at.is_not(None),
-            )
-            .group_by(RankingRoomMemberModel.user_id)
-            .cte("ranking_consistency_scores")
-        )
-        return await self._ranked_scores(
-            session, scores=scores, limit=limit, focus_user_id=focus_user_id
-        )
-
     async def ranked_progression_scores(
         self,
         session: AsyncSession,
@@ -487,7 +405,6 @@ class PostgresRankingRepository:
         current_calculated_on: date,
         previous_starts_on: date,
         previous_calculated_on: date,
-        weights: tuple[domain.ProgressionMetricWeight, ...],
         limit: int,
         focus_user_id: domain.UserId | None,
     ) -> list[RankedScoreRecord]:
@@ -498,8 +415,7 @@ class PostgresRankingRepository:
             )
             .where(
                 RankingRoomMemberModel.room_id == room_id,
-                RankingRoomMemberModel.status
-                == domain.RankingMembershipStatus.ACTIVE,
+                RankingRoomMemberModel.status == domain.RankingMembershipStatus.ACTIVE,
                 RankingRoomMemberModel.latest_joined_at.is_not(None),
             )
             .cte("ranking_progression_members")
@@ -592,8 +508,7 @@ class PostgresRankingRepository:
         )
         previous_consistency_day = sa.and_(
             RankingConsistencyContributionModel.activity_date >= previous_starts_on,
-            RankingConsistencyContributionModel.activity_date
-            <= previous_calculated_on,
+            RankingConsistencyContributionModel.activity_date <= previous_calculated_on,
         )
         consistency_contributions = sa.and_(
             RankingConsistencyContributionModel.user_id == members.c.user_id,
@@ -621,43 +536,52 @@ class PostgresRankingRepository:
             .cte("ranking_progression_consistency_scores")
         )
 
-        metric_scores: dict[
-            domain.LeaderboardKind,
-            tuple[ColumnElement[Any], ColumnElement[Any]],
-        ] = {
-            domain.LeaderboardKind.OVERALL_STUDY_TIME: (
-                study_scores.c.current_score,
-                study_scores.c.previous_score,
+        study_denominator = sa.func.greatest(
+            study_scores.c.current_score, study_scores.c.previous_score
+        )
+        study_progression = sa.case(
+            (study_denominator == 0, sa.literal(0, type_=sa.Numeric())),
+            else_=(
+                sa.cast(
+                    100
+                    * (study_scores.c.current_score - study_scores.c.previous_score),
+                    sa.Numeric(),
+                )
+                / study_denominator
             ),
-            domain.LeaderboardKind.CONSISTENCY: (
-                consistency_scores.c.current_score,
-                consistency_scores.c.previous_score,
-            ),
-        }
-        weighted_score: ColumnElement[Any] = sa.literal(0, type_=sa.Numeric())
-        eligible: ColumnElement[bool] = sa.false()
-        for weight in weights:
-            try:
-                current_score, previous_score = metric_scores[weight.kind]
-            except KeyError as error:
-                raise RuntimeError(
-                    f"unsupported progression metric: {weight.kind.value}"
-                ) from error
-            denominator = sa.func.greatest(current_score, previous_score)
-            metric_progression = sa.case(
-                (denominator == 0, sa.literal(0, type_=sa.Numeric())),
-                else_=(
-                    sa.cast(100 * (current_score - previous_score), sa.Numeric())
-                    / denominator
-                ),
-            )
-            weighted_score = (
-                weighted_score + metric_progression * weight.weight_basis_points
-            )
-            eligible = sa.or_(eligible, previous_score > 0)
+        )
 
+        consistency_denominator = sa.func.greatest(
+            consistency_scores.c.current_score, consistency_scores.c.previous_score
+        )
+        consistency_progression = sa.case(
+            (consistency_denominator == 0, sa.literal(0, type_=sa.Numeric())),
+            else_=(
+                sa.cast(
+                    100
+                    * (
+                        consistency_scores.c.current_score
+                        - consistency_scores.c.previous_score
+                    ),
+                    sa.Numeric(),
+                )
+                / consistency_denominator
+            ),
+        )
+
+        weighted_score = (
+            study_progression * domain.PROGRESSION_STUDY_TIME_WEIGHT_BASIS_POINTS
+            + consistency_progression
+            * domain.PROGRESSION_CONSISTENCY_WEIGHT_BASIS_POINTS
+        )
+        eligible = sa.or_(
+            study_scores.c.previous_score > 0,
+            consistency_scores.c.previous_score > 0,
+        )
         score = sa.cast(
-            sa.func.round(weighted_score / 10_000),
+            sa.func.round(
+                weighted_score / domain.PROGRESSION_TOTAL_WEIGHT_BASIS_POINTS
+            ),
             sa.BigInteger,
         ).label("score")
         scores = (
@@ -671,6 +595,179 @@ class PostgresRankingRepository:
         )
         return await self._ranked_scores(
             session, scores=scores, limit=limit, focus_user_id=focus_user_id
+        )
+
+    async def get_user_progression_contributions(
+        self,
+        session: AsyncSession,
+        *,
+        room_id: domain.RoomId,
+        user_id: domain.UserId,
+        current_starts_at: datetime,
+        current_calculated_at: datetime,
+        previous_starts_at: datetime,
+        previous_calculated_at: datetime,
+        current_starts_on: date,
+        current_calculated_on: date,
+        previous_starts_on: date,
+        previous_calculated_on: date,
+    ) -> tuple[int, int, int, int] | None:
+        member = (
+            (
+                await session.execute(
+                    sa.select(
+                        RankingRoomMemberModel.status,
+                        RankingRoomMemberModel.latest_joined_at,
+                    ).where(
+                        RankingRoomMemberModel.room_id == room_id,
+                        RankingRoomMemberModel.user_id == user_id,
+                    )
+                )
+            )
+            .tuples()
+            .one_or_none()
+        )
+
+        if (
+            member is None
+            or member[0] is not domain.RankingMembershipStatus.ACTIVE
+            or member[1] is None
+        ):
+            return None
+
+        latest_joined_at = member[1]
+
+        current_study_end = sa.func.least(
+            RankingStudyContributionModel.completed_at,
+            current_calculated_at,
+        )
+        current_study_start = sa.func.greatest(
+            RankingStudyContributionModel.started_at,
+            latest_joined_at,
+            current_starts_at,
+        )
+        current_study_overlap = sa.case(
+            (
+                sa.and_(
+                    RankingStudyContributionModel.session_id.is_not(None),
+                    RankingStudyContributionModel.completed_at > current_starts_at,
+                    RankingStudyContributionModel.started_at < current_calculated_at,
+                ),
+                sa.func.greatest(
+                    sa.extract("epoch", current_study_end - current_study_start), 0
+                ),
+            ),
+            else_=0,
+        )
+        previous_study_end = sa.func.least(
+            RankingStudyContributionModel.completed_at,
+            previous_calculated_at,
+        )
+        previous_study_start = sa.func.greatest(
+            RankingStudyContributionModel.started_at,
+            latest_joined_at,
+            previous_starts_at,
+        )
+        previous_study_overlap = sa.case(
+            (
+                sa.and_(
+                    RankingStudyContributionModel.session_id.is_not(None),
+                    RankingStudyContributionModel.completed_at > previous_starts_at,
+                    RankingStudyContributionModel.started_at < previous_calculated_at,
+                ),
+                sa.func.greatest(
+                    sa.extract("epoch", previous_study_end - previous_study_start),
+                    0,
+                ),
+            ),
+            else_=0,
+        )
+        study_contributions = sa.and_(
+            RankingStudyContributionModel.room_id == room_id,
+            RankingStudyContributionModel.user_id == user_id,
+            RankingStudyContributionModel.completed_at > previous_starts_at,
+            RankingStudyContributionModel.started_at < current_calculated_at,
+            RankingStudyContributionModel.completed_at > latest_joined_at,
+        )
+        study_row = (
+            (
+                await session.execute(
+                    sa.select(
+                        sa.cast(
+                            sa.func.floor(
+                                sa.func.coalesce(sa.func.sum(current_study_overlap), 0)
+                            ),
+                            sa.BigInteger,
+                        ).label("current_score"),
+                        sa.cast(
+                            sa.func.floor(
+                                sa.func.coalesce(sa.func.sum(previous_study_overlap), 0)
+                            ),
+                            sa.BigInteger,
+                        ).label("previous_score"),
+                    )
+                    .select_from(RankingStudyContributionModel)
+                    .where(study_contributions)
+                )
+            )
+            .tuples()
+            .one()
+        )
+        current_study_seconds = int(study_row[0])
+        previous_study_seconds = int(study_row[1])
+
+        joined_on = latest_joined_at.astimezone(_TEHRAN).date()
+        current_consistency_day = sa.and_(
+            RankingConsistencyContributionModel.activity_date >= current_starts_on,
+            RankingConsistencyContributionModel.activity_date <= current_calculated_on,
+        )
+        previous_consistency_day = sa.and_(
+            RankingConsistencyContributionModel.activity_date >= previous_starts_on,
+            RankingConsistencyContributionModel.activity_date <= previous_calculated_on,
+        )
+        consistency_contributions = sa.and_(
+            RankingConsistencyContributionModel.user_id == user_id,
+            RankingConsistencyContributionModel.activity_date >= joined_on,
+            sa.or_(current_consistency_day, previous_consistency_day),
+        )
+        consistency_row = (
+            (
+                await session.execute(
+                    sa.select(
+                        sa.cast(
+                            sa.func.coalesce(
+                                sa.func.sum(
+                                    sa.case((current_consistency_day, 1), else_=0)
+                                ),
+                                0,
+                            ),
+                            sa.BigInteger,
+                        ).label("current_score"),
+                        sa.cast(
+                            sa.func.coalesce(
+                                sa.func.sum(
+                                    sa.case((previous_consistency_day, 1), else_=0)
+                                ),
+                                0,
+                            ),
+                            sa.BigInteger,
+                        ).label("previous_score"),
+                    )
+                    .select_from(RankingConsistencyContributionModel)
+                    .where(consistency_contributions)
+                )
+            )
+            .tuples()
+            .one()
+        )
+        current_consistent_days = int(consistency_row[0])
+        previous_consistent_days = int(consistency_row[1])
+
+        return (
+            current_study_seconds,
+            previous_study_seconds,
+            current_consistent_days,
+            previous_consistent_days,
         )
 
     async def _ranked_scores(

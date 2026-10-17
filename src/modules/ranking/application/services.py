@@ -27,7 +27,6 @@ class RankingProjectionService:
         *,
         event_id: UUID,
         room_id: domain.RoomId,
-        owner_id: domain.UserId,
         occurred_at: datetime,
     ) -> None:
         async with self._session_maker.begin() as session:
@@ -51,23 +50,11 @@ class RankingProjectionService:
             await self._repo.ensure_default_leaderboards(
                 session,
                 overall_study_time_id=domain.LeaderboardId(event_id),
-                consistency_id=domain.LeaderboardId(
-                    uuid5(event_id, domain.LeaderboardKind.CONSISTENCY.value)
-                ),
                 progression_id=domain.LeaderboardId(
                     uuid5(event_id, domain.LeaderboardKind.PROGRESSION.value)
                 ),
                 room_id=room_id,
                 created_at=occurred_at,
-            )
-
-            await self._repo.project_membership(
-                session,
-                room_id=room_id,
-                user_id=owner_id,
-                status=domain.RankingMembershipStatus.ACTIVE,
-                occurred_at=occurred_at,
-                event_id=event_id,
             )
 
     async def project_room_lifecycle(

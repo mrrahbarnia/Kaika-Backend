@@ -7,13 +7,11 @@ from . import errors, types
 
 class LeaderboardKind(StrEnum):
     OVERALL_STUDY_TIME = auto()
-    CONSISTENCY = auto()
     PROGRESSION = auto()
 
 
 class LeaderboardScoreUnit(StrEnum):
     SECONDS = auto()
-    DAYS = auto()
     PERCENT = auto()
 
 
@@ -68,18 +66,6 @@ class ConsistencyContribution:
 
 
 @dataclass(frozen=True, kw_only=True)
-class ProgressionMetricWeight:
-    kind: LeaderboardKind
-    weight_basis_points: int
-
-    def __post_init__(self) -> None:
-        if self.kind is LeaderboardKind.PROGRESSION:
-            raise ValueError("progression cannot include itself as a metric")
-        if not 1 <= self.weight_basis_points <= 10_000:
-            raise ValueError("progression metric weight must be between 1 and 10000")
-
-
-@dataclass(frozen=True, kw_only=True)
 class UserScore:
     user_id: types.UserId
     score: int
@@ -92,6 +78,16 @@ class RankedUserScore(UserScore):
     def __post_init__(self) -> None:
         if self.rank < 1:
             raise ValueError("rank must be positive")
+
+
+@dataclass(frozen=True, kw_only=True)
+class UserProgressionMetrics:
+    is_eligible: bool
+    current_study_time_seconds: int | None = None
+    previous_study_time_seconds: int | None = None
+    current_consistent_days: int | None = None
+    previous_consistent_days: int | None = None
+    progression_score: int | None = None
 
 
 def _validate_utc(value: datetime) -> None:

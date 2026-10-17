@@ -59,3 +59,15 @@ class LeaderboardPageOut(BaseModel):
     items: tuple[LeaderboardEntryOut, ...]
     current_user_context: CurrentUserContextOut | None = None
     previous_week_top: PreviousWeekTopOut
+
+
+class UserProgressionMetricsOut(BaseModel):
+    is_eligible: bool
+    current_study_time_seconds: int | None = None
+    previous_study_time_seconds: int | None = None
+    current_consistent_days: int | None = None
+    previous_consistent_days: int | None = None
+    progression_score: int | None = None
+    calculated_at: TehranOffsetTimestamp | None = None
+    current_week_start: TehranOffsetTimestamp | None = None
+    previous_week_start: TehranOffsetTimestamp | None = None

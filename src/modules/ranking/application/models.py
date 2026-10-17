@@ -41,3 +41,16 @@ class LeaderboardPageView:
     items: tuple[LeaderboardEntryView, ...]
     current_user_context: CurrentUserContextView | None
     previous_week_top: PreviousWeekTopView
+
+
+@dataclass(frozen=True)
+class UserProgressionMetricsView:
+    is_eligible: bool
+    current_study_time_seconds: int | None = None
+    previous_study_time_seconds: int | None = None
+    current_consistent_days: int | None = None
+    previous_consistent_days: int | None = None
+    progression_score: int | None = None
+    calculated_at: datetime | None = None
+    current_week_start: datetime | None = None
+    previous_week_start: datetime | None = None
