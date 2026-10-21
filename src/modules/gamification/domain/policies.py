@@ -47,10 +47,11 @@ def qualifies_study_streak_date(
     return cumulative_seconds >= required_seconds
 
 
-def qualifies_study_recovery_session(*, duration_seconds: int) -> bool:
-    if duration_seconds < 0:
-        raise ValueError("study duration cannot be negative")
-    return duration_seconds >= 120 * 60
+# [v2] Rest & Recovery for streak - disabled for MVP
+# def qualifies_study_recovery_session(*, duration_seconds: int) -> bool:
+#     if duration_seconds < 0:
+#         raise ValueError("study duration cannot be negative")
+#     return duration_seconds >= 120 * 60
 
 
 def split_session_seconds(

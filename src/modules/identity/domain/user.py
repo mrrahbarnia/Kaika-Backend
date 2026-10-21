@@ -4,14 +4,8 @@ from enum import StrEnum, auto
 from src.shared.const import AggregateRoot
 
 from . import errors, events
-from .types import CurriculumId, UserId
+from .types import CurriculumId, PlatformRole, UserId
 from .value_objects import InvitationCode, PhoneNumber, normalize_name
-
-
-class PlatformRole(StrEnum):
-    ADMIN = auto()
-    COUNSELOR = auto()
-    USER = auto()
 
 
 class AccountStatus(StrEnum):
@@ -151,7 +145,9 @@ class User(AggregateRoot):
         )
         instance.avatar = normalized_avatar
         instance._record(
-            events.UserActivated(user_id=user_id, occurred_at=completed_at)
+            events.UserActivated(
+                user_id=user_id, role=role, occurred_at=completed_at
+            )
         )
         if invited_by_user_id is not None:
             instance._record(

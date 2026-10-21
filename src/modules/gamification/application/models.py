@@ -1,6 +1,6 @@
 from dataclasses import dataclass
-from datetime import date, datetime
 
+# [v2] from datetime import date, datetime
 from .. import domain
 
 
@@ -26,24 +26,25 @@ class AchievementFamilyView:
     next: AchievementLevelView | None
 
 
-@dataclass(frozen=True, kw_only=True)
-class RestView:
-    rest_id: domain.RestId
-    start_date: date
-    end_date: date
-    status: domain.RestStatus
-
-
-@dataclass(frozen=True, kw_only=True)
-class RecoveryView:
-    challenge_id: domain.RecoveryChallengeId
-    code: domain.RecoveryChallengeCode
-    status: domain.RecoveryStatus
-    recoverable_streak: int
-    progress: int
-    required_sessions: int
-    acceptance_deadline: datetime
-    completion_deadline: datetime | None
+# [v2] Rest & Recovery for streak - disabled for MVP
+# @dataclass(frozen=True, kw_only=True)
+# class RestView:
+#     rest_id: domain.RestId
+#     start_date: date
+#     end_date: date
+#     status: domain.RestStatus
+#
+#
+# @dataclass(frozen=True, kw_only=True)
+# class RecoveryView:
+#     challenge_id: domain.RecoveryChallengeId
+#     code: domain.RecoveryChallengeCode
+#     status: domain.RecoveryStatus
+#     recoverable_streak: int
+#     progress: int
+#     required_sessions: int
+#     acceptance_deadline: datetime
+#     completion_deadline: datetime | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -54,8 +55,9 @@ class ProfileView:
     next_level: LevelView | None
     streak_days: int
     frozen_days: int
-    rest: RestView | None
-    recovery: RecoveryView | None
+    # [v2] Rest & Recovery for streak - disabled for MVP
+    # rest: RestView | None
+    # recovery: RecoveryView | None
     achievements: tuple[AchievementFamilyView, ...]
 
 

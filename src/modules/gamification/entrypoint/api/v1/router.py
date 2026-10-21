@@ -13,18 +13,28 @@ router = APIRouter(prefix="/v1/gamification", tags=["gamification"])
 
 
 def _raise_http(error: Exception) -> NoReturn:
-    if isinstance(error, domain.RecoveryChallengeNotFound):
-        code = status.HTTP_404_NOT_FOUND
-    elif isinstance(
+    # [v2] Rest & Recovery for streak - disabled for MVP
+    # if isinstance(error, domain.RecoveryChallengeNotFound):
+    #     code = status.HTTP_404_NOT_FOUND
+    # elif isinstance(
+    #     error,
+    #     (
+    #         domain.InvalidGamificationState,
+    #         domain.PlannedRestNotAllowed,
+    #         domain.RecoveryChallengeNotAllowed,
+    #         ValueError,
+    #     ),
+    # ):
+    if isinstance(
         error,
         (
             domain.InvalidGamificationState,
-            domain.PlannedRestNotAllowed,
-            domain.RecoveryChallengeNotAllowed,
+            domain.RoleActionNotAllowed,
             ValueError,
         ),
     ):
         code = status.HTTP_409_CONFLICT
+
     else:
         raise error
     raise AppBaseException(
@@ -103,72 +113,73 @@ async def get_my_xp_progress(
     )
 
 
-@router.post(
-    "/rests",
-    status_code=status.HTTP_201_CREATED,
-    response_model=HTTPResponse[dtos.BookRestOut],
-    response_description="Planned rest scheduled.",
-    responses=documented_errors(
-        {
-            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_409_CONFLICT: "The planned rest violates a gamification rule.",
-        }
-    ),
-)
-async def book_rest(
-    payload: dtos.BookRestIn,
-    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
-    service: Annotated[
-        application.GamificationService,
-        Depends(dependencies.get_gamification_service),
-    ],
-) -> HTTPResponse[dtos.BookRestOut]:
-    try:
-        rest_id = await service.schedule_rest(
-            user_id=domain.UserId(identity.user_id),
-            start_date=payload.start_date,
-            end_date=payload.end_date,
-        )
-    except Exception as error:
-        _raise_http(error)
-
-    return HTTPResponse(
-        success=True,
-        message="Planned rest scheduled.",
-        data=dtos.BookRestOut(rest_id=rest_id),
-    )
-
-
-@router.post(
-    "/recovery-challenges/{challenge_id}/accept",
-    status_code=status.HTTP_200_OK,
-    response_model=HTTPResponse[None],
-    response_description="Recovery challenge accepted.",
-    responses=documented_errors(
-        {
-            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_404_NOT_FOUND: "The recovery challenge was not found.",
-            status.HTTP_409_CONFLICT: "The recovery challenge cannot be accepted.",
-        }
-    ),
-)
-async def accept_recovery(
-    challenge_id: domain.RecoveryChallengeId,
-    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
-    service: Annotated[
-        application.GamificationService,
-        Depends(dependencies.get_gamification_service),
-    ],
-) -> HTTPResponse[None]:
-    try:
-        await service.accept_recovery(
-            user_id=domain.UserId(identity.user_id), challenge_id=challenge_id
-        )
-    except Exception as error:
-        _raise_http(error)
-
-    return HTTPResponse(
-        success=True,
-        message="Streak recovery challenge accepted.",
-        data=None,
-    )
+# [v2] Rest & Recovery for streak - disabled for MVP
+# @router.post(
+#     "/rests",
+#     status_code=status.HTTP_201_CREATED,
+#     response_model=HTTPResponse[dtos.BookRestOut],
+#     response_description="Planned rest scheduled.",
+#     responses=documented_errors(
+#         {
+#             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+#             status.HTTP_409_CONFLICT: "The planned rest violates a gamification rule.",
+#         }
+#     ),
+# )
+# async def book_rest(
+#     payload: dtos.BookRestIn,
+#     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+#     service: Annotated[
+#         application.GamificationService,
+#         Depends(dependencies.get_gamification_service),
+#     ],
+# ) -> HTTPResponse[dtos.BookRestOut]:
+#     try:
+#         rest_id = await service.schedule_rest(
+#             user_id=domain.UserId(identity.user_id),
+#             start_date=payload.start_date,
+#             end_date=payload.end_date,
+#         )
+#     except Exception as error:
+#         _raise_http(error)
+#
+#     return HTTPResponse(
+#         success=True,
+#         message="Planned rest scheduled.",
+#         data=dtos.BookRestOut(rest_id=rest_id),
+#     )
+#
+#
+# @router.post(
+#     "/recovery-challenges/{challenge_id}/accept",
+#     status_code=status.HTTP_200_OK,
+#     response_model=HTTPResponse[None],
+#     response_description="Recovery challenge accepted.",
+#     responses=documented_errors(
+#         {
+#             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+#             status.HTTP_404_NOT_FOUND: "The recovery challenge was not found.",
+#             status.HTTP_409_CONFLICT: "The recovery challenge cannot be accepted.",
+#         }
+#     ),
+# )
+# async def accept_recovery(
+#     challenge_id: domain.RecoveryChallengeId,
+#     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+#     service: Annotated[
+#         application.GamificationService,
+#         Depends(dependencies.get_gamification_service),
+#     ],
+# ) -> HTTPResponse[None]:
+#     try:
+#         await service.accept_recovery(
+#             user_id=domain.UserId(identity.user_id), challenge_id=challenge_id
+#         )
+#     except Exception as error:
+#         _raise_http(error)
+#
+#     return HTTPResponse(
+#         success=True,
+#         message="Streak recovery challenge accepted.",
+#         data=None,
+#     )

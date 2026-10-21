@@ -11,8 +11,8 @@ from .models import (
     AchievementLevelView,
     LevelView,
     ProfileView,
-    RecoveryView,
-    RestView,
+    # [v2] RecoveryView,
+    # [v2] RestView,
     XPProgressView,
 )
 
@@ -30,7 +30,9 @@ class GamificationQueryService:
     async def get_profile(self, *, user_id: domain.UserId) -> ProfileView:
         async with self._session_maker() as session:
             profile = await self._required_profile(session, user_id)
-            definitions = await self._repo.achievement_definitions(session)
+            definitions = await self._repo.achievement_definitions(
+                session, role=profile.role
+            )
 
         return self._profile_view(profile, definitions)
 
@@ -41,8 +43,9 @@ class GamificationQueryService:
         if progress is None:
             raise domain.InvalidGamificationState("Gamification profile was not found")
 
-        total_xp_half_units, level = progress
-        next_level = next((item for item in domain.LEVELS if item.level > level), None)
+        total_xp_half_units, level, role = progress
+        role_levels = domain.get_levels(role)
+        next_level = next((item for item in role_levels if item.level > level), None)
         return XPProgressView(
             current_xp=(total_xp_half_units + 1) // 2,
             current_level=level,
@@ -68,8 +71,9 @@ class GamificationQueryService:
         profile: domain.UserGamification,
         definitions: tuple[domain.AchievementDefinition, ...],
     ) -> ProfileView:
+        role_levels = domain.get_levels(profile.role)
         next_level_definition = next(
-            (item for item in domain.LEVELS if item.level > profile.level), None
+            (item for item in role_levels if item.level > profile.level), None
         )
 
         def achievement_level(
@@ -85,8 +89,15 @@ class GamificationQueryService:
                 reward_frozen_days=item.reward_frozen_days,
             )
 
-        rest = profile.open_rest
-        recovery = profile.open_recovery
+        # [v2] Rest & Recovery for streak - disabled for MVP
+        # rest = profile.open_rest
+        # recovery = profile.open_recovery
+
+        applicable_codes = (
+            (domain.AchievementCode.CONSISTENCY, domain.AchievementCode.REFERRALS)
+            if profile.role is domain.GamificationRole.STUDENT
+            else (domain.AchievementCode.REFERRALS, domain.AchievementCode.STUDENTS)
+        )
 
         return ProfileView(
             user_id=profile.user_id,
@@ -100,34 +111,43 @@ class GamificationQueryService:
                 if next_level_definition is not None
                 else None
             ),
-            streak_days=profile.streak_days,
-            frozen_days=profile.frozen_days,
-            rest=(
-                RestView(
-                    rest_id=rest.rest_id,
-                    start_date=rest.start_date,
-                    end_date=rest.end_date,
-                    status=rest.status,
-                )
-                if rest is not None and rest.status is not domain.RestStatus.COMPLETED
-                else None
+            streak_days=(
+                profile.streak_days
+                if profile.role is domain.GamificationRole.STUDENT
+                else 0
             ),
-            recovery=(
-                RecoveryView(
-                    challenge_id=recovery.challenge_id,
-                    code=recovery.code,
-                    status=recovery.status,
-                    recoverable_streak=recovery.recoverable_streak,
-                    progress=recovery.progress,
-                    required_sessions=3,
-                    acceptance_deadline=recovery.acceptance_deadline,
-                    completion_deadline=recovery.completion_deadline,
-                )
-                if recovery is not None
-                and recovery.status
-                in (domain.RecoveryStatus.OFFERED, domain.RecoveryStatus.ACTIVE)
-                else None
+            frozen_days=(
+                profile.frozen_days
+                if profile.role is domain.GamificationRole.STUDENT
+                else 0
             ),
+            # [v2] Rest & Recovery for streak - disabled for MVP
+            # rest=(
+            #     RestView(
+            #         rest_id=rest.rest_id,
+            #         start_date=rest.start_date,
+            #         end_date=rest.end_date,
+            #         status=rest.status,
+            #     )
+            #     if rest is not None and rest.status is not domain.RestStatus.COMPLETED
+            #     else None
+            # ),
+            # recovery=(
+            #     RecoveryView(
+            #         challenge_id=recovery.challenge_id,
+            #         code=recovery.code,
+            #         status=recovery.status,
+            #         recoverable_streak=recovery.recoverable_streak,
+            #         progress=recovery.progress,
+            #         required_sessions=3,
+            #         acceptance_deadline=recovery.acceptance_deadline,
+            #         completion_deadline=recovery.completion_deadline,
+            #     )
+            #     if recovery is not None
+            #     and recovery.status
+            #     in (domain.RecoveryStatus.OFFERED, domain.RecoveryStatus.ACTIVE)
+            #     else None
+            # ),
             achievements=tuple(
                 GamificationQueryService._achievement_family_view(
                     profile=profile,
@@ -135,7 +155,7 @@ class GamificationQueryService:
                     definitions=definitions,
                     achievement_level=achievement_level,
                 )
-                for code in domain.AchievementCode
+                for code in applicable_codes
             ),
         )
 
@@ -171,14 +191,17 @@ class GamificationQueryService:
             ),
             None,
         )
-        progress = (
-            profile.streak_days
-            if code is domain.AchievementCode.CONSISTENCY
-            else profile.activated_invite_count
-        )
+        if code is domain.AchievementCode.CONSISTENCY:
+            progress = profile.streak_days
+        elif code is domain.AchievementCode.STUDENTS:
+            progress = profile.assigned_student_count
+        else:
+            progress = profile.activated_invite_count
+
         return AchievementFamilyView(
             code=code,
             progress=progress,
             current=achievement_level(current_definition),
             next=achievement_level(next_definition),
         )
+

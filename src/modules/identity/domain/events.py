@@ -2,7 +2,7 @@ from dataclasses import dataclass
 
 from src.shared.const import DomainEvent
 
-from .types import CurriculumId, OtpChallengeId, UserId
+from .types import CurriculumId, OtpChallengeId, PlatformRole, UserId
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -14,6 +14,8 @@ class UserRegistered(DomainEvent):
 @dataclass(frozen=True, kw_only=True)
 class UserActivated(DomainEvent):
     user_id: UserId
+    role: PlatformRole = PlatformRole.USER
+
 
 
 @dataclass(frozen=True, kw_only=True)

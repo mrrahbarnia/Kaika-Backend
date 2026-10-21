@@ -1,18 +1,19 @@
-from datetime import date, datetime
+# [v2] from datetime import date, datetime
 from typing import Annotated
 
 from pydantic import BaseModel, Field
 
 from .... import domain
 
-TehranCalendarDate = Annotated[
-    date,
-    Field(description="Gregorian calendar date interpreted in Asia/Tehran."),
-]
-UtcDeadline = Annotated[
-    datetime,
-    Field(description="Timezone-aware UTC deadline."),
-]
+# [v2] Rest & Recovery for streak - disabled for MVP
+# TehranCalendarDate = Annotated[
+#     date,
+#     Field(description="Gregorian calendar date interpreted in Asia/Tehran."),
+# ]
+# UtcDeadline = Annotated[
+#     datetime,
+#     Field(description="Timezone-aware UTC deadline."),
+# ]
 
 
 class LevelOut(BaseModel):
@@ -34,22 +35,23 @@ class AchievementFamilyOut(BaseModel):
     next: AchievementLevelOut | None
 
 
-class RestOut(BaseModel):
-    rest_id: domain.RestId
-    start_date: TehranCalendarDate
-    end_date: TehranCalendarDate
-    status: domain.RestStatus
-
-
-class RecoveryOut(BaseModel):
-    challenge_id: domain.RecoveryChallengeId
-    code: domain.RecoveryChallengeCode
-    status: domain.RecoveryStatus
-    recoverable_streak: int
-    progress: int
-    required_sessions: int
-    acceptance_deadline: UtcDeadline
-    completion_deadline: UtcDeadline | None
+# [v2] Rest & Recovery for streak - disabled for MVP
+# class RestOut(BaseModel):
+#     rest_id: domain.RestId
+#     start_date: TehranCalendarDate
+#     end_date: TehranCalendarDate
+#     status: domain.RestStatus
+#
+#
+# class RecoveryOut(BaseModel):
+#     challenge_id: domain.RecoveryChallengeId
+#     code: domain.RecoveryChallengeCode
+#     status: domain.RecoveryStatus
+#     recoverable_streak: int
+#     progress: int
+#     required_sessions: int
+#     acceptance_deadline: UtcDeadline
+#     completion_deadline: UtcDeadline | None
 
 
 class ProfileOut(BaseModel):
@@ -59,8 +61,9 @@ class ProfileOut(BaseModel):
     next_level: LevelOut | None
     streak_days: int
     frozen_days: int
-    rest: RestOut | None
-    recovery: RecoveryOut | None
+    # [v2] Rest & Recovery for streak - disabled for MVP
+    # rest: RestOut | None
+    # recovery: RecoveryOut | None
     achievements: tuple[AchievementFamilyOut, ...]
 
 
@@ -90,10 +93,11 @@ class XPProgressOut(BaseModel):
     ]
 
 
-class BookRestIn(BaseModel):
-    start_date: TehranCalendarDate
-    end_date: TehranCalendarDate
-
-
-class BookRestOut(BaseModel):
-    rest_id: domain.RestId
+# [v2] Rest & Recovery for streak - disabled for MVP
+# class BookRestIn(BaseModel):
+#     start_date: TehranCalendarDate
+#     end_date: TehranCalendarDate
+#
+#
+# class BookRestOut(BaseModel):
+#     rest_id: domain.RestId

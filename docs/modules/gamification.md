@@ -13,19 +13,30 @@ stores foreign user and Study session identifiers but never reads or mutates
 Identity or Study tables. It consumes public events through the Events Outbox and
 publishes its own past-tense facts in the same transaction as state changes.
 
+## Roles and Progression
+
+Gamification defines two user groups with distinct progression and mechanics:
+1. **Student** (`USER` platform role in Identity / token payload)
+2. **Counselor** (`COUNSELOR` or `ADMIN` platform role in Identity / token payload)
+
+### Level Progression
+
+- Cumulative public XP thresholds for **Student**: level 1 at 0, level 2 at 50, level 3 at 100, level 4 at 300, and level 5 at 600.
+- Cumulative public XP thresholds for **Counselor**: level 1 at 0, level 2 at 25, level 3 at 50, level 4 at 150, and level 5 at 300.
+- Levels never decrease and have no rewards in MVP.
+- Counselors gain XP exclusively through achievements (`REFERRALS` and `STUDENTS`). Study sessions do not grant XP or advance streaks for counselors.
+- Daily consistency streaks, frozen days, planned rests, and streak recovery challenges are exclusive to students. For counselors, streak and frozen counters remain 0, and rest/recovery endpoints reject requests.
+
 ## MVP Progression
 
 - `Asia/Tehran` defines Gregorian streak dates, frozen-day month boundaries, and
   planned-rest dates. Persisted timestamps and duration-based deadlines remain
   timezone-aware UTC.
-- Every ended Study session is evaluated for XP independently of streak and
+- Every ended Study session by a student is evaluated for XP independently of streak and
   recovery rules. It grants one half-XP unit per completed minute, capped at 240
   eligible minutes per session. Half units accumulate exactly; the public XP value
   and level calculation round a remaining half upward. The 20-minute daily streak
   threshold is never an XP eligibility threshold.
-- Levels use cumulative public XP thresholds: level 1 at 0, level 2 at 100, level
-  3 at 300, level 4 at 600, and level 5 at 1000. Levels never decrease and have no
-  rewards in MVP.
 - Study qualifies a Tehran calendar date for streak purposes after 20 cumulative
   minutes across all Study sessions assigned to that date. Session time spanning
   Tehran midnight is split across the Tehran dates actually studied. Reaching the
@@ -103,22 +114,28 @@ serving requests and preserves existing rows, including changed or disabled valu
 Changes to existing definitions remain controlled database operations. Redis is not
 used for achievement configuration.
 
-`CONSISTENCY` measures streak days. `REFERRALS` measures the number of distinct
-invited accounts that completed activation. Initial referral levels are one, five,
-and ten activated invites, granting 50, 150, and 300 XP respectively. Disabled
-levels are not newly earned, while already-earned achievements remain part of the
-user's history.
+`CONSISTENCY` measures streak days (Student-only). `REFERRALS` measures the number of distinct
+invited accounts that completed activation (Students and Counselors). Initial referral levels are one, five,
+and ten activated invites, granting 50, 150, and 300 XP respectively. `STUDENTS` measures the cumulative
+number of distinct accepted students (Counselor-only). Initial student levels are one, five, and ten
+accepted students, granting 50, 150, and 300 XP respectively. Disabled levels are not newly earned,
+while already-earned achievements remain part of the user's history.
 
 Gamification consumes the inviter and invitee identifiers from Identity's
 `InvitedUserActivated` fact. It stores an immutable projection unique by invitee,
 increments the inviter's profile under lock, and evaluates referral definitions in
 the same transaction. Delivery and semantic duplicates are no-ops.
 
+For counselors, Gamification consumes counselor and student identifiers from CounselorRelations'
+`StudentInvitationAccepted` fact. It stores an immutable projection unique by (counselor, student),
+increments the counselor's assigned student count under lock, and evaluates student achievement definitions
+in the same transaction.
+
 ## Incoming and Outgoing Events
 
-Gamification consumes `UserActivated`, `InvitedUserActivated`, and
-`StudySessionCompleted`. Handlers own their PostgreSQL transactions and use a
-durable event receipt in the same transaction as all resulting changes.
+Gamification consumes `UserActivated` (with user role), `InvitedUserActivated`,
+`StudentInvitationAccepted`, and `StudySessionCompleted`. Handlers own their PostgreSQL transactions
+and use a durable event receipt in the same transaction as all resulting changes.
 
 Public facts include `XPGranted`, `UserLeveledUp`, `StreakAdvanced`,
 `FrozenDayConsumed`, `FrozenDaysRefilled`, `PlannedRestScheduled`,
@@ -137,8 +154,8 @@ module-owned `GamificationApplicationError` based on `MessageError`, never
 
 Authenticated users may read their profile, book a planned rest, and accept their
 offered recovery challenge. The profile returns rounded XP, current and next level,
-streak and frozen balance, open rest and recovery state, and for every achievement
-family its current progress, highest earned level, and exactly the next enabled
+streak and frozen balance (0 for counselors), open rest and recovery state (null for counselors), and for every achievement
+family applicable to the user's role its current progress, highest earned level, and exactly the next enabled
 locked level. Planned-rest `start_date` and `end_date` are Gregorian calendar dates
 interpreted in `Asia/Tehran`; recovery deadline timestamps are timezone-aware UTC.
 Authenticated users may also retrieve their rounded current XP, current level,

@@ -26,9 +26,9 @@ def get_gamification_service(
         daily_study_minutes=settings.DAILY_STUDY_MINUTES,
         xp_half_units_per_minute=settings.xp_half_units_per_minute,
         max_xp_session_minutes=settings.MAX_XP_SESSION_MINUTES,
-        rest_max_days=settings.REST_MAX_DAYS,
-        rest_lead_hours=settings.REST_LEAD_HOURS,
-        rest_cooldown_days=settings.REST_COOLDOWN_DAYS,
+        # [v2] rest_max_days=settings.REST_MAX_DAYS,
+        # [v2] rest_lead_hours=settings.REST_LEAD_HOURS,
+        # [v2] rest_cooldown_days=settings.REST_COOLDOWN_DAYS,
         finalization_grace_minutes=settings.FINALIZATION_GRACE_MINUTES,
     )
 

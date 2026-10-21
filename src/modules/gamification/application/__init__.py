@@ -3,8 +3,9 @@ from .models import (
     AchievementLevelView,
     LevelView,
     ProfileView,
-    RecoveryView,
-    RestView,
+    # [v2] Rest & Recovery for streak - disabled for MVP
+    # RecoveryView,
+    # RestView,
     XPProgressView,
 )
 from .queries import GamificationQueryService
@@ -18,7 +19,8 @@ __all__ = [
     "GamificationService",
     "LevelView",
     "ProfileView",
-    "RecoveryView",
-    "RestView",
+    # [v2] Rest & Recovery for streak - disabled for MVP
+    # "RecoveryView",
+    # "RestView",
     "XPProgressView",
 ]

@@ -9,13 +9,19 @@ class InvalidGamificationState(GamificationError):
     default_message = "invalid gamification state"
 
 
-class PlannedRestNotAllowed(GamificationError):
-    default_message = "planned rest is not allowed"
+class RoleActionNotAllowed(GamificationError):
+    default_message = "action is not allowed for this user role"
 
 
-class RecoveryChallengeNotFound(GamificationError):
-    default_message = "recovery challenge not found"
 
-
-class RecoveryChallengeNotAllowed(GamificationError):
-    default_message = "recovery challenge action is not allowed"
+# [v2] Rest & Recovery for streak - disabled for MVP
+# class PlannedRestNotAllowed(GamificationError):
+#     default_message = "planned rest is not allowed"
+#
+#
+# class RecoveryChallengeNotFound(GamificationError):
+#     default_message = "recovery challenge not found"
+#
+#
+# class RecoveryChallengeNotAllowed(GamificationError):
+#     default_message = "recovery challenge action is not allowed"

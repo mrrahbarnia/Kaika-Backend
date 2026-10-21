@@ -46,9 +46,10 @@ class GamificationService:
         daily_study_minutes: int,
         xp_half_units_per_minute: int,
         max_xp_session_minutes: int,
-        rest_max_days: int,
-        rest_lead_hours: int,
-        rest_cooldown_days: int,
+        # [v2] Rest & Recovery for streak - disabled for MVP
+        # rest_max_days: int,
+        # rest_lead_hours: int,
+        # rest_cooldown_days: int,
         finalization_grace_minutes: int,
     ) -> None:
         self._repo = repo
@@ -58,25 +59,36 @@ class GamificationService:
         self._daily_study_seconds = daily_study_minutes * 60
         self._xp_half_units_per_minute = xp_half_units_per_minute
         self._max_xp_session_minutes = max_xp_session_minutes
-        self._rest_max_days = rest_max_days
-        self._rest_lead_hours = rest_lead_hours
-        self._rest_cooldown_days = rest_cooldown_days
+        # [v2] Rest & Recovery for streak - disabled for MVP
+        # self._rest_max_days = rest_max_days
+        # self._rest_lead_hours = rest_lead_hours
+        # self._rest_cooldown_days = rest_cooldown_days
         self._finalization_grace_minutes = finalization_grace_minutes
 
     async def ensure_profile(
-        self, *, user_id: domain.UserId, at: datetime | None = None
+        self,
+        *,
+        user_id: domain.UserId,
+        role: domain.GamificationRole = domain.GamificationRole.STUDENT,
+        at: datetime | None = None,
     ) -> None:
         now = at or utc_now()
         async with self._session_maker.begin() as session:
             await self._repo.ensure_profile(
                 session,
                 user_id=user_id,
+                role=role,
                 max_frozen_days=self._max_frozen_days,
                 at=now,
             )
 
     async def process_user_activated(
-        self, *, event_id: UUID, user_id: domain.UserId, occurred_at: datetime
+        self,
+        *,
+        event_id: UUID,
+        user_id: domain.UserId,
+        role: domain.GamificationRole = domain.GamificationRole.STUDENT,
+        occurred_at: datetime,
     ) -> None:
         async with self._session_maker.begin() as session:
             if not await self._repo.add_receipt(
@@ -90,6 +102,7 @@ class GamificationService:
             await self._repo.ensure_profile(
                 session,
                 user_id=user_id,
+                role=role,
                 max_frozen_days=self._max_frozen_days,
                 at=occurred_at,
             )
@@ -124,12 +137,71 @@ class GamificationService:
             profile.record_activated_invite(at=occurred_at)
 
             definitions = await self._repo.achievement_definitions(
-                session, code=domain.AchievementCode.REFERRALS
+                session,
+                role=profile.role,
+                code=domain.AchievementCode.REFERRALS,
             )
 
             newly_earned = profile.evaluate_achievements(
                 code=domain.AchievementCode.REFERRALS,
                 progress=profile.activated_invite_count,
+                definitions=definitions,
+                at=occurred_at,
+            )
+            await self._apply_achievement_rewards(
+                session,
+                profile=profile,
+                definitions=newly_earned,
+                at=occurred_at,
+            )
+            await self._save_with_events(session, profile)
+
+    async def process_student_invitation_accepted(
+        self,
+        *,
+        event_id: UUID,
+        counselor_id: domain.UserId,
+        student_id: domain.UserId,
+        occurred_at: datetime,
+    ) -> None:
+        async with self._session_maker.begin() as session:
+            if not await self._repo.add_receipt(
+                session,
+                event_id=event_id,
+                handler_name="process_student_invitation_accepted",
+                processed_at=utc_now(),
+            ):
+                return
+
+            await self._repo.ensure_profile(
+                session,
+                user_id=counselor_id,
+                role=domain.GamificationRole.COUNSELOR,
+                max_frozen_days=self._max_frozen_days,
+                at=occurred_at,
+            )
+
+            if not await self._repo.add_counselor_student(
+                session,
+                event_id=event_id,
+                counselor_id=counselor_id,
+                student_id=student_id,
+                assigned_at=occurred_at,
+            ):
+                return
+
+            profile = await self._required_profile(session, counselor_id)
+            profile.record_assigned_student(at=occurred_at)
+
+            definitions = await self._repo.achievement_definitions(
+                session,
+                role=domain.GamificationRole.COUNSELOR,
+                code=domain.AchievementCode.STUDENTS,
+            )
+
+            newly_earned = profile.evaluate_achievements(
+                code=domain.AchievementCode.STUDENTS,
+                progress=profile.assigned_student_count,
                 definitions=definitions,
                 at=occurred_at,
             )
@@ -175,7 +247,11 @@ class GamificationService:
             )
 
             profile = await self._required_profile(session, user_id)
+            if profile.role is domain.GamificationRole.COUNSELOR:
+                return
+
             if not await self._repo.add_study_session(
+
                 session,
                 event_id=event_id,
                 session_id=session_id,
@@ -241,30 +317,31 @@ class GamificationService:
                             qualified_at=completed_at,
                         )
 
-            recovery = profile.open_recovery
-            if (
-                (recovery is not None)
-                and (recovery.status is domain.RecoveryStatus.ACTIVE)
-                and (domain.streak_date(completed_at) > profile.last_finalized_date)
-                and (recovery.accepted_at is not None)
-                and (recovery.completion_deadline is not None)
-                and (
-                    recovery.accepted_at <= completed_at <= recovery.completion_deadline
-                )
-                and domain.qualifies_study_recovery_session(
-                    duration_seconds=duration_seconds
-                )
-                and await self._repo.add_recovery_session(
-                    session,
-                    challenge_id=recovery.challenge_id,
-                    session_id=session_id,
-                    completed_at=completed_at,
-                    duration_seconds=duration_seconds,
-                )
-            ):
-                profile.set_recovery_progress(
-                    progress=recovery.progress + 1, at=completed_at
-                )
+            # [v2] Rest & Recovery for streak - disabled for MVP
+            # recovery = profile.open_recovery
+            # if (
+            #     (recovery is not None)
+            #     and (recovery.status is domain.RecoveryStatus.ACTIVE)
+            #     and (domain.streak_date(completed_at) > profile.last_finalized_date)
+            #     and (recovery.accepted_at is not None)
+            #     and (recovery.completion_deadline is not None)
+            #     and (
+            #         recovery.accepted_at <= completed_at <= recovery.completion_deadline
+            #     )
+            #     and domain.qualifies_study_recovery_session(
+            #         duration_seconds=duration_seconds
+            #     )
+            #     and await self._repo.add_recovery_session(
+            #         session,
+            #         challenge_id=recovery.challenge_id,
+            #         session_id=session_id,
+            #         completed_at=completed_at,
+            #         duration_seconds=duration_seconds,
+            #     )
+            # ):
+            #     profile.set_recovery_progress(
+            #         progress=recovery.progress + 1, at=completed_at
+            #     )
             await self._reconcile_pending_qualifications(
                 session, profile=profile, at=processed_at
             )
@@ -320,38 +397,39 @@ class GamificationService:
             )
             await self._save_with_events(session, profile)
 
-    async def schedule_rest(
-        self, *, user_id: domain.UserId, start_date: date, end_date: date
-    ) -> domain.RestId:
-        now = utc_now()
-        rest_id = domain.RestId(uuid7())
-
-        async with self._session_maker.begin() as session:
-            profile = await self._required_profile(session, user_id)
-            previous_start = await self._repo.previous_rest_start(session, user_id)
-
-            profile.schedule_rest(
-                rest_id=rest_id,
-                start_date=start_date,
-                end_date=end_date,
-                now=now,
-                max_days=self._rest_max_days,
-                lead_hours=self._rest_lead_hours,
-                cooldown_days=self._rest_cooldown_days,
-                previous_rest_start=previous_start,
-            )
-            await self._save_with_events(session, profile)
-
-        return rest_id
-
-    async def accept_recovery(
-        self, *, user_id: domain.UserId, challenge_id: domain.RecoveryChallengeId
-    ) -> None:
-        now = utc_now()
-        async with self._session_maker.begin() as session:
-            profile = await self._required_profile(session, user_id)
-            profile.accept_recovery(challenge_id=challenge_id, at=now)
-            await self._save_with_events(session, profile)
+    # [v2] Rest & Recovery for streak - disabled for MVP
+    # async def schedule_rest(
+    #     self, *, user_id: domain.UserId, start_date: date, end_date: date
+    # ) -> domain.RestId:
+    #     now = utc_now()
+    #     rest_id = domain.RestId(uuid7())
+    #
+    #     async with self._session_maker.begin() as session:
+    #         profile = await self._required_profile(session, user_id)
+    #         previous_start = await self._repo.previous_rest_start(session, user_id)
+    #
+    #         profile.schedule_rest(
+    #             rest_id=rest_id,
+    #             start_date=start_date,
+    #             end_date=end_date,
+    #             now=now,
+    #             max_days=self._rest_max_days,
+    #             lead_hours=self._rest_lead_hours,
+    #             cooldown_days=self._rest_cooldown_days,
+    #             previous_rest_start=previous_start,
+    #         )
+    #         await self._save_with_events(session, profile)
+    #
+    #     return rest_id
+    #
+    # async def accept_recovery(
+    #     self, *, user_id: domain.UserId, challenge_id: domain.RecoveryChallengeId
+    # ) -> None:
+    #     now = utc_now()
+    #     async with self._session_maker.begin() as session:
+    #         profile = await self._required_profile(session, user_id)
+    #         profile.accept_recovery(challenge_id=challenge_id, at=now)
+    #         await self._save_with_events(session, profile)
 
     async def run_maintenance(
         self, *, at: datetime | None = None, batch_size: int = 100
@@ -393,16 +471,23 @@ class GamificationService:
         through: date,
         now: datetime,
     ) -> None:
+        if profile.role is domain.GamificationRole.COUNSELOR:
+            profile.last_finalized_date = max(profile.last_finalized_date, through)
+            profile.last_reconciled_date = max(profile.last_reconciled_date, through)
+            return
+
         day = profile.last_finalized_date + timedelta(days=1)
+
         while day <= through:
             decision_at = domain.streak_day_start_utc(day + timedelta(days=1))
             decision_at += timedelta(minutes=self._finalization_grace_minutes)
-            if profile.expire_recovery(at=decision_at):
-                # Persist the terminal row before removing it from the aggregate's
-                # open slot, allowing a later break in the same catch-up run to
-                # create a new recovery offer.
-                await self._repo.update_profile(session, profile)
-                profile.discard_terminal_recovery()
+            # [v2] Rest & Recovery for streak - disabled for MVP
+            # if profile.expire_recovery(at=decision_at):
+            #     # Persist the terminal row before removing it from the aggregate's
+            #     # open slot, allowing a later break in the same catch-up run to
+            #     # create a new recovery offer.
+            #     await self._repo.update_profile(session, profile)
+            #     profile.discard_terminal_recovery()
             if day > profile.last_reconciled_date:
                 decision = await self._repo.get_streak_day_decision(
                     session, user_id=profile.user_id, activity_date=day
@@ -429,7 +514,8 @@ class GamificationService:
                 profile.refill_frozen_days(
                     maximum=self._max_frozen_days, at=decision_at
                 )
-            profile.refresh_rest_status(day=next_day, at=decision_at)
+            # [v2] Rest & Recovery for streak - disabled for MVP
+            # profile.refresh_rest_status(day=next_day, at=decision_at)
             day = next_day
         await self._reconcile_pending_qualifications(session, profile=profile, at=now)
 
@@ -440,8 +526,12 @@ class GamificationService:
         profile: domain.UserGamification,
         at: datetime,
     ) -> None:
+        if profile.role is domain.GamificationRole.COUNSELOR:
+            return
+
         while True:
             day = profile.last_reconciled_date + timedelta(days=1)
+
             decision = await self._repo.get_streak_day_decision(
                 session, user_id=profile.user_id, activity_date=day
             )
@@ -467,18 +557,20 @@ class GamificationService:
         qualified: bool,
         at: datetime,
     ) -> None:
-        is_paused = await self._repo.rest_covers(
-            session, user_id=profile.user_id, day=day
-        ) or self._profile_recovery_covers(profile=profile, day=day)
-        if not is_paused:
-            is_paused = await self._repo.recovery_covers(
-                session, user_id=profile.user_id, day=day
-            )
+        # [v2] Rest & Recovery for streak - disabled for MVP
+        # is_paused = await self._repo.rest_covers(
+        #     session, user_id=profile.user_id, day=day
+        # ) or self._profile_recovery_covers(profile=profile, day=day)
+        # if not is_paused:
+        #     is_paused = await self._repo.recovery_covers(
+        #         session, user_id=profile.user_id, day=day
+        #     )
+        is_paused = False
         status = profile.reconcile_streak_day(
             day=day,
             qualified=qualified,
             paused=is_paused,
-            challenge_id=domain.RecoveryChallengeId(uuid7()),
+            # [v2] challenge_id=domain.RecoveryChallengeId(uuid7()),
             at=at,
         )
         await self._repo.resolve_streak_day(
@@ -503,21 +595,22 @@ class GamificationService:
             session, profile=profile, definitions=newly_earned, at=at
         )
 
-    @staticmethod
-    def _profile_recovery_covers(
-        *, profile: domain.UserGamification, day: date
-    ) -> bool:
-        recovery = profile.open_recovery
-        if recovery is None:
-            return False
-        day_start = domain.streak_day_start_utc(day)
-        day_end = domain.streak_day_start_utc(day + timedelta(days=1))
-        end = (
-            recovery.completed_at
-            or recovery.completion_deadline
-            or recovery.acceptance_deadline
-        )
-        return recovery.offered_at < day_end and end >= day_start
+    # [v2] Rest & Recovery for streak - disabled for MVP
+    # @staticmethod
+    # def _profile_recovery_covers(
+    #     *, profile: domain.UserGamification, day: date
+    # ) -> bool:
+    #     recovery = profile.open_recovery
+    #     if recovery is None:
+    #         return False
+    #     day_start = domain.streak_day_start_utc(day)
+    #     day_end = domain.streak_day_start_utc(day + timedelta(days=1))
+    #     end = (
+    #         recovery.completed_at
+    #         or recovery.completion_deadline
+    #         or recovery.acceptance_deadline
+    #     )
+    #     return recovery.offered_at < day_end and end >= day_start
 
     async def _apply_achievement_rewards(
         self,
