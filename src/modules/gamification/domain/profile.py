@@ -22,6 +22,7 @@ from .policies import streak_date  # [v2] streak_day_start_utc
 from .types import (
     GamificationRole,
     UserId,
+    XPGrantReason,
     XPTransactionId,  # RecoveryChallengeId, RestId
 )
 
@@ -53,8 +54,10 @@ class UserGamification(AggregateRoot):
         self.total_xp_half_units = 0
         self.level = 1
         self.streak_days = 0
+        self.longest_streak_days = 0
         self.activated_invite_count = 0
-        self.assigned_student_count = 0
+        self.current_student_count = 0
+        self.peak_student_count = 0
         self.frozen_days = max_frozen_days if role is GamificationRole.STUDENT else 0
         self.last_finalized_date = streak_date(created_at) - timedelta(days=1)
         self.last_reconciled_date = self.last_finalized_date
@@ -75,8 +78,10 @@ class UserGamification(AggregateRoot):
         total_xp_half_units: int,
         level: int,
         streak_days: int,
+        longest_streak_days: int = 0,
         activated_invite_count: int,
-        assigned_student_count: int = 0,
+        current_student_count: int = 0,
+        peak_student_count: int = 0,
         frozen_days: int,
         last_finalized_date: date,
         last_reconciled_date: date,
@@ -94,11 +99,15 @@ class UserGamification(AggregateRoot):
             min(
                 total_xp_half_units,
                 streak_days,
+                longest_streak_days,
                 activated_invite_count,
-                assigned_student_count,
+                current_student_count,
+                peak_student_count,
                 frozen_days,
             )
             < 0
+            or longest_streak_days < streak_days
+            or peak_student_count < current_student_count
             or level < 1
             or last_reconciled_date < last_finalized_date
         ):
@@ -111,8 +120,10 @@ class UserGamification(AggregateRoot):
         instance.total_xp_half_units = total_xp_half_units
         instance.level = level
         instance.streak_days = streak_days
+        instance.longest_streak_days = longest_streak_days
         instance.activated_invite_count = activated_invite_count
-        instance.assigned_student_count = assigned_student_count
+        instance.current_student_count = current_student_count
+        instance.peak_student_count = peak_student_count
         instance.frozen_days = frozen_days
         instance.last_finalized_date = last_finalized_date
         instance.last_reconciled_date = last_reconciled_date
@@ -135,7 +146,7 @@ class UserGamification(AggregateRoot):
         *,
         transaction_id: XPTransactionId,
         amount_half_units: int,
-        reason: str,
+        reason: XPGrantReason,
         at: datetime,
     ) -> None:
         _validate_utc(at)
@@ -170,7 +181,6 @@ class UserGamification(AggregateRoot):
                         occurred_at=at,
                     )
                 )
-
 
     def reconcile_streak_day(
         self,
@@ -215,6 +225,7 @@ class UserGamification(AggregateRoot):
             return StreakDayStatus.BROKEN
 
         self.streak_days += 1
+        self.longest_streak_days = max(self.longest_streak_days, self.streak_days)
         self.updated_at = at
         self._record(
             events.StreakAdvanced(
@@ -259,11 +270,21 @@ class UserGamification(AggregateRoot):
         _validate_utc(at)
 
         if self.role is not GamificationRole.COUNSELOR:
-            raise errors.RoleActionNotAllowed(
-                "only counselors track assigned students"
-            )
+            raise errors.RoleActionNotAllowed("only counselors track assigned students")
 
-        self.assigned_student_count += 1
+        self.current_student_count += 1
+        self.peak_student_count = max(
+            self.peak_student_count, self.current_student_count
+        )
+        self.updated_at = at
+
+    def record_disconnected_student(self, *, at: datetime) -> None:
+        _validate_utc(at)
+
+        if self.role is not GamificationRole.COUNSELOR:
+            raise errors.RoleActionNotAllowed("only counselors track assigned students")
+
+        self.current_student_count = max(0, self.current_student_count - 1)
         self.updated_at = at
 
     def evaluate_achievements(
@@ -356,7 +377,6 @@ class UserGamification(AggregateRoot):
 
         self.frozen_days = min(maximum, self.frozen_days + amount)
         self.updated_at = at
-
 
     # [v2] Rest & Recovery for streak - disabled for MVP
     # def schedule_rest(

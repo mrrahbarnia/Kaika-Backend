@@ -114,7 +114,7 @@ def test_half_xp_accumulates_before_public_rounding_and_levels_can_be_crossed() 
     aggregate.grant_xp(
         transaction_id=domain.XPTransactionId(uuid4()),
         amount_half_units=1,
-        reason="study_session_completed",
+        reason=domain.XPGrantReason.STUDY_SESSION_COMPLETED,
         at=NOW,
     )
     assert aggregate.total_xp_half_units == 1
@@ -123,7 +123,7 @@ def test_half_xp_accumulates_before_public_rounding_and_levels_can_be_crossed() 
     aggregate.grant_xp(
         transaction_id=domain.XPTransactionId(uuid4()),
         amount_half_units=1999,
-        reason="test",
+        reason=domain.XPGrantReason.EXAM_ANALYSIS_COMPLETED,
         at=NOW,
     )
 
@@ -417,7 +417,7 @@ def test_counselor_level_progression_with_lower_xp_thresholds() -> None:
     aggregate.grant_xp(
         transaction_id=domain.XPTransactionId(uuid4()),
         amount_half_units=50,
-        reason="achievement_reward",
+        reason=domain.XPGrantReason.ACHIEVEMENT_REWARD,
         at=NOW,
     )
     assert aggregate.public_xp == 25
@@ -427,7 +427,7 @@ def test_counselor_level_progression_with_lower_xp_thresholds() -> None:
     aggregate.grant_xp(
         transaction_id=domain.XPTransactionId(uuid4()),
         amount_half_units=50,
-        reason="achievement_reward",
+        reason=domain.XPGrantReason.ACHIEVEMENT_REWARD,
         at=NOW + timedelta(minutes=1),
     )
     assert aggregate.public_xp == 50
@@ -437,7 +437,7 @@ def test_counselor_level_progression_with_lower_xp_thresholds() -> None:
     aggregate.grant_xp(
         transaction_id=domain.XPTransactionId(uuid4()),
         amount_half_units=200,
-        reason="achievement_reward",
+        reason=domain.XPGrantReason.ACHIEVEMENT_REWARD,
         at=NOW + timedelta(minutes=2),
     )
     assert aggregate.public_xp == 150
@@ -447,7 +447,7 @@ def test_counselor_level_progression_with_lower_xp_thresholds() -> None:
     aggregate.grant_xp(
         transaction_id=domain.XPTransactionId(uuid4()),
         amount_half_units=300,
-        reason="achievement_reward",
+        reason=domain.XPGrantReason.ACHIEVEMENT_REWARD,
         at=NOW + timedelta(minutes=3),
     )
     assert aggregate.public_xp == 300
@@ -488,13 +488,14 @@ def test_counselor_student_achievements_milestones() -> None:
         earned.extend(
             aggregate.evaluate_achievements(
                 code=domain.AchievementCode.STUDENTS,
-                progress=aggregate.assigned_student_count,
+                progress=aggregate.peak_student_count,
                 definitions=COUNSELOR_STUDENT_DEFINITIONS,
                 at=at,
             )
         )
 
-    assert aggregate.assigned_student_count == 10
+    assert aggregate.current_student_count == 10
+    assert aggregate.peak_student_count == 10
     assert [(item.level, item.reward_xp) for item in earned] == [
         (1, 50),
         (2, 150),
@@ -503,11 +504,53 @@ def test_counselor_student_achievements_milestones() -> None:
 
 
 @pytest.mark.domain
+def test_counselor_student_disconnection_decrements_current_and_preserves_peak() -> None:
+    aggregate = profile(role=domain.GamificationRole.COUNSELOR, frozen_days=0)
+    assert aggregate.current_student_count == 0
+    assert aggregate.peak_student_count == 0
+
+    aggregate.record_assigned_student(at=NOW)
+    aggregate.record_assigned_student(at=NOW + timedelta(minutes=1))
+    aggregate.record_assigned_student(at=NOW + timedelta(minutes=2))
+    assert aggregate.current_student_count == 3
+    assert aggregate.peak_student_count == 3
+
+    # Disconnect 1 student
+    aggregate.record_disconnected_student(at=NOW + timedelta(minutes=3))
+    assert aggregate.current_student_count == 2
+    assert aggregate.peak_student_count == 3
+
+    # Disconnect another student
+    aggregate.record_disconnected_student(at=NOW + timedelta(minutes=4))
+    assert aggregate.current_student_count == 1
+    assert aggregate.peak_student_count == 3
+
+    # Add 1 student -> current = 2, peak is still 3
+    aggregate.record_assigned_student(at=NOW + timedelta(minutes=5))
+    assert aggregate.current_student_count == 2
+    assert aggregate.peak_student_count == 3
+
+    # Add 2 more students -> current = 4, peak advances to 4
+    aggregate.record_assigned_student(at=NOW + timedelta(minutes=6))
+    aggregate.record_assigned_student(at=NOW + timedelta(minutes=7))
+    assert aggregate.current_student_count == 4
+    assert aggregate.peak_student_count == 4
+
+
+@pytest.mark.domain
 def test_student_cannot_record_assigned_students() -> None:
     aggregate = profile(role=domain.GamificationRole.STUDENT)
 
     with pytest.raises(domain.RoleActionNotAllowed):
         aggregate.record_assigned_student(at=NOW)
+
+
+@pytest.mark.domain
+def test_student_cannot_record_disconnected_students() -> None:
+    aggregate = profile(role=domain.GamificationRole.STUDENT)
+
+    with pytest.raises(domain.RoleActionNotAllowed):
+        aggregate.record_disconnected_student(at=NOW)
 
 
 @pytest.mark.domain
@@ -529,4 +572,151 @@ def test_role_scoped_achievements_only_evaluate_for_matching_role() -> None:
         at=NOW,
     )
     assert student_earned == ()
+
+
+@pytest.mark.domain
+def test_longest_streak_days_tracks_maximum_and_persists_after_reset() -> None:
+    aggregate = profile(frozen_days=0)
+    assert aggregate.streak_days == 0
+    assert aggregate.longest_streak_days == 0
+
+    base_day = domain.streak_date(NOW)
+    aggregate.advance_streak(day=base_day, at=NOW)
+    assert aggregate.streak_days == 1
+    assert aggregate.longest_streak_days == 1
+
+    aggregate.advance_streak(day=base_day + timedelta(days=1), at=NOW)
+    assert aggregate.streak_days == 2
+    assert aggregate.longest_streak_days == 2
+
+    # Break the streak (qualified=False with 0 frozen days)
+    status = aggregate.reconcile_streak_day(
+        day=base_day + timedelta(days=2),
+        qualified=False,
+        at=NOW,
+    )
+    assert status is domain.StreakDayStatus.BROKEN
+    assert aggregate.streak_days == 0
+    assert aggregate.longest_streak_days == 2
+
+    # Advance again to 1 day; record should still be 2
+    aggregate.advance_streak(day=base_day + timedelta(days=3), at=NOW)
+    assert aggregate.streak_days == 1
+    assert aggregate.longest_streak_days == 2
+
+    # Advance to 3 days; record should update to 3
+    aggregate.advance_streak(day=base_day + timedelta(days=4), at=NOW)
+    aggregate.advance_streak(day=base_day + timedelta(days=5), at=NOW)
+    assert aggregate.streak_days == 3
+    assert aggregate.longest_streak_days == 3
+
+
+@pytest.mark.domain
+def test_rehydrate_validates_longest_streak_ge_current_streak() -> None:
+    # Valid: longest >= streak
+    aggregate = domain.UserGamification.rehydrate(
+        user_id=domain.UserId(uuid4()),
+        role=domain.GamificationRole.STUDENT,
+        total_xp_half_units=0,
+        level=1,
+        streak_days=5,
+        longest_streak_days=10,
+        activated_invite_count=0,
+        current_student_count=0,
+        peak_student_count=0,
+        frozen_days=2,
+        last_finalized_date=date(2026, 8, 15),
+        last_reconciled_date=date(2026, 8, 15),
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    assert aggregate.streak_days == 5
+    assert aggregate.longest_streak_days == 10
+
+    # Invalid: longest < streak
+    with pytest.raises(domain.InvalidGamificationState):
+        domain.UserGamification.rehydrate(
+            user_id=domain.UserId(uuid4()),
+            role=domain.GamificationRole.STUDENT,
+            total_xp_half_units=0,
+            level=1,
+            streak_days=5,
+            longest_streak_days=4,
+            activated_invite_count=0,
+            current_student_count=0,
+            peak_student_count=0,
+            frozen_days=2,
+            last_finalized_date=date(2026, 8, 15),
+            last_reconciled_date=date(2026, 8, 15),
+            created_at=NOW,
+            updated_at=NOW,
+        )
+
+
+@pytest.mark.domain
+def test_rehydrate_validates_counselor_peak_ge_current() -> None:
+    # Valid: peak >= current
+    aggregate = domain.UserGamification.rehydrate(
+        user_id=domain.UserId(uuid4()),
+        role=domain.GamificationRole.COUNSELOR,
+        total_xp_half_units=0,
+        level=1,
+        streak_days=0,
+        longest_streak_days=0,
+        activated_invite_count=0,
+        current_student_count=3,
+        peak_student_count=5,
+        frozen_days=0,
+        last_finalized_date=date(2026, 8, 15),
+        last_reconciled_date=date(2026, 8, 15),
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    assert aggregate.current_student_count == 3
+    assert aggregate.peak_student_count == 5
+
+    # Invalid: peak < current
+    with pytest.raises(domain.InvalidGamificationState):
+        domain.UserGamification.rehydrate(
+            user_id=domain.UserId(uuid4()),
+            role=domain.GamificationRole.COUNSELOR,
+            total_xp_half_units=0,
+            level=1,
+            streak_days=0,
+            longest_streak_days=0,
+            activated_invite_count=0,
+            current_student_count=5,
+            peak_student_count=4,
+            frozen_days=0,
+            last_finalized_date=date(2026, 8, 15),
+            last_reconciled_date=date(2026, 8, 15),
+            created_at=NOW,
+            updated_at=NOW,
+        )
+
+
+@pytest.mark.domain
+def test_exam_analysis_completed_xp_grant_records_event_with_enum_reason() -> None:
+    aggregate = profile()
+    tx_id = domain.XPTransactionId(uuid4())
+
+    aggregate.grant_xp(
+        transaction_id=tx_id,
+        amount_half_units=100,
+        reason=domain.XPGrantReason.EXAM_ANALYSIS_COMPLETED,
+        at=NOW,
+    )
+
+    assert aggregate.total_xp_half_units == 100
+    assert aggregate.public_xp == 50
+    assert aggregate.level == 2
+
+    xp_events = [
+        event for event in aggregate.events if isinstance(event, domain.XPGranted)
+    ]
+    assert len(xp_events) == 1
+    assert xp_events[0].transaction_id == tx_id
+    assert xp_events[0].amount_half_units == 100
+    assert xp_events[0].reason is domain.XPGrantReason.EXAM_ANALYSIS_COMPLETED
+
 

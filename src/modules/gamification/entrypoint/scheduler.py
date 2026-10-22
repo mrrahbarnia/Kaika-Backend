@@ -30,6 +30,7 @@ def build_service() -> GamificationService:
         daily_study_minutes=settings.DAILY_STUDY_MINUTES,
         xp_half_units_per_minute=settings.xp_half_units_per_minute,
         max_xp_session_minutes=settings.MAX_XP_SESSION_MINUTES,
+        exam_analysis_xp=settings.EXAM_ANALYSIS_XP,
         # [v2] rest_max_days=settings.REST_MAX_DAYS,
         # [v2] rest_lead_hours=settings.REST_LEAD_HOURS,
         # [v2] rest_cooldown_days=settings.REST_COOLDOWN_DAYS,

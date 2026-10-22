@@ -4,7 +4,7 @@ from datetime import date  # [v2] datetime
 from src.shared.const import DomainEvent
 
 from .catalog import AchievementCode  # RecoveryChallengeCode
-from .types import UserId, XPTransactionId  # RecoveryChallengeId, RestId
+from .types import UserId, XPGrantReason, XPTransactionId  # RecoveryChallengeId, RestId
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -12,7 +12,7 @@ class XPGranted(DomainEvent):
     transaction_id: XPTransactionId
     user_id: UserId
     amount_half_units: int
-    reason: str
+    reason: XPGrantReason
 
 
 @dataclass(frozen=True, kw_only=True)

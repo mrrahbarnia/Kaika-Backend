@@ -13,6 +13,14 @@ class RoleActionNotAllowed(GamificationError):
     default_message = "action is not allowed for this user role"
 
 
+class CounselorStreakNotAvailable(GamificationError):
+    default_message = "streak information is only available for students"
+
+
+class InvalidDateRange(GamificationError):
+    default_message = "date range must not exceed 31 days and from_date must be before or equal to to_date"
+
+
 
 # [v2] Rest & Recovery for streak - disabled for MVP
 # class PlannedRestNotAllowed(GamificationError):

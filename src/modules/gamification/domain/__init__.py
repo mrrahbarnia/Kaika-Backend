@@ -10,7 +10,9 @@ from .catalog import (
     # [v2] RecoveryChallengeCode,
 )
 from .errors import (
+    CounselorStreakNotAvailable,
     GamificationError,
+    InvalidDateRange,
     InvalidGamificationState,
     RoleActionNotAllowed,
     # [v2] PlannedRestNotAllowed,
@@ -36,6 +38,7 @@ from .models import (
     # [v2] RecoveryChallenge,
     # [v2] RecoveryStatus,
     # [v2] RestStatus,
+    StreakDateStatus,
     StreakDayDecision,
     StreakDayStatus,
 )
@@ -56,6 +59,7 @@ from .types import (
     # [v2] RestId,
     SessionId,
     UserId,
+    XPGrantReason,
     XPTransactionId,
 )
 
@@ -69,11 +73,13 @@ __all__ = [
     "AchievementDefinition",
     "AchievementEarned",
     "ActivitySourceCode",
+    "CounselorStreakNotAvailable",
     "EarnedAchievement",
     "FrozenDayConsumed",
     "FrozenDaysRefilled",
     "GamificationError",
     "GamificationRole",
+    "InvalidDateRange",
     "InvalidGamificationState",
     "LevelDefinition",
     # [v2] "PlannedRest",
@@ -90,6 +96,7 @@ __all__ = [
     "RoleActionNotAllowed",
     "SessionId",
     "StreakAdvanced",
+    "StreakDateStatus",
     "StreakDayDecision",
     "StreakDayStatus",
     # [v2] "StreakRecovered",
@@ -99,6 +106,7 @@ __all__ = [
     "UserGamification",
     "UserId",
     "UserLeveledUp",
+    "XPGrantReason",
     "XPGranted",
     "XPTransactionId",
     "calculate_study_xp_half_units",

@@ -6,6 +6,10 @@ from .models import (
     # [v2] Rest & Recovery for streak - disabled for MVP
     # RecoveryView,
     # RestView,
+    StreakDayStatusItemView,
+    UserAchievementsView,
+    UserGamificationProgressView,
+    UserStreakDaysView,
     XPProgressView,
 )
 from .queries import GamificationQueryService
@@ -22,5 +26,9 @@ __all__ = [
     # [v2] Rest & Recovery for streak - disabled for MVP
     # "RecoveryView",
     # "RestView",
+    "StreakDayStatusItemView",
+    "UserAchievementsView",
+    "UserGamificationProgressView",
+    "UserStreakDaysView",
     "XPProgressView",
 ]

@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -14,6 +15,7 @@ from .db_models import (
     GamificationAchievementDefinitionModel,
     GamificationAchievementModel,
     GamificationActivatedReferralModel,
+    GamificationCounselorProfileModel,
     GamificationCounselorStudentModel,
     GamificationDailyActivityModel,
     GamificationEventReceiptModel,
@@ -22,9 +24,31 @@ from .db_models import (
     # [v2] GamificationRecoverySessionModel,
     # [v2] GamificationRestModel,
     GamificationStreakDayDecisionModel,
+    GamificationStudentProfileModel,
     GamificationStudySessionModel,
     GamificationXPTransactionModel,
 )
+
+
+@dataclass(frozen=True, kw_only=True)
+class ProgressProjection:
+    role: domain.GamificationRole
+    level: int
+    total_xp_half_units: int
+    streak_days: int | None
+    longest_streak_days: int | None
+    frozen_days: int | None
+    current_student_count: int | None
+    peak_student_count: int | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class AchievementsProjection:
+    role: domain.GamificationRole
+    streak_days: int
+    activated_invite_count: int
+    peak_student_count: int
+    earned_achievements: frozenset[tuple[domain.AchievementCode, int]]
 
 
 class PostgresGamificationRepository:
@@ -73,20 +97,7 @@ class PostgresGamificationRepository:
                     GamificationProfileModel.role: role,
                     GamificationProfileModel.total_xp_half_units: 0,
                     GamificationProfileModel.level: 1,
-                    GamificationProfileModel.streak_days: 0,
                     GamificationProfileModel.activated_invite_count: 0,
-                    GamificationProfileModel.assigned_student_count: 0,
-                    GamificationProfileModel.frozen_days: (
-                        max_frozen_days
-                        if role is domain.GamificationRole.STUDENT
-                        else 0
-                    ),
-                    GamificationProfileModel.last_finalized_date: domain.streak_date(at)
-                    - timedelta(days=1),
-                    GamificationProfileModel.last_reconciled_date: domain.streak_date(
-                        at
-                    )
-                    - timedelta(days=1),
                     GamificationProfileModel.created_at: at,
                     GamificationProfileModel.updated_at: at,
                 }
@@ -95,12 +106,65 @@ class PostgresGamificationRepository:
         )
         await session.execute(statement)
 
+        if role is domain.GamificationRole.STUDENT:
+            student_statement = (
+                pg_insert(GamificationStudentProfileModel)
+                .values(
+                    {
+                        GamificationStudentProfileModel.user_id: user_id,
+                        GamificationStudentProfileModel.streak_days: 0,
+                        GamificationStudentProfileModel.longest_streak_days: 0,
+                        GamificationStudentProfileModel.frozen_days: max_frozen_days,
+                        GamificationStudentProfileModel.last_finalized_date: (
+                            domain.streak_date(at) - timedelta(days=1)
+                        ),
+                        GamificationStudentProfileModel.last_reconciled_date: (
+                            domain.streak_date(at) - timedelta(days=1)
+                        ),
+                    }
+                )
+                .on_conflict_do_nothing(
+                    index_elements=[GamificationStudentProfileModel.user_id]
+                )
+            )
+            await session.execute(student_statement)
+
+        elif role is domain.GamificationRole.COUNSELOR:
+            counselor_statement = (
+                pg_insert(GamificationCounselorProfileModel)
+                .values(
+                    {
+                        GamificationCounselorProfileModel.user_id: user_id,
+                        GamificationCounselorProfileModel.current_student_count: 0,
+                        GamificationCounselorProfileModel.peak_student_count: 0,
+                    }
+                )
+                .on_conflict_do_nothing(
+                    index_elements=[GamificationCounselorProfileModel.user_id]
+                )
+            )
+            await session.execute(counselor_statement)
 
     async def get_profile_by_id(
         self, session: AsyncSession, user_id: domain.UserId, db_lock: DBLock
     ) -> domain.UserGamification | None:
-        statement = sa.select(GamificationProfileModel).where(
-            GamificationProfileModel.user_id == user_id
+        statement = (
+            sa.select(
+                GamificationProfileModel,
+                GamificationStudentProfileModel,
+                GamificationCounselorProfileModel,
+            )
+            .outerjoin(
+                GamificationStudentProfileModel,
+                GamificationStudentProfileModel.user_id
+                == GamificationProfileModel.user_id,
+            )
+            .outerjoin(
+                GamificationCounselorProfileModel,
+                GamificationCounselorProfileModel.user_id
+                == GamificationProfileModel.user_id,
+            )
+            .where(GamificationProfileModel.user_id == user_id)
         )
         if db_lock.is_active:
             await session.execute(
@@ -110,14 +174,19 @@ class PostgresGamificationRepository:
                     )
                 )
             )
-            statement = statement.with_for_update(skip_locked=db_lock.skip_locked)
+            statement = statement.with_for_update(
+                of=GamificationProfileModel, skip_locked=db_lock.skip_locked
+            )
 
-        model = await session.scalar(statement)
+        row = (await session.execute(statement)).tuples().one_or_none()
 
-        if model is None:
+        if row is None:
             return None
 
-        return await self._to_domain(session, model)
+        base_model, student_model, counselor_model = row
+        return await self._to_domain(
+            session, base_model, student_model, counselor_model
+        )
 
     async def get_xp_progress(
         self, session: AsyncSession, user_id: domain.UserId
@@ -136,6 +205,120 @@ class PostgresGamificationRepository:
             .one_or_none()
         )
 
+    async def get_progress_projection(
+        self, session: AsyncSession, user_id: domain.UserId
+    ) -> ProgressProjection | None:
+        statement = (
+            sa.select(
+                GamificationProfileModel.role,
+                GamificationProfileModel.level,
+                GamificationProfileModel.total_xp_half_units,
+                sa.Nullable(GamificationStudentProfileModel.streak_days),
+                sa.Nullable(GamificationStudentProfileModel.longest_streak_days),
+                sa.Nullable(GamificationStudentProfileModel.frozen_days),
+                sa.Nullable(GamificationCounselorProfileModel.current_student_count),
+                sa.Nullable(GamificationCounselorProfileModel.peak_student_count),
+            )
+            .outerjoin(
+                GamificationStudentProfileModel,
+                GamificationStudentProfileModel.user_id
+                == GamificationProfileModel.user_id,
+            )
+            .outerjoin(
+                GamificationCounselorProfileModel,
+                GamificationCounselorProfileModel.user_id
+                == GamificationProfileModel.user_id,
+            )
+            .where(GamificationProfileModel.user_id == user_id)
+        )
+        row = (await session.execute(statement)).tuples().one_or_none()
+        if row is None:
+            return None
+
+        (
+            role,
+            level,
+            total_xp_half_units,
+            streak_days,
+            longest_streak_days,
+            frozen_days,
+            current_student_count,
+            peak_student_count,
+        ) = row
+
+        is_student = role is domain.GamificationRole.STUDENT
+        return ProgressProjection(
+            role=role,
+            level=level,
+            total_xp_half_units=total_xp_half_units,
+            streak_days=streak_days if is_student else None,
+            longest_streak_days=longest_streak_days if is_student else None,
+            frozen_days=frozen_days if is_student else None,
+            current_student_count=current_student_count if not is_student else None,
+            peak_student_count=peak_student_count if not is_student else None,
+        )
+
+    async def get_role(
+        self, session: AsyncSession, user_id: domain.UserId
+    ) -> domain.GamificationRole | None:
+        statement = sa.select(GamificationProfileModel.role).where(
+            GamificationProfileModel.user_id == user_id
+        )
+        role = (await session.execute(statement)).scalar_one_or_none()
+        return domain.GamificationRole(role) if role is not None else None
+
+    async def get_achievements_projection(
+        self, session: AsyncSession, user_id: domain.UserId
+    ) -> AchievementsProjection | None:
+        statement = (
+            sa.select(
+                GamificationProfileModel.role,
+                GamificationProfileModel.activated_invite_count,
+                sa.Nullable(GamificationStudentProfileModel.streak_days),
+                sa.Nullable(GamificationCounselorProfileModel.peak_student_count),
+            )
+            .outerjoin(
+                GamificationStudentProfileModel,
+                GamificationStudentProfileModel.user_id
+                == GamificationProfileModel.user_id,
+            )
+            .outerjoin(
+                GamificationCounselorProfileModel,
+                GamificationCounselorProfileModel.user_id
+                == GamificationProfileModel.user_id,
+            )
+            .where(GamificationProfileModel.user_id == user_id)
+        )
+        row = (await session.execute(statement)).tuples().one_or_none()
+        if row is None:
+            return None
+
+        role, activated_invite_count, streak_days, peak_student_count = row
+
+        achievement_rows = (
+            (
+                await session.execute(
+                    sa.select(
+                        GamificationAchievementModel.achievement_code,
+                        GamificationAchievementModel.achievement_level,
+                    ).where(GamificationAchievementModel.user_id == user_id)
+                )
+            )
+            .tuples()
+            .all()
+        )
+
+        earned = frozenset((code, level) for code, level in achievement_rows)
+
+        return AchievementsProjection(
+            role=role,
+            streak_days=streak_days if streak_days is not None else 0,
+            activated_invite_count=activated_invite_count,
+            peak_student_count=peak_student_count
+            if peak_student_count is not None
+            else 0,
+            earned_achievements=earned,
+        )
 
     async def update_profile(
         self, session: AsyncSession, profile: domain.UserGamification
@@ -148,16 +331,37 @@ class PostgresGamificationRepository:
                     GamificationProfileModel.role: profile.role,
                     GamificationProfileModel.total_xp_half_units: profile.total_xp_half_units,
                     GamificationProfileModel.level: profile.level,
-                    GamificationProfileModel.streak_days: profile.streak_days,
                     GamificationProfileModel.activated_invite_count: profile.activated_invite_count,
-                    GamificationProfileModel.assigned_student_count: profile.assigned_student_count,
-                    GamificationProfileModel.frozen_days: profile.frozen_days,
-                    GamificationProfileModel.last_finalized_date: profile.last_finalized_date,
-                    GamificationProfileModel.last_reconciled_date: profile.last_reconciled_date,
                     GamificationProfileModel.updated_at: profile.updated_at,
                 }
             )
         )
+
+        if profile.role is domain.GamificationRole.STUDENT:
+            await session.execute(
+                sa.update(GamificationStudentProfileModel)
+                .where(GamificationStudentProfileModel.user_id == profile.user_id)
+                .values(
+                    {
+                        GamificationStudentProfileModel.streak_days: profile.streak_days,
+                        GamificationStudentProfileModel.longest_streak_days: profile.longest_streak_days,
+                        GamificationStudentProfileModel.frozen_days: profile.frozen_days,
+                        GamificationStudentProfileModel.last_finalized_date: profile.last_finalized_date,
+                        GamificationStudentProfileModel.last_reconciled_date: profile.last_reconciled_date,
+                    }
+                )
+            )
+        elif profile.role is domain.GamificationRole.COUNSELOR:
+            await session.execute(
+                sa.update(GamificationCounselorProfileModel)
+                .where(GamificationCounselorProfileModel.user_id == profile.user_id)
+                .values(
+                    {
+                        GamificationCounselorProfileModel.current_student_count: profile.current_student_count,
+                        GamificationCounselorProfileModel.peak_student_count: profile.peak_student_count,
+                    }
+                )
+            )
 
         achievement_values: list[dict[Any, Any]] = [
             {
@@ -175,7 +379,6 @@ class PostgresGamificationRepository:
                 .values(achievement_values)
                 .on_conflict_do_nothing()
             )
-
 
         # [v2] Rest & Recovery for streak - disabled for MVP
         # if profile.open_rest is not None:
@@ -291,10 +494,50 @@ class PostgresGamificationRepository:
                     GamificationCounselorStudentModel.counselor_id: counselor_id,
                     GamificationCounselorStudentModel.student_id: student_id,
                     GamificationCounselorStudentModel.source_event_id: event_id,
+                    GamificationCounselorStudentModel.is_active: True,
                     GamificationCounselorStudentModel.assigned_at: assigned_at,
+                    GamificationCounselorStudentModel.disconnected_at: None,
                 }
             )
-            .on_conflict_do_nothing()
+            .on_conflict_do_update(
+                index_elements=[
+                    GamificationCounselorStudentModel.counselor_id,
+                    GamificationCounselorStudentModel.student_id,
+                ],
+                set_={
+                    GamificationCounselorStudentModel.is_active: True,
+                    GamificationCounselorStudentModel.disconnected_at: None,
+                    GamificationCounselorStudentModel.source_event_id: event_id,
+                },
+                where=(GamificationCounselorStudentModel.is_active.is_(False)),
+            )
+            .returning(GamificationCounselorStudentModel.counselor_id)
+        )
+        result = await session.execute(statement)
+
+        return result.scalar_one_or_none() is not None
+
+    async def disconnect_counselor_student(
+        self,
+        session: AsyncSession,
+        *,
+        counselor_id: domain.UserId,
+        student_id: domain.UserId,
+        disconnected_at: datetime,
+    ) -> bool:
+        statement = (
+            sa.update(GamificationCounselorStudentModel)
+            .where(
+                GamificationCounselorStudentModel.counselor_id == counselor_id,
+                GamificationCounselorStudentModel.student_id == student_id,
+                GamificationCounselorStudentModel.is_active.is_(True),
+            )
+            .values(
+                {
+                    GamificationCounselorStudentModel.is_active: False,
+                    GamificationCounselorStudentModel.disconnected_at: disconnected_at,
+                }
+            )
             .returning(GamificationCounselorStudentModel.counselor_id)
         )
         result = await session.execute(statement)
@@ -341,7 +584,7 @@ class PostgresGamificationRepository:
         transaction_id: domain.XPTransactionId,
         user_id: domain.UserId,
         amount_half_units: int,
-        reason: str,
+        reason: domain.XPGrantReason | str,
         source_key: str,
         occurred_at: datetime,
     ) -> bool:
@@ -483,6 +726,28 @@ class PostgresGamificationRepository:
             finalized_at=model.finalized_at,
         )
 
+    async def get_streak_day_decisions_in_range(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: domain.UserId,
+        from_date: date,
+        to_date: date,
+    ) -> dict[date, domain.StreakDayStatus]:
+        statement = sa.select(
+            GamificationStreakDayDecisionModel.activity_date,
+            GamificationStreakDayDecisionModel.status,
+        ).where(
+            GamificationStreakDayDecisionModel.user_id == user_id,
+            GamificationStreakDayDecisionModel.activity_date >= from_date,
+            GamificationStreakDayDecisionModel.activity_date <= to_date,
+        )
+        rows = (await session.execute(statement)).tuples().all()
+        decisions: dict[date, domain.StreakDayStatus] = {
+            activity_date: status for activity_date, status in rows
+        }
+        return decisions
+
     async def resolve_streak_day(
         self,
         session: AsyncSession,
@@ -612,22 +877,24 @@ class PostgresGamificationRepository:
         self, session: AsyncSession, *, before: date, limit: int
     ) -> tuple[domain.UserId, ...]:
         values = await session.scalars(
-            sa.select(GamificationProfileModel.user_id)
+            sa.select(GamificationStudentProfileModel.user_id)
             .where(
-                GamificationProfileModel.role == domain.GamificationRole.STUDENT,
-                GamificationProfileModel.last_finalized_date < before,
+                GamificationStudentProfileModel.last_finalized_date < before,
             )
             .order_by(
-                GamificationProfileModel.last_finalized_date,
-                GamificationProfileModel.user_id,
+                GamificationStudentProfileModel.last_finalized_date,
+                GamificationStudentProfileModel.user_id,
             )
             .limit(limit)
         )
         return tuple(domain.UserId(item) for item in values)
 
-
     async def _to_domain(
-        self, session: AsyncSession, model: GamificationProfileModel
+        self,
+        session: AsyncSession,
+        model: GamificationProfileModel,
+        student_model: GamificationStudentProfileModel | None,
+        counselor_model: GamificationCounselorProfileModel | None,
     ) -> domain.UserGamification:
         achievement_rows = (
             await session.scalars(
@@ -636,33 +903,6 @@ class PostgresGamificationRepository:
                 )
             )
         ).all()
-
-        # [v2] Rest & Recovery for streak - disabled for MVP
-        # rest_model = await session.scalar(
-        #     sa.select(GamificationRestModel)
-        #     .where(
-        #         sa.and_(
-        #             GamificationRestModel.user_id == model.user_id,
-        #             GamificationRestModel.status.in_(
-        #                 (domain.RestStatus.SCHEDULED, domain.RestStatus.ACTIVE)
-        #             ),
-        #         )
-        #     )
-        #     .limit(1)
-        # )
-        #
-        # recovery_model = await session.scalar(
-        #     sa.select(GamificationRecoveryModel)
-        #     .where(
-        #         sa.and_(
-        #             GamificationRecoveryModel.user_id == model.user_id,
-        #             GamificationRecoveryModel.status.in_(
-        #                 (domain.RecoveryStatus.OFFERED, domain.RecoveryStatus.ACTIVE)
-        #             ),
-        #         )
-        #     )
-        #     .limit(1)
-        # )
 
         achievements = tuple(
             domain.EarnedAchievement(
@@ -673,47 +913,37 @@ class PostgresGamificationRepository:
             for row in achievement_rows
         )
 
-        # [v2] Rest & Recovery for streak - disabled for MVP
-        # rest = (
-        #     domain.PlannedRest(
-        #         rest_id=domain.RestId(rest_model.id),
-        #         start_date=rest_model.start_date,
-        #         end_date=rest_model.end_date,
-        #         status=rest_model.status,
-        #         created_at=rest_model.created_at,
-        #     )
-        #     if rest_model is not None
-        #     else None
-        # )
-        #
-        # recovery = (
-        #     domain.RecoveryChallenge(
-        #         challenge_id=domain.RecoveryChallengeId(recovery_model.id),
-        #         code=recovery_model.challenge_code,
-        #         status=recovery_model.status,
-        #         recoverable_streak=recovery_model.recoverable_streak,
-        #         offered_at=recovery_model.offered_at,
-        #         acceptance_deadline=recovery_model.acceptance_deadline,
-        #         accepted_at=recovery_model.accepted_at,
-        #         completion_deadline=recovery_model.completion_deadline,
-        #         completed_at=recovery_model.completed_at,
-        #         progress=recovery_model.progress,
-        #     )
-        #     if recovery_model is not None
-        #     else None
-        # )
+        streak_days = student_model.streak_days if student_model else 0
+        longest_streak_days = student_model.longest_streak_days if student_model else 0
+        frozen_days = student_model.frozen_days if student_model else 0
+        last_finalized_date = (
+            student_model.last_finalized_date
+            if student_model
+            else domain.streak_date(model.created_at) - timedelta(days=1)
+        )
+        last_reconciled_date = (
+            student_model.last_reconciled_date if student_model else last_finalized_date
+        )
+        current_student_count = (
+            counselor_model.current_student_count if counselor_model else 0
+        )
+        peak_student_count = (
+            counselor_model.peak_student_count if counselor_model else 0
+        )
 
         return domain.UserGamification.rehydrate(
             user_id=model.user_id,
             role=model.role,
             total_xp_half_units=model.total_xp_half_units,
             level=model.level,
-            streak_days=model.streak_days,
+            streak_days=streak_days,
+            longest_streak_days=longest_streak_days,
             activated_invite_count=model.activated_invite_count,
-            assigned_student_count=model.assigned_student_count,
-            frozen_days=model.frozen_days,
-            last_finalized_date=model.last_finalized_date,
-            last_reconciled_date=model.last_reconciled_date,
+            current_student_count=current_student_count,
+            peak_student_count=peak_student_count,
+            frozen_days=frozen_days,
+            last_finalized_date=last_finalized_date,
+            last_reconciled_date=last_reconciled_date,
             created_at=model.created_at,
             updated_at=model.updated_at,
             achievements=achievements,

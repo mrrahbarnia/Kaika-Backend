@@ -1,5 +1,6 @@
 import asyncio
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
@@ -18,6 +19,7 @@ from src.modules.events import EventConsumer, OutboxWriter, RetryPolicy
 from src.modules.events.application import DEFAULT_REGISTRY
 from src.modules.events.entrypoint.worker import load_handler_modules
 from src.modules.events.infrastructure import PostgresEventRepo
+from src.modules.exam_analysis import domain as exam_analysis_domain
 from src.modules.gamification import application as gamification_application
 from src.modules.gamification import domain as gamification_domain
 from src.modules.gamification.infra import PostgresGamificationRepository
@@ -39,6 +41,16 @@ def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession
     ENVS.REDIS.HOST = endpoints.redis_host
     ENVS.REDIS.PORT = endpoints.redis_port
     ENVS.JWT.SECRET_KEY = "gamification-e2e-secret-key-32-bytes"
+    ENVS.GAMIFICATION.XP_PER_MINUTE = Decimal("0.5")
+    ENVS.GAMIFICATION.DAILY_STUDY_MINUTES = 20
+
+    async def _init_extensions() -> None:
+        temp_engine = create_async_engine(ENVS.POSTGRESQL.get_url)
+        async with temp_engine.begin() as conn:
+            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm;"))
+        await temp_engine.dispose()
+
+    asyncio.run(_init_extensions())
 
     command.upgrade(Config("alembic.ini"), "head")
     engine = create_async_engine(ENVS.POSTGRESQL.get_url)
@@ -106,9 +118,7 @@ def _access_token(
         algorithm=ENVS.JWT.ALGORITHM,
         access_expires_minutes=ENVS.JWT.ACCESS_TOKEN_EXPIRES_MINUTE,
         refresh_expires_days=ENVS.JWT.REFRESH_TOKEN_EXPIRES_DAY,
-    ).create_access(
-        TokenIdentity(user_id=user_id, role=role)
-    )
+    ).create_access(TokenIdentity(user_id=user_id, role=role))
 
 
 def _completed_session(
@@ -148,12 +158,12 @@ async def _process_session(
     )
 
 
-def _maintenance_through(at: datetime) -> date:
-    today = gamification_domain.streak_date(at)
-    grace_boundary = gamification_domain.streak_day_start_utc(today) + timedelta(
-        minutes=ENVS.GAMIFICATION.FINALIZATION_GRACE_MINUTES
-    )
-    return today - timedelta(days=1 if at >= grace_boundary else 2)
+# def _maintenance_through(at: datetime) -> date:
+#     today = gamification_domain.streak_date(at)
+#     grace_boundary = gamification_domain.streak_day_start_utc(today) + timedelta(
+#         minutes=ENVS.GAMIFICATION.FINALIZATION_GRACE_MINUTES
+#     )
+#     return today - timedelta(days=1 if at >= grace_boundary else 2)
 
 
 @pytest.mark.e2e
@@ -332,94 +342,180 @@ def test_activation_session_delivery_maintenance_and_profile_api(
             async with AsyncClient(
                 transport=ASGITransport(app=app), base_url="http://testserver"
             ) as client:
+                headers = {"Authorization": f"Bearer {token}"}
                 response = await client.get(
-                    "/v1/gamification/me",
-                    headers={"Authorization": f"Bearer {token}"},
+                    "/v1/gamification/me/progress", headers=headers
                 )
-            assert response.status_code == 200
-            payload = response.json()["data"]
-            assert payload["xp"] == 10
-            assert payload["streak_days"] == 1
-            assert payload["frozen_days"] == 2
-            assert payload["achievements"][0]["next"]["level"] == 1
+                assert response.status_code == 200
+                payload = response.json()["data"]
+                assert payload["current_xp"] == 10
+                assert payload["current_level"] == 1
+                assert payload["current_streak_days"] == 1
+                assert payload["longest_streak_days"] == 1
+                assert payload["remained_frozen_days"] == 2
+                assert payload["current_student_count"] is None
+                assert payload["peak_student_count"] is None
 
-            xp_response = await client.get(
-                "/v1/gamification/me/xp",
-                headers={"Authorization": f"Bearer {token}"},
-            )
-            assert xp_response.status_code == 200
-            xp_payload = xp_response.json()["data"]
-            assert xp_payload == {
-                "current_xp": 10,
-                "current_level": 1,
-                "next_level": 2,
-                "required_xp_for_next_level": 100,
-            }
+                # Target user progress
+                user_prog_resp = await client.get(
+                    f"/v1/gamification/users/{user_id}/progress", headers=headers
+                )
+                assert user_prog_resp.status_code == 200
+                user_prog = user_prog_resp.json()["data"]
+                assert user_prog["role"] == gamification_domain.GamificationRole.STUDENT
+                assert user_prog["current_xp"] == 10
+                assert user_prog["longest_streak_days"] == 1
 
-            openapi = app.openapi()
-            xp_schema = openapi["components"]["schemas"]["XPProgressOut"]
-            assert {
-                "current_xp",
-                "current_level",
-                "next_level",
-                "required_xp_for_next_level",
-            } <= set(xp_schema["properties"])
-            assert xp_schema["required"] == [
-                "current_xp",
-                "current_level",
-                "next_level",
-                "required_xp_for_next_level",
-            ]
-            assert xp_schema["properties"]["next_level"]["anyOf"] == [
-                {"type": "integer"},
-                {"type": "null"},
-            ]
-            async with session_maker() as session:
+                # My achievements
+                ach_resp = await client.get(
+                    "/v1/gamification/me/achievements", headers=headers
+                )
+                assert ach_resp.status_code == 200
+                ach_payload = ach_resp.json()["data"]
+                assert ach_payload["achievements"][0]["next"]["level"] == 1
+
+                # Target user achievements
+                user_ach_resp = await client.get(
+                    f"/v1/gamification/users/{user_id}/achievements", headers=headers
+                )
+                assert user_ach_resp.status_code == 200
                 assert (
-                    await session.scalar(
-                        text(
-                            "SELECT count(*) FROM gamification_xp_transactions "
-                            "WHERE user_id = :user_id"
-                        ),
-                        {"user_id": user_id},
-                    )
-                    == 4
+                    user_ach_resp.json()["data"]["role"]
+                    == gamification_domain.GamificationRole.STUDENT
                 )
 
-            max_user_id = identity_domain.UserId(uuid4())
-            max_day = date(2026, 9, 1)
-            await service.ensure_profile(
-                user_id=gamification_domain.UserId(max_user_id),
-                at=gamification_domain.streak_day_start_utc(max_day),
-            )
-            for offset in range(9):
-                await _process_session(
-                    service,
-                    _completed_session(
-                        user_id=max_user_id,
-                        day=max_day + timedelta(days=offset),
-                        minutes=120,
-                    ),
+                # My streaks (past completed day)
+                study_day = date(2026, 8, 16)
+                streaks_resp = await client.get(
+                    f"/v1/gamification/me/streaks?from_date={study_day}&to_date={study_day}",
+                    headers=headers,
                 )
-            max_token = JWT(
-                secret_key=ENVS.JWT.SECRET_KEY,
-                algorithm=ENVS.JWT.ALGORITHM,
-                access_expires_minutes=ENVS.JWT.ACCESS_TOKEN_EXPIRES_MINUTE,
-                refresh_expires_days=ENVS.JWT.REFRESH_TOKEN_EXPIRES_DAY,
-            ).create_access(
-                TokenIdentity(
-                    user_id=max_user_id, role=identity_domain.PlatformRole.USER
+                assert streaks_resp.status_code == 200
+                streaks_data = streaks_resp.json()["data"]["days"]
+                assert len(streaks_data) == 1
+                assert (
+                    streaks_data[0]["status"]
+                    == gamification_domain.StreakDateStatus.COMPLETED
                 )
-            )
-            max_response = await client.get(
-                "/v1/gamification/me/xp",
-                headers={"Authorization": f"Bearer {max_token}"},
-            )
-            assert max_response.status_code == 200
-            max_payload = max_response.json()["data"]
-            assert max_payload["current_level"] == 5
-            assert max_payload["next_level"] is None
-            assert max_payload["required_xp_for_next_level"] is None
+
+                # Today (in progress)
+                today = gamification_domain.streak_date(datetime.now(UTC))
+                today_resp = await client.get(
+                    f"/v1/gamification/me/streaks?from_date={today}&to_date={today}",
+                    headers=headers,
+                )
+                assert today_resp.status_code == 200
+                assert (
+                    today_resp.json()["data"]["days"][0]["status"]
+                    == gamification_domain.StreakDateStatus.IN_PROGRESS
+                )
+
+                # Future day
+                future_day = today + timedelta(days=1)
+                future_resp = await client.get(
+                    f"/v1/gamification/me/streaks?from_date={future_day}&to_date={future_day}",
+                    headers=headers,
+                )
+                assert future_resp.status_code == 200
+                assert (
+                    future_resp.json()["data"]["days"][0]["status"]
+                    == gamification_domain.StreakDateStatus.FUTURE
+                )
+
+                # Target user streaks
+                user_streaks_resp = await client.get(
+                    f"/v1/gamification/users/{user_id}/streaks?from_date={study_day}&to_date={study_day}",
+                    headers=headers,
+                )
+                assert user_streaks_resp.status_code == 200
+
+                # Date range > 31 days returns 422
+                invalid_range_resp = await client.get(
+                    f"/v1/gamification/me/streaks?from_date={today}&to_date={today + timedelta(days=32)}",
+                    headers=headers,
+                )
+                assert invalid_range_resp.status_code == 422
+
+                xp_response = await client.get(
+                    "/v1/gamification/me/xp",
+                    headers=headers,
+                )
+                assert xp_response.status_code == 200
+                xp_payload = xp_response.json()["data"]
+                assert xp_payload == {
+                    "current_xp": 10,
+                    "current_level": 1,
+                    "next_level": 2,
+                    "required_xp_for_next_level": 50,
+                }
+
+                openapi = app.openapi()
+                xp_schema = openapi["components"]["schemas"]["XPProgressOut"]
+                assert {
+                    "current_xp",
+                    "current_level",
+                    "next_level",
+                    "required_xp_for_next_level",
+                } <= set(xp_schema["properties"])
+                assert xp_schema["required"] == [
+                    "current_xp",
+                    "current_level",
+                    "next_level",
+                    "required_xp_for_next_level",
+                ]
+                assert xp_schema["properties"]["next_level"]["anyOf"] == [
+                    {"type": "integer"},
+                    {"type": "null"},
+                ]
+                async with session_maker() as session:
+                    assert (
+                        await session.scalar(
+                            text(
+                                "SELECT count(*) FROM gamification_xp_transactions "
+                                "WHERE user_id = :user_id"
+                            ),
+                            {"user_id": user_id},
+                        )
+                        == 4
+                    )
+
+                max_user_id = identity_domain.UserId(uuid4())
+                max_day = date(2026, 9, 1)
+                await service.ensure_profile(
+                    user_id=gamification_domain.UserId(max_user_id),
+                    at=gamification_domain.streak_day_start_utc(max_day),
+                )
+                for offset in range(9):
+                    await _process_session(
+                        service,
+                        _completed_session(
+                            user_id=max_user_id,
+                            day=max_day + timedelta(days=offset),
+                            minutes=120,
+                        ),
+                    )
+                max_token = JWT(
+                    secret_key=ENVS.JWT.SECRET_KEY,
+                    algorithm=ENVS.JWT.ALGORITHM,
+                    access_expires_minutes=ENVS.JWT.ACCESS_TOKEN_EXPIRES_MINUTE,
+                    refresh_expires_days=ENVS.JWT.REFRESH_TOKEN_EXPIRES_DAY,
+                ).create_access(
+                    TokenIdentity(
+                        user_id=max_user_id, role=identity_domain.PlatformRole.USER
+                    )
+                )
+                max_response = await client.get(
+                    "/v1/gamification/me/xp",
+                    headers={"Authorization": f"Bearer {max_token}"},
+                )
+                assert max_response.status_code == 200
+                max_payload = max_response.json()["data"]
+                assert max_payload["current_level"] == 5
+                assert max_payload["next_level"] is None
+                assert max_payload["required_xp_for_next_level"] is None
+
+            while (await consumer.run_once()).completed_deliveries > 0:
+                pass
 
             referral = identity_domain.InvitedUserActivated(
                 inviter_user_id=user_id,
@@ -530,7 +626,7 @@ def test_xp_boundaries_late_delivery_achievements_and_monthly_refill(
             user_id=gamification_domain.UserId(late_user_id)
         )
         assert late_profile.xp == 131
-        assert late_profile.level == 2
+        assert late_profile.level == 3
         assert late_profile.streak_days == 0
         async with session_maker() as session:
             assert (
@@ -588,7 +684,7 @@ def test_xp_boundaries_late_delivery_achievements_and_monthly_refill(
             if item.code is gamification_domain.AchievementCode.CONSISTENCY
         )
         assert achieved.xp == 170
-        assert achieved.level == 2
+        assert achieved.level == 3
         assert achieved.streak_days == 7
         assert consistency.current is not None
         assert consistency.current.level == 1
@@ -1013,14 +1109,15 @@ def test_counselor_gamification_e2e_profile_and_achievements(
         outbox = OutboxWriter(PostgresEventRepo())
         async with session_maker.begin() as session:
             await outbox.write(
-                session,
-                [
+                session=session,
+                events=[
                     identity_domain.UserActivated(
                         user_id=counselor_id,
                         role=identity_domain.PlatformRole.COUNSELOR,
                         occurred_at=datetime.now(UTC),
                     )
                 ],
+                schema_version=1,
             )
 
         redis = Redis(
@@ -1039,24 +1136,71 @@ def test_counselor_gamification_e2e_profile_and_achievements(
                 )
                 headers = {"Authorization": f"Bearer {token}"}
 
-                # 1. Initial counselor profile
-                response = await client.get("/v1/gamification/me", headers=headers)
+                # 1. Initial counselor progress
+                response = await client.get(
+                    "/v1/gamification/me/progress", headers=headers
+                )
                 assert response.status_code == 200
                 data = response.json()["data"]
-                assert data["user_id"] == str(counselor_id)
-                assert data["xp"] == 0
-                assert data["level"] == 1
-                assert data["streak_days"] == 0
-                assert data["frozen_days"] == 0
-                assert data["rest"] is None
-                assert data["recovery"] is None
-                assert data["next_level"]["level"] == 2
-                assert data["next_level"]["required_xp"] == 25
+                assert data["current_xp"] == 0
+                assert data["current_level"] == 1
+                assert data["current_streak_days"] is None
+                assert data["longest_streak_days"] is None
+                assert data["remained_frozen_days"] is None
+                assert data["current_student_count"] == 0
+                assert data["peak_student_count"] == 0
+                assert data["next_level"] == 2
+                assert data["required_xp_for_next_level"] == 25
+
+                # Target user progress
+                user_prog = await client.get(
+                    f"/v1/gamification/users/{counselor_id}/progress", headers=headers
+                )
+                assert user_prog.status_code == 200
+                assert (
+                    user_prog.json()["data"]["role"]
+                    == gamification_domain.GamificationRole.COUNSELOR
+                )
+
+                # Target user achievements
+                user_ach = await client.get(
+                    f"/v1/gamification/users/{counselor_id}/achievements",
+                    headers=headers,
+                )
+                assert user_ach.status_code == 200
+                assert (
+                    user_ach.json()["data"]["role"]
+                    == gamification_domain.GamificationRole.COUNSELOR
+                )
+
+                # Counselor streaks should be 403 Forbidden
+                streaks_res = await client.get(
+                    "/v1/gamification/me/streaks?from_date=2026-08-01&to_date=2026-08-05",
+                    headers=headers,
+                )
+                assert streaks_res.status_code == 403
+
+                user_streaks_res = await client.get(
+                    f"/v1/gamification/users/{counselor_id}/streaks?from_date=2026-08-01&to_date=2026-08-05",
+                    headers=headers,
+                )
+                assert user_streaks_res.status_code == 403
 
                 # Achievements must only include REFERRALS and STUDENTS
-                achievement_codes = [item["code"] for item in data["achievements"]]
-                assert set(achievement_codes) == {"REFERRALS", "STUDENTS"}
-                assert "CONSISTENCY" not in achievement_codes
+                ach_resp = await client.get(
+                    "/v1/gamification/me/achievements", headers=headers
+                )
+                assert ach_resp.status_code == 200
+                ach_data = ach_resp.json()["data"]
+                achievement_codes = [item["code"] for item in ach_data["achievements"]]
+                assert set(achievement_codes) == {
+                    gamification_domain.AchievementCode.REFERRALS,
+                    gamification_domain.AchievementCode.STUDENTS,
+                }
+                assert (
+                    gamification_domain.AchievementCode.CONSISTENCY
+                    not in achievement_codes
+                )
 
                 # 2. Check /me/xp endpoint
                 xp_resp = await client.get("/v1/gamification/me/xp", headers=headers)
@@ -1071,8 +1215,8 @@ def test_counselor_gamification_e2e_profile_and_achievements(
                 invitation_id = counselor_relations_domain.InvitationId(uuid4())
                 async with session_maker.begin() as session:
                     await outbox.write(
-                        session,
-                        [
+                        session=session,
+                        events=[
                             counselor_relations_domain.StudentInvitationAccepted(
                                 invitation_id=invitation_id,
                                 counselor_id=counselor_relations_domain.CounselorId(
@@ -1084,35 +1228,76 @@ def test_counselor_gamification_e2e_profile_and_achievements(
                                 occurred_at=datetime.now(UTC),
                             )
                         ],
+                        schema_version=1,
                     )
 
                 await consumer.run_once()
 
                 # Counselor should now have 1 assigned student, 50 XP (STUDENTS L1 earned)
                 # 50 XP reaches Level 3 for counselor!
-                response = await client.get("/v1/gamification/me", headers=headers)
+                response = await client.get(
+                    "/v1/gamification/me/progress", headers=headers
+                )
                 assert response.status_code == 200
                 data = response.json()["data"]
-                assert data["xp"] == 50
-                assert data["level"] == 3
-                assert data["next_level"]["level"] == 4
-                assert data["next_level"]["required_xp"] == 150
+                assert data["current_xp"] == 50
+                assert data["current_level"] == 3
+                assert data["current_student_count"] == 1
+                assert data["peak_student_count"] == 1
+                assert data["next_level"] == 4
+                assert data["required_xp_for_next_level"] == 150
 
+                ach_resp = await client.get(
+                    "/v1/gamification/me/achievements", headers=headers
+                )
+                assert ach_resp.status_code == 200
                 students_ach = next(
                     item
-                    for item in data["achievements"]
-                    if item["code"] == "STUDENTS"
+                    for item in ach_resp.json()["data"]["achievements"]
+                    if item["code"] == gamification_domain.AchievementCode.STUDENTS
                 )
                 assert students_ach["progress"] == 1
                 assert students_ach["current"]["level"] == 1
                 assert students_ach["next"]["level"] == 2
                 assert students_ach["next"]["required_progress"] == 5
 
-                # 4. Study session for counselor does NOT grant XP or advance streak
+                # 4. Disconnect student: current_student_count decrements to 0, peak_student_count remains 1
                 async with session_maker.begin() as session:
                     await outbox.write(
-                        session,
-                        [
+                        session=session,
+                        events=[
+                            counselor_relations_domain.CounselorRelationDisconnected(
+                                invitation_id=invitation_id,
+                                counselor_id=counselor_relations_domain.CounselorId(
+                                    counselor_id
+                                ),
+                                student_id=counselor_relations_domain.StudentId(
+                                    student_id
+                                ),
+                                disconnected_by=counselor_id,
+                                occurred_at=datetime.now(UTC),
+                            )
+                        ],
+                        schema_version=1,
+                    )
+
+                await consumer.run_once()
+
+                disc_resp = await client.get(
+                    "/v1/gamification/me/progress", headers=headers
+                )
+                assert disc_resp.status_code == 200
+                disc_data = disc_resp.json()["data"]
+                assert disc_data["current_student_count"] == 0
+                assert disc_data["peak_student_count"] == 1
+                assert disc_data["current_xp"] == 50
+                assert disc_data["current_level"] == 3
+
+                # 5. Study session for counselor does NOT grant XP or advance streak
+                async with session_maker.begin() as session:
+                    await outbox.write(
+                        session=session,
+                        events=[
                             study_domain.StudySessionCompleted(
                                 session_id=study_domain.SessionId(uuid4()),
                                 room_id=study_domain.RoomId(uuid4()),
@@ -1122,18 +1307,169 @@ def test_counselor_gamification_e2e_profile_and_achievements(
                                 occurred_at=datetime.now(UTC),
                             )
                         ],
+                        schema_version=1,
                     )
 
                 await consumer.run_once()
 
                 # Verify XP and streak did not change
-                response = await client.get("/v1/gamification/me", headers=headers)
+                response = await client.get(
+                    "/v1/gamification/me/progress", headers=headers
+                )
                 data = response.json()["data"]
-                assert data["xp"] == 50
-                assert data["streak_days"] == 0
+                assert data["current_xp"] == 50
+                assert data["current_streak_days"] is None
+                assert data["current_student_count"] == 0
+                assert data["peak_student_count"] == 1
         finally:
             app.dependency_overrides.clear()
             await redis.aclose()
 
     asyncio.run(scenario())
 
+
+@pytest.mark.e2e
+def test_exam_analysis_completed_e2e_xp_and_streak(
+    gamification_containers: ContainerEndpoints,
+) -> None:
+    session_maker = _configure(gamification_containers)
+
+    async def scenario() -> None:
+        await _bootstrap_service(session_maker).seed_required_data()
+        load_handler_modules()
+        redis = Redis(
+            host=gamification_containers.redis_host,
+            port=gamification_containers.redis_port,
+            decode_responses=True,
+        )
+        consumer = _consumer(session_maker, redis)
+        outbox = OutboxWriter(PostgresEventRepo())
+
+        app.dependency_overrides[get_session_maker] = lambda: session_maker
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+        ) as client:
+            try:
+                # 1. Activate a student
+                student_id = identity_domain.UserId(uuid4())
+                student_token = _access_token(
+                    user_id=student_id,
+                    role=identity_domain.PlatformRole.USER,
+                )
+                headers = {"Authorization": f"Bearer {student_token}"}
+                now = datetime.now(UTC)
+
+                async with session_maker.begin() as session:
+                    await outbox.write(
+                        session=session,
+                        events=[
+                            identity_domain.UserActivated(
+                                user_id=student_id,
+                                role=identity_domain.PlatformRole.USER,
+                                occurred_at=now - timedelta(hours=1),
+                            )
+                        ],
+                        schema_version=1,
+                    )
+
+                await consumer.run_once()
+
+                # Verify initial state: Level 1, 0 XP, 0 streak
+                response = await client.get(
+                    "/v1/gamification/me/progress", headers=headers
+                )
+                assert response.status_code == 200
+                data = response.json()["data"]
+                assert data["current_level"] == 1
+                assert data["current_xp"] == 0
+                assert data["current_streak_days"] == 0
+
+                # 2. Student completes an exam analysis
+                exam_analysis_id = exam_analysis_domain.ExamAnalysisId(uuid4())
+                async with session_maker.begin() as session:
+                    await outbox.write(
+                        session=session,
+                        events=[
+                            exam_analysis_domain.ExamAnalysisCompleted(
+                                exam_analysis_id=exam_analysis_id,
+                                student_id=exam_analysis_domain.UserId(student_id),
+                                occurred_at=now,
+                            )
+                        ],
+                        schema_version=1,
+                    )
+
+                await consumer.run_once()
+
+                # Verify: 50 XP granted, reached Level 2 (starts at 50 XP), streak advanced to 1
+                response = await client.get(
+                    "/v1/gamification/me/progress", headers=headers
+                )
+                assert response.status_code == 200
+                data = response.json()["data"]
+                assert data["current_xp"] == 50
+                assert data["current_level"] == 2
+                assert data["current_streak_days"] == 1
+                assert data["longest_streak_days"] == 1
+
+                # 3. Idempotency check: Re-running consumer or duplicate event does not grant XP again
+                await consumer.run_once()
+                response = await client.get(
+                    "/v1/gamification/me/progress", headers=headers
+                )
+                data = response.json()["data"]
+                assert data["current_xp"] == 50
+                assert data["current_streak_days"] == 1
+
+                # 4. Counselor isolation: ExamAnalysisCompleted for counselor does NOT grant XP or streak
+                counselor_id = identity_domain.UserId(uuid4())
+                counselor_token = _access_token(
+                    user_id=counselor_id,
+                    role=identity_domain.PlatformRole.COUNSELOR,
+                )
+                counselor_headers = {"Authorization": f"Bearer {counselor_token}"}
+
+                async with session_maker.begin() as session:
+                    await outbox.write(
+                        session=session,
+                        events=[
+                            identity_domain.UserActivated(
+                                user_id=counselor_id,
+                                role=identity_domain.PlatformRole.COUNSELOR,
+                                occurred_at=now - timedelta(hours=1),
+                            )
+                        ],
+                        schema_version=1,
+                    )
+
+                await consumer.run_once()
+
+                # Counselor completes exam analysis (invalid role)
+                counselor_analysis_id = exam_analysis_domain.ExamAnalysisId(uuid4())
+                async with session_maker.begin() as session:
+                    await outbox.write(
+                        session=session,
+                        events=[
+                            exam_analysis_domain.ExamAnalysisCompleted(
+                                exam_analysis_id=counselor_analysis_id,
+                                student_id=exam_analysis_domain.UserId(counselor_id),
+                                occurred_at=now,
+                            )
+                        ],
+                        schema_version=1,
+                    )
+
+                await consumer.run_once()
+
+                c_response = await client.get(
+                    "/v1/gamification/me/progress", headers=counselor_headers
+                )
+                c_data = c_response.json()["data"]
+                assert c_data["current_xp"] == 0
+                assert c_data["current_streak_days"] is None
+            finally:
+                app.dependency_overrides.clear()
+                await redis.aclose()
+
+    asyncio.run(scenario())

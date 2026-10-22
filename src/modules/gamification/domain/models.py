@@ -37,6 +37,14 @@ class StreakDayStatus(StrEnum):
     INACTIVE = auto()
 
 
+class StreakDateStatus(StrEnum):
+    COMPLETED = auto()
+    FROZEN = auto()
+    UNCOMPLETED = auto()
+    IN_PROGRESS = auto()
+    FUTURE = auto()
+
+
 @dataclass(frozen=True, kw_only=True)
 class StreakDayDecision:
     activity_date: date

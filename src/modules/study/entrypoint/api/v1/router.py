@@ -171,7 +171,7 @@ async def discover_rooms(
 )
 async def query_room_names(
     payload: dtos.RoomNamesQueryIn,
-    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    _: Annotated[TokenIdentity, Depends(get_token_payload)],
     query: Annotated[
         application.StudyQueryService,
         Depends(dependencies.get_study_query_service),

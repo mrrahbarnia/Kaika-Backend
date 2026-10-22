@@ -9,6 +9,8 @@ from src.shared.const import DBLock
 
 from .. import domain
 from ..infra import PostgresGamificationRepository
+from .models import ProfileView
+from .queries import GamificationQueryService
 
 
 def utc_now() -> datetime:
@@ -16,6 +18,7 @@ def utc_now() -> datetime:
 
 
 _STUDY_STREAK_SOURCE = domain.ActivitySourceCode("study_session")
+_EXAM_ANALYSIS_STREAK_SOURCE = domain.ActivitySourceCode("exam_analysis")
 
 
 class GamificationBootstrapService:
@@ -46,6 +49,7 @@ class GamificationService:
         daily_study_minutes: int,
         xp_half_units_per_minute: int,
         max_xp_session_minutes: int,
+        exam_analysis_xp: int = 50,
         # [v2] Rest & Recovery for streak - disabled for MVP
         # rest_max_days: int,
         # rest_lead_hours: int,
@@ -59,11 +63,18 @@ class GamificationService:
         self._daily_study_seconds = daily_study_minutes * 60
         self._xp_half_units_per_minute = xp_half_units_per_minute
         self._max_xp_session_minutes = max_xp_session_minutes
+        self._exam_analysis_xp_half_units = exam_analysis_xp * 2
         # [v2] Rest & Recovery for streak - disabled for MVP
         # self._rest_max_days = rest_max_days
         # self._rest_lead_hours = rest_lead_hours
         # self._rest_cooldown_days = rest_cooldown_days
         self._finalization_grace_minutes = finalization_grace_minutes
+
+    async def get_profile(self, *, user_id: domain.UserId) -> ProfileView:
+        query_service = GamificationQueryService(
+            repo=self._repo, session_maker=self._session_maker
+        )
+        return await query_service.get_profile(user_id=user_id)
 
     async def ensure_profile(
         self,
@@ -201,7 +212,7 @@ class GamificationService:
 
             newly_earned = profile.evaluate_achievements(
                 code=domain.AchievementCode.STUDENTS,
-                progress=profile.assigned_student_count,
+                progress=profile.peak_student_count,
                 definitions=definitions,
                 at=occurred_at,
             )
@@ -211,6 +222,35 @@ class GamificationService:
                 definitions=newly_earned,
                 at=occurred_at,
             )
+            await self._save_with_events(session, profile)
+
+    async def process_counselor_relation_disconnected(
+        self,
+        *,
+        event_id: UUID,
+        counselor_id: domain.UserId,
+        student_id: domain.UserId,
+        occurred_at: datetime,
+    ) -> None:
+        async with self._session_maker.begin() as session:
+            if not await self._repo.add_receipt(
+                session,
+                event_id=event_id,
+                handler_name="process_counselor_relation_disconnected",
+                processed_at=utc_now(),
+            ):
+                return
+
+            if not await self._repo.disconnect_counselor_student(
+                session,
+                counselor_id=counselor_id,
+                student_id=student_id,
+                disconnected_at=occurred_at,
+            ):
+                return
+
+            profile = await self._required_profile(session, counselor_id)
+            profile.record_disconnected_student(at=occurred_at)
             await self._save_with_events(session, profile)
 
     async def process_study_session(
@@ -251,7 +291,6 @@ class GamificationService:
                 return
 
             if not await self._repo.add_study_session(
-
                 session,
                 event_id=event_id,
                 session_id=session_id,
@@ -283,7 +322,7 @@ class GamificationService:
                     transaction_id=transaction_id,
                     user_id=user_id,
                     amount_half_units=amount_half_units,
-                    reason="study_session_completed",
+                    reason=domain.XPGrantReason.STUDY_SESSION_COMPLETED,
                     source_key=f"study-session:{session_id}",
                     occurred_at=completed_at,
                 )
@@ -291,7 +330,7 @@ class GamificationService:
                     profile.grant_xp(
                         transaction_id=transaction_id,
                         amount_half_units=amount_half_units,
-                        reason="study_session_completed",
+                        reason=domain.XPGrantReason.STUDY_SESSION_COMPLETED,
                         at=completed_at,
                     )
 
@@ -342,6 +381,80 @@ class GamificationService:
             #     profile.set_recovery_progress(
             #         progress=recovery.progress + 1, at=completed_at
             #     )
+            await self._reconcile_pending_qualifications(
+                session, profile=profile, at=processed_at
+            )
+            await self._save_with_events(session, profile)
+
+    async def process_exam_analysis_completed(
+        self,
+        *,
+        event_id: UUID,
+        exam_analysis_id: UUID,
+        student_id: domain.UserId,
+        occurred_at: datetime,
+    ) -> None:
+        processed_at = utc_now()
+        async with self._session_maker.begin() as session:
+            if not await self._repo.add_receipt(
+                session,
+                event_id=event_id,
+                handler_name="process_exam_analysis_completed",
+                processed_at=processed_at,
+            ):
+                return
+
+            await self._repo.ensure_profile(
+                session,
+                user_id=student_id,
+                max_frozen_days=self._max_frozen_days,
+                at=occurred_at,
+            )
+
+            profile = await self._required_profile(session, student_id)
+            if profile.role is not domain.GamificationRole.STUDENT:
+                return
+
+            event_through = self._finalization_through(occurred_at)
+            if profile.last_finalized_date < event_through:
+                await self._finalize_through(
+                    session,
+                    profile=profile,
+                    through=event_through,
+                    now=processed_at,
+                )
+
+            amount_half_units = self._exam_analysis_xp_half_units
+            if amount_half_units > 0:
+                transaction_id = domain.XPTransactionId(uuid7())
+                inserted = await self._repo.add_xp_transaction(
+                    session,
+                    transaction_id=transaction_id,
+                    user_id=student_id,
+                    amount_half_units=amount_half_units,
+                    reason=domain.XPGrantReason.EXAM_ANALYSIS_COMPLETED,
+                    source_key=f"exam-analysis:{exam_analysis_id}",
+                    occurred_at=occurred_at,
+                )
+                if inserted:
+                    profile.grant_xp(
+                        transaction_id=transaction_id,
+                        amount_half_units=amount_half_units,
+                        reason=domain.XPGrantReason.EXAM_ANALYSIS_COMPLETED,
+                        at=occurred_at,
+                    )
+
+            activity_date = domain.streak_date(occurred_at)
+            if activity_date > profile.last_finalized_date:
+                await self._repo.add_streak_qualification(
+                    session,
+                    user_id=student_id,
+                    activity_date=activity_date,
+                    source_code=_EXAM_ANALYSIS_STREAK_SOURCE,
+                    source_key=f"exam-analysis:{exam_analysis_id}",
+                    qualified_at=occurred_at,
+                )
+
             await self._reconcile_pending_qualifications(
                 session, profile=profile, at=processed_at
             )
@@ -629,14 +742,14 @@ class GamificationService:
                     transaction_id=transaction_id,
                     user_id=profile.user_id,
                     amount_half_units=definition.reward_xp * 2,
-                    reason="achievement_reward",
+                    reason=domain.XPGrantReason.ACHIEVEMENT_REWARD,
                     source_key=source_key,
                     occurred_at=at,
                 ):
                     profile.grant_xp(
                         transaction_id=transaction_id,
                         amount_half_units=definition.reward_xp * 2,
-                        reason="achievement_reward",
+                        reason=domain.XPGrantReason.ACHIEVEMENT_REWARD,
                         at=at,
                     )
 

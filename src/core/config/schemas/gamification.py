@@ -19,6 +19,7 @@ class Gamification(BaseSettings):
     # Minute after Tehran midnight when daily maintenance runs.
     SCHEDULER_MINUTE: int = Field(ge=0, le=59)
     MAINTENANCE_BATCH_SIZE: int = Field(gt=0)
+    EXAM_ANALYSIS_XP: int = 50
 
     @field_validator("XP_PER_MINUTE")
     @classmethod

@@ -30,27 +30,8 @@ class GamificationProfileModel(BaseModel):
         ),
         sa.CheckConstraint("level >= 1", name="ck_gamification_level_positive"),
         sa.CheckConstraint(
-            "streak_days >= 0", name="ck_gamification_streak_nonnegative"
-        ),
-        sa.CheckConstraint(
             "activated_invite_count >= 0",
             name="ck_gamification_invite_count_nonnegative",
-        ),
-        sa.CheckConstraint(
-            "assigned_student_count >= 0",
-            name="ck_gamification_assigned_students_nonnegative",
-        ),
-        sa.CheckConstraint(
-            "frozen_days >= 0", name="ck_gamification_frozen_nonnegative"
-        ),
-        sa.CheckConstraint(
-            "last_reconciled_date >= last_finalized_date",
-            name="ck_gamification_reconciliation_order",
-        ),
-        sa.Index(
-            "ix_gamification_profiles_finalization",
-            "last_finalized_date",
-            "user_id",
         ),
     )
 
@@ -62,14 +43,73 @@ class GamificationProfileModel(BaseModel):
     )
     total_xp_half_units: so.Mapped[int] = so.mapped_column(sa.BigInteger())
     level: so.Mapped[int]
-    streak_days: so.Mapped[int]
     activated_invite_count: so.Mapped[int]
-    assigned_student_count: so.Mapped[int] = so.mapped_column(sa.Integer)
+    created_at: so.Mapped[datetime]
+    updated_at: so.Mapped[datetime]
+
+
+class GamificationStudentProfileModel(BaseModel):
+    __tablename__ = "gamification_student_profiles"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "streak_days >= 0", name="ck_gamification_student_streak_nonnegative"
+        ),
+        sa.CheckConstraint(
+            "longest_streak_days >= 0",
+            name="ck_gamification_student_longest_streak_nonnegative",
+        ),
+        sa.CheckConstraint(
+            "longest_streak_days >= streak_days",
+            name="ck_gamification_student_longest_streak_ge_current",
+        ),
+        sa.CheckConstraint(
+            "frozen_days >= 0", name="ck_gamification_student_frozen_nonnegative"
+        ),
+        sa.CheckConstraint(
+            "last_reconciled_date >= last_finalized_date",
+            name="ck_gamification_student_reconciliation_order",
+        ),
+        sa.Index(
+            "ix_gamification_student_profiles_finalization",
+            "last_finalized_date",
+            "user_id",
+        ),
+    )
+
+    user_id: so.Mapped[UserId] = so.mapped_column(
+        sa.ForeignKey("gamification_profiles.user_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    streak_days: so.Mapped[int]
+    longest_streak_days: so.Mapped[int] = so.mapped_column(sa.Integer)
     frozen_days: so.Mapped[int]
     last_finalized_date: so.Mapped[date]
     last_reconciled_date: so.Mapped[date]
-    created_at: so.Mapped[datetime]
-    updated_at: so.Mapped[datetime]
+
+
+class GamificationCounselorProfileModel(BaseModel):
+    __tablename__ = "gamification_counselor_profiles"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "current_student_count >= 0",
+            name="ck_gamification_counselor_current_students_nonnegative",
+        ),
+        sa.CheckConstraint(
+            "peak_student_count >= 0",
+            name="ck_gamification_counselor_peak_students_nonnegative",
+        ),
+        sa.CheckConstraint(
+            "peak_student_count >= current_student_count",
+            name="ck_gamification_counselor_peak_ge_current",
+        ),
+    )
+
+    user_id: so.Mapped[UserId] = so.mapped_column(
+        sa.ForeignKey("gamification_profiles.user_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    current_student_count: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
+    peak_student_count: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
 
 
 
@@ -223,6 +263,10 @@ class GamificationCounselorStudentModel(BaseModel):
     )
     source_event_id: so.Mapped[UUID] = so.mapped_column(unique=True)
     assigned_at: so.Mapped[datetime]
+    is_active: so.Mapped[bool] = so.mapped_column(sa.Boolean, default=True)
+    disconnected_at: so.Mapped[datetime | None] = so.mapped_column(
+        sa.DateTime(timezone=True), nullable=True, default=None
+    )
 
 
 

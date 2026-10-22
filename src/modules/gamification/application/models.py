@@ -1,6 +1,6 @@
 from dataclasses import dataclass
+from datetime import date
 
-# [v2] from datetime import date, datetime
 from .. import domain
 
 
@@ -24,6 +24,37 @@ class AchievementFamilyView:
     progress: int
     current: AchievementLevelView | None
     next: AchievementLevelView | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class UserGamificationProgressView:
+    current_level: int
+    current_xp: int
+    next_level: int | None
+    required_xp_for_next_level: int | None
+    current_streak_days: int | None
+    longest_streak_days: int | None
+    remained_frozen_days: int | None
+    current_student_count: int | None = None
+    peak_student_count: int | None = None
+    role: domain.GamificationRole | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class StreakDayStatusItemView:
+    date: date
+    status: domain.StreakDateStatus
+
+
+@dataclass(frozen=True, kw_only=True)
+class UserStreakDaysView:
+    days: tuple[StreakDayStatusItemView, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class UserAchievementsView:
+    achievements: tuple[AchievementFamilyView, ...]
+    role: domain.GamificationRole | None = None
 
 
 # [v2] Rest & Recovery for streak - disabled for MVP

@@ -25,7 +25,9 @@ Gamification defines two user groups with distinct progression and mechanics:
 - Cumulative public XP thresholds for **Counselor**: level 1 at 0, level 2 at 25, level 3 at 50, level 4 at 150, and level 5 at 300.
 - Levels never decrease and have no rewards in MVP.
 - Counselors gain XP exclusively through achievements (`REFERRALS` and `STUDENTS`). Study sessions do not grant XP or advance streaks for counselors.
-- Daily consistency streaks, frozen days, planned rests, and streak recovery challenges are exclusive to students. For counselors, streak and frozen counters remain 0, and rest/recovery endpoints reject requests.
+- Daily consistency streaks, frozen days, planned rests, and streak recovery challenges are exclusive to students. For counselors, streak and frozen counters are omitted/null, rest/recovery endpoints reject requests, and streak status queries return HTTP 403 Forbidden.
+- A student's profile maintains `longest_streak_days` as a projected historical streak record column in `gamification_student_profiles`, guaranteed by database check constraints to be non-negative and greater than or equal to current `streak_days`.
+- A counselor's profile maintains `current_student_count` and `peak_student_count` in `gamification_counselor_profiles`, guaranteed by database check constraints to be non-negative with `peak_student_count >= current_student_count >= 0`. `peak_student_count` tracks the counselor's historical high concurrent student capacity.
 
 ## MVP Progression
 
@@ -49,6 +51,10 @@ Gamification defines two user groups with distinct progression and mechanics:
   policy, then delegates the qualified date to the shared streak reconciliation
   use case. A new source does not grant Study XP or count toward Study-session
   recovery unless its approved requirements say so explicitly.
+- Completing an exam analysis (`ExamAnalysisCompleted`) by a student grants 50 XP
+  (`EXAM_ANALYSIS_COMPLETED`, configurable via `ENVS.GAMIFICATION.EXAM_ANALYSIS_XP`)
+  and qualifies the Tehran calendar date (`exam_analysis` source) for daily consistency streak
+  advancement. Counselors do not receive exam analysis XP or streak qualification.
 - Consistency achievements are earned once: I at 7 days grants 100 XP, II at 30
   days grants 200 XP, and III at 100 days grants 300 XP plus one frozen day.
   Achievement XP can cause level advancement. Frozen rewards obey the configured
@@ -116,9 +122,9 @@ used for achievement configuration.
 
 `CONSISTENCY` measures streak days (Student-only). `REFERRALS` measures the number of distinct
 invited accounts that completed activation (Students and Counselors). Initial referral levels are one, five,
-and ten activated invites, granting 50, 150, and 300 XP respectively. `STUDENTS` measures the cumulative
-number of distinct accepted students (Counselor-only). Initial student levels are one, five, and ten
-accepted students, granting 50, 150, and 300 XP respectively. Disabled levels are not newly earned,
+and ten activated invites, granting 50, 150, and 300 XP respectively. `STUDENTS` measures the counselor's
+historical peak concurrent student record (`peak_student_count`) (Counselor-only). Initial student levels are one, five, and ten
+students, granting 50, 150, and 300 XP respectively. Disabled levels are not newly earned,
 while already-earned achievements remain part of the user's history.
 
 Gamification consumes the inviter and invitee identifiers from Identity's
@@ -127,14 +133,18 @@ increments the inviter's profile under lock, and evaluates referral definitions 
 the same transaction. Delivery and semantic duplicates are no-ops.
 
 For counselors, Gamification consumes counselor and student identifiers from CounselorRelations'
-`StudentInvitationAccepted` fact. It stores an immutable projection unique by (counselor, student),
-increments the counselor's assigned student count under lock, and evaluates student achievement definitions
-in the same transaction.
+`StudentInvitationAccepted` and `CounselorRelationDisconnected` facts. It maintains a projection table
+`gamification_counselor_students` tracking `(counselor_id, student_id)` with `is_active: bool`. When an
+invitation is accepted, an inactive or new student marks `is_active = True`, increments `current_student_count`,
+and updates `peak_student_count = max(peak_student_count, current_student_count)`. When a relation is disconnected,
+`is_active` becomes `False` and `current_student_count` is decremented while preserving `peak_student_count`.
+Achievement definitions for `STUDENTS` are evaluated against `peak_student_count` in the same transaction.
 
 ## Incoming and Outgoing Events
 
 Gamification consumes `UserActivated` (with user role), `InvitedUserActivated`,
-`StudentInvitationAccepted`, and `StudySessionCompleted`. Handlers own their PostgreSQL transactions
+`StudentInvitationAccepted`, `CounselorRelationDisconnected`, `StudySessionCompleted`,
+and `ExamAnalysisCompleted`. Handlers own their PostgreSQL transactions
 and use a durable event receipt in the same transaction as all resulting changes.
 
 Public facts include `XPGranted`, `UserLeveledUp`, `StreakAdvanced`,
@@ -152,16 +162,27 @@ module-owned `GamificationApplicationError` based on `MessageError`, never
 
 ## API
 
-Authenticated users may read their profile, book a planned rest, and accept their
-offered recovery challenge. The profile returns rounded XP, current and next level,
-streak and frozen balance (0 for counselors), open rest and recovery state (null for counselors), and for every achievement
-family applicable to the user's role its current progress, highest earned level, and exactly the next enabled
-locked level. Planned-rest `start_date` and `end_date` are Gregorian calendar dates
-interpreted in `Asia/Tehran`; recovery deadline timestamps are timezone-aware UTC.
-Authenticated users may also retrieve their rounded current XP, current level,
-next level, and the cumulative XP required for the next level from
-`GET /v1/gamification/me/xp`. The next level and next-level requirement are null
-when the user has reached the highest defined level.
+Authenticated users may read gamification progress, streak day statuses, achievements, and XP progress, both for themselves (`/me/...`) and for target users (`/users/{user_id}/...`):
+
+- **Progress** (`GET /v1/gamification/me/progress` and `GET /v1/gamification/users/{user_id}/progress`): Returns gamification progression details. Field availability differs strictly by user role:
+
+  | Field | Student | Counselor | Description |
+  |---|---|---|---|
+  | `current_level` | **integer** | **integer** | Current level (starts at 1) |
+  | `current_xp` | **integer** | **integer** | Current accumulated public XP (rounded) |
+  | `next_level` | **integer** / `null` | **integer** / `null` | Next level (`null` at max level) |
+  | `required_xp_for_next_level` | **integer** / `null` | **integer** / `null` | Cumulative XP needed for next level (`null` at max level) |
+  | `current_streak_days` | **integer** | `null` | Current active streak in consecutive days (Student only) |
+  | `longest_streak_days` | **integer** | `null` | All-time highest streak record in days (Student only) |
+  | `remained_frozen_days` | **integer** | `null` | Remaining frozen days balance (Student only) |
+  | `current_student_count` | `null` | **integer** | Current active assigned students (Counselor only) |
+  | `peak_student_count` | `null` | **integer** | All-time highest concurrent active student record (Counselor only) |
+  | `role` *(user endpoint only)* | `"student"` | `"counselor"` | Target user's platform role |
+
+  Inapplicable fields for a role are returned as explicit `null` in the JSON response payload.
+- **Streak Days Statuses** (`GET /v1/gamification/me/streaks` and `GET /v1/gamification/users/{user_id}/streaks`): Accepts `from_date` and `to_date` query parameters (interpreted in `Asia/Tehran`). The requested range must span at most 31 strictly consecutive days with `from_date <= to_date`. Returns the status (`COMPLETED`, `FROZEN`, `UNCOMPLETED`, `IN_PROGRESS`, `FUTURE`) for each consecutive date. Requesting streak statuses for a counselor returns HTTP 403 Forbidden.
+- **Achievements** (`GET /v1/gamification/me/achievements` and `GET /v1/gamification/users/{user_id}/achievements`): Returns the achievement families applicable to the user's role (`CONSISTENCY` and `REFERRALS` for students; `REFERRALS` and `STUDENTS` for counselors), each containing current progress, current highest earned level, and the next locked level. The target user endpoint includes the user's platform `role`.
+- **XP Progress** (`GET /v1/gamification/me/xp`): Returns rounded current XP, current level, next level, and the cumulative XP required for the next level. The next level and next-level requirement are null when the user has reached the highest defined level.
 
 HTTP reads are handled by `GamificationQueryService` in `application/queries.py`.
 State-changing use cases, event consumers, and maintenance remain in
@@ -169,7 +190,12 @@ State-changing use cases, event consumers, and maintenance remain in
 
 ## Concurrency and Persistence
 
-PostgreSQL is authoritative. Profile mutations lock the owning profile row.
+PostgreSQL is authoritative. Gamification follows Class Table Inheritance (CTI) for profile storage:
+- `gamification_profiles` (base table): Owns identity (`user_id`), `role`, `total_xp_half_units`, `level`, `activated_invite_count`, and timestamps. Child tables (`gamification_xp_transactions`, `gamification_achievements`, `gamification_daily_activity`, `gamification_study_sessions`, `gamification_streak_day_decisions`, `gamification_counselor_students`) maintain database foreign keys referencing `gamification_profiles.user_id`.
+- `gamification_student_profiles` (1:1 extension table): Stores student-specific state: `streak_days`, `longest_streak_days`, `frozen_days`, `last_finalized_date`, `last_reconciled_date`.
+- `gamification_counselor_profiles` (1:1 extension table): Stores counselor-specific state: `current_student_count`, `peak_student_count`.
+
+Profile mutations lock the owning profile row.
 `activity_date`, `last_finalized_date`, and planned-rest dates represent Gregorian
 calendar dates in `Asia/Tehran`; timestamp columns remain timezone-aware UTC.
 `last_reconciled_date` tracks the latest chronologically resolved streak date and

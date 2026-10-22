@@ -1,19 +1,9 @@
-# [v2] from datetime import date, datetime
+from datetime import date
 from typing import Annotated
 
 from pydantic import BaseModel, Field
 
 from .... import domain
-
-# [v2] Rest & Recovery for streak - disabled for MVP
-# TehranCalendarDate = Annotated[
-#     date,
-#     Field(description="Gregorian calendar date interpreted in Asia/Tehran."),
-# ]
-# UtcDeadline = Annotated[
-#     datetime,
-#     Field(description="Timezone-aware UTC deadline."),
-# ]
 
 
 class LevelOut(BaseModel):
@@ -35,36 +25,128 @@ class AchievementFamilyOut(BaseModel):
     next: AchievementLevelOut | None
 
 
-# [v2] Rest & Recovery for streak - disabled for MVP
-# class RestOut(BaseModel):
-#     rest_id: domain.RestId
-#     start_date: TehranCalendarDate
-#     end_date: TehranCalendarDate
-#     status: domain.RestStatus
-#
-#
-# class RecoveryOut(BaseModel):
-#     challenge_id: domain.RecoveryChallengeId
-#     code: domain.RecoveryChallengeCode
-#     status: domain.RecoveryStatus
-#     recoverable_streak: int
-#     progress: int
-#     required_sessions: int
-#     acceptance_deadline: UtcDeadline
-#     completion_deadline: UtcDeadline | None
+class ProgressOut(BaseModel):
+    """User gamification progression view.
+
+    Role-specific field availability:
+    - Common: current_level, current_xp, next_level, required_xp_for_next_level
+    - Students only: current_streak_days, longest_streak_days, remained_frozen_days (null for counselors)
+    - Counselors only: current_student_count, peak_student_count (null for students)
+    """
+
+    current_level: Annotated[
+        int,
+        Field(description="The user's current gamification level (starts at 1)."),
+    ]
+    current_xp: Annotated[
+        int,
+        Field(
+            description=(
+                "The user's current accumulated public XP (half-XP units rounded up)."
+            )
+        ),
+    ]
+    next_level: Annotated[
+        int | None,
+        Field(
+            default=None,
+            description=(
+                "The next gamification level to achieve. Returns null when the user "
+                "has achieved the highest defined level."
+            ),
+        ),
+    ]
+    required_xp_for_next_level: Annotated[
+        int | None,
+        Field(
+            default=None,
+            description=(
+                "The cumulative public XP threshold required to reach next_level. "
+                "Returns null when the user has achieved the highest defined level."
+            ),
+        ),
+    ]
+    current_streak_days: Annotated[
+        int | None,
+        Field(
+            default=None,
+            description=(
+                "STUDENT ONLY: The number of active consecutive days in the student's "
+                "current streak. Returns null for counselors."
+            ),
+        ),
+    ]
+    longest_streak_days: Annotated[
+        int | None,
+        Field(
+            default=None,
+            description=(
+                "STUDENT ONLY: The all-time record for the highest number of consecutive "
+                "streak days ever achieved by the student. Returns null for counselors."
+            ),
+        ),
+    ]
+    remained_frozen_days: Annotated[
+        int | None,
+        Field(
+            default=None,
+            description=(
+                "STUDENT ONLY: The number of available frozen days remaining to protect "
+                "the student's streak on missed days. Returns null for counselors."
+            ),
+        ),
+    ]
+    current_student_count: Annotated[
+        int | None,
+        Field(
+            default=None,
+            description=(
+                "COUNSELOR ONLY: The current number of active students assigned to this "
+                "counselor. Returns null for students."
+            ),
+        ),
+    ]
+    peak_student_count: Annotated[
+        int | None,
+        Field(
+            default=None,
+            description=(
+                "COUNSELOR ONLY: The counselor's all-time record for highest concurrent active "
+                "student count. Returns null for students."
+            ),
+        ),
+    ]
 
 
-class ProfileOut(BaseModel):
-    user_id: domain.UserId
-    xp: int
-    level: int
-    next_level: LevelOut | None
-    streak_days: int
-    frozen_days: int
-    # [v2] Rest & Recovery for streak - disabled for MVP
-    # rest: RestOut | None
-    # recovery: RecoveryOut | None
-    achievements: tuple[AchievementFamilyOut, ...]
+class UserProgressOut(ProgressOut):
+    """Target user gamification progression view including user platform role."""
+
+    role: Annotated[
+        domain.GamificationRole,
+        Field(
+            description=(
+                "The platform role of the target user ('student' or 'counselor'). "
+                "Determines which role-specific progression fields are populated."
+            )
+        ),
+    ]
+
+
+class StreakDayItemOut(BaseModel):
+    date: date
+    status: domain.StreakDateStatus
+
+
+class StreakDaysOut(BaseModel):
+    days: list[StreakDayItemOut]
+
+
+class AchievementsOut(BaseModel):
+    achievements: list[AchievementFamilyOut]
+
+
+class UserAchievementsOut(AchievementsOut):
+    role: domain.GamificationRole
 
 
 class XPProgressOut(BaseModel):
@@ -91,13 +173,3 @@ class XPProgressOut(BaseModel):
             )
         ),
     ]
-
-
-# [v2] Rest & Recovery for streak - disabled for MVP
-# class BookRestIn(BaseModel):
-#     start_date: TehranCalendarDate
-#     end_date: TehranCalendarDate
-#
-#
-# class BookRestOut(BaseModel):
-#     rest_id: domain.RestId

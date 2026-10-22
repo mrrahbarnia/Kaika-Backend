@@ -12,6 +12,7 @@ def _validate_utc(value: datetime, *, label: str) -> None:
 
 def streak_date(value: datetime) -> date:
     _validate_utc(value, label="timestamp")
+
     return value.astimezone(STREAK_TIME_ZONE).date()
 
 
