@@ -43,6 +43,12 @@ class PostgresRankingRepository:
         consumer_name: str,
         processed_at: datetime,
     ) -> bool:
+        """
+        INSERT INTO ranking_event_receipts (event_id, consumer_name, processed_at)
+        VALUES (:event_id, :consumer_name, :processed_at)
+        ON CONFLICT DO NOTHING
+        RETURNING ranking_event_receipts.event_id;
+        """
         statement = (
             pg_insert(RankingEventReceiptModel)
             .values(
@@ -58,6 +64,11 @@ class PostgresRankingRepository:
         return await session.scalar(statement) is not None
 
     async def ensure_room(self, session: AsyncSession, room_id: domain.RoomId) -> None:
+        """
+        INSERT INTO ranking_rooms (room_id, status, created_at, lifecycle_occurred_at, lifecycle_event_id)
+        VALUES (:room_id, NULL, NULL, NULL, NULL)
+        ON CONFLICT DO NOTHING;
+        """
         await session.execute(
             pg_insert(RankingRoomModel)
             .values(
@@ -82,6 +93,36 @@ class PostgresRankingRepository:
         event_id: UUID,
         created_at: datetime | None = None,
     ) -> None:
+        """
+        INSERT INTO ranking_rooms (room_id, status, created_at, lifecycle_occurred_at, lifecycle_event_id)
+        VALUES (:room_id, :status, :created_at, :occurred_at, :event_id)
+        ON CONFLICT (room_id) DO UPDATE SET
+            status = CASE
+                WHEN ranking_rooms.lifecycle_occurred_at IS NULL
+                     OR EXCLUDED.lifecycle_occurred_at > ranking_rooms.lifecycle_occurred_at
+                     OR (EXCLUDED.lifecycle_occurred_at = ranking_rooms.lifecycle_occurred_at
+                         AND EXCLUDED.lifecycle_event_id > ranking_rooms.lifecycle_event_id)
+                THEN EXCLUDED.status
+                ELSE ranking_rooms.status
+            END,
+            created_at = COALESCE(ranking_rooms.created_at, EXCLUDED.created_at),
+            lifecycle_occurred_at = CASE
+                WHEN ranking_rooms.lifecycle_occurred_at IS NULL
+                     OR EXCLUDED.lifecycle_occurred_at > ranking_rooms.lifecycle_occurred_at
+                     OR (EXCLUDED.lifecycle_occurred_at = ranking_rooms.lifecycle_occurred_at
+                         AND EXCLUDED.lifecycle_event_id > ranking_rooms.lifecycle_event_id)
+                THEN EXCLUDED.lifecycle_occurred_at
+                ELSE ranking_rooms.lifecycle_occurred_at
+            END,
+            lifecycle_event_id = CASE
+                WHEN ranking_rooms.lifecycle_occurred_at IS NULL
+                     OR EXCLUDED.lifecycle_occurred_at > ranking_rooms.lifecycle_occurred_at
+                     OR (EXCLUDED.lifecycle_occurred_at = ranking_rooms.lifecycle_occurred_at
+                         AND EXCLUDED.lifecycle_event_id > ranking_rooms.lifecycle_event_id)
+                THEN EXCLUDED.lifecycle_event_id
+                ELSE ranking_rooms.lifecycle_event_id
+            END;
+        """
         statement = pg_insert(RankingRoomModel).values(
             {
                 RankingRoomModel.room_id: room_id,
@@ -136,6 +177,13 @@ class PostgresRankingRepository:
         room_id: domain.RoomId,
         created_at: datetime,
     ) -> None:
+        """
+        INSERT INTO ranking_leaderboards (id, room_id, kind, enabled, created_at)
+        VALUES
+            (:overall_study_time_id, :room_id, 'OVERALL_STUDY_TIME', TRUE, :created_at),
+            (:progression_id, :room_id, 'PROGRESSION', TRUE, :created_at)
+        ON CONFLICT (room_id, kind) DO NOTHING;
+        """
         await session.execute(
             pg_insert(RankingLeaderboardModel)
             .values(
@@ -174,6 +222,18 @@ class PostgresRankingRepository:
         occurred_at: datetime,
         event_id: UUID,
     ) -> None:
+        """
+        INSERT INTO ranking_room_members (room_id, user_id, status, latest_joined_at, membership_occurred_at, membership_event_id)
+        VALUES (:room_id, :user_id, :status, :latest_joined_at, :occurred_at, :event_id)
+        ON CONFLICT (room_id, user_id) DO UPDATE SET
+            status = EXCLUDED.status,
+            latest_joined_at = COALESCE(EXCLUDED.latest_joined_at, ranking_room_members.latest_joined_at),
+            membership_occurred_at = EXCLUDED.membership_occurred_at,
+            membership_event_id = EXCLUDED.membership_event_id
+        WHERE EXCLUDED.membership_occurred_at > ranking_room_members.membership_occurred_at
+           OR (EXCLUDED.membership_occurred_at = ranking_room_members.membership_occurred_at
+               AND EXCLUDED.membership_event_id > ranking_room_members.membership_event_id);
+        """
         latest_joined_at = (
             occurred_at if status is domain.RankingMembershipStatus.ACTIVE else None
         )
@@ -232,6 +292,11 @@ class PostgresRankingRepository:
         started_at: datetime,
         completed_at: datetime,
     ) -> None:
+        """
+        INSERT INTO ranking_study_contributions (session_id, source_event_id, room_id, user_id, started_at, completed_at)
+        VALUES (:session_id, :event_id, :room_id, :user_id, :started_at, :completed_at)
+        ON CONFLICT DO NOTHING;
+        """
         await session.execute(
             pg_insert(RankingStudyContributionModel)
             .values(
@@ -256,6 +321,11 @@ class PostgresRankingRepository:
         activity_date: date,
         streak_days: int,
     ) -> None:
+        """
+        INSERT INTO ranking_consistency_contributions (source_event_id, user_id, activity_date, streak_days)
+        VALUES (:event_id, :user_id, :activity_date, :streak_days)
+        ON CONFLICT DO NOTHING;
+        """
         await session.execute(
             pg_insert(RankingConsistencyContributionModel)
             .values(
@@ -272,6 +342,12 @@ class PostgresRankingRepository:
     async def get_room(
         self, session: AsyncSession, room_id: domain.RoomId
     ) -> RankingRoomRecord | None:
+        """
+        SELECT ranking_rooms.status
+        FROM ranking_rooms
+        WHERE ranking_rooms.room_id = :room_id
+          AND ranking_rooms.created_at IS NOT NULL;
+        """
         row = (
             (
                 await session.execute(
@@ -304,6 +380,13 @@ class PostgresRankingRepository:
         room_id: domain.RoomId,
         kind: domain.LeaderboardKind,
     ) -> bool:
+        """
+        SELECT ranking_leaderboards.id
+        FROM ranking_leaderboards
+        WHERE ranking_leaderboards.room_id = :room_id
+          AND ranking_leaderboards.kind = :kind
+          AND ranking_leaderboards.enabled IS TRUE;
+        """
         found = await session.scalar(
             sa.select(RankingLeaderboardModel.id).where(
                 RankingLeaderboardModel.room_id == room_id,
@@ -320,6 +403,14 @@ class PostgresRankingRepository:
         room_id: domain.RoomId,
         user_id: domain.UserId,
     ) -> bool:
+        """
+        SELECT ranking_room_members.user_id
+        FROM ranking_room_members
+        WHERE ranking_room_members.room_id = :room_id
+          AND ranking_room_members.user_id = :user_id
+          AND ranking_room_members.status = 'ACTIVE'
+          AND ranking_room_members.latest_joined_at IS NOT NULL;
+        """
         found = await session.scalar(
             sa.select(RankingRoomMemberModel.user_id).where(
                 RankingRoomMemberModel.room_id == room_id,
@@ -341,6 +432,46 @@ class PostgresRankingRepository:
         limit: int,
         focus_user_id: domain.UserId | None,
     ) -> list[RankedScoreRecord]:
+        """
+        WITH ranking_study_time_scores AS (
+            SELECT
+                ranking_room_members.user_id AS user_id,
+                CAST(FLOOR(COALESCE(SUM(
+                    CASE
+                        WHEN ranking_study_contributions.session_id IS NOT NULL THEN
+                            GREATEST(EXTRACT(epoch FROM LEAST(ranking_study_contributions.completed_at, :ends_at, :calculated_at)
+                                                     - GREATEST(ranking_study_contributions.started_at, ranking_room_members.latest_joined_at, :starts_at)), 0)
+                        ELSE 0
+                    END
+                ), 0)) AS BIGINT) AS score
+            FROM ranking_room_members
+            LEFT OUTER JOIN ranking_study_contributions
+                ON ranking_study_contributions.room_id = ranking_room_members.room_id
+                AND ranking_study_contributions.user_id = ranking_room_members.user_id
+                AND ranking_study_contributions.completed_at > :starts_at
+                AND ranking_study_contributions.started_at < :ends_at
+                AND ranking_study_contributions.started_at < :calculated_at
+                AND ranking_study_contributions.completed_at > ranking_room_members.latest_joined_at
+            WHERE ranking_room_members.room_id = :room_id
+              AND ranking_room_members.status = 'ACTIVE'
+              AND ranking_room_members.latest_joined_at IS NOT NULL
+            GROUP BY ranking_room_members.user_id
+        ),
+        ranked_scores AS (
+            SELECT
+                ranking_study_time_scores.user_id,
+                ranking_study_time_scores.score,
+                RANK() OVER (ORDER BY ranking_study_time_scores.score DESC) AS rank,
+                ROW_NUMBER() OVER (ORDER BY ranking_study_time_scores.score DESC, ranking_study_time_scores.user_id) AS position
+            FROM ranking_study_time_scores
+        )
+        SELECT ranked_scores.user_id, ranked_scores.score, ranked_scores.rank, ranked_scores.position
+        FROM ranked_scores
+        WHERE ranked_scores.position <= :limit
+           OR ranked_scores.position BETWEEN (SELECT position FROM ranked_scores WHERE user_id = :focus_user_id) - 1
+                                        AND (SELECT position FROM ranked_scores WHERE user_id = :focus_user_id) + 1
+        ORDER BY ranked_scores.position;
+        """
         effective_end = sa.func.least(
             RankingStudyContributionModel.completed_at,
             ends_at,
@@ -408,6 +539,65 @@ class PostgresRankingRepository:
         limit: int,
         focus_user_id: domain.UserId | None,
     ) -> list[RankedScoreRecord]:
+        """
+        WITH ranking_progression_members AS (
+            SELECT room_members.user_id, room_members.latest_joined_at
+            FROM ranking_room_members AS room_members
+            WHERE room_members.room_id = :room_id
+              AND room_members.status = 'ACTIVE'
+              AND room_members.latest_joined_at IS NOT NULL
+        ),
+        ranking_progression_study_scores AS (
+            SELECT
+                members.user_id,
+                CAST(FLOOR(COALESCE(SUM(current_study_overlap), 0)) AS BIGINT) AS current_score,
+                CAST(FLOOR(COALESCE(SUM(previous_study_overlap), 0)) AS BIGINT) AS previous_score
+            FROM ranking_progression_members AS members
+            LEFT OUTER JOIN ranking_study_contributions
+                ON ranking_study_contributions.room_id = :room_id
+                AND ranking_study_contributions.user_id = members.user_id
+                AND ranking_study_contributions.completed_at > :previous_starts_at
+                AND ranking_study_contributions.started_at < :current_calculated_at
+                AND ranking_study_contributions.completed_at > members.latest_joined_at
+            GROUP BY members.user_id
+        ),
+        ranking_progression_consistency_scores AS (
+            SELECT
+                members.user_id,
+                CAST(SUM(CASE WHEN activity_date >= :current_starts_on AND activity_date <= :current_calculated_on THEN 1 ELSE 0 END) AS BIGINT) AS current_score,
+                CAST(SUM(CASE WHEN activity_date >= :previous_starts_on AND activity_date <= :previous_calculated_on THEN 1 ELSE 0 END) AS BIGINT) AS previous_score
+            FROM ranking_progression_members AS members
+            LEFT OUTER JOIN ranking_consistency_contributions
+                ON ranking_consistency_contributions.user_id = members.user_id
+                AND ranking_consistency_contributions.activity_date >= (members.latest_joined_at AT TIME ZONE 'Asia/Tehran')::date
+                AND (activity_date BETWEEN :current_starts_on AND :current_calculated_on
+                     OR activity_date BETWEEN :previous_starts_on AND :previous_calculated_on)
+            GROUP BY members.user_id
+        ),
+        ranking_progression_scores AS (
+            SELECT
+                study_scores.user_id,
+                CAST(ROUND((study_progression * 7000 + consistency_progression * 3000) / 10000) AS BIGINT) AS score
+            FROM ranking_progression_study_scores AS study_scores
+            JOIN ranking_progression_consistency_scores AS consistency_scores
+                ON consistency_scores.user_id = study_scores.user_id
+            WHERE study_scores.previous_score > 0 OR consistency_scores.previous_score > 0
+        ),
+        ranked_scores AS (
+            SELECT
+                ranking_progression_scores.user_id,
+                ranking_progression_scores.score,
+                RANK() OVER (ORDER BY ranking_progression_scores.score DESC) AS rank,
+                ROW_NUMBER() OVER (ORDER BY ranking_progression_scores.score DESC, ranking_progression_scores.user_id) AS position
+            FROM ranking_progression_scores
+        )
+        SELECT ranked_scores.user_id, ranked_scores.score, ranked_scores.rank, ranked_scores.position
+        FROM ranked_scores
+        WHERE ranked_scores.position <= :limit
+           OR ranked_scores.position BETWEEN (SELECT position FROM ranked_scores WHERE user_id = :focus_user_id) - 1
+                                        AND (SELECT position FROM ranked_scores WHERE user_id = :focus_user_id) + 1
+        ORDER BY ranked_scores.position;
+        """
         members = (
             sa.select(
                 RankingRoomMemberModel.user_id.label("user_id"),
@@ -612,6 +802,33 @@ class PostgresRankingRepository:
         previous_starts_on: date,
         previous_calculated_on: date,
     ) -> tuple[int, int, int, int] | None:
+        """
+        -- Query 1: Member Status Check
+        SELECT ranking_room_members.status, ranking_room_members.latest_joined_at
+        FROM ranking_room_members
+        WHERE ranking_room_members.room_id = :room_id AND ranking_room_members.user_id = :user_id;
+
+        -- Query 2: Study Contribution Overlap Seconds
+        SELECT
+            CAST(FLOOR(COALESCE(SUM(current_study_overlap), 0)) AS BIGINT) AS current_score,
+            CAST(FLOOR(COALESCE(SUM(previous_study_overlap), 0)) AS BIGINT) AS previous_score
+        FROM ranking_study_contributions
+        WHERE ranking_study_contributions.room_id = :room_id
+          AND ranking_study_contributions.user_id = :user_id
+          AND ranking_study_contributions.completed_at > :previous_starts_at
+          AND ranking_study_contributions.started_at < :current_calculated_at
+          AND ranking_study_contributions.completed_at > :latest_joined_at;
+
+        -- Query 3: Consistency Contribution Days
+        SELECT
+            CAST(COALESCE(SUM(CASE WHEN activity_date >= :current_starts_on AND activity_date <= :current_calculated_on THEN 1 ELSE 0 END), 0) AS BIGINT) AS current_score,
+            CAST(COALESCE(SUM(CASE WHEN activity_date >= :previous_starts_on AND activity_date <= :previous_calculated_on THEN 1 ELSE 0 END), 0) AS BIGINT) AS previous_score
+        FROM ranking_consistency_contributions
+        WHERE ranking_consistency_contributions.user_id = :user_id
+          AND ranking_consistency_contributions.activity_date >= :joined_on
+          AND (activity_date BETWEEN :current_starts_on AND :current_calculated_on
+               OR activity_date BETWEEN :previous_starts_on AND :previous_calculated_on);
+        """
         member = (
             (
                 await session.execute(
@@ -778,6 +995,22 @@ class PostgresRankingRepository:
         limit: int,
         focus_user_id: domain.UserId | None,
     ) -> list[RankedScoreRecord]:
+        """
+        WITH ranked_scores AS (
+            SELECT
+                scores.user_id,
+                scores.score,
+                RANK() OVER (ORDER BY scores.score DESC) AS rank,
+                ROW_NUMBER() OVER (ORDER BY scores.score DESC, scores.user_id) AS position
+            FROM scores
+        )
+        SELECT ranked_scores.user_id, ranked_scores.score, ranked_scores.rank, ranked_scores.position
+        FROM ranked_scores
+        WHERE ranked_scores.position <= :limit
+           OR ranked_scores.position BETWEEN (SELECT position FROM ranked_scores WHERE user_id = :focus_user_id) - 1
+                                        AND (SELECT position FROM ranked_scores WHERE user_id = :focus_user_id) + 1
+        ORDER BY ranked_scores.position;
+        """
         ranked = sa.select(
             scores.c.user_id,
             scores.c.score,

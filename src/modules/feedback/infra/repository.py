@@ -13,6 +13,10 @@ class FeedbackRepository:
         session: AsyncSession,
         submission: domain.FeedbackSubmission,
     ) -> None:
+        """
+        INSERT INTO feedback_submissions (id, user_id, text, created_at)
+        VALUES (:id, :user_id, :text, :created_at);
+        """
         await session.execute(
             sa.insert(FeedbackSubmissionModel).values(
                 {
@@ -31,6 +35,28 @@ class FeedbackRepository:
         cursor: tuple[datetime, domain.FeedbackId] | None,
         limit: int,
     ) -> list[domain.FeedbackSubmission]:
+        """
+        -- Without cursor:
+        SELECT
+            feedback_submissions.id,
+            feedback_submissions.user_id,
+            feedback_submissions.text,
+            feedback_submissions.created_at
+        FROM feedback_submissions
+        ORDER BY feedback_submissions.created_at DESC, feedback_submissions.id DESC
+        LIMIT :limit;
+
+        -- With cursor:
+        SELECT
+            feedback_submissions.id,
+            feedback_submissions.user_id,
+            feedback_submissions.text,
+            feedback_submissions.created_at
+        FROM feedback_submissions
+        WHERE (feedback_submissions.created_at, feedback_submissions.id) < (:cursor_created_at, :cursor_id)
+        ORDER BY feedback_submissions.created_at DESC, feedback_submissions.id DESC
+        LIMIT :limit;
+        """
         statement = sa.select(FeedbackSubmissionModel)
         if cursor is not None:
             statement = statement.where(

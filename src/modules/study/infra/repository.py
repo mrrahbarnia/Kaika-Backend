@@ -127,6 +127,41 @@ class MonthlyStudyStatisticProjection:
 
 class StudyRoomRepo:
     async def add(self, session: AsyncSession, room: domain.StudyRoom) -> None:
+        """
+        INSERT INTO study_rooms (
+            id, owner_id, name, image, description, visibility,
+            join_policy, capacity, member_count, invitation_code,
+            status, created_at, archived_at, deleted_at, deleted_by,
+            configuration_version
+        ) VALUES (
+            :id, :owner_id, :name, :image, :description, :visibility,
+            :join_policy, :capacity, :member_count, :invitation_code,
+            :status, :created_at, :archived_at, :deleted_at, :deleted_by,
+            :configuration_version
+        );
+
+        INSERT INTO study_room_configuration_history (
+            room_id, revision, name, image, description,
+            visibility, join_policy, capacity, changed_by, changed_at
+        ) VALUES (
+            :room_id, :revision, :name, :image, :description,
+            :visibility, :join_policy, :capacity, :changed_by, :changed_at
+        );
+
+        -- If room.memberships:
+        INSERT INTO study_room_memberships (
+            room_id, user_id, joined_at, role, status, left_at
+        ) VALUES (
+            :room_id, :user_id, :joined_at, :role, :status, :left_at
+        );
+
+        -- If room.join_requests:
+        INSERT INTO study_room_join_requests (
+            id, room_id, user_id, requested_at, status, decided_at, decided_by
+        ) VALUES (
+            :id, :room_id, :user_id, :requested_at, :status, :decided_at, :decided_by
+        );
+        """
         await session.execute(
             sa.insert(StudyRoomModel).values(
                 {
@@ -209,6 +244,19 @@ class StudyRoomRepo:
         pending_request_id: domain.JoinRequestId | None = None,
         pending_request_user_id: domain.UserId | None = None,
     ) -> domain.StudyRoom | None:
+        """
+        -- Optional lock:
+        SELECT set_config('lock_timeout', :lock_timeout, true);
+
+        SELECT
+            id, owner_id, name, image, description,
+            visibility, join_policy, capacity, member_count,
+            invitation_code, status, created_at, archived_at,
+            deleted_at, deleted_by, configuration_version
+        FROM study_rooms
+        WHERE id = :room_id
+        FOR UPDATE [SKIP LOCKED];
+        """
         statement = sa.select(StudyRoomModel).where(StudyRoomModel.id == room_id)
 
         if db_lock is not None and db_lock.is_active:
@@ -241,6 +289,21 @@ class StudyRoomRepo:
         room_id: domain.RoomId,
         user_id: domain.UserId,
     ) -> SessionStartRoomProjection | None:
+        """
+        SELECT
+            study_rooms.id,
+            study_rooms.created_at,
+            study_rooms.status,
+            EXISTS (
+                SELECT 1
+                FROM study_room_memberships
+                WHERE study_room_memberships.room_id = study_rooms.id
+                  AND study_room_memberships.user_id = :user_id
+                  AND study_room_memberships.status = 'ACTIVE'
+            ) AS has_active_membership
+        FROM study_rooms
+        WHERE study_rooms.id = :room_id;
+        """
         has_active_membership = sa.exists().where(
             RoomMembershipModel.room_id == StudyRoomModel.id,
             RoomMembershipModel.user_id == user_id,
@@ -265,6 +328,55 @@ class StudyRoomRepo:
         )
 
     async def update(self, session: AsyncSession, room: domain.StudyRoom) -> None:
+        """
+        UPDATE study_rooms
+        SET owner_id = :owner_id,
+            name = :name,
+            image = :image,
+            description = :description,
+            visibility = :visibility,
+            join_policy = :join_policy,
+            capacity = :capacity,
+            member_count = :member_count,
+            status = :status,
+            archived_at = :archived_at,
+            deleted_at = :deleted_at,
+            deleted_by = :deleted_by,
+            configuration_version = :configuration_version
+        WHERE id = :room_id;
+
+        -- If configuration event occurred:
+        INSERT INTO study_room_configuration_history (
+            room_id, revision, name, image, description,
+            visibility, join_policy, capacity, changed_by, changed_at
+        ) VALUES (
+            :room_id, :revision, :name, :image, :description,
+            :visibility, :join_policy, :capacity, :changed_by, :changed_at
+        )
+        ON CONFLICT (room_id, revision) DO NOTHING;
+
+        -- If room.memberships:
+        INSERT INTO study_room_memberships (
+            room_id, user_id, joined_at, role, status, left_at
+        ) VALUES (
+            :room_id, :user_id, :joined_at, :role, :status, :left_at
+        )
+        ON CONFLICT (room_id, user_id, joined_at) DO UPDATE
+        SET role = EXCLUDED.role,
+            status = EXCLUDED.status,
+            left_at = EXCLUDED.left_at;
+
+        -- If room.join_requests:
+        INSERT INTO study_room_join_requests (
+            id, room_id, user_id, requested_at, status, decided_at, decided_by
+        ) VALUES (
+            :id, :room_id, :user_id, :requested_at, :status, :decided_at, :decided_by
+        )
+        ON CONFLICT (id) DO UPDATE
+        SET status = EXCLUDED.status,
+            decided_at = EXCLUDED.decided_at,
+            decided_by = EXCLUDED.decided_by;
+        """
         statement = (
             sa.update(StudyRoomModel)
             .where(StudyRoomModel.id == room.room_id)
@@ -374,6 +486,21 @@ class StudyRoomRepo:
         pending_request_id: domain.JoinRequestId | None,
         pending_request_user_id: domain.UserId | None,
     ) -> domain.StudyRoom:
+        """
+        -- If request_filters:
+        SELECT id, room_id, user_id, requested_at, status, decided_at, decided_by
+        FROM study_room_join_requests
+        WHERE room_id = :room_id
+          AND status = 'PENDING'
+          AND (id = :pending_request_id OR user_id = :pending_request_user_id)
+        ORDER BY requested_at;
+
+        SELECT room_id, user_id, joined_at, role, status, left_at
+        FROM study_room_memberships
+        WHERE room_id = :room_id
+          AND user_id IN (:user_ids...)
+          AND status = 'ACTIVE';
+        """
         requested_members = set(membership_user_ids)
         requested_members.add(domain.UserId(model.owner_id))
         request_filters: list[ColumnElement[bool]] = []
@@ -467,6 +594,17 @@ class StudySessionRepo:
     async def add(
         self, session: AsyncSession, study_session: domain.StudySession
     ) -> None:
+        """
+        INSERT INTO study_sessions_v2 (
+            id, room_id, user_id, catalog_id, plan_block_id,
+            started_at, mode, planned_duration_minutes, status,
+            completed_at, staled_at
+        ) VALUES (
+            :id, :room_id, :user_id, :catalog_id, :plan_block_id,
+            :started_at, :mode, :planned_duration_minutes, :status,
+            :completed_at, :staled_at
+        );
+        """
         await session.execute(
             sa.insert(StudySessionModel).values(
                 {
@@ -494,6 +632,18 @@ class StudySessionRepo:
         *,
         db_lock: DBLock | None = None,
     ) -> domain.StudySession | None:
+        """
+        -- Optional lock:
+        SELECT set_config('lock_timeout', :lock_timeout, true);
+
+        SELECT
+            id, room_id, user_id, catalog_id, plan_block_id,
+            started_at, mode, planned_duration_minutes, status,
+            completed_at, staled_at
+        FROM study_sessions_v2
+        WHERE id = :session_id
+        FOR UPDATE [SKIP LOCKED];
+        """
         statement = sa.select(StudySessionModel).where(
             StudySessionModel.id == session_id
         )
@@ -515,6 +665,15 @@ class StudySessionRepo:
         session: AsyncSession,
         user_id: domain.UserId,
     ) -> domain.StudySession | None:
+        """
+        SELECT
+            id, room_id, user_id, catalog_id, plan_block_id,
+            started_at, mode, planned_duration_minutes, status,
+            completed_at, staled_at
+        FROM study_sessions_v2
+        WHERE user_id = :user_id
+          AND status = 'ACTIVE';
+        """
         statement = sa.select(StudySessionModel).where(
             StudySessionModel.user_id == user_id,
             StudySessionModel.status == domain.StudySessionStatus.ACTIVE,
@@ -529,6 +688,16 @@ class StudySessionRepo:
         user_id: domain.UserId,
         plan_block_ids: tuple[domain.PlanBlockId, ...],
     ) -> dict[domain.PlanBlockId, int]:
+        """
+        SELECT
+            plan_block_id,
+            CAST(FLOOR(COALESCE(SUM(EXTRACT(epoch FROM completed_at - started_at)), 0)) AS BIGINT)
+        FROM study_sessions_v2
+        WHERE user_id = :user_id
+          AND plan_block_id IN (:plan_block_ids...)
+          AND status = 'COMPLETED'
+        GROUP BY plan_block_id;
+        """
         if not plan_block_ids:
             return {}
         elapsed_seconds = sa.extract(
@@ -566,6 +735,13 @@ class StudySessionRepo:
     async def update(
         self, session: AsyncSession, study_session: domain.StudySession
     ) -> None:
+        """
+        UPDATE study_sessions_v2
+        SET status = :status,
+            completed_at = :completed_at,
+            staled_at = :staled_at
+        WHERE id = :session_id;
+        """
         statement = (
             sa.update(StudySessionModel)
             .where(StudySessionModel.id == study_session.session_id)
@@ -582,6 +758,14 @@ class StudySessionRepo:
     async def mark_stale_if_active(
         self, session: AsyncSession, study_session: domain.StudySession
     ) -> bool:
+        """
+        UPDATE study_sessions_v2
+        SET status = :status,
+            staled_at = :staled_at
+        WHERE id = :session_id
+          AND status = 'ACTIVE'
+        RETURNING id;
+        """
         statement = (
             sa.update(StudySessionModel)
             .where(
@@ -627,6 +811,24 @@ class StudyReflectionRepo:
     async def add(
         self, session: AsyncSession, reflection: domain.SessionReflection
     ) -> None:
+        """
+        INSERT INTO study_session_reflections (
+            id, session_id, user_id, lesson_key, lesson_context,
+            custom_lesson, question_key, answer_key, created_at,
+            answered_at
+        ) VALUES (
+            :id, :session_id, :user_id, :lesson_key, :lesson_context,
+            :custom_lesson, :question_key, :answer_key, :created_at,
+            :answered_at
+        );
+
+        -- If reflection.subject_keys:
+        INSERT INTO study_session_reflection_subjects (
+            reflection_id, subject_key
+        ) VALUES (
+            :reflection_id, :subject_key
+        );
+        """
         await session.execute(
             sa.insert(StudySessionReflectionModel).values(
                 {
@@ -663,6 +865,18 @@ class StudyReflectionRepo:
         *,
         db_lock: DBLock | None = None,
     ) -> domain.SessionReflection | None:
+        """
+        -- Optional lock:
+        SELECT set_config('lock_timeout', :lock_timeout, true);
+
+        SELECT
+            id, session_id, user_id, lesson_key, lesson_context,
+            custom_lesson, question_key, answer_key, created_at,
+            answered_at
+        FROM study_session_reflections
+        WHERE id = :reflection_id
+        FOR UPDATE [SKIP LOCKED];
+        """
         statement = sa.select(StudySessionReflectionModel).where(
             StudySessionReflectionModel.id == reflection_id
         )
@@ -683,6 +897,14 @@ class StudyReflectionRepo:
         session: AsyncSession,
         session_id: domain.SessionId,
     ) -> domain.SessionReflection | None:
+        """
+        SELECT
+            id, session_id, user_id, lesson_key, lesson_context,
+            custom_lesson, question_key, answer_key, created_at,
+            answered_at
+        FROM study_session_reflections
+        WHERE session_id = :session_id;
+        """
         model = await session.scalar(
             sa.select(StudySessionReflectionModel).where(
                 StudySessionReflectionModel.session_id == session_id
@@ -697,6 +919,13 @@ class StudyReflectionRepo:
         user_id: domain.UserId,
         lesson_context: str,
     ) -> dict[domain.ReflectionQuestionKey, int]:
+        """
+        SELECT question_key, COUNT(id)
+        FROM study_session_reflections
+        WHERE user_id = :user_id
+          AND lesson_context = :lesson_context
+        GROUP BY question_key;
+        """
         statement = (
             sa.select(
                 StudySessionReflectionModel.question_key,
@@ -717,6 +946,12 @@ class StudyReflectionRepo:
     async def update(
         self, session: AsyncSession, reflection: domain.SessionReflection
     ) -> None:
+        """
+        UPDATE study_session_reflections
+        SET answer_key = :answer_key,
+            answered_at = :answered_at
+        WHERE id = :reflection_id;
+        """
         await session.execute(
             sa.update(StudySessionReflectionModel)
             .where(StudySessionReflectionModel.id == reflection.reflection_id)
@@ -732,6 +967,11 @@ class StudyReflectionRepo:
     async def _domain(
         session: AsyncSession, model: StudySessionReflectionModel
     ) -> domain.SessionReflection:
+        """
+        SELECT subject_key
+        FROM study_session_reflection_subjects
+        WHERE reflection_id = :reflection_id;
+        """
         subject_keys = (
             await session.scalars(
                 sa.select(StudySessionReflectionSubjectModel.subject_key).where(
@@ -760,6 +1000,12 @@ class StudyReadRepo:
         *,
         room_ids: tuple[domain.RoomId, ...],
     ) -> list[RoomNameProjection]:
+        """
+        SELECT id, name
+        FROM study_rooms
+        WHERE id IN (:room_ids...)
+          AND status != 'SOFT_DELETED';
+        """
         statement = sa.select(StudyRoomModel.id, StudyRoomModel.name).where(
             StudyRoomModel.id.in_(room_ids),
             StudyRoomModel.status != domain.RoomStatus.SOFT_DELETED,
@@ -778,6 +1024,42 @@ class StudyReadRepo:
         max_open_session_minutes: int,
         timer_grace_minutes: int,
     ) -> ActiveRoomSessionSummaryProjection | None:
+        """
+        WITH active_room AS (
+            SELECT id AS room_id
+            FROM study_rooms
+            WHERE id = :room_id
+              AND status = 'ACTIVE'
+        ),
+        active_room_sessions AS (
+            SELECT
+                study_sessions_v2.user_id AS user_id,
+                study_sessions_v2.started_at AS started_at
+            FROM study_sessions_v2
+            JOIN study_room_memberships
+              ON study_room_memberships.room_id = study_sessions_v2.room_id
+             AND study_room_memberships.user_id = study_sessions_v2.user_id
+             AND study_room_memberships.status = 'ACTIVE'
+            JOIN active_room
+              ON active_room.room_id = study_sessions_v2.room_id
+            WHERE study_sessions_v2.status = 'ACTIVE'
+              AND CURRENT_TIMESTAMP < CASE
+                  WHEN study_sessions_v2.mode = 'TIMER'
+                  THEN study_sessions_v2.started_at
+                       + (study_sessions_v2.planned_duration_minutes + :timer_grace_minutes) * INTERVAL '1 minute'
+                  ELSE study_sessions_v2.started_at
+                       + :max_open_session_minutes * INTERVAL '1 minute'
+              END
+        )
+        SELECT
+            (SELECT COUNT(*) FROM active_room_sessions) AS active_members,
+            active_room_sessions.user_id,
+            CAST(FLOOR(EXTRACT(epoch FROM CURRENT_TIMESTAMP - active_room_sessions.started_at) / 60) AS BIGINT) AS session_time_min
+        FROM active_room
+        LEFT OUTER JOIN active_room_sessions ON true
+        ORDER BY active_room_sessions.started_at, active_room_sessions.user_id
+        LIMIT 5;
+        """
         active_room = (
             sa.select(StudyRoomModel.id.label("room_id"))
             .where(
@@ -866,6 +1148,47 @@ class StudyReadRepo:
         room_id: domain.RoomId,
         user_id: domain.UserId | None,
     ) -> RoomDetailProjection | None:
+        """
+        SELECT
+            study_rooms.id,
+            study_rooms.name,
+            study_rooms.image,
+            study_rooms.description,
+            study_rooms.visibility,
+            study_rooms.join_policy,
+            study_rooms.capacity,
+            study_rooms.invitation_code,
+            study_rooms.status,
+            (
+                SELECT study_room_memberships.role
+                FROM study_room_memberships
+                WHERE study_room_memberships.room_id = study_rooms.id
+                  AND study_room_memberships.user_id = :user_id
+                  AND study_room_memberships.status = 'ACTIVE'
+                LIMIT 1
+            ) AS membership_role,
+            EXISTS (
+                SELECT 1
+                FROM study_room_join_requests
+                WHERE study_room_join_requests.room_id = study_rooms.id
+                  AND study_room_join_requests.user_id = :user_id
+                  AND study_room_join_requests.status = 'PENDING'
+            ) AS pending_request_for_user,
+            study_rooms.member_count,
+            CASE
+                WHEN study_rooms.join_policy = 'APPROVAL_REQUIRED'
+                 AND (membership_role IN ('OWNER', 'ADMIN'))
+                THEN (
+                    SELECT COUNT(*)
+                    FROM study_room_join_requests
+                    WHERE study_room_join_requests.room_id = study_rooms.id
+                      AND study_room_join_requests.status = 'PENDING'
+                )
+                ELSE NULL
+            END AS visible_pending_count
+        FROM study_rooms
+        WHERE study_rooms.id = :room_id;
+        """
         membership_role: ColumnElement[domain.MembershipRole | None]
         if user_id is None:
             membership_role = cast(
@@ -977,6 +1300,12 @@ class StudyReadRepo:
         *,
         invitation_code: str,
     ) -> domain.RoomId | None:
+        """
+        SELECT id
+        FROM study_rooms
+        WHERE invitation_code = :invitation_code
+          AND status = 'ACTIVE';
+        """
         statement = sa.select(StudyRoomModel.id).where(
             StudyRoomModel.invitation_code == invitation_code,
             StudyRoomModel.status == domain.RoomStatus.ACTIVE,
@@ -992,6 +1321,26 @@ class StudyReadRepo:
         room_ids: tuple[domain.RoomId, ...],
         user_id: domain.UserId,
     ) -> list[CallerRoomStateProjection]:
+        """
+        SELECT
+            study_rooms.id,
+            EXISTS (
+                SELECT 1
+                FROM study_room_memberships
+                WHERE study_room_memberships.room_id = study_rooms.id
+                  AND study_room_memberships.user_id = :user_id
+                  AND study_room_memberships.status = 'ACTIVE'
+            ) AS active_membership,
+            EXISTS (
+                SELECT 1
+                FROM study_room_join_requests
+                WHERE study_room_join_requests.room_id = study_rooms.id
+                  AND study_room_join_requests.user_id = :user_id
+                  AND study_room_join_requests.status = 'PENDING'
+            ) AS pending_request
+        FROM study_rooms
+        WHERE study_rooms.id IN (:room_ids...);
+        """
         active_membership = sa.exists().where(
             RoomMembershipModel.room_id == StudyRoomModel.id,
             RoomMembershipModel.user_id == user_id,
@@ -1025,6 +1374,23 @@ class StudyReadRepo:
         user_id: domain.UserId | None,
         exact_room_id: domain.RoomId | None,
     ) -> tuple[ColumnElement[bool], ...]:
+        """
+        -- Scope conditions applied to study_rooms:
+        -- If exact_room_id:
+        --   study_rooms.id = :exact_room_id AND study_rooms.status = 'ACTIVE'
+        -- Else if user_id:
+        --   study_rooms.status != 'SOFT_DELETED'
+        --   AND EXISTS (
+        --       SELECT 1 FROM study_room_memberships
+        --       WHERE study_room_memberships.room_id = study_rooms.id
+        --         AND study_room_memberships.user_id = :user_id
+        --         AND study_room_memberships.status = 'ACTIVE'
+        --   )
+        -- Else:
+        --   study_rooms.status = 'ACTIVE' AND study_rooms.visibility = 'VISIBLE'
+        -- Optional text filter: study_rooms.name ILIKE :pattern
+        -- Optional join_policy filter: study_rooms.join_policy = :join_policy
+        """
         conditions: list[ColumnElement[bool]] = []
         if exact_room_id is not None:
             conditions.extend(
@@ -1071,6 +1437,15 @@ class StudyReadRepo:
         cursor: tuple[datetime, domain.RoomId] | None,
         limit: int,
     ) -> list[NewestRoomProjection]:
+        """
+        SELECT
+            id, name, image, visibility, join_policy, created_at
+        FROM study_rooms
+        WHERE [scope_conditions...]
+          [AND (created_at < :cursor_created_at OR (created_at = :cursor_created_at AND id < :cursor_id))]
+        ORDER BY created_at DESC, id DESC
+        LIMIT :limit + 1;
+        """
         statement = sa.select(
             StudyRoomModel.id,
             StudyRoomModel.name,
@@ -1123,6 +1498,11 @@ class StudyReadRepo:
         user_id: domain.UserId | None,
         exact_room_id: domain.RoomId | None,
     ) -> int:
+        """
+        SELECT COUNT(id)
+        FROM study_rooms
+        WHERE [scope_conditions...];
+        """
         statement = sa.select(sa.func.count(StudyRoomModel.id)).where(
             *self._room_scope_conditions(
                 text=text,
@@ -1144,6 +1524,22 @@ class StudyReadRepo:
         cursor: tuple[int, datetime, domain.RoomId] | None,
         limit: int,
     ) -> list[MemberCountRoomProjection]:
+        """
+        SELECT
+            id, name, image, visibility, join_policy,
+            created_at, capacity, member_count
+        FROM study_rooms
+        WHERE [scope_conditions...]
+          [AND (
+              member_count < :cursor_count
+              OR (member_count = :cursor_count AND (
+                  created_at < :cursor_created_at
+                  OR (created_at = :cursor_created_at AND id < :cursor_id)
+              ))
+          )]
+        ORDER BY member_count DESC, created_at DESC, id DESC
+        LIMIT :limit + 1;
+        """
         member_count = StudyRoomModel.member_count
         statement = sa.select(
             StudyRoomModel.id,
@@ -1221,6 +1617,43 @@ class StudyReadRepo:
         max_open_session_minutes: int,
         timer_grace_minutes: int,
     ) -> list[OnlineMemberCountRoomProjection]:
+        """
+        SELECT
+            study_rooms.id,
+            study_rooms.name,
+            study_rooms.image,
+            study_rooms.visibility,
+            study_rooms.join_policy,
+            study_rooms.created_at,
+            (
+                SELECT COUNT(DISTINCT study_sessions_v2.user_id)
+                FROM study_sessions_v2
+                JOIN study_room_memberships
+                  ON study_room_memberships.room_id = study_sessions_v2.room_id
+                 AND study_room_memberships.user_id = study_sessions_v2.user_id
+                 AND study_room_memberships.status = 'ACTIVE'
+                WHERE study_sessions_v2.room_id = study_rooms.id
+                  AND study_sessions_v2.status = 'ACTIVE'
+                  AND CURRENT_TIMESTAMP < CASE
+                      WHEN study_sessions_v2.mode = 'TIMER'
+                      THEN study_sessions_v2.started_at
+                           + (study_sessions_v2.planned_duration_minutes + :timer_grace_minutes) * INTERVAL '1 minute'
+                      ELSE study_sessions_v2.started_at
+                           + :max_open_session_minutes * INTERVAL '1 minute'
+                  END
+            ) AS online_member_count
+        FROM study_rooms
+        WHERE [scope_conditions...]
+          [AND (
+              online_member_count < :cursor_count
+              OR (online_member_count = :cursor_count AND (
+                  study_rooms.created_at < :cursor_created_at
+                  OR (study_rooms.created_at = :cursor_created_at AND study_rooms.id < :cursor_id)
+              ))
+          )]
+        ORDER BY online_member_count DESC, study_rooms.created_at DESC, study_rooms.id DESC
+        LIMIT :limit + 1;
+        """
         online_member_count = (
             sa.select(sa.func.count(sa.distinct(StudySessionModel.user_id)))
             .select_from(StudySessionModel)
@@ -1310,6 +1743,15 @@ class StudyReadRepo:
         cursor: tuple[datetime, domain.UserId] | None,
         limit: int,
     ) -> list[RoomMembershipModel]:
+        """
+        SELECT room_id, user_id, joined_at, role, status, left_at
+        FROM study_room_memberships
+        WHERE room_id = :room_id
+          AND status = 'ACTIVE'
+          [AND (joined_at > :cursor_joined_at OR (joined_at = :cursor_joined_at AND user_id > :cursor_user_id))]
+        ORDER BY joined_at, user_id
+        LIMIT :limit + 1;
+        """
         statement = sa.select(RoomMembershipModel).where(
             RoomMembershipModel.room_id == room_id,
             RoomMembershipModel.status == domain.MembershipStatus.ACTIVE,
@@ -1341,6 +1783,15 @@ class StudyReadRepo:
         cursor: tuple[datetime, domain.JoinRequestId] | None,
         limit: int,
     ) -> list[RoomJoinRequestModel]:
+        """
+        SELECT id, room_id, user_id, requested_at, status, decided_at, decided_by
+        FROM study_room_join_requests
+        WHERE room_id = :room_id
+          AND status = 'PENDING'
+          [AND (requested_at > :cursor_requested_at OR (requested_at = :cursor_requested_at AND id > :cursor_id))]
+        ORDER BY requested_at, id
+        LIMIT :limit + 1;
+        """
         statement = sa.select(RoomJoinRequestModel).where(
             RoomJoinRequestModel.room_id == room_id,
             RoomJoinRequestModel.status == domain.JoinRequestStatus.PENDING,
@@ -1373,6 +1824,18 @@ class StudyReadRepo:
         started_at_to: datetime,
         timezone_name: str = "Asia/Tehran",
     ) -> list[DailyStudyStatisticProjection]:
+        """
+        SELECT
+            CAST(TIMEZONE(:timezone_name, started_at) AS DATE) AS study_date,
+            CAST(COALESCE(SUM(FLOOR(EXTRACT(epoch FROM completed_at - started_at) / 60)), 0) AS BIGINT) AS total_minutes
+        FROM study_sessions_v2
+        WHERE user_id = :user_id
+          AND status = 'COMPLETED'
+          AND started_at >= :started_at_from
+          AND started_at < :started_at_to
+        GROUP BY study_date
+        ORDER BY study_date;
+        """
         local_started_at = sa.func.timezone(
             timezone_name,
             StudySessionModel.started_at,
@@ -1420,6 +1883,19 @@ class StudyReadRepo:
         started_at_to: datetime,
         timezone_name: str = "Asia/Tehran",
     ) -> list[MonthlyStudyStatisticProjection]:
+        """
+        SELECT
+            CAST(EXTRACT(year FROM TIMEZONE(:timezone_name, started_at)) AS INTEGER) AS study_year,
+            CAST(EXTRACT(month FROM TIMEZONE(:timezone_name, started_at)) AS INTEGER) AS study_month,
+            CAST(COALESCE(SUM(FLOOR(EXTRACT(epoch FROM completed_at - started_at) / 60)), 0) AS BIGINT) AS total_minutes
+        FROM study_sessions_v2
+        WHERE user_id = :user_id
+          AND status = 'COMPLETED'
+          AND started_at >= :started_at_from
+          AND started_at < :started_at_to
+        GROUP BY study_year, study_month
+        ORDER BY study_year, study_month;
+        """
         local_started_at = sa.func.timezone(
             timezone_name,
             StudySessionModel.started_at,
@@ -1475,6 +1951,16 @@ class PostgresStudyBlockSessionLookup:
         user_id: UUID,
         plan_block_id: UUID,
     ) -> int:
+        """
+        SELECT
+            plan_block_id,
+            CAST(FLOOR(COALESCE(SUM(EXTRACT(epoch FROM completed_at - started_at)), 0)) AS BIGINT)
+        FROM study_sessions_v2
+        WHERE user_id = :user_id
+          AND plan_block_id IN (:plan_block_id)
+          AND status = 'COMPLETED'
+        GROUP BY plan_block_id;
+        """
         durations = await self._repo.completed_seconds_by_planned_blocks(
             session,
             user_id=domain.UserId(user_id),

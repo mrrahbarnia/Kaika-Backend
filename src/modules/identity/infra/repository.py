@@ -105,6 +105,19 @@ class PostgresUserRepository:
     async def get_by_phone(
         self, session: AsyncSession, phone_number: domain.PhoneNumber
     ) -> domain.User | None:
+        """
+        SELECT
+            identity_accounts.id, identity_accounts.hashed_password, identity_accounts.pending_password_hash,
+            identity_accounts.phone_number, identity_accounts.role, identity_accounts.status,
+            identity_accounts.created_at, identity_accounts.updated_at, identity_accounts.activated_at,
+            identity_profiles.user_id, identity_profiles.last_name, identity_profiles.first_name,
+            identity_profiles.avatar, identity_profiles.curriculum_id, identity_profiles.invitation_code,
+            identity_profiles.invited_by_user_id
+        FROM identity_accounts
+        JOIN identity_profiles ON identity_accounts.id = identity_profiles.user_id
+        WHERE identity_accounts.phone_number = :phone_number
+        LIMIT 1;
+        """
         statement = (
             self._user_statement()
             .where(AccountModel.phone_number == str(phone_number))
@@ -116,6 +129,15 @@ class PostgresUserRepository:
     async def get_active_student_profile_by_phone(
         self, session: AsyncSession, phone_number: domain.PhoneNumber
     ) -> StudentProfileRecord | None:
+        """
+        SELECT identity_accounts.id, identity_profiles.first_name, identity_profiles.last_name
+        FROM identity_accounts
+        JOIN identity_profiles ON identity_accounts.id = identity_profiles.user_id
+        WHERE identity_accounts.phone_number = :phone_number
+          AND identity_accounts.status = 'ACTIVE'
+          AND identity_accounts.role = 'USER'
+        LIMIT 1;
+        """
         row = (
             (
                 await session.execute(
@@ -151,6 +173,14 @@ class PostgresUserRepository:
         session: AsyncSession,
         user_ids: tuple[domain.UserId, ...],
     ) -> tuple[UserProfileRecord, ...]:
+        """
+        SELECT identity_accounts.id, identity_profiles.avatar, identity_profiles.first_name, identity_profiles.last_name
+        FROM identity_accounts
+        JOIN identity_profiles ON identity_accounts.id = identity_profiles.user_id
+        WHERE identity_accounts.id IN (:user_ids)
+          AND identity_accounts.status = 'ACTIVE'
+          AND identity_profiles.avatar IS NOT NULL;
+        """
         rows = (
             (
                 await session.execute(
@@ -191,6 +221,24 @@ class PostgresUserRepository:
         user_id: domain.UserId,
         db_lock: DBLock,
     ) -> domain.User | None:
+        """
+        -- Without lock:
+        SELECT
+            identity_accounts.id, identity_accounts.hashed_password, identity_accounts.pending_password_hash,
+            identity_accounts.phone_number, identity_accounts.role, identity_accounts.status,
+            identity_accounts.created_at, identity_accounts.updated_at, identity_accounts.activated_at,
+            identity_profiles.user_id, identity_profiles.last_name, identity_profiles.first_name,
+            identity_profiles.avatar, identity_profiles.curriculum_id, identity_profiles.invitation_code,
+            identity_profiles.invited_by_user_id
+        FROM identity_accounts
+        JOIN identity_profiles ON identity_accounts.id = identity_profiles.user_id
+        WHERE identity_accounts.id = :user_id
+        LIMIT 1;
+
+        -- With lock (db_lock.is_active):
+        SELECT set_config('lock_timeout', :timeout, true);
+        SELECT ... FROM identity_accounts JOIN identity_profiles ... WHERE identity_accounts.id = :user_id LIMIT 1 FOR UPDATE [SKIP LOCKED];
+        """
         statement = self._user_statement().where(AccountModel.id == user_id).limit(1)
         if db_lock.is_active:
             await session.execute(
@@ -208,6 +256,14 @@ class PostgresUserRepository:
     async def get_active_by_invitation_code(
         self, session: AsyncSession, invitation_code: domain.InvitationCode
     ) -> domain.UserId | None:
+        """
+        SELECT identity_accounts.id
+        FROM identity_accounts
+        JOIN identity_profiles ON identity_accounts.id = identity_profiles.user_id
+        WHERE identity_profiles.invitation_code = :invitation_code
+          AND identity_accounts.status = 'ACTIVE'
+        LIMIT 1;
+        """
         value = await session.scalar(
             sa.select(AccountModel.id)
             .select_from(AccountModel)
@@ -226,6 +282,18 @@ class PostgresUserRepository:
         """
         This functions tells how many times the
         user_id verification code used.
+
+        SELECT
+            identity_profiles.invitation_code,
+            COUNT(invited_accounts.id) AS activated_invite_count
+        FROM identity_profiles
+        LEFT OUTER JOIN identity_profiles AS invited_profiles
+            ON invited_profiles.invited_by_user_id = identity_profiles.user_id
+        LEFT OUTER JOIN identity_accounts AS invited_accounts
+            ON invited_accounts.id = invited_profiles.user_id
+            AND invited_accounts.status = 'ACTIVE'
+        WHERE identity_profiles.user_id = :user_id
+        GROUP BY identity_profiles.invitation_code;
         """
         invited_profile = so.aliased(ProfileModel)
         invited_account = so.aliased(AccountModel)
@@ -266,6 +334,12 @@ class PostgresUserRepository:
     async def get_avatar(
         self, session: AsyncSession, user_id: domain.UserId
     ) -> str | None:
+        """
+        SELECT identity_profiles.avatar
+        FROM identity_profiles
+        WHERE identity_profiles.user_id = :user_id
+        LIMIT 1;
+        """
         return await session.scalar(
             sa.select(ProfileModel.avatar)
             .where(ProfileModel.user_id == user_id)
@@ -275,6 +349,14 @@ class PostgresUserRepository:
     async def get_active_student_curriculum_id(
         self, session: AsyncSession, user_id: domain.UserId
     ) -> domain.CurriculumId | None:
+        """
+        SELECT identity_profiles.curriculum_id
+        FROM identity_accounts
+        JOIN identity_profiles ON identity_accounts.id = identity_profiles.user_id
+        WHERE identity_accounts.id = :user_id
+          AND identity_accounts.status = 'ACTIVE'
+          AND identity_accounts.role = 'USER';
+        """
         value = await session.scalar(
             sa.select(ProfileModel.curriculum_id)
             .select_from(AccountModel)
@@ -288,6 +370,19 @@ class PostgresUserRepository:
         return domain.CurriculumId(value) if value is not None else None
 
     async def update_curriculum(self, session: AsyncSession, user: domain.User) -> bool:
+        """
+        UPDATE identity_accounts
+        SET updated_at = :updated_at
+        WHERE identity_accounts.id = :user_id
+          AND identity_accounts.status = 'ACTIVE'
+          AND identity_accounts.role = 'USER'
+        RETURNING identity_accounts.id;
+
+        UPDATE identity_profiles
+        SET curriculum_id = :curriculum_id
+        WHERE identity_profiles.user_id = :user_id
+        RETURNING identity_profiles.user_id;
+        """
         account_id = await session.scalar(
             sa.update(AccountModel)
             .where(
@@ -310,6 +405,11 @@ class PostgresUserRepository:
 
     @staticmethod
     def _user_statement() -> sa.Select[tuple[AccountModel, ProfileModel]]:
+        """
+        SELECT identity_accounts.*, identity_profiles.*
+        FROM identity_accounts
+        JOIN identity_profiles ON identity_accounts.id = identity_profiles.user_id;
+        """
         return (
             sa.select(AccountModel, ProfileModel)
             .select_from(AccountModel)
@@ -325,6 +425,10 @@ class PostgresRegistrationRepository:
     async def add(
         self, session: AsyncSession, registration: domain.Registration
     ) -> None:
+        """
+        INSERT INTO identity_accounts (id, phone_number, hashed_password, pending_password_hash, role, status, created_at, updated_at, activated_at)
+        VALUES (:user_id, :phone_number, :hashed_password, :pending_password_hash, NULL, :status, :created_at, :updated_at, NULL);
+        """
         await session.execute(
             sa.insert(AccountModel).values(
                 {
@@ -344,6 +448,14 @@ class PostgresRegistrationRepository:
     async def get_by_phone(
         self, session: AsyncSession, phone_number: domain.PhoneNumber
     ) -> domain.Registration | None:
+        """
+        SELECT identity_accounts.*
+        FROM identity_accounts
+        WHERE identity_accounts.phone_number = :phone_number
+          AND identity_accounts.role IS NULL
+          AND identity_accounts.status IN ('PENDING_ACTIVATION', 'PROFILE_COMPLETION_PENDING')
+        LIMIT 1;
+        """
         account = await session.scalar(
             sa.select(AccountModel)
             .where(
@@ -365,6 +477,13 @@ class PostgresRegistrationRepository:
     async def get_state_by_phone(
         self, session: AsyncSession, phone_number: domain.PhoneNumber
     ) -> domain.Registration | domain.User | None:
+        """
+        SELECT identity_accounts.*, identity_profiles.*
+        FROM identity_accounts
+        LEFT OUTER JOIN identity_profiles ON identity_accounts.id = identity_profiles.user_id
+        WHERE identity_accounts.phone_number = :phone_number
+        LIMIT 1;
+        """
         row = (
             (
                 await session.execute(
@@ -393,6 +512,14 @@ class PostgresRegistrationRepository:
     async def get_by_id(
         self, session: AsyncSession, user_id: domain.UserId
     ) -> domain.Registration | None:
+        """
+        SELECT identity_accounts.*
+        FROM identity_accounts
+        WHERE identity_accounts.id = :user_id
+          AND identity_accounts.role IS NULL
+          AND identity_accounts.status IN ('PENDING_ACTIVATION', 'PROFILE_COMPLETION_PENDING')
+        LIMIT 1;
+        """
         account = await session.scalar(
             sa.select(AccountModel)
             .where(
@@ -412,6 +539,16 @@ class PostgresRegistrationRepository:
     async def update(
         self, session: AsyncSession, registration: domain.Registration
     ) -> None:
+        """
+        UPDATE identity_accounts
+        SET hashed_password = :hashed_password,
+            pending_password_hash = :pending_password_hash,
+            status = :status,
+            updated_at = :updated_at
+        WHERE identity_accounts.id = :user_id
+          AND identity_accounts.role IS NULL
+          AND identity_accounts.status != 'ACTIVE';
+        """
         await session.execute(
             sa.update(AccountModel)
             .where(
@@ -432,6 +569,21 @@ class PostgresRegistrationRepository:
         )
 
     async def complete(self, session: AsyncSession, user: domain.User) -> bool:
+        """
+        UPDATE identity_accounts
+        SET hashed_password = :hashed_password,
+            pending_password_hash = NULL,
+            role = :role,
+            status = :status,
+            updated_at = :updated_at,
+            activated_at = :activated_at
+        WHERE identity_accounts.id = :user_id
+          AND identity_accounts.status = 'PROFILE_COMPLETION_PENDING'
+        RETURNING identity_accounts.id;
+
+        INSERT INTO identity_profiles (user_id, first_name, last_name, avatar, curriculum_id, invitation_code, invited_by_user_id)
+        VALUES (:user_id, :first_name, :last_name, :avatar, :curriculum_id, :invitation_code, :invited_by_user_id);
+        """
         completed_id = await session.scalar(
             sa.update(AccountModel)
             .where(
@@ -476,6 +628,21 @@ class PostgresActiveStudentProfileLookup:
     async def get_active_student_profile(
         self, session: AsyncSession, user_id: UUID
     ) -> ActiveStudentProfileRecord | None:
+        """
+        SELECT
+            identity_accounts.id,
+            identity_profiles.first_name,
+            identity_profiles.last_name,
+            identity_profiles.curriculum_id,
+            identity_accounts.updated_at
+        FROM identity_accounts
+        JOIN identity_profiles ON identity_accounts.id = identity_profiles.user_id
+        WHERE identity_accounts.id = :user_id
+          AND identity_accounts.status = 'ACTIVE'
+          AND identity_accounts.role = 'USER'
+          AND identity_profiles.curriculum_id IS NOT NULL
+        FOR SHARE;
+        """
         row = (
             (
                 await session.execute(
@@ -514,6 +681,14 @@ class PostgresActiveStudentProfileLookup:
 
 class PostgresCounselorInvitationRecipientLookup:
     async def is_eligible_recipient(self, session: AsyncSession, user_id: UUID) -> bool:
+        """
+        SELECT identity_accounts.id
+        FROM identity_accounts
+        WHERE identity_accounts.id = :user_id
+          AND identity_accounts.status = 'ACTIVE'
+          AND identity_accounts.role IN ('COUNSELOR', 'ADMIN')
+        FOR SHARE;
+        """
         account_id = await session.scalar(
             sa.select(AccountModel.id)
             .where(
@@ -535,6 +710,15 @@ class PostgresStudentCurriculumLookup:
     async def get_active_student_curriculum_id(
         self, session: AsyncSession, user_id: UUID
     ) -> UUID | None:
+        """
+        SELECT identity_profiles.curriculum_id
+        FROM identity_accounts
+        JOIN identity_profiles ON identity_accounts.id = identity_profiles.user_id
+        WHERE identity_accounts.id = :user_id
+          AND identity_accounts.status = 'ACTIVE'
+          AND identity_accounts.role = 'USER'
+        FOR KEY SHARE;
+        """
         value = await session.scalar(
             sa.select(ProfileModel.curriculum_id)
             .select_from(AccountModel)
@@ -553,6 +737,17 @@ class PostgresNotificationRecipientDirectory:
     async def get_active_recipient(
         self, session: AsyncSession, user_id: UUID
     ) -> NotificationRecipientRecord | None:
+        """
+        SELECT
+            identity_accounts.id,
+            identity_accounts.role,
+            identity_accounts.phone_number,
+            COALESCE(identity_accounts.activated_at, identity_accounts.updated_at) AS activated_at
+        FROM identity_accounts
+        WHERE identity_accounts.id = :user_id
+          AND identity_accounts.status = 'ACTIVE'
+        LIMIT 1;
+        """
         row = (
             (
                 await session.execute(
@@ -596,6 +791,32 @@ class PostgresNotificationRecipientDirectory:
         cursor: UUID | None,
         limit: int,
     ) -> tuple[NotificationRecipientRecord, ...]:
+        """
+        -- Without cursor:
+        SELECT
+            identity_accounts.id,
+            identity_accounts.role,
+            identity_accounts.phone_number,
+            COALESCE(identity_accounts.activated_at, identity_accounts.updated_at) AS activated_at
+        FROM identity_accounts
+        WHERE identity_accounts.status = 'ACTIVE'
+          AND COALESCE(identity_accounts.activated_at, identity_accounts.updated_at) <= :activated_on_or_before
+        ORDER BY identity_accounts.id
+        LIMIT :limit;
+
+        -- With cursor:
+        SELECT
+            identity_accounts.id,
+            identity_accounts.role,
+            identity_accounts.phone_number,
+            COALESCE(identity_accounts.activated_at, identity_accounts.updated_at) AS activated_at
+        FROM identity_accounts
+        WHERE identity_accounts.status = 'ACTIVE'
+          AND COALESCE(identity_accounts.activated_at, identity_accounts.updated_at) <= :activated_on_or_before
+          AND identity_accounts.id > :cursor
+        ORDER BY identity_accounts.id
+        LIMIT :limit;
+        """
         statement = sa.select(
             AccountModel.id,
             AccountModel.role,

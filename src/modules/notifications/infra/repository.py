@@ -55,6 +55,12 @@ class NotificationRepository:
     async def add_automated(
         self, session: AsyncSession, message: domain.NotificationMessage
     ) -> bool:
+        """
+        INSERT INTO notification_messages (id, kind, origin, recipient_id, source_event_id, title, body, metadata, published_at, action_status, action_entity_id)
+        VALUES (:id, :kind, :origin, :recipient_id, :source_event_id, :title, :body, :metadata, :published_at, :action_status, :action_entity_id)
+        ON CONFLICT (source_event_id, recipient_id) DO NOTHING
+        RETURNING notification_messages.id;
+        """
         inserted = await session.scalar(
             pg_insert(NotificationMessageModel)
             .values(
@@ -93,6 +99,16 @@ class NotificationRepository:
         message: domain.NotificationMessage,
         campaign: domain.NotificationCampaign,
     ) -> None:
+        """
+        INSERT INTO notification_messages (id, kind, origin, recipient_id, source_event_id, title, body, metadata, published_at, action_status, action_entity_id)
+        VALUES (:id, :kind, 'ADMIN', NULL, NULL, :title, :body, :metadata, :published_at, :action_status, :action_entity_id);
+
+        INSERT INTO notification_campaigns (id, audience_kind, status, snapshot_at, recipient_cursor, processed_sms_count, attempt_count, next_attempt_at, completed_at, last_error, last_error_at, updated_at)
+        VALUES (:id, :audience_kind, :status, :snapshot_at, NULL, 0, 0, :now, :completed_at, NULL, NULL, :now);
+
+        INSERT INTO notification_campaign_channels (campaign_id, channel)
+        VALUES (:campaign_id, :channel), ...;
+        """
         await session.execute(
             sa.insert(NotificationMessageModel).values(
                 {
@@ -158,6 +174,33 @@ class NotificationRepository:
         limit: int,
         unread_only: bool = False,
     ) -> list[MessageRecord]:
+        """
+        SELECT notification_messages.*, notification_read_receipts.read_at
+        FROM notification_messages
+        LEFT OUTER JOIN notification_read_receipts
+            ON notification_read_receipts.notification_id = notification_messages.id
+            AND notification_read_receipts.recipient_id = :recipient_id
+        WHERE (
+            notification_messages.recipient_id = :recipient_id
+            OR (
+                notification_messages.origin = 'ADMIN'
+                AND EXISTS (
+                    SELECT 1 FROM notification_campaigns
+                    WHERE notification_campaigns.id = notification_messages.id
+                      AND notification_campaigns.snapshot_at >= :activated_at
+                      AND EXISTS (
+                          SELECT 1 FROM notification_campaign_channels
+                          WHERE notification_campaign_channels.campaign_id = notification_campaigns.id
+                            AND notification_campaign_channels.channel = 'SYSTEM'
+                      )
+                )
+            )
+        )
+        [AND notification_read_receipts.notification_id IS NULL]
+        [AND (notification_messages.published_at, notification_messages.id) < (:cursor_published_at, :cursor_id)]
+        ORDER BY notification_messages.published_at DESC, notification_messages.id DESC
+        LIMIT :limit;
+        """
         statement = self._visible_statement(
             recipient_id=recipient_id, activated_at=activated_at
         )
@@ -195,6 +238,30 @@ class NotificationRepository:
         recipient_id: domain.RecipientId,
         activated_at: datetime,
     ) -> int:
+        """
+        SELECT COUNT(notification_messages.id)
+        FROM notification_messages
+        LEFT OUTER JOIN notification_read_receipts
+            ON notification_read_receipts.notification_id = notification_messages.id
+            AND notification_read_receipts.recipient_id = :recipient_id
+        WHERE (
+            notification_messages.recipient_id = :recipient_id
+            OR (
+                notification_messages.origin = 'ADMIN'
+                AND EXISTS (
+                    SELECT 1 FROM notification_campaigns
+                    WHERE notification_campaigns.id = notification_messages.id
+                      AND notification_campaigns.snapshot_at >= :activated_at
+                      AND EXISTS (
+                          SELECT 1 FROM notification_campaign_channels
+                          WHERE notification_campaign_channels.campaign_id = notification_campaigns.id
+                            AND notification_campaign_channels.channel = 'SYSTEM'
+                      )
+                )
+            )
+        )
+        AND notification_read_receipts.notification_id IS NULL;
+        """
         statement = (
             self._visible_statement(
                 recipient_id=recipient_id,
@@ -213,6 +280,31 @@ class NotificationRepository:
         recipient_id: domain.RecipientId,
         activated_at: datetime,
     ) -> MessageRecord | None:
+        """
+        SELECT notification_messages.*, notification_read_receipts.read_at
+        FROM notification_messages
+        LEFT OUTER JOIN notification_read_receipts
+            ON notification_read_receipts.notification_id = notification_messages.id
+            AND notification_read_receipts.recipient_id = :recipient_id
+        WHERE (
+            notification_messages.recipient_id = :recipient_id
+            OR (
+                notification_messages.origin = 'ADMIN'
+                AND EXISTS (
+                    SELECT 1 FROM notification_campaigns
+                    WHERE notification_campaigns.id = notification_messages.id
+                      AND notification_campaigns.snapshot_at >= :activated_at
+                      AND EXISTS (
+                          SELECT 1 FROM notification_campaign_channels
+                          WHERE notification_campaign_channels.campaign_id = notification_campaigns.id
+                            AND notification_campaign_channels.channel = 'SYSTEM'
+                      )
+                )
+            )
+        )
+        AND notification_messages.id = :notification_id
+        LIMIT 1;
+        """
         row = (
             (
                 await session.execute(
@@ -236,6 +328,11 @@ class NotificationRepository:
         recipient_id: domain.RecipientId,
         read_at: datetime,
     ) -> None:
+        """
+        INSERT INTO notification_read_receipts (notification_id, recipient_id, read_at)
+        VALUES (:notification_id, :recipient_id, :read_at)
+        ON CONFLICT DO NOTHING;
+        """
         await session.execute(
             pg_insert(NotificationReadReceiptModel)
             .values(
@@ -256,7 +353,14 @@ class NotificationRepository:
         action_entity_id: UUID,
         status: domain.NotificationActionStatus,
     ) -> FinalizedActionRecord | None:
-        """Set a pending projection to its terminal status, allowing safe retries."""
+        """
+        UPDATE notification_messages
+        SET action_status = :status
+        WHERE notification_messages.kind = :kind
+          AND notification_messages.action_entity_id = :action_entity_id
+          AND notification_messages.action_status IN ('PENDING', :status)
+        RETURNING notification_messages.id, notification_messages.recipient_id;
+        """
         row = (
             (
                 await session.execute(
@@ -300,6 +404,33 @@ class NotificationRepository:
         activated_at: datetime,
         read_at: datetime,
     ) -> None:
+        """
+        INSERT INTO notification_read_receipts (notification_id, recipient_id, read_at)
+        SELECT notification_messages.id, :recipient_id, :read_at
+        FROM notification_messages
+        WHERE (
+            notification_messages.recipient_id = :recipient_id
+            OR (
+                notification_messages.origin = 'ADMIN'
+                AND EXISTS (
+                    SELECT 1 FROM notification_campaigns
+                    WHERE notification_campaigns.id = notification_messages.id
+                      AND notification_campaigns.snapshot_at >= :activated_at
+                      AND EXISTS (
+                          SELECT 1 FROM notification_campaign_channels
+                          WHERE notification_campaign_channels.campaign_id = notification_campaigns.id
+                            AND notification_campaign_channels.channel = 'SYSTEM'
+                      )
+                )
+            )
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM notification_read_receipts
+            WHERE notification_read_receipts.notification_id = notification_messages.id
+              AND notification_read_receipts.recipient_id = :recipient_id
+        )
+        ON CONFLICT DO NOTHING;
+        """
         system_channel = sa.exists().where(
             NotificationCampaignChannelModel.campaign_id
             == NotificationCampaignModel.id,
@@ -342,6 +473,15 @@ class NotificationRepository:
     async def get_campaign(
         self, session: AsyncSession, campaign_id: domain.CampaignId
     ) -> CampaignRecord | None:
+        """
+        SELECT notification_campaigns.*, notification_messages.*
+        FROM notification_campaigns
+        JOIN notification_messages ON notification_messages.id = notification_campaigns.id
+        WHERE notification_campaigns.id = :campaign_id
+        LIMIT 1;
+
+        SELECT channel FROM notification_campaign_channels WHERE campaign_id = :campaign_id;
+        """
         row = (
             (
                 await session.execute(
@@ -370,6 +510,32 @@ class NotificationRepository:
         now: datetime,
         stale_before: datetime,
     ) -> CampaignRecord | None:
+        """
+        UPDATE notification_campaigns
+        SET status = 'PROCESSING',
+            attempt_count = attempt_count + 1,
+            updated_at = :now
+        WHERE id IN (
+            SELECT notification_campaigns.id
+            FROM notification_campaigns
+            WHERE EXISTS (
+                SELECT 1 FROM notification_campaign_channels
+                WHERE notification_campaign_channels.campaign_id = notification_campaigns.id
+                  AND notification_campaign_channels.channel = 'SMS'
+            )
+            AND (
+                (status IN ('PENDING', 'RETRY') AND next_attempt_at <= :now)
+                OR (status = 'PROCESSING' AND updated_at <= :stale_before)
+            )
+            ORDER BY next_attempt_at, id
+            LIMIT 1
+            FOR UPDATE SKIP LOCKED
+        )
+        RETURNING notification_campaigns.*;
+
+        SELECT * FROM notification_messages WHERE id = :claimed_id;
+        SELECT channel FROM notification_campaign_channels WHERE campaign_id = :claimed_id;
+        """
         ready = sa.and_(
             NotificationCampaignModel.status.in_(
                 (domain.CampaignStatus.PENDING, domain.CampaignStatus.RETRY)
@@ -435,6 +601,22 @@ class NotificationRepository:
         completed: bool,
         now: datetime,
     ) -> bool:
+        """
+        UPDATE notification_campaigns
+        SET status = CASE WHEN :completed THEN 'COMPLETED' ELSE 'PENDING' END,
+            recipient_cursor = :recipient_cursor,
+            processed_sms_count = processed_sms_count + :processed_count,
+            attempt_count = 0,
+            next_attempt_at = :now,
+            completed_at = CASE WHEN :completed THEN :now ELSE NULL END,
+            last_error = NULL,
+            last_error_at = NULL,
+            updated_at = :now
+        WHERE id = :campaign_id
+          AND status = 'PROCESSING'
+          AND updated_at = :claimed_at
+        RETURNING id;
+        """
         updated_id = await session.scalar(
             sa.update(NotificationCampaignModel)
             .where(
@@ -476,6 +658,18 @@ class NotificationRepository:
         error: str,
         now: datetime,
     ) -> bool:
+        """
+        UPDATE notification_campaigns
+        SET status = CASE WHEN :terminal THEN 'FAILED' ELSE 'RETRY' END,
+            next_attempt_at = :next_attempt_at,
+            last_error = :error,
+            last_error_at = :now,
+            updated_at = :now
+        WHERE id = :campaign_id
+          AND status = 'PROCESSING'
+          AND updated_at = :claimed_at
+        RETURNING id;
+        """
         terminal = attempt_count >= max_attempts
         updated_id = await session.scalar(
             sa.update(NotificationCampaignModel)
@@ -554,6 +748,29 @@ class NotificationRepository:
     def _visible_statement(
         *, recipient_id: domain.RecipientId, activated_at: datetime
     ) -> sa.Select[tuple[NotificationMessageModel, datetime]]:
+        """
+        SELECT notification_messages.*, notification_read_receipts.read_at
+        FROM notification_messages
+        LEFT OUTER JOIN notification_read_receipts
+            ON notification_read_receipts.notification_id = notification_messages.id
+            AND notification_read_receipts.recipient_id = :recipient_id
+        WHERE (
+            notification_messages.recipient_id = :recipient_id
+            OR (
+                notification_messages.origin = 'ADMIN'
+                AND EXISTS (
+                    SELECT 1 FROM notification_campaigns
+                    WHERE notification_campaigns.id = notification_messages.id
+                      AND notification_campaigns.snapshot_at >= :activated_at
+                      AND EXISTS (
+                          SELECT 1 FROM notification_campaign_channels
+                          WHERE notification_campaign_channels.campaign_id = notification_campaigns.id
+                            AND notification_campaign_channels.channel = 'SYSTEM'
+                      )
+                )
+            )
+        );
+        """
         system_channel = sa.exists().where(
             NotificationCampaignChannelModel.campaign_id
             == NotificationCampaignModel.id,
@@ -591,6 +808,11 @@ class NotificationRepository:
     async def _campaign_channels(
         session: AsyncSession, campaign_id: domain.CampaignId
     ) -> frozenset[domain.NotificationChannel]:
+        """
+        SELECT notification_campaign_channels.channel
+        FROM notification_campaign_channels
+        WHERE notification_campaign_channels.campaign_id = :campaign_id;
+        """
         channels = await session.scalars(
             sa.select(NotificationCampaignChannelModel.channel).where(
                 NotificationCampaignChannelModel.campaign_id == campaign_id

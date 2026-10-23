@@ -70,6 +70,13 @@ class PostgresCounselorAssignmentLookup:
         counselor_id: UUID,
         student_id: UUID,
     ) -> bool:
+        """
+        SELECT counselor_relation_students.student_id
+        FROM counselor_relation_students
+        WHERE counselor_relation_students.student_id = :student_id
+          AND counselor_relation_students.assigned_counselor_id = :counselor_id
+        FOR KEY SHARE;
+        """
         statement = (
             sa.select(StudentRelationModel.student_id)
             .where(
@@ -87,6 +94,13 @@ class PostgresCounselorAssignmentLookup:
         counselor_id: UUID,
         student_id: UUID,
     ) -> datetime | None:
+        """
+        SELECT counselor_relation_students.assigned_at
+        FROM counselor_relation_students
+        WHERE counselor_relation_students.student_id = :student_id
+          AND counselor_relation_students.assigned_counselor_id = :counselor_id
+        FOR KEY SHARE;
+        """
         statement = (
             sa.select(StudentRelationModel.assigned_at)
             .where(
@@ -104,6 +118,12 @@ class PostgresCounselorAssignmentLookup:
         counselor_id: UUID,
         student_ids: tuple[UUID, ...],
     ) -> frozenset[UUID]:
+        """
+        SELECT counselor_relation_students.student_id
+        FROM counselor_relation_students
+        WHERE counselor_relation_students.student_id IN (:student_ids)
+          AND counselor_relation_students.assigned_counselor_id = :counselor_id;
+        """
         if not student_ids:
             return frozenset()
 
@@ -120,6 +140,12 @@ class PostgresCounselorAssignmentLookup:
         counselor_id: UUID,
         student_ids: tuple[UUID, ...],
     ) -> dict[UUID, datetime]:
+        """
+        SELECT counselor_relation_students.student_id, counselor_relation_students.assigned_at
+        FROM counselor_relation_students
+        WHERE counselor_relation_students.student_id IN (:student_ids)
+          AND counselor_relation_students.assigned_counselor_id = :counselor_id;
+        """
         if not student_ids:
             result_empty: dict[UUID, datetime] = {}
             return result_empty
@@ -142,6 +168,12 @@ class PostgresCounselorAssignmentLookup:
         *,
         student_id: UUID,
     ) -> UUID | None:
+        """
+        SELECT counselor_relation_students.assigned_counselor_id
+        FROM counselor_relation_students
+        WHERE counselor_relation_students.student_id = :student_id
+          AND counselor_relation_students.assigned_counselor_id IS NOT NULL;
+        """
         statement = sa.select(StudentRelationModel.assigned_counselor_id).where(
             StudentRelationModel.student_id == student_id,
             StudentRelationModel.assigned_counselor_id.is_not(None),
@@ -164,6 +196,22 @@ class CounselorRelationRepository:
         identity_updated_at: datetime,
         at: datetime,
     ) -> None:
+        """
+        INSERT INTO counselor_relation_student_profiles (
+            student_id, full_name, normalized_full_name, curriculum_id,
+            identity_updated_at, identity_event_id, created_at, updated_at
+        ) VALUES (
+            :student_id, :full_name, :normalized_full_name, :curriculum_id,
+            :identity_updated_at, NULL, :at, :at
+        )
+        ON CONFLICT (student_id) DO UPDATE SET
+            full_name = CASE WHEN EXCLUDED.identity_updated_at > counselor_relation_student_profiles.identity_updated_at THEN EXCLUDED.full_name ELSE counselor_relation_student_profiles.full_name END,
+            normalized_full_name = CASE WHEN EXCLUDED.identity_updated_at > counselor_relation_student_profiles.identity_updated_at THEN EXCLUDED.normalized_full_name ELSE counselor_relation_student_profiles.normalized_full_name END,
+            curriculum_id = CASE WHEN EXCLUDED.identity_updated_at > counselor_relation_student_profiles.identity_updated_at THEN EXCLUDED.curriculum_id ELSE counselor_relation_student_profiles.curriculum_id END,
+            identity_updated_at = CASE WHEN EXCLUDED.identity_updated_at > counselor_relation_student_profiles.identity_updated_at THEN EXCLUDED.identity_updated_at ELSE counselor_relation_student_profiles.identity_updated_at END,
+            identity_event_id = CASE WHEN EXCLUDED.identity_updated_at > counselor_relation_student_profiles.identity_updated_at THEN EXCLUDED.identity_event_id ELSE counselor_relation_student_profiles.identity_event_id END,
+            updated_at = CASE WHEN EXCLUDED.identity_updated_at > counselor_relation_student_profiles.identity_updated_at THEN EXCLUDED.updated_at ELSE counselor_relation_student_profiles.updated_at END;
+        """
         full_name = f"{first_name.strip()} {last_name.strip()}"
         statement = pg_insert(StudentProfileProjectionModel).values(
             {
@@ -228,6 +276,19 @@ class CounselorRelationRepository:
         occurred_at: datetime,
         event_id: UUID,
     ) -> None:
+        """
+        UPDATE counselor_relation_student_profiles
+        SET full_name = :full_name,
+            normalized_full_name = :normalized_full_name,
+            curriculum_id = :curriculum_id,
+            identity_updated_at = :occurred_at,
+            identity_event_id = :event_id,
+            updated_at = :occurred_at
+        WHERE counselor_relation_student_profiles.student_id = :student_id
+          AND (counselor_relation_student_profiles.identity_updated_at < :occurred_at
+               OR (counselor_relation_student_profiles.identity_updated_at = :occurred_at
+                   AND (counselor_relation_student_profiles.identity_event_id IS NULL OR counselor_relation_student_profiles.identity_event_id < :event_id)));
+        """
         full_name = f"{first_name.strip()} {last_name.strip()}"
         newer = sa.or_(
             StudentProfileProjectionModel.identity_updated_at < occurred_at,
@@ -266,6 +327,15 @@ class CounselorRelationRepository:
         student_id: domain.StudentId,
         created_at: datetime,
     ) -> domain.StudentCounselorRelation:
+        """
+        INSERT INTO counselor_relation_students (student_id, assigned_counselor_id, assigned_at, created_at, updated_at)
+        VALUES (:student_id, NULL, NULL, :created_at, :created_at)
+        ON CONFLICT (student_id) DO NOTHING;
+
+        -- And calls _get_locked_by_student:
+        SELECT * FROM counselor_relation_students WHERE student_id = :student_id FOR UPDATE;
+        SELECT * FROM counselor_relation_invitations WHERE student_id = :student_id AND status = 'PENDING' ORDER BY id;
+        """
         await session.execute(
             pg_insert(StudentRelationModel)
             .values(
@@ -284,6 +354,15 @@ class CounselorRelationRepository:
     async def get_locked_by_invitation(
         self, session: AsyncSession, invitation_id: domain.InvitationId
     ) -> domain.StudentCounselorRelation | None:
+        """
+        SELECT counselor_relation_invitations.student_id
+        FROM counselor_relation_invitations
+        WHERE counselor_relation_invitations.id = :invitation_id;
+
+        -- And calls _get_locked_by_student:
+        SELECT * FROM counselor_relation_students WHERE student_id = :student_id FOR UPDATE;
+        SELECT * FROM counselor_relation_invitations WHERE student_id = :student_id AND (status = 'PENDING' OR id = :invitation_id) ORDER BY id;
+        """
         student_id = await session.scalar(
             sa.select(CounselorInvitationModel.student_id).where(
                 CounselorInvitationModel.id == invitation_id
@@ -301,6 +380,19 @@ class CounselorRelationRepository:
     async def get_locked_for_disconnection(
         self, session: AsyncSession, student_id: domain.StudentId
     ) -> domain.StudentCounselorRelation | None:
+        """
+        SELECT counselor_relation_students.*
+        FROM counselor_relation_students
+        WHERE counselor_relation_students.student_id = :student_id
+        FOR UPDATE;
+
+        SELECT counselor_relation_invitations.*
+        FROM counselor_relation_invitations
+        WHERE counselor_relation_invitations.student_id = :student_id
+          AND counselor_relation_invitations.counselor_id = :assigned_counselor_id
+          AND counselor_relation_invitations.status = 'ACCEPTED'
+        ORDER BY counselor_relation_invitations.created_at DESC;
+        """
         state = await session.scalar(
             sa.select(StudentRelationModel)
             .where(StudentRelationModel.student_id == student_id)
@@ -334,6 +426,19 @@ class CounselorRelationRepository:
     async def update(
         self, session: AsyncSession, relation: domain.StudentCounselorRelation
     ) -> None:
+        """
+        UPDATE counselor_relation_students
+        SET assigned_counselor_id = :assigned_counselor_id,
+            assigned_at = :assigned_at,
+            updated_at = :updated_at
+        WHERE counselor_relation_students.student_id = :student_id;
+
+        INSERT INTO counselor_relation_invitations (id, counselor_id, student_id, status, created_at, decided_at)
+        VALUES (:id, :counselor_id, :student_id, :status, :created_at, :decided_at)
+        ON CONFLICT (id) DO UPDATE SET
+            status = EXCLUDED.status,
+            decided_at = EXCLUDED.decided_at;
+        """
         await session.execute(
             sa.update(StudentRelationModel)
             .where(StudentRelationModel.student_id == relation.student_id)
@@ -382,6 +487,26 @@ class CounselorRelationRepository:
         cursor: tuple[datetime, domain.InvitationId] | None,
         limit: int,
     ) -> list[ReceivedInvitationRecord]:
+        """
+        SELECT
+            counselor_relation_invitations.id,
+            counselor_relation_invitations.counselor_id,
+            counselor_relation_invitations.student_id,
+            counselor_relation_invitations.status,
+            counselor_relation_student_profiles.full_name,
+            counselor_relation_student_profiles.curriculum_id,
+            counselor_relation_invitations.created_at,
+            counselor_relation_invitations.decided_at
+        FROM counselor_relation_invitations
+        JOIN counselor_relation_student_profiles
+            ON counselor_relation_student_profiles.student_id = counselor_relation_invitations.student_id
+        WHERE counselor_relation_invitations.counselor_id = :counselor_id
+          [AND counselor_relation_invitations.status = :status]
+          [AND counselor_relation_student_profiles.normalized_full_name ILIKE :text]
+          [AND (counselor_relation_invitations.created_at, counselor_relation_invitations.id) < (:cursor_created_at, :cursor_id)]
+        ORDER BY counselor_relation_invitations.created_at DESC, counselor_relation_invitations.id DESC
+        LIMIT :limit;
+        """
         statement = (
             sa.select(
                 CounselorInvitationModel.id,
@@ -452,6 +577,15 @@ class CounselorRelationRepository:
         cursor: tuple[datetime, domain.InvitationId] | None,
         limit: int,
     ) -> list[InvitationRecord]:
+        """
+        SELECT counselor_relation_invitations.*
+        FROM counselor_relation_invitations
+        WHERE counselor_relation_invitations.student_id = :student_id
+          [AND counselor_relation_invitations.status = :status]
+          [AND (counselor_relation_invitations.created_at, counselor_relation_invitations.id) < (:cursor_created_at, :cursor_id)]
+        ORDER BY counselor_relation_invitations.created_at DESC, counselor_relation_invitations.id DESC
+        LIMIT :limit;
+        """
         statement = self._invitation_record_statement().where(
             CounselorInvitationModel.student_id == student_id
         )
@@ -469,6 +603,23 @@ class CounselorRelationRepository:
         cursor: tuple[datetime, domain.StudentId] | None,
         limit: int,
     ) -> list[AssignmentRecord]:
+        """
+        SELECT
+            counselor_relation_students.assigned_counselor_id,
+            counselor_relation_students.student_id,
+            counselor_relation_student_profiles.full_name,
+            counselor_relation_student_profiles.curriculum_id,
+            counselor_relation_students.assigned_at
+        FROM counselor_relation_students
+        JOIN counselor_relation_student_profiles
+            ON counselor_relation_student_profiles.student_id = counselor_relation_students.student_id
+        WHERE counselor_relation_students.assigned_counselor_id = :counselor_id
+          [AND counselor_relation_student_profiles.normalized_full_name ILIKE :text]
+          [AND counselor_relation_student_profiles.curriculum_id IN (:curriculum_ids)]
+          [AND (counselor_relation_students.assigned_at, counselor_relation_students.student_id) < (:cursor_assigned_at, :cursor_student_id)]
+        ORDER BY counselor_relation_students.assigned_at DESC, counselor_relation_students.student_id DESC
+        LIMIT :limit;
+        """
         statement = (
             sa.select(
                 StudentRelationModel.assigned_counselor_id,
@@ -535,6 +686,15 @@ class CounselorRelationRepository:
         text: str | None,
         curriculum_ids: frozenset[domain.CurriculumId] | None,
     ) -> int:
+        """
+        SELECT COUNT(counselor_relation_students.student_id)
+        FROM counselor_relation_students
+        JOIN counselor_relation_student_profiles
+            ON counselor_relation_student_profiles.student_id = counselor_relation_students.student_id
+        WHERE counselor_relation_students.assigned_counselor_id = :counselor_id
+          [AND counselor_relation_student_profiles.normalized_full_name ILIKE :text]
+          [AND counselor_relation_student_profiles.curriculum_id IN (:curriculum_ids)];
+        """
         statement = (
             sa.select(sa.func.count(StudentRelationModel.student_id))
             .join(
@@ -560,6 +720,12 @@ class CounselorRelationRepository:
     async def find_assignment_by_student(
         self, session: AsyncSession, *, student_id: domain.StudentId
     ) -> StudentCounselorRecord | None:
+        """
+        SELECT counselor_relation_students.assigned_counselor_id, counselor_relation_students.assigned_at
+        FROM counselor_relation_students
+        WHERE counselor_relation_students.student_id = :student_id
+          AND counselor_relation_students.assigned_counselor_id IS NOT NULL;
+        """
         statement = sa.select(
             StudentRelationModel.assigned_counselor_id,
             StudentRelationModel.assigned_at,
@@ -584,6 +750,18 @@ class CounselorRelationRepository:
         *,
         include_invitation_id: domain.InvitationId | None = None,
     ) -> domain.StudentCounselorRelation:
+        """
+        SELECT counselor_relation_students.*
+        FROM counselor_relation_students
+        WHERE counselor_relation_students.student_id = :student_id
+        FOR UPDATE;
+
+        SELECT counselor_relation_invitations.*
+        FROM counselor_relation_invitations
+        WHERE counselor_relation_invitations.student_id = :student_id
+          AND (counselor_relation_invitations.status = 'PENDING' [OR counselor_relation_invitations.id = :include_invitation_id])
+        ORDER BY counselor_relation_invitations.id;
+        """
         state = (
             await session.execute(
                 sa.select(StudentRelationModel)
@@ -636,6 +814,9 @@ class CounselorRelationRepository:
 
     @staticmethod
     def _invitation_record_statement() -> sa.Select[tuple[CounselorInvitationModel]]:
+        """
+        SELECT counselor_relation_invitations.* FROM counselor_relation_invitations;
+        """
         return sa.select(CounselorInvitationModel)
 
     async def _invitation_page(
@@ -645,6 +826,13 @@ class CounselorRelationRepository:
         cursor: tuple[datetime, domain.InvitationId] | None,
         limit: int,
     ) -> list[InvitationRecord]:
+        """
+        SELECT counselor_relation_invitations.*
+        FROM counselor_relation_invitations
+        [WHERE (counselor_relation_invitations.created_at, counselor_relation_invitations.id) < (:cursor_created_at, :cursor_id)]
+        ORDER BY counselor_relation_invitations.created_at DESC, counselor_relation_invitations.id DESC
+        LIMIT :limit;
+        """
         if cursor is not None:
             statement = statement.where(
                 sa.tuple_(

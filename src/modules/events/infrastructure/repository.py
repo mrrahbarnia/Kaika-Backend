@@ -19,6 +19,10 @@ class PostgresEventRepo:
         session: AsyncSession,
         messages: Sequence[OutboxMessage],
     ) -> None:
+        """
+        INSERT INTO outbox_events (event_type, payload, occurred_at, preparation_status, created_at, updated_at)
+        VALUES (:event_type, :payload, :occurred_at, 'PENDING', :now, :now), ...;
+        """
         if not messages:
             return
 
@@ -47,6 +51,26 @@ class PostgresEventRepo:
         now: datetime,
         leased_until: datetime,
     ) -> list[OutboxRecord]:
+        """
+        [SELECT set_config('lock_timeout', :timeout, true);]
+
+        UPDATE outbox_events
+        SET updated_at = :leased_until
+        WHERE outbox_events.id IN (
+            SELECT outbox_events.id
+            FROM outbox_events
+            WHERE outbox_events.preparation_status = 'PENDING'
+              AND NOT EXISTS (
+                  SELECT 1 FROM event_handler_deliveries
+                  WHERE event_handler_deliveries.event_id = outbox_events.id
+              )
+              AND outbox_events.updated_at <= :now
+            ORDER BY outbox_events.id
+            LIMIT :batch_size
+            [FOR UPDATE SKIP LOCKED]
+        )
+        RETURNING outbox_events.*;
+        """
         delivery_exists = sa.exists().where(
             EventHandlerDelivery.event_id == OutboxEvent.id
         )
@@ -101,6 +125,33 @@ class PostgresEventRepo:
         handler_names: Sequence[str],
         now: datetime,
     ) -> bool:
+        """
+        [SELECT set_config('lock_timeout', :timeout, true);]
+
+        SELECT outbox_events.id
+        FROM outbox_events
+        WHERE outbox_events.id = :event_id
+          AND outbox_events.preparation_status = 'PENDING'
+          AND outbox_events.updated_at = :claimed_at
+          AND NOT EXISTS (
+              SELECT 1 FROM event_handler_deliveries
+              WHERE event_handler_deliveries.event_id = outbox_events.id
+          )
+        [FOR UPDATE SKIP LOCKED];
+
+        INSERT INTO event_handler_deliveries (event_id, handler_name, status, attempt_count, next_attempt_at, updated_at)
+        VALUES (:event_id, :handler_name, 'PENDING', 0, :now, :now), ...
+        ON CONFLICT ON CONSTRAINT uq_delivery_event_handler DO NOTHING;
+
+        UPDATE outbox_events
+        SET preparation_status = 'PREPARED',
+            preparation_error = NULL,
+            preparation_error_at = NULL,
+            updated_at = :now
+        WHERE outbox_events.id = :event_id
+          AND outbox_events.preparation_status = 'PENDING'
+          AND outbox_events.updated_at = :claimed_at;
+        """
         delivery_exists = sa.exists().where(
             EventHandlerDelivery.event_id == OutboxEvent.id
         )
@@ -181,6 +232,29 @@ class PostgresEventRepo:
         error: str,
         now: datetime,
     ) -> bool:
+        """
+        [SELECT set_config('lock_timeout', :timeout, true);]
+
+        SELECT outbox_events.id
+        FROM outbox_events
+        WHERE outbox_events.id = :event_id
+          AND outbox_events.preparation_status = 'PENDING'
+          AND outbox_events.updated_at = :claimed_at
+          AND NOT EXISTS (
+              SELECT 1 FROM event_handler_deliveries
+              WHERE event_handler_deliveries.event_id = outbox_events.id
+          )
+        [FOR UPDATE SKIP LOCKED];
+
+        UPDATE outbox_events
+        SET preparation_status = 'DEAD_LETTERED',
+            preparation_error = :error,
+            preparation_error_at = :now,
+            updated_at = :now
+        WHERE outbox_events.id = :event_id
+          AND outbox_events.preparation_status = 'PENDING'
+          AND outbox_events.updated_at = :claimed_at;
+        """
         delivery_exists = sa.exists().where(
             EventHandlerDelivery.event_id == OutboxEvent.id
         )
@@ -241,6 +315,26 @@ class PostgresEventRepo:
         now: datetime,
         stale_before: datetime,
     ) -> list[DeliveryRecord]:
+        """
+        [SELECT set_config('lock_timeout', :timeout, true);]
+
+        UPDATE event_handler_deliveries
+        SET status = 'PROCESSING',
+            attempt_count = attempt_count + 1,
+            updated_at = :now
+        WHERE event_handler_deliveries.id IN (
+            SELECT event_handler_deliveries.id
+            FROM event_handler_deliveries
+            WHERE (
+                (status IN ('PENDING', 'RETRY') AND next_attempt_at <= :now)
+                OR (status = 'PROCESSING' AND updated_at <= :stale_before)
+            )
+            ORDER BY next_attempt_at, id
+            LIMIT :batch_size
+            [FOR UPDATE SKIP LOCKED]
+        )
+        RETURNING event_handler_deliveries.*;
+        """
         ready = sa.and_(
             EventHandlerDelivery.status.in_(
                 (
@@ -308,6 +402,11 @@ class PostgresEventRepo:
         session: AsyncSession,
         event_id: types.EventId,
     ) -> OutboxRecord:
+        """
+        SELECT outbox_events.*
+        FROM outbox_events
+        WHERE outbox_events.id = :event_id;
+        """
         statement = sa.select(OutboxEvent).where(OutboxEvent.id == event_id)
         row = await session.scalar(statement)
         if row is None:
@@ -329,6 +428,18 @@ class PostgresEventRepo:
         claimed_at: datetime,
         now: datetime,
     ) -> bool:
+        """
+        UPDATE event_handler_deliveries
+        SET status = 'COMPLETED',
+            completed_at = :now,
+            last_error = NULL,
+            last_error_at = NULL,
+            updated_at = :now
+        WHERE event_handler_deliveries.id = :delivery_id
+          AND event_handler_deliveries.status = 'PROCESSING'
+          AND event_handler_deliveries.updated_at = :claimed_at
+        RETURNING event_handler_deliveries.id;
+        """
         statement = (
             sa.update(EventHandlerDelivery)
             .where(
@@ -363,6 +474,18 @@ class PostgresEventRepo:
         error: str,
         now: datetime,
     ) -> bool:
+        """
+        UPDATE event_handler_deliveries
+        SET status = 'RETRY',
+            next_attempt_at = :next_attempt_at,
+            last_error = :error,
+            last_error_at = :now,
+            updated_at = :now
+        WHERE event_handler_deliveries.id = :delivery_id
+          AND event_handler_deliveries.status = 'PROCESSING'
+          AND event_handler_deliveries.updated_at = :claimed_at
+        RETURNING event_handler_deliveries.id;
+        """
         statement = (
             sa.update(EventHandlerDelivery)
             .where(
@@ -396,6 +519,18 @@ class PostgresEventRepo:
         error: str,
         now: datetime,
     ) -> bool:
+        """
+        UPDATE event_handler_deliveries
+        SET status = 'DEAD_LETTERED',
+            completed_at = :now,
+            last_error = :error,
+            last_error_at = :now,
+            updated_at = :now
+        WHERE event_handler_deliveries.id = :delivery_id
+          AND event_handler_deliveries.status = 'PROCESSING'
+          AND event_handler_deliveries.updated_at = :claimed_at
+        RETURNING event_handler_deliveries.id;
+        """
         statement = (
             sa.update(EventHandlerDelivery)
             .where(
@@ -427,6 +562,16 @@ class PostgresEventRepo:
         event_id: types.EventId,
         now: datetime,
     ) -> bool:
+        """
+        UPDATE outbox_events
+        SET preparation_status = 'PENDING',
+            preparation_error = NULL,
+            preparation_error_at = NULL,
+            updated_at = :now
+        WHERE outbox_events.id = :event_id
+          AND outbox_events.preparation_status = 'DEAD_LETTERED'
+        RETURNING outbox_events.id;
+        """
         statement = (
             sa.update(OutboxEvent)
             .where(
@@ -457,6 +602,20 @@ class PostgresEventRepo:
         handler_name: str | None,
         now: datetime,
     ) -> int:
+        """
+        UPDATE event_handler_deliveries
+        SET status = 'RETRY',
+            attempt_count = 0,
+            next_attempt_at = :now,
+            completed_at = NULL,
+            last_error = NULL,
+            last_error_at = NULL,
+            updated_at = :now
+        WHERE event_handler_deliveries.event_id = :event_id
+          AND event_handler_deliveries.status = 'DEAD_LETTERED'
+          [AND event_handler_deliveries.handler_name = :handler_name]
+        RETURNING event_handler_deliveries.id;
+        """
         statement = (
             sa.update(EventHandlerDelivery)
             .where(

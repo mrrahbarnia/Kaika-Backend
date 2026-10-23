@@ -259,6 +259,13 @@ class StudySessionModel(BaseModel):
             "user_id",
             postgresql_where=sa.text("status = 'ACTIVE'"),
         ),
+        sa.Index(
+            "ix_study_sessions_completed_stats",
+            "user_id",
+            "started_at",
+            postgresql_include=["completed_at"],
+            postgresql_where=sa.text("status = 'COMPLETED'"),
+        ),
     )
 
     id: so.Mapped[domain.SessionId] = so.mapped_column(

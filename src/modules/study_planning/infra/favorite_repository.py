@@ -30,6 +30,14 @@ class FavoriteStudyPlanRepo:
     async def reserve_owner_slot(
         self, session: AsyncSession, owner_id: domain.CreatorId, limit: int
     ) -> bool:
+        """
+        INSERT INTO favorite_study_plan_owners (owner_id, favorite_count)
+        VALUES (:owner_id, 1)
+        ON CONFLICT (owner_id) DO UPDATE SET
+            favorite_count = favorite_study_plan_owners.favorite_count + 1
+        WHERE favorite_study_plan_owners.favorite_count < :limit
+        RETURNING favorite_study_plan_owners.owner_id;
+        """
         statement = (
             pg_insert(FavoriteStudyPlanOwnerModel)
             .values(
@@ -53,6 +61,11 @@ class FavoriteStudyPlanRepo:
     async def release_owner_slot(
         self, session: AsyncSession, owner_id: domain.CreatorId
     ) -> None:
+        """
+        UPDATE favorite_study_plan_owners
+        SET favorite_count = favorite_study_plan_owners.favorite_count - 1
+        WHERE favorite_study_plan_owners.owner_id = :owner_id;
+        """
         await session.execute(
             sa.update(FavoriteStudyPlanOwnerModel)
             .where(FavoriteStudyPlanOwnerModel.owner_id == owner_id)
@@ -65,6 +78,12 @@ class FavoriteStudyPlanRepo:
         )
 
     async def add(self, session: AsyncSession, plan: domain.FavoriteStudyPlan) -> None:
+        """
+        INSERT INTO favorite_study_plans (id, owner_id, name, revision, created_at, updated_at)
+        VALUES (:favorite_plan_id, :owner_id, :name, :revision, :created_at, :updated_at);
+
+        -- And writes child todos and blocks via _write_children.
+        """
         await session.execute(
             sa.insert(FavoriteStudyPlanModel).values(self._root_values(plan))
         )
@@ -73,6 +92,11 @@ class FavoriteStudyPlanRepo:
     async def get_by_id(
         self, session: AsyncSession, plan_id: domain.FavoritePlanId
     ) -> domain.FavoriteStudyPlan | None:
+        """
+        SELECT * FROM favorite_study_plans WHERE id = :plan_id;
+
+        -- And loads child todos and blocks via _load.
+        """
         root = await session.scalar(
             sa.select(FavoriteStudyPlanModel).where(
                 FavoriteStudyPlanModel.id == plan_id
@@ -86,6 +110,11 @@ class FavoriteStudyPlanRepo:
     async def list_for_owner(
         self, session: AsyncSession, owner_id: domain.CreatorId
     ) -> tuple[FavoritePlanSummaryRecord, ...]:
+        """
+        SELECT * FROM favorite_study_plans
+        WHERE owner_id = :owner_id
+        ORDER BY updated_at DESC, id;
+        """
         roots = (
             await session.scalars(
                 sa.select(FavoriteStudyPlanModel)
@@ -113,6 +142,17 @@ class FavoriteStudyPlanRepo:
         plan: domain.FavoriteStudyPlan,
         expected_revision: int,
     ) -> bool:
+        """
+        UPDATE favorite_study_plans
+        SET id = :id, owner_id = :owner_id, name = :name, revision = :revision, created_at = :created_at, updated_at = :updated_at
+        WHERE id = :favorite_plan_id AND owner_id = :owner_id AND revision = :expected_revision
+        RETURNING id;
+
+        DELETE FROM favorite_study_plan_todos WHERE plan_id = :favorite_plan_id;
+        DELETE FROM favorite_study_plan_blocks WHERE plan_id = :favorite_plan_id;
+
+        -- And re-inserts child todos and blocks via _write_children.
+        """
         updated = await session.scalar(
             sa.update(FavoriteStudyPlanModel)
             .where(
@@ -145,6 +185,13 @@ class FavoriteStudyPlanRepo:
         plan_id: domain.FavoritePlanId,
         owner_id: domain.CreatorId,
     ) -> bool:
+        """
+        DELETE FROM favorite_study_plans
+        WHERE id = :plan_id AND owner_id = :owner_id
+        RETURNING owner_id;
+
+        -- And calls release_owner_slot.
+        """
         deleted = await session.scalar(
             sa.delete(FavoriteStudyPlanModel)
             .where(
@@ -174,6 +221,13 @@ class FavoriteStudyPlanRepo:
     async def _write_children(
         self, session: AsyncSession, plan: domain.FavoriteStudyPlan
     ) -> None:
+        """
+        INSERT INTO favorite_study_plan_todos (id, plan_id, kind, scheduled_time, text, position)
+        VALUES (:id, :plan_id, :kind, :time, :text, :position), ...;
+
+        INSERT INTO favorite_study_plan_blocks (id, plan_id, start_time, end_time, kind, details)
+        VALUES (:id, :plan_id, :start_time, :end_time, :kind, :details), ...;
+        """
         todos: list[dict[Any, Any]] = [
             {
                 FavoriteStudyPlanTodoModel.id: todo.todo_id,
@@ -247,6 +301,10 @@ class FavoriteStudyPlanRepo:
     async def _load(
         self, session: AsyncSession, root: FavoriteStudyPlanModel
     ) -> domain.FavoriteStudyPlan:
+        """
+        SELECT * FROM favorite_study_plan_todos WHERE plan_id = :plan_id ORDER BY position;
+        SELECT * FROM favorite_study_plan_blocks WHERE plan_id = :plan_id ORDER BY start_time;
+        """
         todo_models = (
             await session.scalars(
                 sa.select(FavoriteStudyPlanTodoModel)

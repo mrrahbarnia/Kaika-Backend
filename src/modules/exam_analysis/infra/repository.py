@@ -61,6 +61,17 @@ class ExamAnalysisRepo:
         *,
         assignments: dict[domain.UserId, datetime],
     ) -> frozenset[domain.UserId]:
+        """
+        SELECT DISTINCT exam_analyses.student_id
+        FROM exam_analyses
+        WHERE exam_analyses.status = 'COMPLETED'
+          AND exam_analyses.counselor_read_at IS NULL
+          AND (
+              (exam_analyses.student_id = :student_id_1 AND exam_analyses.completed_at >= :assigned_at_1)
+              OR (exam_analyses.student_id = :student_id_2 AND exam_analyses.completed_at >= :assigned_at_2)
+              OR ...
+          );
+        """
         if not assignments:
             return frozenset()
 
@@ -88,6 +99,17 @@ class ExamAnalysisRepo:
         session: AsyncSession,
         analysis: domain.ExamAnalysis,
     ) -> None:
+        """
+        INSERT INTO exam_analyses (
+            id, student_id, title, exam_date, status,
+            version, completed_at, counselor_read_at,
+            created_at, updated_at
+        ) VALUES (
+            :id, :student_id, :title, :exam_date, :status,
+            :version, :completed_at, :counselor_read_at,
+            :created_at, :updated_at
+        );
+        """
         statement = pg_insert(ExamAnalysisModel).values(
             {
                 ExamAnalysisModel.id: analysis.id,
@@ -116,6 +138,15 @@ class ExamAnalysisRepo:
         *,
         lock: DBLock | None = None,
     ) -> domain.ExamAnalysis | None:
+        """
+        SELECT
+            id, student_id, title, exam_date, status,
+            version, created_at, updated_at, completed_at,
+            counselor_read_at
+        FROM exam_analyses
+        WHERE id = :analysis_id
+        [FOR UPDATE];
+        """
         query = sa.select(ExamAnalysisModel).where(ExamAnalysisModel.id == analysis_id)
         if lock is not None:
             query = query.with_for_update()
@@ -131,6 +162,11 @@ class ExamAnalysisRepo:
         session: AsyncSession,
         analysis_id: domain.ExamAnalysisId,
     ) -> bool:
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM exam_analyses WHERE id = :analysis_id
+        );
+        """
         statement = sa.select(sa.exists().where(ExamAnalysisModel.id == analysis_id))
         return bool(await session.scalar(statement))
 
@@ -140,6 +176,28 @@ class ExamAnalysisRepo:
         analysis_id: domain.ExamAnalysisId,
         subject_id: domain.SubjectId,
     ) -> ExamSubjectDetailRecord | None:
+        """
+        SELECT student_id, status
+        FROM exam_analyses
+        WHERE id = :analysis_id;
+
+        SELECT
+            id, exam_analysis_id, subject_id, total_questions,
+            correct, wrong, unanswered, uncertain_correct,
+            created_at, updated_at
+        FROM exam_subject_results
+        WHERE exam_analysis_id = :analysis_id
+          AND subject_id = :subject_id;
+
+        -- If subject exists:
+        SELECT
+            id, exam_subject_result_id, question_number,
+            topic_id, response_status, reason,
+            solution_understanding, created_at, updated_at
+        FROM exam_question_analyses
+        WHERE exam_subject_result_id = :exam_subject_result_id
+        ORDER BY question_number;
+        """
         header = (
             (
                 await session.execute(
@@ -216,6 +274,14 @@ class ExamAnalysisRepo:
         session: AsyncSession,
         analysis_id: domain.ExamAnalysisId,
     ) -> domain.ExamAnalysis | None:
+        """
+        SELECT
+            id, student_id, title, exam_date, status,
+            version, created_at, updated_at, completed_at,
+            counselor_read_at
+        FROM exam_analyses
+        WHERE id = :analysis_id;
+        """
         model = await session.scalar(
             sa.select(ExamAnalysisModel).where(ExamAnalysisModel.id == analysis_id)
         )
@@ -231,6 +297,14 @@ class ExamAnalysisRepo:
         owner_id: domain.UserId,
         expected_version: int | None,
     ) -> domain.ExamAnalysis | None:
+        """
+        SELECT
+            id, student_id, title, exam_date, status,
+            version, created_at, updated_at, completed_at,
+            counselor_read_at
+        FROM exam_analyses
+        WHERE id = :analysis_id;
+        """
         model = await session.scalar(
             sa.select(ExamAnalysisModel).where(ExamAnalysisModel.id == analysis_id)
         )
@@ -249,6 +323,24 @@ class ExamAnalysisRepo:
         session: AsyncSession,
         model: ExamAnalysisModel,
     ) -> domain.ExamAnalysis:
+        """
+        SELECT
+            id, exam_analysis_id, subject_id, total_questions,
+            correct, wrong, unanswered, uncertain_correct,
+            created_at, updated_at
+        FROM exam_subject_results
+        WHERE exam_analysis_id = :analysis_id
+        ORDER BY created_at;
+
+        -- If subject_models exist:
+        SELECT
+            id, exam_subject_result_id, question_number,
+            topic_id, response_status, reason,
+            solution_understanding, created_at, updated_at
+        FROM exam_question_analyses
+        WHERE exam_subject_result_id IN (:subject_ids...)
+        ORDER BY question_number;
+        """
         analysis_id = model.id
 
         # Load all subject results for this exam analysis
@@ -334,6 +426,33 @@ class ExamAnalysisRepo:
         analysis_id: domain.ExamAnalysisId,
         subject_id: domain.SubjectId,
     ) -> domain.ExamAnalysis | None:
+        """
+        SELECT
+            id, student_id, title, exam_date, status,
+            version, created_at, updated_at, completed_at,
+            counselor_read_at
+        FROM exam_analyses
+        WHERE id = :analysis_id;
+
+        -- If COMPLETED: delegates to get_by_id (hydrates full aggregate).
+        -- If DRAFT:
+        SELECT
+            id, exam_analysis_id, subject_id, total_questions,
+            correct, wrong, unanswered, uncertain_correct,
+            created_at, updated_at
+        FROM exam_subject_results
+        WHERE exam_analysis_id = :analysis_id
+          AND subject_id = :subject_id;
+
+        -- If subject exists:
+        SELECT
+            id, exam_subject_result_id, question_number,
+            topic_id, response_status, reason,
+            solution_understanding, created_at, updated_at
+        FROM exam_question_analyses
+        WHERE exam_subject_result_id = :exam_subject_result_id
+        ORDER BY question_number;
+        """
         # First check root status
         header = (
             await session.scalars(
@@ -420,6 +539,18 @@ class ExamAnalysisRepo:
         *,
         expected_version: int | None = None,
     ) -> None:
+        """
+        UPDATE exam_analyses
+        SET title = :title,
+            exam_date = :exam_date,
+            status = :status,
+            version = :version,
+            completed_at = :completed_at,
+            updated_at = :updated_at
+        WHERE id = :analysis_id
+          [AND version = :expected_version]
+        RETURNING id;
+        """
         where_clause = [ExamAnalysisModel.id == analysis.id]
         if expected_version is not None:
             where_clause.append(ExamAnalysisModel.version == expected_version)
@@ -459,6 +590,24 @@ class ExamAnalysisRepo:
         session: AsyncSession,
         subject: domain.SubjectResult,
     ) -> None:
+        """
+        INSERT INTO exam_subject_results (
+            id, exam_analysis_id, subject_id, total_questions,
+            correct, wrong, unanswered, uncertain_correct,
+            created_at, updated_at
+        ) VALUES (
+            :id, :exam_analysis_id, :subject_id, :total_questions,
+            :correct, :wrong, :unanswered, :uncertain_correct,
+            :created_at, :updated_at
+        )
+        ON CONFLICT (exam_analysis_id, subject_id) DO UPDATE
+        SET total_questions = EXCLUDED.total_questions,
+            correct = EXCLUDED.correct,
+            wrong = EXCLUDED.wrong,
+            unanswered = EXCLUDED.unanswered,
+            uncertain_correct = EXCLUDED.uncertain_correct,
+            updated_at = EXCLUDED.updated_at;
+        """
         statement = pg_insert(ExamSubjectResultModel).values(
             {
                 ExamSubjectResultModel.id: subject.id,
@@ -500,6 +649,12 @@ class ExamAnalysisRepo:
         analysis_id: domain.ExamAnalysisId,
         subject_id: domain.SubjectId,
     ) -> bool:
+        """
+        DELETE FROM exam_subject_results
+        WHERE exam_analysis_id = :analysis_id
+          AND subject_id = :subject_id
+        RETURNING id;
+        """
         statement = (
             sa.delete(ExamSubjectResultModel)
             .where(
@@ -516,6 +671,23 @@ class ExamAnalysisRepo:
         session: AsyncSession,
         questions: list[domain.QuestionAnalysis],
     ) -> None:
+        """
+        INSERT INTO exam_question_analyses (
+            id, exam_subject_result_id, question_number,
+            topic_id, response_status, reason,
+            solution_understanding, created_at, updated_at
+        ) VALUES (
+            :id, :exam_subject_result_id, :question_number,
+            :topic_id, :response_status, :reason,
+            :solution_understanding, :created_at, :updated_at
+        ), ...
+        ON CONFLICT (exam_subject_result_id, question_number) DO UPDATE
+        SET topic_id = EXCLUDED.topic_id,
+            response_status = EXCLUDED.response_status,
+            reason = EXCLUDED.reason,
+            solution_understanding = EXCLUDED.solution_understanding,
+            updated_at = EXCLUDED.updated_at;
+        """
         if not questions:
             return
 
@@ -568,6 +740,19 @@ class ExamAnalysisRepo:
         report_data: dict[str, Any],
         now: datetime,
     ) -> None:
+        """
+        INSERT INTO exam_analysis_reports (
+            exam_analysis_id, student_id, exam_date,
+            report_data, created_at, updated_at
+        ) VALUES (
+            :exam_analysis_id, :student_id, :exam_date,
+            :report_data, :created_at, :updated_at
+        )
+        ON CONFLICT (exam_analysis_id) DO UPDATE
+        SET exam_date = EXCLUDED.exam_date,
+            report_data = EXCLUDED.report_data,
+            updated_at = EXCLUDED.updated_at;
+        """
         statement = pg_insert(ExamAnalysisReportModel).values(
             {
                 ExamAnalysisReportModel.exam_analysis_id: analysis_id,
@@ -593,6 +778,13 @@ class ExamAnalysisRepo:
         session: AsyncSession,
         analysis_id: domain.ExamAnalysisId,
     ) -> ExamAnalysisReportModel | None:
+        """
+        SELECT
+            exam_analysis_id, student_id, exam_date,
+            report_data, created_at, updated_at
+        FROM exam_analysis_reports
+        WHERE exam_analysis_id = :analysis_id;
+        """
         statement = sa.select(ExamAnalysisReportModel).where(
             ExamAnalysisReportModel.exam_analysis_id == analysis_id
         )
@@ -603,6 +795,14 @@ class ExamAnalysisRepo:
         session: AsyncSession,
         analysis_id: domain.ExamAnalysisId,
     ) -> domain.ExamAnalysis | None:
+        """
+        SELECT
+            id, student_id, title, exam_date, status,
+            version, created_at, updated_at, completed_at,
+            counselor_read_at
+        FROM exam_analyses
+        WHERE id = :analysis_id;
+        """
         model = await session.scalar(
             sa.select(ExamAnalysisModel).where(ExamAnalysisModel.id == analysis_id)
         )
@@ -627,6 +827,14 @@ class ExamAnalysisRepo:
         session: AsyncSession,
         analysis: domain.ExamAnalysis,
     ) -> bool:
+        """
+        UPDATE exam_analyses
+        SET counselor_read_at = :counselor_read_at
+        WHERE id = :analysis_id
+          AND status = 'COMPLETED'
+          AND counselor_read_at IS NULL
+        RETURNING id;
+        """
         if analysis.counselor_read_at is None:
             raise ValueError("counselor_read_at must be set before persistence")
         statement = (
@@ -646,6 +854,20 @@ class ExamAnalysisRepo:
         session: AsyncSession,
         analysis_ids: tuple[domain.ExamAnalysisId, ...],
     ) -> list[ExamComparisonRecord]:
+        """
+        SELECT
+            exam_analyses.id, exam_analyses.student_id, exam_analyses.title,
+            exam_analyses.exam_date, exam_analyses.status, exam_analyses.version,
+            exam_analyses.created_at, exam_analyses.updated_at, exam_analyses.completed_at,
+            exam_analyses.counselor_read_at,
+            exam_analysis_reports.exam_analysis_id, exam_analysis_reports.student_id,
+            exam_analysis_reports.exam_date, exam_analysis_reports.report_data,
+            exam_analysis_reports.created_at, exam_analysis_reports.updated_at
+        FROM exam_analyses
+        LEFT OUTER JOIN exam_analysis_reports
+          ON exam_analysis_reports.exam_analysis_id = exam_analyses.id
+        WHERE exam_analyses.id IN (:analysis_ids...);
+        """
         statement = (
             sa.select(ExamAnalysisModel, sa.Nullable(ExamAnalysisReportModel))
             .outerjoin(
@@ -680,6 +902,19 @@ class ExamAnalysisRepo:
         cursor: tuple[date, domain.ExamAnalysisId] | None,
         limit: int,
     ) -> list[ExamAnalysisSummaryRecord]:
+        """
+        SELECT id, title, status, exam_date
+        FROM exam_analyses
+        WHERE student_id = :student_id
+          [AND status IN (:statuses...)]
+          [AND (
+              (exam_date >= :start_date_1 AND exam_date <= :end_date_1)
+              OR ...
+          )]
+          [AND (exam_date, id) < (:cursor_exam_date, :cursor_id)]
+        ORDER BY exam_date DESC, id DESC
+        LIMIT :limit;
+        """
         statement = sa.select(
             ExamAnalysisModel.id,
             ExamAnalysisModel.title,
@@ -738,6 +973,26 @@ class ExamAnalysisRepo:
         cursor: tuple[date, domain.ExamAnalysisId] | None,
         limit: int,
     ) -> list[CounselorExamAnalysisSummaryRecord]:
+        """
+        SELECT
+            id, title, status, exam_date,
+            CASE
+                WHEN counselor_read_at IS NOT NULL THEN 'READ'
+                WHEN completed_at < :assigned_at THEN 'UNASSIGNED'
+                ELSE 'UNREAD'
+            END AS read_status
+        FROM exam_analyses
+        WHERE student_id = :student_id
+          AND status = 'COMPLETED'
+          [AND read_status filter conditions]
+          [AND (
+              (exam_date >= :start_date_1 AND exam_date <= :end_date_1)
+              OR ...
+          )]
+          [AND (exam_date, id) < (:cursor_exam_date, :cursor_id)]
+        ORDER BY exam_date DESC, id DESC
+        LIMIT :limit;
+        """
         read_status_expr = sa.case(
             (
                 ExamAnalysisModel.counselor_read_at.is_not(None),
@@ -818,6 +1073,14 @@ class ExamAnalysisRepo:
         session: AsyncSession,
         student_id: domain.UserId,
     ) -> bool:
+        """
+        SELECT EXISTS (
+            SELECT 1
+            FROM exam_analyses
+            WHERE student_id = :student_id
+              AND status = 'DRAFT'
+        );
+        """
         statement = sa.select(
             sa.exists().where(
                 ExamAnalysisModel.student_id == student_id,
@@ -835,6 +1098,14 @@ class ExamAnalysisRepo:
         end_date: date,
         exclude_id: domain.ExamAnalysisId | None = None,
     ) -> int:
+        """
+        SELECT COUNT(*)
+        FROM exam_analyses
+        WHERE student_id = :student_id
+          AND exam_date >= :start_date
+          AND exam_date <= :end_date
+          [AND id != :exclude_id];
+        """
         conditions = [
             ExamAnalysisModel.student_id == student_id,
             ExamAnalysisModel.exam_date >= start_date,
@@ -853,6 +1124,11 @@ class ExamAnalysisRepo:
         session: AsyncSession,
         analysis_id: domain.ExamAnalysisId,
     ) -> bool:
+        """
+        DELETE FROM exam_analyses
+        WHERE id = :analysis_id
+        RETURNING id;
+        """
         statement = (
             sa.delete(ExamAnalysisModel)
             .where(ExamAnalysisModel.id == analysis_id)
@@ -866,6 +1142,13 @@ class ExamAnalysisRepo:
         session: AsyncSession,
         window: domain.PeriodWindow,
     ) -> None:
+        """
+        INSERT INTO exam_analysis_period_windows (
+            id, start_date, end_date, max_exams, created_at, updated_at
+        ) VALUES (
+            :id, :start_date, :end_date, :max_exams, :created_at, :updated_at
+        );
+        """
         statement = pg_insert(ExamPeriodWindowModel).values(
             {
                 ExamPeriodWindowModel.id: window.id,
@@ -888,6 +1171,13 @@ class ExamAnalysisRepo:
         session: AsyncSession,
         target_date: date,
     ) -> domain.PeriodWindow | None:
+        """
+        SELECT id, start_date, end_date, max_exams, created_at, updated_at
+        FROM exam_analysis_period_windows
+        WHERE start_date <= :target_date
+          AND end_date >= :target_date
+        LIMIT 1;
+        """
         statement = sa.select(ExamPeriodWindowModel).where(
             ExamPeriodWindowModel.start_date <= target_date,
             ExamPeriodWindowModel.end_date >= target_date,
@@ -912,6 +1202,13 @@ class ExamAnalysisRepo:
         cursor: tuple[date, domain.PeriodWindowId] | None = None,
         limit: int | None = None,
     ) -> list[domain.PeriodWindow]:
+        """
+        SELECT id, start_date, end_date, max_exams, created_at, updated_at
+        FROM exam_analysis_period_windows
+        [WHERE (start_date, id) < (:cursor_start_date, :cursor_id)]
+        ORDER BY start_date DESC, id DESC
+        [LIMIT :limit];
+        """
         statement = sa.select(ExamPeriodWindowModel)
         if cursor is not None:
             statement = statement.where(
@@ -945,6 +1242,11 @@ class ExamAnalysisRepo:
         session: AsyncSession,
         window_id: domain.PeriodWindowId,
     ) -> bool:
+        """
+        DELETE FROM exam_analysis_period_windows
+        WHERE id = :window_id
+        RETURNING id;
+        """
         statement = (
             sa.delete(ExamPeriodWindowModel)
             .where(ExamPeriodWindowModel.id == window_id)

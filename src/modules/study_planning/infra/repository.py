@@ -287,6 +287,17 @@ class StudyPlanRepo:
         range_start: date,
         range_end: date,
     ) -> frozenset[domain.StudentId]:
+        """
+        SELECT study_plans.student_id
+        FROM study_plans
+        WHERE study_plans.student_id IN (:student_ids)
+          AND study_plans.creator_id = :creator_id
+          AND study_plans.source = 'COUNSELOR'
+          AND study_plans.plan_date >= :range_start
+          AND study_plans.plan_date <= :range_end
+        GROUP BY study_plans.student_id
+        HAVING COUNT(DISTINCT study_plans.plan_date) = :required_day_count;
+        """
         if not student_ids:
             return frozenset()
 
@@ -309,6 +320,12 @@ class StudyPlanRepo:
         return frozenset((await session.scalars(statement)).all())
 
     async def add(self, session: AsyncSession, plan: domain.StudyPlan) -> None:
+        """
+        INSERT INTO study_plans (id, student_id, source, creator_id, plan_date, revision, created_at, updated_at)
+        VALUES (:plan_id, :student_id, :source, :creator_id, :plan_date, :revision, :created_at, :updated_at);
+
+        -- And inserts child todos and blocks via _insert_todos and _insert_blocks.
+        """
         await session.execute(sa.insert(StudyPlanModel).values(self._plan_values(plan)))
         await self._insert_todos(session, plan)
         await self._insert_blocks(session, plan)
@@ -318,6 +335,11 @@ class StudyPlanRepo:
         session: AsyncSession,
         plan_id: domain.PlanId,
     ) -> domain.StudyPlan | None:
+        """
+        SELECT * FROM study_plans WHERE id = :plan_id;
+
+        -- And rehydrates domain entity with child todos and blocks via _domain.
+        """
         statement = sa.select(StudyPlanModel).where(StudyPlanModel.id == plan_id)
         model = await session.scalar(statement)
 
@@ -328,6 +350,9 @@ class StudyPlanRepo:
         session: AsyncSession,
         plan_id: domain.PlanId,
     ) -> PlanDetailRootRecord | None:
+        """
+        SELECT * FROM study_plans WHERE id = :plan_id;
+        """
         model = await session.scalar(
             sa.select(StudyPlanModel).where(StudyPlanModel.id == plan_id)
         )
@@ -350,6 +375,11 @@ class StudyPlanRepo:
         session: AsyncSession,
         root: PlanDetailRootRecord,
     ) -> PlanDetailRecord:
+        """
+        -- Fetches child todos and blocks for plan detail:
+        SELECT * FROM study_plan_todos WHERE plan_id = :plan_id ORDER BY position;
+        SELECT * FROM study_plan_blocks WHERE plan_id = :plan_id ORDER BY starts_at;
+        """
         todos = await self._detail_todos(session, root.plan_id)
         blocks = await self._detail_blocks(session, root.plan_id)
         return PlanDetailRecord(root=root, todos=todos, blocks=blocks)
@@ -359,6 +389,9 @@ class StudyPlanRepo:
         session: AsyncSession,
         plan_id: domain.PlanId,
     ) -> domain.StudyPlanDeletionCandidate | None:
+        """
+        SELECT * FROM study_plans WHERE id = :plan_id;
+        """
         statement = sa.select(StudyPlanModel).where(StudyPlanModel.id == plan_id)
         model = await session.scalar(statement)
         if model is None:
@@ -376,6 +409,9 @@ class StudyPlanRepo:
         session: AsyncSession,
         plan_id: domain.PlanId,
     ) -> domain.StudyPlanReplacementCandidate | None:
+        """
+        SELECT * FROM study_plans WHERE id = :plan_id;
+        """
         statement = sa.select(StudyPlanModel).where(StudyPlanModel.id == plan_id)
         model = await session.scalar(statement)
         if model is None:
@@ -401,6 +437,21 @@ class StudyPlanRepo:
         creator_id: domain.CreatorId | None = None,
         source: domain.PlanSource | None = None,
     ) -> tuple[PlanSummaryRecord, ...]:
+        """
+        SELECT
+            study_plans.*,
+            study_plan_blocks.starts_at,
+            study_plan_blocks.ends_at,
+            study_plan_blocks.kind,
+            study_plan_blocks.details
+        FROM study_plans
+        LEFT OUTER JOIN study_plan_blocks ON study_plan_blocks.plan_id = study_plans.id
+        WHERE study_plans.student_id = :student_id
+          AND study_plans.plan_date IN (:plan_dates)
+          [AND study_plans.creator_id = :creator_id]
+          [AND study_plans.source = :source]
+        ORDER BY study_plans.plan_date, study_plans.source, study_plan_blocks.starts_at;
+        """
         query = (
             sa.select(
                 StudyPlanModel,
@@ -477,6 +528,17 @@ class StudyPlanRepo:
         *,
         expected_revision: int,
     ) -> bool:
+        """
+        UPDATE study_plans
+        SET id = :id, student_id = :student_id, source = :source, creator_id = :creator_id, plan_date = :plan_date, revision = :revision, created_at = :created_at, updated_at = :updated_at
+        WHERE id = :plan_id AND revision = :expected_revision
+        RETURNING id;
+
+        DELETE FROM study_plan_blocks WHERE plan_id = :plan_id;
+        DELETE FROM study_plan_todos WHERE plan_id = :plan_id;
+
+        -- And inserts child todos and blocks via _insert_todos and _insert_blocks.
+        """
         updated_plan_id = await session.scalar(
             sa.update(StudyPlanModel)
             .where(
@@ -504,6 +566,9 @@ class StudyPlanRepo:
         return True
 
     async def delete(self, session: AsyncSession, plan_id: domain.PlanId) -> bool:
+        """
+        DELETE FROM study_plans WHERE id = :plan_id RETURNING id;
+        """
         deleted_plan_id = await session.scalar(
             sa.delete(StudyPlanModel)
             .where(StudyPlanModel.id == plan_id)
@@ -520,6 +585,14 @@ class StudyPlanRepo:
         cutoff_date: date,
         created_before_or_at: datetime,
     ) -> None:
+        """
+        DELETE FROM study_plans
+        WHERE student_id = :student_id
+          AND creator_id = :creator_id
+          AND source = 'COUNSELOR'
+          AND plan_date > :cutoff_date
+          AND created_at <= :created_before_or_at;
+        """
         statement = sa.delete(StudyPlanModel).where(
             StudyPlanModel.student_id == student_id,
             StudyPlanModel.creator_id == creator_id,
@@ -537,6 +610,17 @@ class StudyPlanRepo:
         student_id: domain.StudentId,
         started_at: datetime,
     ) -> domain.CatalogId | None:
+        """
+        SELECT study_plan_blocks.*
+        FROM study_plan_blocks
+        JOIN study_plans ON study_plans.id = study_plan_blocks.plan_id
+        WHERE study_plan_blocks.id = :block_id
+          AND study_plans.student_id = :student_id
+          AND study_plan_blocks.kind IN ('STUDY', 'REVIEW', 'VIDEO', 'QUESTIONS')
+          AND study_plan_blocks.starts_at <= :started_at
+          AND study_plan_blocks.ends_at > :started_at
+        FOR KEY SHARE;
+        """
         block = await session.scalar(
             sa.select(StudyPlanBlockModel)
             .join(StudyPlanModel, StudyPlanModel.id == StudyPlanBlockModel.plan_id)
@@ -563,6 +647,10 @@ class StudyPlanRepo:
     async def _insert_blocks(
         self, session: AsyncSession, plan: domain.StudyPlan
     ) -> None:
+        """
+        INSERT INTO study_plan_blocks (id, plan_id, starts_at, ends_at, kind, details)
+        VALUES (:id, :plan_id, :starts_at, :ends_at, :kind, :details), ...;
+        """
         block_values: list[dict[Any, Any]] = [
             self._block_values(plan, block) for block in plan.blocks
         ]
@@ -707,6 +795,10 @@ class StudyPlanRepo:
 
     @staticmethod
     async def _insert_todos(session: AsyncSession, plan: domain.StudyPlan) -> None:
+        """
+        INSERT INTO study_plan_todos (id, plan_id, kind, scheduled_at, text, position)
+        VALUES (:id, :plan_id, :kind, :scheduled_at, :text, :position), ...;
+        """
         values: list[dict[Any, Any]] = [
             {
                 StudyPlanTodoModel.id: todo.todo_id,
@@ -740,6 +832,9 @@ class StudyPlanRepo:
     async def _detail_todos(
         session: AsyncSession, plan_id: domain.PlanId
     ) -> tuple[PlanDetailTodoRecord, ...]:
+        """
+        SELECT * FROM study_plan_todos WHERE plan_id = :plan_id ORDER BY position;
+        """
         todos = (
             await session.scalars(
                 sa.select(StudyPlanTodoModel)
@@ -764,6 +859,9 @@ class StudyPlanRepo:
     async def _detail_blocks(
         session: AsyncSession, plan_id: domain.PlanId
     ) -> tuple[PlanDetailBlockRecord, ...]:
+        """
+        SELECT * FROM study_plan_blocks WHERE plan_id = :plan_id ORDER BY starts_at;
+        """
         rows = (
             await session.scalars(
                 sa.select(StudyPlanBlockModel)
@@ -820,6 +918,10 @@ class StudyPlanRepo:
     async def _domain(
         self, session: AsyncSession, model: StudyPlanModel
     ) -> domain.StudyPlan:
+        """
+        SELECT * FROM study_plan_todos WHERE plan_id = :plan_id ORDER BY position;
+        SELECT * FROM study_plan_blocks WHERE plan_id = :plan_id ORDER BY starts_at;
+        """
         todo_models = (
             await session.scalars(
                 sa.select(StudyPlanTodoModel)
@@ -955,6 +1057,12 @@ class StudyPlanReportRepo:
     async def get_todo_target(
         self, session: AsyncSession, todo_id: domain.PlanTodoId
     ) -> ReportTargetRecord | None:
+        """
+        SELECT study_plans.student_id, study_plans.creator_id, study_plans.plan_date, study_plans.source
+        FROM study_plans
+        JOIN study_plan_todos ON study_plan_todos.plan_id = study_plans.id
+        WHERE study_plan_todos.id = :todo_id;
+        """
         row = (
             (
                 await session.execute(
@@ -988,6 +1096,15 @@ class StudyPlanReportRepo:
     async def get_activity_target(
         self, session: AsyncSession, block_id: domain.PlanBlockId
     ) -> ReportTargetRecord | None:
+        """
+        SELECT
+            study_plans.student_id, study_plans.creator_id, study_plans.plan_date,
+            study_plans.source, study_plan_blocks.starts_at, study_plan_blocks.ends_at
+        FROM study_plans
+        JOIN study_plan_blocks ON study_plan_blocks.plan_id = study_plans.id
+        WHERE study_plan_blocks.id = :block_id
+          AND study_plan_blocks.kind = 'ACTIVITY';
+        """
         row = (
             (
                 await session.execute(
@@ -1027,6 +1144,15 @@ class StudyPlanReportRepo:
     async def get_learning_target(
         self, session: AsyncSession, block_id: domain.PlanBlockId
     ) -> ReportTargetRecord | None:
+        """
+        SELECT
+            study_plans.student_id, study_plans.creator_id, study_plans.plan_date,
+            study_plans.source, study_plan_blocks.starts_at, study_plan_blocks.ends_at
+        FROM study_plans
+        JOIN study_plan_blocks ON study_plan_blocks.plan_id = study_plans.id
+        WHERE study_plan_blocks.id = :block_id
+          AND study_plan_blocks.kind IN ('STUDY', 'REVIEW', 'VIDEO', 'QUESTIONS');
+        """
         row = (
             (
                 await session.execute(
@@ -1074,6 +1200,15 @@ class StudyPlanReportRepo:
     async def get_question_target(
         self, session: AsyncSession, block_id: domain.PlanBlockId
     ) -> ReportTargetRecord | None:
+        """
+        SELECT
+            study_plans.student_id, study_plans.creator_id, study_plans.plan_date,
+            study_plans.source, study_plan_blocks.starts_at, study_plan_blocks.ends_at
+        FROM study_plans
+        JOIN study_plan_blocks ON study_plan_blocks.plan_id = study_plans.id
+        WHERE study_plan_blocks.id = :block_id
+          AND study_plan_blocks.kind = 'QUESTIONS';
+        """
         row = (
             (
                 await session.execute(
@@ -1146,6 +1281,16 @@ class StudyPlanReportRepo:
     async def upsert_todo(
         self, session: AsyncSession, report: domain.TodoReport
     ) -> None:
+        """
+        UPDATE study_plan_todos
+        SET report = jsonb_set(
+            CAST(:payload AS jsonb),
+            '{created_at}',
+            COALESCE(report->'created_at', CAST(:payload AS jsonb)->'created_at'),
+            true
+        )
+        WHERE id = :todo_id;
+        """
         payload: dict[str, object] = {
             "completed": report.completed,
             "note": report.note,
@@ -1167,6 +1312,16 @@ class StudyPlanReportRepo:
     async def upsert_activity(
         self, session: AsyncSession, report: domain.ActivityBlockReport
     ) -> None:
+        """
+        UPDATE study_plan_blocks
+        SET report = jsonb_set(
+            CAST(:payload AS jsonb),
+            '{created_at}',
+            COALESCE(report->'created_at', CAST(:payload AS jsonb)->'created_at'),
+            true
+        )
+        WHERE id = :block_id AND kind = 'ACTIVITY';
+        """
         payload: dict[str, object] = {
             "completed": report.completed,
             "note": report.note,
@@ -1191,6 +1346,31 @@ class StudyPlanReportRepo:
     async def upsert_learning(
         self, session: AsyncSession, report: domain.LearningBlockReport
     ) -> None:
+        """
+        UPDATE study_plan_blocks
+        SET report = CASE
+            WHEN kind = 'QUESTIONS' THEN
+                jsonb_set(
+                    COALESCE(report, '{"learning": null, "question_result": null}'::jsonb),
+                    '{learning}',
+                    jsonb_set(
+                        CAST(:payload AS jsonb),
+                        '{created_at}',
+                        COALESCE(report#>'{learning,created_at}', CAST(:payload AS jsonb)->'created_at'),
+                        true
+                    ),
+                    true
+                )
+            ELSE
+                jsonb_set(
+                    CAST(:payload AS jsonb),
+                    '{created_at}',
+                    COALESCE(report->'created_at', CAST(:payload AS jsonb)->'created_at'),
+                    true
+                )
+        END
+        WHERE id = :block_id AND kind IN ('STUDY', 'REVIEW', 'VIDEO', 'QUESTIONS');
+        """
         payload: dict[str, object] = {
             "note": report.note,
             "incomplete_reason": (
@@ -1235,6 +1415,21 @@ class StudyPlanReportRepo:
     async def upsert_question_result(
         self, session: AsyncSession, result: domain.QuestionResult
     ) -> None:
+        """
+        UPDATE study_plan_blocks
+        SET report = jsonb_set(
+            COALESCE(report, '{"learning": null, "question_result": null}'::jsonb),
+            '{question_result}',
+            jsonb_set(
+                CAST(:payload AS jsonb),
+                '{created_at}',
+                COALESCE(report#>'{question_result,created_at}', CAST(:payload AS jsonb)->'created_at'),
+                true
+            ),
+            true
+        )
+        WHERE id = :block_id AND kind = 'QUESTIONS';
+        """
         payload: dict[str, object] = {
             "actual_question_count": result.actual_question_count,
             "wrong_question_count": result.wrong_question_count,

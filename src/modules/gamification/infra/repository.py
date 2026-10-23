@@ -58,6 +58,12 @@ class PostgresGamificationRepository:
         session: AsyncSession,
         definitions: Sequence[domain.AchievementDefinition],
     ) -> int:
+        """
+        INSERT INTO gamification_achievement_definitions (role, achievement_code, level, required_progress, reward_xp, reward_frozen_days, enabled)
+        VALUES (:role, :achievement_code, :level, :required_progress, :reward_xp, :reward_frozen_days, :enabled), ...
+        ON CONFLICT DO NOTHING
+        RETURNING gamification_achievement_definitions.level;
+        """
         if not definitions:
             return 0
 
@@ -90,6 +96,21 @@ class PostgresGamificationRepository:
         max_frozen_days: int,
         at: datetime,
     ) -> None:
+        """
+        INSERT INTO gamification_profiles (user_id, role, total_xp_half_units, level, activated_invite_count, created_at, updated_at)
+        VALUES (:user_id, :role, 0, 1, 0, :at, :at)
+        ON CONFLICT (user_id) DO NOTHING;
+
+        -- If STUDENT:
+        INSERT INTO gamification_student_profiles (user_id, streak_days, longest_streak_days, frozen_days, total_study_seconds, last_finalized_date, last_reconciled_date)
+        VALUES (:user_id, 0, 0, :max_frozen_days, 0, :last_finalized_date, :last_reconciled_date)
+        ON CONFLICT (user_id) DO NOTHING;
+
+        -- If COUNSELOR:
+        INSERT INTO gamification_counselor_profiles (user_id, current_student_count, peak_student_count)
+        VALUES (:user_id, 0, 0)
+        ON CONFLICT (user_id) DO NOTHING;
+        """
         statement = (
             pg_insert(GamificationProfileModel)
             .values(
@@ -150,6 +171,23 @@ class PostgresGamificationRepository:
     async def get_profile_by_id(
         self, session: AsyncSession, user_id: domain.UserId, db_lock: DBLock
     ) -> domain.UserGamification | None:
+        """
+        [SELECT set_config('lock_timeout', :timeout, true);]
+
+        SELECT
+            gamification_profiles.*,
+            gamification_student_profiles.*,
+            gamification_counselor_profiles.*
+        FROM gamification_profiles
+        LEFT OUTER JOIN gamification_student_profiles
+            ON gamification_student_profiles.user_id = gamification_profiles.user_id
+        LEFT OUTER JOIN gamification_counselor_profiles
+            ON gamification_counselor_profiles.user_id = gamification_profiles.user_id
+        WHERE gamification_profiles.user_id = :user_id
+        [FOR UPDATE OF gamification_profiles SKIP LOCKED];
+
+        SELECT * FROM gamification_achievements WHERE user_id = :user_id;
+        """
         statement = (
             sa.select(
                 GamificationProfileModel,
@@ -193,6 +231,11 @@ class PostgresGamificationRepository:
     async def get_xp_progress(
         self, session: AsyncSession, user_id: domain.UserId
     ) -> tuple[int, int, domain.GamificationRole] | None:
+        """
+        SELECT total_xp_half_units, level, role
+        FROM gamification_profiles
+        WHERE user_id = :user_id;
+        """
         return (
             (
                 await session.execute(
@@ -210,6 +253,24 @@ class PostgresGamificationRepository:
     async def get_progress_projection(
         self, session: AsyncSession, user_id: domain.UserId
     ) -> ProgressProjection | None:
+        """
+        SELECT
+            gamification_profiles.role,
+            gamification_profiles.level,
+            gamification_profiles.total_xp_half_units,
+            gamification_student_profiles.streak_days,
+            gamification_student_profiles.longest_streak_days,
+            gamification_student_profiles.frozen_days,
+            gamification_counselor_profiles.current_student_count,
+            gamification_counselor_profiles.peak_student_count,
+            gamification_student_profiles.total_study_seconds
+        FROM gamification_profiles
+        LEFT OUTER JOIN gamification_student_profiles
+            ON gamification_student_profiles.user_id = gamification_profiles.user_id
+        LEFT OUTER JOIN gamification_counselor_profiles
+            ON gamification_counselor_profiles.user_id = gamification_profiles.user_id
+        WHERE gamification_profiles.user_id = :user_id;
+        """
         statement = (
             sa.select(
                 GamificationProfileModel.role,
@@ -266,6 +327,9 @@ class PostgresGamificationRepository:
     async def get_role(
         self, session: AsyncSession, user_id: domain.UserId
     ) -> domain.GamificationRole | None:
+        """
+        SELECT role FROM gamification_profiles WHERE user_id = :user_id;
+        """
         statement = sa.select(GamificationProfileModel.role).where(
             GamificationProfileModel.user_id == user_id
         )
@@ -275,6 +339,23 @@ class PostgresGamificationRepository:
     async def get_achievements_projection(
         self, session: AsyncSession, user_id: domain.UserId
     ) -> AchievementsProjection | None:
+        """
+        SELECT
+            gamification_profiles.role,
+            gamification_profiles.activated_invite_count,
+            gamification_student_profiles.streak_days,
+            gamification_counselor_profiles.peak_student_count
+        FROM gamification_profiles
+        LEFT OUTER JOIN gamification_student_profiles
+            ON gamification_student_profiles.user_id = gamification_profiles.user_id
+        LEFT OUTER JOIN gamification_counselor_profiles
+            ON gamification_counselor_profiles.user_id = gamification_profiles.user_id
+        WHERE gamification_profiles.user_id = :user_id;
+
+        SELECT achievement_code, achievement_level
+        FROM gamification_achievements
+        WHERE user_id = :user_id;
+        """
         statement = (
             sa.select(
                 GamificationProfileModel.role,
@@ -328,6 +409,36 @@ class PostgresGamificationRepository:
     async def update_profile(
         self, session: AsyncSession, profile: domain.UserGamification
     ) -> None:
+        """
+        UPDATE gamification_profiles
+        SET role = :role,
+            total_xp_half_units = :total_xp_half_units,
+            level = :level,
+            activated_invite_count = :activated_invite_count,
+            updated_at = :updated_at
+        WHERE user_id = :user_id;
+
+        -- If STUDENT:
+        UPDATE gamification_student_profiles
+        SET streak_days = :streak_days,
+            longest_streak_days = :longest_streak_days,
+            frozen_days = :frozen_days,
+            total_study_seconds = :total_study_seconds,
+            last_finalized_date = :last_finalized_date,
+            last_reconciled_date = :last_reconciled_date
+        WHERE user_id = :user_id;
+
+        -- If COUNSELOR:
+        UPDATE gamification_counselor_profiles
+        SET current_student_count = :current_student_count,
+            peak_student_count = :peak_student_count
+        WHERE user_id = :user_id;
+
+        -- If achievements:
+        INSERT INTO gamification_achievements (user_id, role, achievement_code, achievement_level, earned_at)
+        VALUES (:user_id, :role, :code, :level, :earned_at), ...
+        ON CONFLICT DO NOTHING;
+        """
         await session.execute(
             sa.update(GamificationProfileModel)
             .where(GamificationProfileModel.user_id == profile.user_id)
@@ -386,58 +497,6 @@ class PostgresGamificationRepository:
                 .on_conflict_do_nothing()
             )
 
-        # [v2] Rest & Recovery for streak - disabled for MVP
-        # if profile.open_rest is not None:
-        #     rest = profile.open_rest
-        #     await session.execute(
-        #         pg_insert(GamificationRestModel)
-        #         .values(
-        #             {
-        #                 GamificationRestModel.id: rest.rest_id,
-        #                 GamificationRestModel.user_id: profile.user_id,
-        #                 GamificationRestModel.start_date: rest.start_date,
-        #                 GamificationRestModel.end_date: rest.end_date,
-        #                 GamificationRestModel.status: rest.status,
-        #                 GamificationRestModel.created_at: rest.created_at,
-        #             }
-        #         )
-        #         .on_conflict_do_update(
-        #             index_elements=[GamificationRestModel.id],
-        #             set_={GamificationRestModel.status: rest.status},
-        #         )
-        #     )
-        #
-        # if profile.open_recovery is not None:
-        #     recovery = profile.open_recovery
-        #     await session.execute(
-        #         pg_insert(GamificationRecoveryModel)
-        #         .values(
-        #             {
-        #                 GamificationRecoveryModel.id: recovery.challenge_id,
-        #                 GamificationRecoveryModel.user_id: profile.user_id,
-        #                 GamificationRecoveryModel.challenge_code: recovery.code,
-        #                 GamificationRecoveryModel.status: recovery.status,
-        #                 GamificationRecoveryModel.recoverable_streak: recovery.recoverable_streak,
-        #                 GamificationRecoveryModel.progress: recovery.progress,
-        #                 GamificationRecoveryModel.offered_at: recovery.offered_at,
-        #                 GamificationRecoveryModel.acceptance_deadline: recovery.acceptance_deadline,
-        #                 GamificationRecoveryModel.accepted_at: recovery.accepted_at,
-        #                 GamificationRecoveryModel.completion_deadline: recovery.completion_deadline,
-        #                 GamificationRecoveryModel.completed_at: recovery.completed_at,
-        #             }
-        #         )
-        #         .on_conflict_do_update(
-        #             index_elements=[GamificationRecoveryModel.id],
-        #             set_={
-        #                 GamificationRecoveryModel.status: recovery.status,
-        #                 GamificationRecoveryModel.progress: recovery.progress,
-        #                 GamificationRecoveryModel.accepted_at: recovery.accepted_at,
-        #                 GamificationRecoveryModel.completion_deadline: recovery.completion_deadline,
-        #                 GamificationRecoveryModel.completed_at: recovery.completed_at,
-        #             },
-        #         )
-        #     )
-
     async def add_receipt(
         self,
         session: AsyncSession,
@@ -446,6 +505,12 @@ class PostgresGamificationRepository:
         handler_name: str,
         processed_at: datetime,
     ) -> bool:
+        """
+        INSERT INTO gamification_event_receipts (event_id, handler_name, processed_at)
+        VALUES (:event_id, :handler_name, :processed_at)
+        ON CONFLICT DO NOTHING
+        RETURNING gamification_event_receipts.event_id;
+        """
         result = await session.execute(
             pg_insert(GamificationEventReceiptModel)
             .values(
@@ -469,6 +534,12 @@ class PostgresGamificationRepository:
         invitee_user_id: domain.UserId,
         activated_at: datetime,
     ) -> bool:
+        """
+        INSERT INTO gamification_activated_referrals (invitee_user_id, inviter_user_id, source_event_id, activated_at)
+        VALUES (:invitee_user_id, :inviter_user_id, :source_event_id, :activated_at)
+        ON CONFLICT DO NOTHING
+        RETURNING gamification_activated_referrals.invitee_user_id;
+        """
         result = await session.execute(
             pg_insert(GamificationActivatedReferralModel)
             .values(
@@ -493,6 +564,16 @@ class PostgresGamificationRepository:
         student_id: domain.UserId,
         assigned_at: datetime,
     ) -> bool:
+        """
+        INSERT INTO gamification_counselor_students (counselor_id, student_id, source_event_id, is_active, assigned_at, disconnected_at)
+        VALUES (:counselor_id, :student_id, :source_event_id, TRUE, :assigned_at, NULL)
+        ON CONFLICT (counselor_id, student_id) DO UPDATE SET
+            is_active = TRUE,
+            disconnected_at = NULL,
+            source_event_id = :source_event_id
+        WHERE gamification_counselor_students.is_active IS FALSE
+        RETURNING gamification_counselor_students.counselor_id;
+        """
         statement = (
             pg_insert(GamificationCounselorStudentModel)
             .values(
@@ -531,6 +612,15 @@ class PostgresGamificationRepository:
         student_id: domain.UserId,
         disconnected_at: datetime,
     ) -> bool:
+        """
+        UPDATE gamification_counselor_students
+        SET is_active = FALSE,
+            disconnected_at = :disconnected_at
+        WHERE counselor_id = :counselor_id
+          AND student_id = :student_id
+          AND is_active IS TRUE
+        RETURNING counselor_id;
+        """
         statement = (
             sa.update(GamificationCounselorStudentModel)
             .where(
@@ -556,6 +646,12 @@ class PostgresGamificationRepository:
         role: domain.GamificationRole | None = None,
         code: domain.AchievementCode | None = None,
     ) -> tuple[domain.AchievementDefinition, ...]:
+        """
+        SELECT * FROM gamification_achievement_definitions
+        [WHERE role = :role]
+        [AND achievement_code = :code]
+        ORDER BY role, achievement_code, level;
+        """
         statement = sa.select(GamificationAchievementDefinitionModel).order_by(
             GamificationAchievementDefinitionModel.role,
             GamificationAchievementDefinitionModel.achievement_code,
@@ -594,6 +690,12 @@ class PostgresGamificationRepository:
         source_key: str,
         occurred_at: datetime,
     ) -> bool:
+        """
+        INSERT INTO gamification_xp_transactions (id, user_id, amount_half_units, reason, source_key, occurred_at)
+        VALUES (:id, :user_id, :amount_half_units, :reason, :source_key, :occurred_at)
+        ON CONFLICT DO NOTHING
+        RETURNING gamification_xp_transactions.id;
+        """
         result = await session.execute(
             pg_insert(GamificationXPTransactionModel)
             .values(
@@ -621,6 +723,12 @@ class PostgresGamificationRepository:
         started_at: datetime,
         completed_at: datetime,
     ) -> bool:
+        """
+        INSERT INTO gamification_study_sessions (session_id, user_id, source_event_id, started_at, completed_at)
+        VALUES (:session_id, :user_id, :source_event_id, :started_at, :completed_at)
+        ON CONFLICT DO NOTHING
+        RETURNING gamification_study_sessions.session_id;
+        """
         result = await session.execute(
             pg_insert(GamificationStudySessionModel)
             .values(
@@ -646,6 +754,14 @@ class PostgresGamificationRepository:
         seconds: int,
         at: datetime,
     ) -> int:
+        """
+        INSERT INTO gamification_daily_activities (user_id, activity_date, studied_seconds, updated_at)
+        VALUES (:user_id, :activity_date, :seconds, :at)
+        ON CONFLICT (user_id, activity_date) DO UPDATE SET
+            studied_seconds = gamification_daily_activities.studied_seconds + :seconds,
+            updated_at = :at
+        RETURNING gamification_daily_activities.studied_seconds;
+        """
         result = await session.execute(
             pg_insert(GamificationDailyActivityModel)
             .values(
@@ -674,6 +790,11 @@ class PostgresGamificationRepository:
     async def daily_seconds(
         self, session: AsyncSession, *, user_id: domain.UserId, activity_date: date
     ) -> int:
+        """
+        SELECT studied_seconds
+        FROM gamification_daily_activities
+        WHERE user_id = :user_id AND activity_date = :activity_date;
+        """
         value = await session.scalar(
             sa.select(GamificationDailyActivityModel.studied_seconds).where(
                 GamificationDailyActivityModel.user_id == user_id,
@@ -692,6 +813,12 @@ class PostgresGamificationRepository:
         source_key: str,
         qualified_at: datetime,
     ) -> bool:
+        """
+        INSERT INTO gamification_streak_day_decisions (user_id, activity_date, status, source_code, source_key, qualified_at, resolved_at, finalized_at)
+        VALUES (:user_id, :activity_date, 'QUALIFIED_PENDING', :source_code, :source_key, :qualified_at, NULL, NULL)
+        ON CONFLICT DO NOTHING
+        RETURNING gamification_streak_day_decisions.activity_date;
+        """
         result = await session.execute(
             pg_insert(GamificationStreakDayDecisionModel)
             .values(
@@ -714,6 +841,10 @@ class PostgresGamificationRepository:
     async def get_streak_day_decision(
         self, session: AsyncSession, *, user_id: domain.UserId, activity_date: date
     ) -> domain.StreakDayDecision | None:
+        """
+        SELECT * FROM gamification_streak_day_decisions
+        WHERE user_id = :user_id AND activity_date = :activity_date;
+        """
         model = await session.scalar(
             sa.select(GamificationStreakDayDecisionModel).where(
                 GamificationStreakDayDecisionModel.user_id == user_id,
@@ -740,6 +871,11 @@ class PostgresGamificationRepository:
         from_date: date,
         to_date: date,
     ) -> dict[date, domain.StreakDayStatus]:
+        """
+        SELECT activity_date, status
+        FROM gamification_streak_day_decisions
+        WHERE user_id = :user_id AND activity_date >= :from_date AND activity_date <= :to_date;
+        """
         statement = sa.select(
             GamificationStreakDayDecisionModel.activity_date,
             GamificationStreakDayDecisionModel.status,
@@ -763,6 +899,13 @@ class PostgresGamificationRepository:
         status: domain.StreakDayStatus,
         resolved_at: datetime,
     ) -> None:
+        """
+        INSERT INTO gamification_streak_day_decisions (user_id, activity_date, status, source_code, source_key, qualified_at, resolved_at, finalized_at)
+        VALUES (:user_id, :activity_date, :status, NULL, NULL, NULL, :resolved_at, NULL)
+        ON CONFLICT (user_id, activity_date) DO UPDATE SET
+            status = :status,
+            resolved_at = :resolved_at;
+        """
         await session.execute(
             pg_insert(GamificationStreakDayDecisionModel)
             .values(
@@ -797,6 +940,11 @@ class PostgresGamificationRepository:
         activity_date: date,
         finalized_at: datetime,
     ) -> None:
+        """
+        UPDATE gamification_streak_day_decisions
+        SET finalized_at = :finalized_at
+        WHERE user_id = :user_id AND activity_date = :activity_date;
+        """
         await session.execute(
             sa.update(GamificationStreakDayDecisionModel)
             .where(
@@ -882,6 +1030,13 @@ class PostgresGamificationRepository:
     async def due_user_ids(
         self, session: AsyncSession, *, before: date, limit: int
     ) -> tuple[domain.UserId, ...]:
+        """
+        SELECT user_id
+        FROM gamification_student_profiles
+        WHERE last_finalized_date < :before
+        ORDER BY last_finalized_date, user_id
+        LIMIT :limit;
+        """
         values = await session.scalars(
             sa.select(GamificationStudentProfileModel.user_id)
             .where(
@@ -902,6 +1057,9 @@ class PostgresGamificationRepository:
         student_model: GamificationStudentProfileModel | None,
         counselor_model: GamificationCounselorProfileModel | None,
     ) -> domain.UserGamification:
+        """
+        SELECT * FROM gamification_achievements WHERE user_id = :user_id;
+        """
         achievement_rows = (
             await session.scalars(
                 sa.select(GamificationAchievementModel).where(

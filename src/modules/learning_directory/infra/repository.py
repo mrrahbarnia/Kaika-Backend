@@ -97,6 +97,16 @@ class LearningDirectoryRepository:
     async def add_state_if_missing(
         self, session: AsyncSession, *, at: datetime
     ) -> bool:
+        """
+        INSERT INTO learning_directory_state (
+            singleton_id, catalog_version, instructor_version,
+            resource_version, academic_version, updated_at
+        ) VALUES (
+            1, 0, 0, 0, 0, :at
+        )
+        ON CONFLICT (singleton_id) DO NOTHING
+        RETURNING singleton_id;
+        """
         statement = (
             postgresql_insert(LearningDirectoryStateModel)
             .values(
@@ -119,6 +129,17 @@ class LearningDirectoryRepository:
     async def lock_versions(
         self, session: AsyncSession, *, db_lock: DBLock
     ) -> DirectoryVersions:
+        """
+        -- If db_lock is active:
+        SELECT set_config('lock_timeout', :lock_timeout, true);
+
+        SELECT
+            catalog_version, instructor_version,
+            resource_version, academic_version
+        FROM learning_directory_state
+        WHERE singleton_id = 1
+        FOR UPDATE;
+        """
         if db_lock.is_active:
             await session.execute(
                 sa.select(
@@ -148,6 +169,14 @@ class LearningDirectoryRepository:
         )
 
     async def lock_versions_for_read(self, session: AsyncSession) -> DirectoryVersions:
+        """
+        SELECT
+            catalog_version, instructor_version,
+            resource_version, academic_version
+        FROM learning_directory_state
+        WHERE singleton_id = 1
+        FOR SHARE;
+        """
         statement = (
             sa.select(
                 LearningDirectoryStateModel.catalog_version,
@@ -175,6 +204,15 @@ class LearningDirectoryRepository:
     async def update_versions(
         self, session: AsyncSession, versions: DirectoryVersions, *, at: datetime
     ) -> None:
+        """
+        UPDATE learning_directory_state
+        SET catalog_version = :catalog_version,
+            instructor_version = :instructor_version,
+            resource_version = :resource_version,
+            academic_version = :academic_version,
+            updated_at = :at
+        WHERE singleton_id = 1;
+        """
         await session.execute(
             sa.update(LearningDirectoryStateModel)
             .where(LearningDirectoryStateModel.singleton_id == 1)
@@ -194,12 +232,26 @@ class LearningDirectoryRepository:
     async def all_catalog_items(
         self, session: AsyncSession
     ) -> tuple[CatalogItemRecord, ...]:
+        """
+        SELECT
+            id, parent_id, name, item_type, is_active,
+            created_at, updated_at, deleted_at
+        FROM learning_directory_catalog_items;
+        """
         models = (await session.scalars(sa.select(CatalogItemModel))).all()
         return tuple(self._catalog_record(model) for model in models)
 
     async def active_catalog_items(
         self, session: AsyncSession
     ) -> tuple[CatalogItemRecord, ...]:
+        """
+        SELECT
+            id, parent_id, name, item_type, is_active,
+            created_at, updated_at, deleted_at
+        FROM learning_directory_catalog_items
+        WHERE is_active IS TRUE
+        ORDER BY parent_id ASC NULLS FIRST, id ASC;
+        """
         statement = (
             sa.select(CatalogItemModel)
             .where(CatalogItemModel.is_active.is_(True))
@@ -218,6 +270,21 @@ class LearningDirectoryRepository:
         *,
         at: datetime,
     ) -> None:
+        """
+        INSERT INTO learning_directory_catalog_items (
+            id, parent_id, name, item_type, is_active,
+            created_at, updated_at, deleted_at
+        ) VALUES (
+            :id, :parent_id, :name, :item_type, true,
+            :at, :at, NULL
+        ), ...
+        ON CONFLICT (id) DO UPDATE
+        SET name = EXCLUDED.name,
+            item_type = EXCLUDED.item_type,
+            is_active = true,
+            updated_at = :at,
+            deleted_at = NULL;
+        """
         statement = postgresql_insert(CatalogItemModel).values(
             [
                 {
@@ -252,6 +319,13 @@ class LearningDirectoryRepository:
         *,
         at: datetime,
     ) -> None:
+        """
+        UPDATE learning_directory_catalog_items
+        SET is_active = false,
+            updated_at = :at,
+            deleted_at = :at
+        WHERE id IN (:item_ids...);
+        """
         await session.execute(
             sa.update(CatalogItemModel)
             .where(CatalogItemModel.id.in_(item_ids))
@@ -267,12 +341,32 @@ class LearningDirectoryRepository:
     async def all_instructors(
         self, session: AsyncSession
     ) -> tuple[InstructorRecord, ...]:
+        """
+        SELECT id, name, is_active, created_at, updated_at, deleted_at
+        FROM learning_directory_instructors;
+
+        SELECT instructor_id, catalog_id
+        FROM learning_directory_instructor_catalog_items
+        WHERE instructor_id IN (:instructor_ids...)
+        ORDER BY instructor_id ASC, catalog_id ASC;
+        """
         models = (await session.scalars(sa.select(InstructorModel))).all()
         return await self._instructor_records(session, tuple(models))
 
     async def active_instructors(
         self, session: AsyncSession
     ) -> tuple[InstructorRecord, ...]:
+        """
+        SELECT id, name, is_active, created_at, updated_at, deleted_at
+        FROM learning_directory_instructors
+        WHERE is_active IS TRUE
+        ORDER BY id ASC;
+
+        SELECT instructor_id, catalog_id
+        FROM learning_directory_instructor_catalog_items
+        WHERE instructor_id IN (:instructor_ids...)
+        ORDER BY instructor_id ASC, catalog_id ASC;
+        """
         models = (
             await session.scalars(
                 sa.select(InstructorModel)
@@ -289,6 +383,18 @@ class LearningDirectoryRepository:
         *,
         at: datetime,
     ) -> None:
+        """
+        INSERT INTO learning_directory_instructors (
+            id, name, is_active, created_at, updated_at, deleted_at
+        ) VALUES (
+            :id, :name, true, :at, :at, NULL
+        ), ...
+        ON CONFLICT (id) DO UPDATE
+        SET name = EXCLUDED.name,
+            is_active = true,
+            updated_at = :at,
+            deleted_at = NULL;
+        """
         statement = postgresql_insert(InstructorModel).values(
             [
                 {
@@ -318,6 +424,16 @@ class LearningDirectoryRepository:
         session: AsyncSession,
         items: tuple[domain.InstructorManifestItem, ...],
     ) -> None:
+        """
+        DELETE FROM learning_directory_instructor_catalog_items
+        WHERE instructor_id IN (:instructor_ids...);
+
+        INSERT INTO learning_directory_instructor_catalog_items (
+            instructor_id, catalog_id
+        ) VALUES (
+            :instructor_id, :catalog_id
+        ), ...;
+        """
         instructor_ids = tuple(item.instructor_id for item in items)
         await session.execute(
             sa.delete(InstructorCatalogItemModel).where(
@@ -344,6 +460,13 @@ class LearningDirectoryRepository:
         *,
         at: datetime,
     ) -> None:
+        """
+        UPDATE learning_directory_instructors
+        SET is_active = false,
+            updated_at = :at,
+            deleted_at = :at
+        WHERE id IN (:instructor_ids...);
+        """
         await session.execute(
             sa.update(InstructorModel)
             .where(InstructorModel.id.in_(instructor_ids))
@@ -357,12 +480,22 @@ class LearningDirectoryRepository:
         )
 
     async def all_resources(self, session: AsyncSession) -> tuple[ResourceRecord, ...]:
+        """
+        SELECT id, name, is_active, created_at, updated_at, deleted_at
+        FROM learning_directory_resources;
+        """
         models = (await session.scalars(sa.select(ResourceModel))).all()
         return tuple(self._resource_record(model) for model in models)
 
     async def active_resources(
         self, session: AsyncSession
     ) -> tuple[ResourceRecord, ...]:
+        """
+        SELECT id, name, is_active, created_at, updated_at, deleted_at
+        FROM learning_directory_resources
+        WHERE is_active IS TRUE
+        ORDER BY id ASC;
+        """
         models = (
             await session.scalars(
                 sa.select(ResourceModel)
@@ -379,6 +512,18 @@ class LearningDirectoryRepository:
         *,
         at: datetime,
     ) -> None:
+        """
+        INSERT INTO learning_directory_resources (
+            id, name, is_active, created_at, updated_at, deleted_at
+        ) VALUES (
+            :id, :name, true, :at, :at, NULL
+        ), ...
+        ON CONFLICT (id) DO UPDATE
+        SET name = EXCLUDED.name,
+            is_active = true,
+            updated_at = :at,
+            deleted_at = NULL;
+        """
         statement = postgresql_insert(ResourceModel).values(
             [
                 {
@@ -410,6 +555,13 @@ class LearningDirectoryRepository:
         *,
         at: datetime,
     ) -> None:
+        """
+        UPDATE learning_directory_resources
+        SET is_active = false,
+            updated_at = :at,
+            deleted_at = :at
+        WHERE id IN (:resource_ids...);
+        """
         await session.execute(
             sa.update(ResourceModel)
             .where(ResourceModel.id.in_(resource_ids))
@@ -425,6 +577,10 @@ class LearningDirectoryRepository:
     async def all_education_stages(
         self, session: AsyncSession
     ) -> tuple[EducationStageRecord, ...]:
+        """
+        SELECT id, code, name, position, is_active, created_at, updated_at, deleted_at
+        FROM learning_directory_education_stages;
+        """
         models = (await session.scalars(sa.select(EducationStageModel))).all()
         return tuple(
             EducationStageRecord(
@@ -438,6 +594,12 @@ class LearningDirectoryRepository:
         )
 
     async def all_grades(self, session: AsyncSession) -> tuple[GradeRecord, ...]:
+        """
+        SELECT
+            id, stage_id, code, name, ordinal, position,
+            is_active, created_at, updated_at, deleted_at
+        FROM learning_directory_grades;
+        """
         models = (await session.scalars(sa.select(GradeModel))).all()
         return tuple(
             GradeRecord(
@@ -455,6 +617,10 @@ class LearningDirectoryRepository:
     async def all_academic_tracks(
         self, session: AsyncSession
     ) -> tuple[AcademicTrackRecord, ...]:
+        """
+        SELECT id, code, name, position, is_active, created_at, updated_at, deleted_at
+        FROM learning_directory_academic_tracks;
+        """
         models = (await session.scalars(sa.select(AcademicTrackModel))).all()
         return tuple(
             AcademicTrackRecord(
@@ -470,6 +636,14 @@ class LearningDirectoryRepository:
     async def all_curricula(
         self, session: AsyncSession
     ) -> tuple[CurriculumRecord, ...]:
+        """
+        SELECT id, grade_id, track_id, is_active, created_at, updated_at, deleted_at
+        FROM learning_directory_curricula;
+
+        SELECT curriculum_id, catalog_id
+        FROM learning_directory_curriculum_catalog_items
+        WHERE curriculum_id IN (:curriculum_ids...);
+        """
         models = (await session.scalars(sa.select(CurriculumModel))).all()
         if not models:
             return ()
@@ -514,6 +688,22 @@ class LearningDirectoryRepository:
         *,
         at: datetime,
     ) -> None:
+        """
+        INSERT INTO learning_directory_education_stages (
+            id, code, name, position, is_active,
+            created_at, updated_at, deleted_at
+        ) VALUES (
+            :id, :code, :name, :position, true,
+            :at, :at, NULL
+        ), ...
+        ON CONFLICT (id) DO UPDATE
+        SET code = EXCLUDED.code,
+            name = EXCLUDED.name,
+            position = EXCLUDED.position,
+            is_active = true,
+            updated_at = :at,
+            deleted_at = NULL;
+        """
         if not items:
             return
         statement = postgresql_insert(EducationStageModel).values(
@@ -552,6 +742,21 @@ class LearningDirectoryRepository:
         *,
         at: datetime,
     ) -> None:
+        """
+        INSERT INTO learning_directory_grades (
+            id, stage_id, code, name, ordinal, position,
+            is_active, created_at, updated_at, deleted_at
+        ) VALUES (
+            :id, :stage_id, :code, :name, :ordinal, :position,
+            true, :at, :at, NULL
+        ), ...
+        ON CONFLICT (id) DO UPDATE
+        SET name = EXCLUDED.name,
+            position = EXCLUDED.position,
+            is_active = true,
+            updated_at = :at,
+            deleted_at = NULL;
+        """
         if not items:
             return
         statement = postgresql_insert(GradeModel).values(
@@ -591,6 +796,22 @@ class LearningDirectoryRepository:
         *,
         at: datetime,
     ) -> None:
+        """
+        INSERT INTO learning_directory_academic_tracks (
+            id, code, name, position, is_active,
+            created_at, updated_at, deleted_at
+        ) VALUES (
+            :id, :code, :name, :position, true,
+            :at, :at, NULL
+        ), ...
+        ON CONFLICT (id) DO UPDATE
+        SET code = EXCLUDED.code,
+            name = EXCLUDED.name,
+            position = EXCLUDED.position,
+            is_active = true,
+            updated_at = :at,
+            deleted_at = NULL;
+        """
         if not items:
             return
         statement = postgresql_insert(AcademicTrackModel).values(
@@ -629,6 +850,19 @@ class LearningDirectoryRepository:
         *,
         at: datetime,
     ) -> None:
+        """
+        INSERT INTO learning_directory_curricula (
+            id, grade_id, track_id, is_active,
+            created_at, updated_at, deleted_at
+        ) VALUES (
+            :id, :grade_id, :track_id, true,
+            :at, :at, NULL
+        ), ...
+        ON CONFLICT (id) DO UPDATE
+        SET is_active = true,
+            updated_at = :at,
+            deleted_at = NULL;
+        """
         if not items:
             return
         statement = postgresql_insert(CurriculumModel).values(
@@ -661,6 +895,16 @@ class LearningDirectoryRepository:
         session: AsyncSession,
         items: tuple[domain.CurriculumManifestItem, ...],
     ) -> None:
+        """
+        DELETE FROM learning_directory_curriculum_catalog_items
+        WHERE curriculum_id IN (:curriculum_ids...);
+
+        INSERT INTO learning_directory_curriculum_catalog_items (
+            curriculum_id, catalog_id
+        ) VALUES (
+            :curriculum_id, :catalog_id
+        ), ...;
+        """
         if not items:
             return
         curriculum_ids = tuple(item.curriculum_id for item in items)
@@ -690,6 +934,27 @@ class LearningDirectoryRepository:
         curriculum_ids: tuple[domain.CurriculumId, ...],
         at: datetime,
     ) -> None:
+        """
+        -- For non-empty stage_ids:
+        UPDATE learning_directory_education_stages
+        SET is_active = false, updated_at = :at, deleted_at = :at
+        WHERE id IN (:stage_ids...);
+
+        -- For non-empty grade_ids:
+        UPDATE learning_directory_grades
+        SET is_active = false, updated_at = :at, deleted_at = :at
+        WHERE id IN (:grade_ids...);
+
+        -- For non-empty track_ids:
+        UPDATE learning_directory_academic_tracks
+        SET is_active = false, updated_at = :at, deleted_at = :at
+        WHERE id IN (:track_ids...);
+
+        -- For non-empty curriculum_ids:
+        UPDATE learning_directory_curricula
+        SET is_active = false, updated_at = :at, deleted_at = :at
+        WHERE id IN (:curriculum_ids...);
+        """
         if stage_ids:
             await session.execute(
                 sa.update(EducationStageModel)
@@ -742,6 +1007,12 @@ class LearningDirectoryRepository:
     async def _instructor_records(
         self, session: AsyncSession, models: tuple[InstructorModel, ...]
     ) -> tuple[InstructorRecord, ...]:
+        """
+        SELECT instructor_id, catalog_id
+        FROM learning_directory_instructor_catalog_items
+        WHERE instructor_id IN (:instructor_ids...)
+        ORDER BY instructor_id ASC, catalog_id ASC;
+        """
         if not models:
             return ()
 
@@ -827,6 +1098,14 @@ class PostgresCatalogItemLookup:
         *,
         expected_type: str | None = None,
     ) -> bool:
+        """
+        SELECT id
+        FROM learning_directory_catalog_items
+        WHERE id = :item_id
+          AND is_active IS TRUE
+          [AND item_type = :expected_type]
+        FOR KEY SHARE;
+        """
         statement = (
             sa.select(CatalogItemModel.id)
             .where(
@@ -847,6 +1126,14 @@ class PostgresCatalogItemLookup:
         *,
         allowed_types: frozenset[str] | None = None,
     ) -> frozenset[UUID]:
+        """
+        SELECT id
+        FROM learning_directory_catalog_items
+        WHERE id IN (:item_ids...)
+          AND is_active IS TRUE
+          [AND item_type IN (:allowed_types...)]
+        FOR KEY SHARE;
+        """
         if not item_ids:
             return frozenset()
         statement = (
@@ -865,6 +1152,12 @@ class PostgresCatalogItemLookup:
 
 class PostgresCurriculumLookup:
     async def is_selectable(self, session: AsyncSession, curriculum_id: UUID) -> bool:
+        """
+        SELECT id
+        FROM learning_directory_curricula
+        WHERE id = :curriculum_id
+          AND is_active IS TRUE;
+        """
         value = await session.scalar(
             sa.select(CurriculumModel.id).where(
                 CurriculumModel.id == curriculum_id,
@@ -874,6 +1167,11 @@ class PostgresCurriculumLookup:
         return value is not None
 
     async def exists(self, session: AsyncSession, curriculum_id: UUID) -> bool:
+        """
+        SELECT id
+        FROM learning_directory_curricula
+        WHERE id = :curriculum_id;
+        """
         value = await session.scalar(
             sa.select(CurriculumModel.id).where(CurriculumModel.id == curriculum_id)
         )
@@ -882,6 +1180,17 @@ class PostgresCurriculumLookup:
     async def curriculum_ids_for_active_grades(
         self, session: AsyncSession, grade_ids: frozenset[UUID]
     ) -> frozenset[UUID] | None:
+        """
+        SELECT id
+        FROM learning_directory_grades
+        WHERE id IN (:grade_ids...)
+          AND is_active IS TRUE;
+
+        -- If all grades are active:
+        SELECT id
+        FROM learning_directory_curricula
+        WHERE grade_id IN (:grade_ids...);
+        """
         if not grade_ids:
             return frozenset()
 
@@ -918,6 +1227,17 @@ class PostgresCurriculumLookup:
         *,
         allowed_types: frozenset[str] | None = None,
     ) -> frozenset[UUID]:
+        """
+        -- Checks exists(curriculum_id), then calls _relevant_models():
+        SELECT id, parent_id, name, item_type, is_active,
+               created_at, updated_at, deleted_at
+        FROM learning_directory_catalog_items
+        WHERE is_active IS TRUE;
+
+        SELECT catalog_id
+        FROM learning_directory_curriculum_catalog_items
+        WHERE curriculum_id = :curriculum_id;
+        """
         if not item_ids or not await self.exists(session, curriculum_id):
             return frozenset()
         models, relevant_ids = await self._relevant_models(session, curriculum_id)
@@ -937,6 +1257,17 @@ class PostgresCurriculumLookup:
     async def relevant_active_catalog_items(
         self, session: AsyncSession, curriculum_id: UUID
     ) -> tuple[CatalogItemRecord, ...] | None:
+        """
+        -- Checks exists(curriculum_id), then calls _relevant_models():
+        SELECT id, parent_id, name, item_type, is_active,
+               created_at, updated_at, deleted_at
+        FROM learning_directory_catalog_items
+        WHERE is_active IS TRUE;
+
+        SELECT catalog_id
+        FROM learning_directory_curriculum_catalog_items
+        WHERE curriculum_id = :curriculum_id;
+        """
         if not await self.exists(session, curriculum_id):
             return None
         models, relevant_ids = await self._relevant_models(session, curriculum_id)
@@ -959,6 +1290,16 @@ class PostgresCurriculumLookup:
     async def _relevant_models(
         self, session: AsyncSession, curriculum_id: UUID
     ) -> tuple[tuple[CatalogItemModel, ...], frozenset[domain.CatalogItemId]]:
+        """
+        SELECT id, parent_id, name, item_type, is_active,
+               created_at, updated_at, deleted_at
+        FROM learning_directory_catalog_items
+        WHERE is_active IS TRUE;
+
+        SELECT catalog_id
+        FROM learning_directory_curriculum_catalog_items
+        WHERE curriculum_id = :curriculum_id;
+        """
         models = tuple(
             (
                 await session.scalars(
@@ -989,6 +1330,13 @@ class PostgresDirectoryReferenceLookup:
     async def active_resource_ids(
         self, session: AsyncSession, resource_ids: frozenset[UUID]
     ) -> frozenset[UUID]:
+        """
+        SELECT id
+        FROM learning_directory_resources
+        WHERE id IN (:resource_ids...)
+          AND is_active IS TRUE
+        FOR KEY SHARE;
+        """
         if not resource_ids:
             return frozenset()
         statement = (
@@ -1004,6 +1352,13 @@ class PostgresDirectoryReferenceLookup:
     async def active_instructor_ids(
         self, session: AsyncSession, instructor_ids: frozenset[UUID]
     ) -> frozenset[UUID]:
+        """
+        SELECT id
+        FROM learning_directory_instructors
+        WHERE id IN (:instructor_ids...)
+          AND is_active IS TRUE
+        FOR KEY SHARE;
+        """
         if not instructor_ids:
             return frozenset()
         statement = (
