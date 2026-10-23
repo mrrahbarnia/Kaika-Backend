@@ -69,6 +69,10 @@ class GamificationStudentProfileModel(BaseModel):
             "last_reconciled_date >= last_finalized_date",
             name="ck_gamification_student_reconciliation_order",
         ),
+        sa.CheckConstraint(
+            "total_study_seconds >= 0",
+            name="ck_gamification_student_total_study_seconds_nonnegative",
+        ),
         sa.Index(
             "ix_gamification_student_profiles_finalization",
             "last_finalized_date",
@@ -85,6 +89,9 @@ class GamificationStudentProfileModel(BaseModel):
     frozen_days: so.Mapped[int]
     last_finalized_date: so.Mapped[date]
     last_reconciled_date: so.Mapped[date]
+    total_study_seconds: so.Mapped[int] = so.mapped_column(
+        sa.BigInteger, default=0, server_default="0"
+    )
 
 
 class GamificationCounselorProfileModel(BaseModel):

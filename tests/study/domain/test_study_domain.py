@@ -1,9 +1,14 @@
-from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from datetime import UTC, date, datetime, timedelta
+from typing import Any, Self
+from uuid import UUID, uuid4
 
 import pytest
 
-from src.modules.study import domain
+from src.modules.study import application, domain
+from src.modules.study.infra.repository import (
+    DailyStudyStatisticProjection,
+    MonthlyStudyStatisticProjection,
+)
 
 NOW = datetime.now(tz=UTC)
 
@@ -878,3 +883,266 @@ def test_reflection_answer_is_question_specific_and_immutable() -> None:
 
     with pytest.raises(domain.SessionReflectionAlreadyAnswered):
         reflection.answer(answer_key="tired", at=NOW + timedelta(minutes=2))
+
+
+class _DummyStudentProfile:
+    def __init__(self, user_id: domain.UserId) -> None:
+        self.user_id = user_id
+        self.first_name = "Ali"
+        self.last_name = "Rezaei"
+        self.curriculum_id = uuid4()
+        self.updated_at = NOW
+
+
+class _DummyStudentLookup:
+    def __init__(self, valid_students: set[domain.UserId]) -> None:
+        self._valid_students = valid_students
+
+    async def get_active_student_profile(
+        self, session: Any, user_id: UUID
+    ) -> _DummyStudentProfile | None:
+        if domain.UserId(user_id) in self._valid_students:
+            return _DummyStudentProfile(domain.UserId(user_id))
+        return None
+
+
+class _DummyAsyncSession:
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        pass
+
+
+def _dummy_session_maker() -> _DummyAsyncSession:
+    return _DummyAsyncSession()
+
+
+class _DummyStudyReadRepo:
+    def __init__(
+        self,
+        daily_projections: list[DailyStudyStatisticProjection] | None = None,
+        monthly_projections: list[MonthlyStudyStatisticProjection] | None = None,
+    ) -> None:
+        self.daily_projections = daily_projections or []
+        self.monthly_projections = monthly_projections or []
+        self.captured_daily_args: dict[str, Any] = {}
+        self.captured_monthly_args: dict[str, Any] = {}
+
+    async def get_daily_study_statistics(
+        self,
+        session: Any,
+        *,
+        user_id: domain.UserId,
+        started_at_from: datetime,
+        started_at_to: datetime,
+        timezone_name: str = "Asia/Tehran",
+    ) -> list[DailyStudyStatisticProjection]:
+        self.captured_daily_args = {
+            "user_id": user_id,
+            "started_at_from": started_at_from,
+            "started_at_to": started_at_to,
+        }
+        return self.daily_projections
+
+    async def get_monthly_study_statistics(
+        self,
+        session: Any,
+        *,
+        user_id: domain.UserId,
+        started_at_from: datetime,
+        started_at_to: datetime,
+        timezone_name: str = "Asia/Tehran",
+    ) -> list[MonthlyStudyStatisticProjection]:
+        self.captured_monthly_args = {
+            "user_id": user_id,
+            "started_at_from": started_at_from,
+            "started_at_to": started_at_to,
+        }
+        return self.monthly_projections
+
+
+def test_study_statistics_models_and_enums() -> None:
+    assert application.StudyStatisticsPeriod.WEEKLY.value == "weekly"
+    assert application.StudyStatisticsPeriod.MONTHLY.value == "monthly"
+
+    daily_item = application.DailyStudyStatistic(
+        date=date(2026, 10, 22), study_minutes=45
+    )
+    assert daily_item.study_minutes == 45
+    weekly_view = application.WeeklyStudyStatisticsView(
+        total_minutes=45, items=[daily_item]
+    )
+    assert weekly_view.total_minutes == 45
+    assert weekly_view.period is application.StudyStatisticsPeriod.WEEKLY
+
+    monthly_item = application.MonthlyStudyStatistic(
+        year=2026, month=10, study_minutes=120
+    )
+    assert monthly_item.study_minutes == 120
+    monthly_view = application.MonthlyStudyStatisticsView(
+        total_minutes=120, items=[monthly_item]
+    )
+    assert monthly_view.total_minutes == 120
+    assert monthly_view.period is application.StudyStatisticsPeriod.MONTHLY
+
+
+@pytest.mark.anyio
+async def test_study_query_service_statistics_authorization() -> None:
+    student_id = uid()
+    student_actor = application.ActorContext(
+        user_id=student_id, is_platform_admin=False, is_student=True, is_counselor=False
+    )
+    counselor_actor = application.ActorContext(
+        user_id=uid(), is_platform_admin=False, is_student=False, is_counselor=True
+    )
+    admin_actor = application.ActorContext(
+        user_id=uid(), is_platform_admin=True, is_student=False, is_counselor=False
+    )
+
+    query_service = application.StudyQueryService(
+        room_repo=Any,  # type: ignore
+        read_repo=_DummyStudyReadRepo(),  # type: ignore
+        session_maker=_dummy_session_maker,  # type: ignore
+        max_open_session_minutes=180,
+        timer_grace_minutes=10,
+        student_lookup=_DummyStudentLookup({student_id}),  # type: ignore
+    )
+
+    with pytest.raises(application.StudyAccessDenied):
+        await query_service.get_study_statistics(
+            counselor_actor, period=application.StudyStatisticsPeriod.WEEKLY
+        )
+
+    with pytest.raises(application.StudyAccessDenied):
+        await query_service.get_study_statistics(
+            admin_actor, period=application.StudyStatisticsPeriod.MONTHLY
+        )
+
+    result = await query_service.get_study_statistics(
+        student_actor, period=application.StudyStatisticsPeriod.WEEKLY
+    )
+    assert isinstance(result, application.WeeklyStudyStatisticsView)
+    assert len(result.items) == 7
+
+
+@pytest.mark.anyio
+async def test_study_query_service_student_statistics_validation() -> None:
+    student_id = uid()
+    non_student_id = uid()
+
+    query_service = application.StudyQueryService(
+        room_repo=Any,  # type: ignore
+        read_repo=_DummyStudyReadRepo(),  # type: ignore
+        session_maker=_dummy_session_maker,  # type: ignore
+        max_open_session_minutes=180,
+        timer_grace_minutes=10,
+        student_lookup=_DummyStudentLookup({student_id}),  # type: ignore
+    )
+
+    with pytest.raises(application.StudyStudentNotFound):
+        await query_service.get_student_study_statistics(
+            student_id=non_student_id,
+            period=application.StudyStatisticsPeriod.WEEKLY,
+        )
+
+    result = await query_service.get_student_study_statistics(
+        student_id=student_id,
+        period=application.StudyStatisticsPeriod.WEEKLY,
+    )
+    assert isinstance(result, application.WeeklyStudyStatisticsView)
+
+
+@pytest.mark.anyio
+async def test_study_query_service_weekly_statistics_aggregation() -> None:
+    student_id = uid()
+    student_actor = application.ActorContext(
+        user_id=student_id, is_platform_admin=False, is_student=True, is_counselor=False
+    )
+    # 2026-10-22 14:00 UTC -> 17:30 Tehran time on 2026-10-22
+    fixed_now = datetime(2026, 10, 22, 14, 0, tzinfo=UTC)
+    read_repo = _DummyStudyReadRepo(
+        daily_projections=[
+            DailyStudyStatisticProjection(
+                study_date=date(2026, 10, 22), total_minutes=90
+            ),
+            DailyStudyStatisticProjection(
+                study_date=date(2026, 10, 20), total_minutes=60
+            ),
+            DailyStudyStatisticProjection(
+                study_date=date(2026, 10, 16), total_minutes=30
+            ),
+        ]
+    )
+
+    query_service = application.StudyQueryService(
+        room_repo=Any,  # type: ignore
+        read_repo=read_repo,  # type: ignore
+        session_maker=_dummy_session_maker,  # type: ignore
+        max_open_session_minutes=180,
+        timer_grace_minutes=10,
+        student_lookup=_DummyStudentLookup({student_id}),  # type: ignore
+        clock=lambda: fixed_now,
+    )
+
+    view = await query_service.get_study_statistics(
+        student_actor, period=application.StudyStatisticsPeriod.WEEKLY
+    )
+    assert isinstance(view, application.WeeklyStudyStatisticsView)
+    assert view.total_minutes == 180
+    assert len(view.items) == 7
+
+    expected_dates = [date(2026, 10, 16) + timedelta(days=i) for i in range(7)]
+    assert [item.date for item in view.items] == expected_dates
+    assert [item.study_minutes for item in view.items] == [30, 0, 0, 0, 60, 0, 90]
+
+
+@pytest.mark.anyio
+async def test_study_query_service_monthly_statistics_aggregation_with_year_rollover() -> (
+    None
+):
+    student_id = uid()
+    student_actor = application.ActorContext(
+        user_id=student_id, is_platform_admin=False, is_student=True, is_counselor=False
+    )
+    # 2026-02-15 10:00 UTC -> 2026-02-15 in Tehran
+    # Previous 3 months + current = Nov 2025, Dec 2025, Jan 2026, Feb 2026
+    fixed_now = datetime(2026, 2, 15, 10, 0, tzinfo=UTC)
+    read_repo = _DummyStudyReadRepo(
+        monthly_projections=[
+            MonthlyStudyStatisticProjection(
+                study_year=2025, study_month=11, total_minutes=100
+            ),
+            MonthlyStudyStatisticProjection(
+                study_year=2026, study_month=1, total_minutes=250
+            ),
+            MonthlyStudyStatisticProjection(
+                study_year=2026, study_month=2, total_minutes=50
+            ),
+        ]
+    )
+
+    query_service = application.StudyQueryService(
+        room_repo=Any,  # type: ignore
+        read_repo=read_repo,  # type: ignore
+        session_maker=_dummy_session_maker,  # type: ignore
+        max_open_session_minutes=180,
+        timer_grace_minutes=10,
+        student_lookup=_DummyStudentLookup({student_id}),  # type: ignore
+        clock=lambda: fixed_now,
+    )
+
+    view = await query_service.get_study_statistics(
+        student_actor, period=application.StudyStatisticsPeriod.MONTHLY
+    )
+    assert isinstance(view, application.MonthlyStudyStatisticsView)
+    assert view.total_minutes == 400
+    assert len(view.items) == 4
+
+    assert [(item.year, item.month) for item in view.items] == [
+        (2025, 11),
+        (2025, 12),
+        (2026, 1),
+        (2026, 2),
+    ]
+    assert [item.study_minutes for item in view.items] == [100, 0, 250, 50]

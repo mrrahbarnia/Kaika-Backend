@@ -1,12 +1,16 @@
 import base64
 import binascii
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, date, datetime, time, timedelta
 from typing import TypedDict, cast
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from src.modules.identity.application import ActiveStudentProfileLookup
 
 from .. import domain
 from ..infra import StudyReadRepo, StudyRoomRepo
@@ -15,10 +19,13 @@ from .models import (
     ActiveRoomSessionSummary,
     ActorContext,
     CursorPage,
+    DailyStudyStatistic,
     JoinRequestView,
     LongestActiveSessionView,
     MemberCountRoomSummary,
     MembershipView,
+    MonthlyStudyStatistic,
+    MonthlyStudyStatisticsView,
     NewestRoomSummary,
     OnlineMemberCountRoomSummary,
     RoomCallerStatus,
@@ -28,7 +35,16 @@ from .models import (
     RoomNameView,
     RoomPage,
     RoomSort,
+    StudyStatisticsPeriod,
+    StudyStatisticsView,
+    WeeklyStudyStatisticsView,
 )
+
+_TEHRAN = ZoneInfo("Asia/Tehran")
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
 class _RoomCursorPayload(TypedDict):
@@ -141,12 +157,16 @@ class StudyQueryService:
         session_maker: async_sessionmaker[AsyncSession],
         max_open_session_minutes: int,
         timer_grace_minutes: int,
+        student_lookup: ActiveStudentProfileLookup,
+        clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._room_repo = room_repo
         self._read_repo = read_repo
         self._session_maker = session_maker
         self._max_open_session_minutes = max_open_session_minutes
         self._timer_grace_minutes = timer_grace_minutes
+        self._student_lookup = student_lookup
+        self._clock = clock
 
     async def discover_rooms(
         self,
@@ -231,9 +251,7 @@ class StudyQueryService:
         async with self._session_maker.begin() as session:
             rows = await self._read_repo.room_names(session, room_ids=room_ids)
 
-        names_by_id: dict[domain.RoomId, str] = {
-            row.room_id: row.name for row in rows
-        }
+        names_by_id: dict[domain.RoomId, str] = {row.room_id: row.name for row in rows}
         if len(names_by_id) != len(room_ids):
             raise errors.StudyRoomNotFound()
 
@@ -508,9 +526,7 @@ class StudyQueryService:
             else None
         )
         async with self._session_maker.begin() as session:
-            room = await self._required_room(
-                session, room_id, user_id=actor.user_id
-            )
+            room = await self._required_room(session, room_id, user_id=actor.user_id)
             self._assert_active_member_or_platform_admin(room, actor)
             rows = await self._read_repo.memberships(
                 session,
@@ -552,9 +568,7 @@ class StudyQueryService:
             else None
         )
         async with self._session_maker.begin() as session:
-            room = await self._required_room(
-                session, room_id, user_id=actor.user_id
-            )
+            room = await self._required_room(session, room_id, user_id=actor.user_id)
             if not actor.is_platform_admin and not self._is_room_moderator(
                 room, actor.user_id
             ):
@@ -653,4 +667,141 @@ class StudyQueryService:
         return membership is not None and membership.role in (
             domain.MembershipRole.OWNER,
             domain.MembershipRole.ADMIN,
+        )
+
+    async def get_study_statistics(
+        self,
+        actor: ActorContext,
+        *,
+        period: StudyStatisticsPeriod,
+    ) -> StudyStatisticsView:
+        if not actor.is_student:
+            raise errors.StudyAccessDenied(
+                "only students can view their own study statistics"
+            )
+
+        return await self._calculate_statistics(actor.user_id, period=period)
+
+    async def get_student_study_statistics(
+        self,
+        student_id: domain.UserId,
+        period: StudyStatisticsPeriod,
+    ) -> StudyStatisticsView:
+        async with self._session_maker() as session:
+            student_profile = await self._student_lookup.get_active_student_profile(
+                session,
+                student_id,
+            )
+            if student_profile is None:
+                raise errors.StudyStudentNotFound("student not found")
+
+        return await self._calculate_statistics(student_id, period=period)
+
+    async def _calculate_statistics(
+        self,
+        user_id: domain.UserId,
+        *,
+        period: StudyStatisticsPeriod,
+    ) -> StudyStatisticsView:
+        now_utc = self._clock()
+        now_tehran = now_utc.astimezone(_TEHRAN)
+
+        if period is StudyStatisticsPeriod.WEEKLY:
+            return await self._calculate_weekly_statistics(user_id, now_tehran)
+
+        return await self._calculate_monthly_statistics(user_id, now_tehran)
+
+    async def _calculate_weekly_statistics(
+        self,
+        user_id: domain.UserId,
+        now_tehran: datetime,
+    ) -> WeeklyStudyStatisticsView:
+        today = now_tehran.date()
+        date_slots: list[date] = [today - timedelta(days=i) for i in range(6, -1, -1)]
+        start_date = date_slots[0]
+        end_date = today + timedelta(days=1)
+
+        start_utc = datetime.combine(start_date, time.min, tzinfo=_TEHRAN).astimezone(
+            UTC
+        )
+        end_utc = datetime.combine(end_date, time.min, tzinfo=_TEHRAN).astimezone(UTC)
+
+        async with self._session_maker() as session:
+            projections = await self._read_repo.get_daily_study_statistics(
+                session,
+                user_id=user_id,
+                started_at_from=start_utc,
+                started_at_to=end_utc,
+                timezone_name="Asia/Tehran",
+            )
+
+        daily_map: dict[date, int] = {
+            proj.study_date: proj.total_minutes for proj in projections
+        }
+        items: list[DailyStudyStatistic] = [
+            DailyStudyStatistic(
+                date=slot,
+                study_minutes=daily_map.get(slot, 0),
+            )
+            for slot in date_slots
+        ]
+        total_minutes = sum(item.study_minutes for item in items)
+        return WeeklyStudyStatisticsView(
+            total_minutes=total_minutes,
+            items=items,
+        )
+
+    async def _calculate_monthly_statistics(
+        self,
+        user_id: domain.UserId,
+        now_tehran: datetime,
+    ) -> MonthlyStudyStatisticsView:
+        current_year = now_tehran.year
+        current_month = now_tehran.month
+
+        month_slots: list[tuple[int, int]] = []
+        for i in range(3, -1, -1):
+            total_months = current_year * 12 + (current_month - 1) - i
+            year = total_months // 12
+            month = (total_months % 12) + 1
+            month_slots.append((year, month))
+
+        first_year, first_month = month_slots[0]
+        start_date = date(first_year, first_month, 1)
+
+        next_total_months = current_year * 12 + (current_month - 1) + 1
+        next_year = next_total_months // 12
+        next_month = (next_total_months % 12) + 1
+        end_date = date(next_year, next_month, 1)
+
+        start_utc = datetime.combine(start_date, time.min, tzinfo=_TEHRAN).astimezone(
+            UTC
+        )
+        end_utc = datetime.combine(end_date, time.min, tzinfo=_TEHRAN).astimezone(UTC)
+
+        async with self._session_maker() as session:
+            projections = await self._read_repo.get_monthly_study_statistics(
+                session,
+                user_id=user_id,
+                started_at_from=start_utc,
+                started_at_to=end_utc,
+                timezone_name="Asia/Tehran",
+            )
+
+        monthly_map: dict[tuple[int, int], int] = {
+            (proj.study_year, proj.study_month): proj.total_minutes
+            for proj in projections
+        }
+        items: list[MonthlyStudyStatistic] = [
+            MonthlyStudyStatistic(
+                year=year,
+                month=month,
+                study_minutes=monthly_map.get((year, month), 0),
+            )
+            for year, month in month_slots
+        ]
+        total_minutes = sum(item.study_minutes for item in items)
+        return MonthlyStudyStatisticsView(
+            total_minutes=total_minutes,
+            items=items,
         )

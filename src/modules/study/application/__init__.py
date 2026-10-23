@@ -6,6 +6,7 @@ from .errors import (
     StudyRoomNotFound,
     StudySessionNotFound,
     StudySessionReflectionNotFound,
+    StudyStudentNotFound,
 )
 from .interfaces import StudyBlockSessionLookup
 from .models import (
@@ -19,6 +20,7 @@ from .models import (
     CreateRoomCommand,
     CreateRoomResult,
     CursorPage,
+    DailyStudyStatistic,
     DecideJoinRequestCommand,
     EditableRoomField,
     EditRoomCommand,
@@ -29,6 +31,8 @@ from .models import (
     MemberCountRoomSummary,
     MemberRoleChange,
     MembershipView,
+    MonthlyStudyStatistic,
+    MonthlyStudyStatisticsView,
     NewestRoomSummary,
     OnlineMemberCountRoomSummary,
     PlannedBlockProgressResult,
@@ -46,8 +50,11 @@ from .models import (
     SessionView,
     StartSessionCommand,
     StartSessionResult,
+    StudyStatisticsPeriod,
+    StudyStatisticsView,
     SubmitSessionReflectionCommand,
     SubmitSessionReflectionResult,
+    WeeklyStudyStatisticsView,
 )
 from .queries import StudyQueryService
 from .services import PlannedBlockReportingService, RoomService, SessionService
@@ -63,6 +70,7 @@ __all__ = [
     "CreateRoomCommand",
     "CreateRoomResult",
     "CursorPage",
+    "DailyStudyStatistic",
     "DecideJoinRequestCommand",
     "EditRoomCommand",
     "EditableRoomField",
@@ -73,6 +81,8 @@ __all__ = [
     "MemberCountRoomSummary",
     "MemberRoleChange",
     "MembershipView",
+    "MonthlyStudyStatistic",
+    "MonthlyStudyStatisticsView",
     "NewestRoomSummary",
     "OnlineMemberCountRoomSummary",
     "PlannedBlockProgressResult",
@@ -102,6 +112,10 @@ __all__ = [
     "StudyRoomNotFound",
     "StudySessionNotFound",
     "StudySessionReflectionNotFound",
+    "StudyStatisticsPeriod",
+    "StudyStatisticsView",
+    "StudyStudentNotFound",
     "SubmitSessionReflectionCommand",
     "SubmitSessionReflectionResult",
+    "WeeklyStudyStatisticsView",
 ]

@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum, auto
 from typing import Generic, TypeVar
 
@@ -292,3 +292,39 @@ class RoomPage:
     items: tuple[RoomListSummary, ...]
     next_cursor: str | None
     total_count: int
+
+
+class StudyStatisticsPeriod(StrEnum):
+    WEEKLY = "weekly"
+    MONTHLY = "monthly"
+
+
+@dataclass(frozen=True)
+class DailyStudyStatistic:
+    date: date
+    study_minutes: int
+
+
+@dataclass(frozen=True)
+class MonthlyStudyStatistic:
+    year: int
+    month: int
+    study_minutes: int
+
+
+@dataclass(frozen=True)
+class WeeklyStudyStatisticsView:
+    total_minutes: int
+    items: list[DailyStudyStatistic]
+    period: StudyStatisticsPeriod = StudyStatisticsPeriod.WEEKLY
+
+
+@dataclass(frozen=True)
+class MonthlyStudyStatisticsView:
+    total_minutes: int
+    items: list[MonthlyStudyStatistic]
+    period: StudyStatisticsPeriod = StudyStatisticsPeriod.MONTHLY
+
+
+type StudyStatisticsView = WeeklyStudyStatisticsView | MonthlyStudyStatisticsView
+

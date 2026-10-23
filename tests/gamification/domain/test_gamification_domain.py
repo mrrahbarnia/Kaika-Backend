@@ -720,3 +720,67 @@ def test_exam_analysis_completed_xp_grant_records_event_with_enum_reason() -> No
     assert xp_events[0].reason is domain.XPGrantReason.EXAM_ANALYSIS_COMPLETED
 
 
+@pytest.mark.domain
+def test_record_study_session_increments_total_study_seconds() -> None:
+    aggregate = profile(role=domain.GamificationRole.STUDENT)
+    assert aggregate.total_study_seconds == 0
+
+    aggregate.record_study_session(duration_seconds=1800, at=NOW)
+    assert aggregate.total_study_seconds == 1800
+
+    aggregate.record_study_session(duration_seconds=1200, at=NOW + timedelta(hours=1))
+    assert aggregate.total_study_seconds == 3000
+
+
+@pytest.mark.domain
+def test_record_study_session_validations() -> None:
+    student = profile(role=domain.GamificationRole.STUDENT)
+    with pytest.raises(domain.InvalidGamificationState):
+        student.record_study_session(duration_seconds=-10, at=NOW)
+
+    counselor = profile(role=domain.GamificationRole.COUNSELOR)
+    with pytest.raises(domain.RoleActionNotAllowed):
+        counselor.record_study_session(duration_seconds=1800, at=NOW)
+
+
+@pytest.mark.domain
+def test_rehydrate_with_total_study_seconds() -> None:
+    rehydrated = domain.UserGamification.rehydrate(
+        user_id=domain.UserId(uuid4()),
+        role=domain.GamificationRole.STUDENT,
+        total_xp_half_units=0,
+        level=1,
+        streak_days=0,
+        longest_streak_days=0,
+        activated_invite_count=0,
+        current_student_count=0,
+        peak_student_count=0,
+        total_study_seconds=3600,
+        frozen_days=2,
+        last_finalized_date=date(2026, 8, 15),
+        last_reconciled_date=date(2026, 8, 15),
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    assert rehydrated.total_study_seconds == 3600
+
+    with pytest.raises(domain.InvalidGamificationState):
+        domain.UserGamification.rehydrate(
+            user_id=domain.UserId(uuid4()),
+            role=domain.GamificationRole.STUDENT,
+            total_xp_half_units=0,
+            level=1,
+            streak_days=0,
+            longest_streak_days=0,
+            activated_invite_count=0,
+            current_student_count=0,
+            peak_student_count=0,
+            total_study_seconds=-1,
+            frozen_days=2,
+            last_finalized_date=date(2026, 8, 15),
+            last_reconciled_date=date(2026, 8, 15),
+            created_at=NOW,
+            updated_at=NOW,
+        )
+
+

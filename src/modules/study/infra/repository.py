@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import cast
 from uuid import UUID
 
@@ -110,6 +110,19 @@ class SessionStartRoomProjection:
 class RoomNameProjection:
     room_id: domain.RoomId
     name: str
+
+
+@dataclass(frozen=True)
+class DailyStudyStatisticProjection:
+    study_date: date
+    total_minutes: int
+
+
+@dataclass(frozen=True)
+class MonthlyStudyStatisticProjection:
+    study_year: int
+    study_month: int
+    total_minutes: int
 
 
 class StudyRoomRepo:
@@ -1350,6 +1363,105 @@ class StudyReadRepo:
         ).limit(limit + 1)
 
         return list((await session.scalars(statement)).all())
+
+    async def get_daily_study_statistics(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: domain.UserId,
+        started_at_from: datetime,
+        started_at_to: datetime,
+        timezone_name: str = "Asia/Tehran",
+    ) -> list[DailyStudyStatisticProjection]:
+        local_started_at = sa.func.timezone(
+            timezone_name,
+            StudySessionModel.started_at,
+        )
+        study_date = sa.cast(local_started_at, sa.Date).label("study_date")
+        elapsed_minutes = sa.func.floor(
+            sa.extract(
+                "epoch",
+                StudySessionModel.completed_at - StudySessionModel.started_at,
+            )
+            / 60
+        )
+        total_minutes = sa.cast(
+            sa.func.coalesce(sa.func.sum(elapsed_minutes), 0),
+            sa.BigInteger,
+        ).label("total_minutes")
+
+        statement = (
+            sa.select(study_date, total_minutes)
+            .where(
+                StudySessionModel.user_id == user_id,
+                StudySessionModel.status == domain.StudySessionStatus.COMPLETED,
+                StudySessionModel.started_at >= started_at_from,
+                StudySessionModel.started_at < started_at_to,
+            )
+            .group_by(study_date)
+            .order_by(study_date)
+        )
+        rows = (await session.execute(statement)).tuples().all()
+
+        return [
+            DailyStudyStatisticProjection(
+                study_date=row[0],
+                total_minutes=int(row[1]),
+            )
+            for row in rows
+        ]
+
+    async def get_monthly_study_statistics(
+        self,
+        session: AsyncSession,
+        *,
+        user_id: domain.UserId,
+        started_at_from: datetime,
+        started_at_to: datetime,
+        timezone_name: str = "Asia/Tehran",
+    ) -> list[MonthlyStudyStatisticProjection]:
+        local_started_at = sa.func.timezone(
+            timezone_name,
+            StudySessionModel.started_at,
+        )
+        study_year = sa.cast(sa.extract("year", local_started_at), sa.Integer).label(
+            "study_year"
+        )
+        study_month = sa.cast(sa.extract("month", local_started_at), sa.Integer).label(
+            "study_month"
+        )
+        elapsed_minutes = sa.func.floor(
+            sa.extract(
+                "epoch",
+                StudySessionModel.completed_at - StudySessionModel.started_at,
+            )
+            / 60
+        )
+        total_minutes = sa.cast(
+            sa.func.coalesce(sa.func.sum(elapsed_minutes), 0),
+            sa.BigInteger,
+        ).label("total_minutes")
+
+        statement = (
+            sa.select(study_year, study_month, total_minutes)
+            .where(
+                StudySessionModel.user_id == user_id,
+                StudySessionModel.status == domain.StudySessionStatus.COMPLETED,
+                StudySessionModel.started_at >= started_at_from,
+                StudySessionModel.started_at < started_at_to,
+            )
+            .group_by(study_year, study_month)
+            .order_by(study_year, study_month)
+        )
+        rows = (await session.execute(statement)).tuples().all()
+        return [
+            MonthlyStudyStatisticProjection(
+                study_year=int(row[0]),
+                study_month=int(row[1]),
+                total_minutes=int(row[2]),
+            )
+            for row in rows
+        ]
 
 
 class PostgresStudyBlockSessionLookup:

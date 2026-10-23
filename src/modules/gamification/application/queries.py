@@ -81,23 +81,25 @@ class GamificationQueryService:
             ),
             streak_days=progress.streak_days or 0,
             frozen_days=progress.frozen_days or 0,
-            achievements=tuple(
-                self._achievement_family_view(
-                    code=code,
-                    progress=(
-                        achievements_proj.streak_days
-                        if code is domain.AchievementCode.CONSISTENCY
-                        else (
-                            achievements_proj.peak_student_count
-                            if code is domain.AchievementCode.STUDENTS
-                            else achievements_proj.activated_invite_count
-                        )
-                    ),
-                    earned_achievements=achievements_proj.earned_achievements,
-                    definitions=definitions,
-                    achievement_level=achievement_level,
+            achievements=self._sort_achievement_families(
+                tuple(
+                    self._achievement_family_view(
+                        code=code,
+                        progress=(
+                            achievements_proj.streak_days
+                            if code is domain.AchievementCode.CONSISTENCY
+                            else (
+                                achievements_proj.peak_student_count
+                                if code is domain.AchievementCode.STUDENTS
+                                else achievements_proj.activated_invite_count
+                            )
+                        ),
+                        earned_achievements=achievements_proj.earned_achievements,
+                        definitions=definitions,
+                        achievement_level=achievement_level,
+                    )
+                    for code in applicable_codes
                 )
-                for code in applicable_codes
             ),
         )
 
@@ -113,6 +115,11 @@ class GamificationQueryService:
         next_level = next(
             (item for item in role_levels if item.level > projection.level), None
         )
+        total_study_minutes = (
+            (projection.total_study_seconds // 60)
+            if projection.total_study_seconds is not None
+            else None
+        )
         return UserGamificationProgressView(
             current_level=projection.level,
             current_xp=(projection.total_xp_half_units + 1) // 2,
@@ -126,6 +133,7 @@ class GamificationQueryService:
             current_student_count=projection.current_student_count,
             peak_student_count=projection.peak_student_count,
             role=projection.role if include_role else None,
+            total_study_minutes=total_study_minutes,
         )
 
     async def get_streak_days(
@@ -221,23 +229,25 @@ class GamificationQueryService:
             else (domain.AchievementCode.REFERRALS, domain.AchievementCode.STUDENTS)
         )
 
-        achievements = tuple(
-            self._achievement_family_view(
-                code=code,
-                progress=(
-                    projection.streak_days
-                    if code is domain.AchievementCode.CONSISTENCY
-                    else (
-                        projection.peak_student_count
-                        if code is domain.AchievementCode.STUDENTS
-                        else projection.activated_invite_count
-                    )
-                ),
-                earned_achievements=projection.earned_achievements,
-                definitions=definitions,
-                achievement_level=achievement_level,
+        achievements = self._sort_achievement_families(
+            tuple(
+                self._achievement_family_view(
+                    code=code,
+                    progress=(
+                        projection.streak_days
+                        if code is domain.AchievementCode.CONSISTENCY
+                        else (
+                            projection.peak_student_count
+                            if code is domain.AchievementCode.STUDENTS
+                            else projection.activated_invite_count
+                        )
+                    ),
+                    earned_achievements=projection.earned_achievements,
+                    definitions=definitions,
+                    achievement_level=achievement_level,
+                )
+                for code in applicable_codes
             )
-            for code in applicable_codes
         )
         return UserAchievementsView(
             achievements=achievements,
@@ -262,6 +272,12 @@ class GamificationQueryService:
                 next_level.required_xp if next_level is not None else None
             ),
         )
+
+    @staticmethod
+    def _sort_achievement_families(
+        families: tuple[AchievementFamilyView, ...],
+    ) -> tuple[AchievementFamilyView, ...]:
+        return tuple(sorted(families, key=lambda item: item.current is None))
 
     @staticmethod
     def _achievement_family_view(

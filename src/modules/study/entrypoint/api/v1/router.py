@@ -47,6 +47,7 @@ def _raise_http(error: Exception) -> NoReturn:
             application.StudyCatalogNotFound,
             application.StudySessionNotFound,
             application.StudySessionReflectionNotFound,
+            application.StudyStudentNotFound,
             study_planning_application.StudyPlanReportTargetNotFound,
             domain.JoinRequestNotFound,
             domain.MemberNotFound,
@@ -110,6 +111,33 @@ def _room_detail_view(
         if view.join_policy is domain.RoomJoinPolicy.APPROVAL_REQUIRED:
             payload["has_pending_join_request"] = view.has_pending_join_request
     return dtos.RoomDetailViewOut.model_validate(payload)
+
+
+def _study_statistics(view: application.StudyStatisticsView) -> dtos.StudyStatisticsOut:
+    if isinstance(view, application.WeeklyStudyStatisticsView):
+        return dtos.WeeklyStudyStatisticsOut(
+            period=dtos.StudyStatisticsPeriod.WEEKLY,
+            total_minutes=view.total_minutes,
+            items=[
+                dtos.DailyStudyStatisticOut(
+                    date=item.date,
+                    study_minutes=item.study_minutes,
+                )
+                for item in view.items
+            ],
+        )
+    return dtos.MonthlyStudyStatisticsOut(
+        period=dtos.StudyStatisticsPeriod.MONTHLY,
+        total_minutes=view.total_minutes,
+        items=[
+            dtos.MonthlyStudyStatisticOut(
+                year=item.year,
+                month=item.month,
+                study_minutes=item.study_minutes,
+            )
+            for item in view.items
+        ],
+    )
 
 
 @router.get(
@@ -945,4 +973,74 @@ async def answer_session_reflection(
 
     return HTTPResponse(
         success=True, message="Study session reflection answered.", data=None
+    )
+
+
+@router.get(
+    "/statistics",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.StudyStatisticsOut],
+    response_description="Authenticated student's study statistics retrieved.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The period query parameter is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "Only students can view their own study statistics.",
+        }
+    ),
+)
+async def get_my_study_statistics(
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    query: Annotated[
+        application.StudyQueryService,
+        Depends(dependencies.get_study_query_service),
+    ],
+    period: application.StudyStatisticsPeriod = application.StudyStatisticsPeriod.WEEKLY,
+) -> HTTPResponse[dtos.StudyStatisticsOut]:
+    try:
+        data = await query.get_study_statistics(_actor(identity), period=period)
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse(
+        success=True,
+        message="Study statistics retrieved.",
+        data=_study_statistics(data),
+    )
+
+
+@router.get(
+    "/students/{student_id}/statistics",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.StudyStatisticsOut],
+    response_description="Student's study statistics retrieved.",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The period query parameter is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_404_NOT_FOUND: "The requested student was not found.",
+        }
+    ),
+)
+async def get_student_study_statistics(
+    student_id: domain.UserId,
+    _: Annotated[TokenIdentity, Depends(get_token_payload)],
+    query: Annotated[
+        application.StudyQueryService,
+        Depends(dependencies.get_study_query_service),
+    ],
+    period: application.StudyStatisticsPeriod = application.StudyStatisticsPeriod.WEEKLY,
+) -> HTTPResponse[dtos.StudyStatisticsOut]:
+    try:
+        data = await query.get_student_study_statistics(
+            student_id=student_id,
+            period=period,
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse(
+        success=True,
+        message="Student study statistics retrieved.",
+        data=_study_statistics(data),
     )

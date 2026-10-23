@@ -8,6 +8,10 @@ from src.modules.counselor_relations.application import CounselorAssignmentLooku
 from src.modules.counselor_relations.infra import PostgresCounselorAssignmentLookup
 from src.modules.events import OutboxWriter
 from src.modules.events.infrastructure import PostgresEventRepo
+from src.modules.identity.application import ActiveStudentProfileLookup
+from src.modules.identity.entrypoint.api.v1.dependencies import (
+    get_active_student_profile_lookup,
+)
 from src.modules.learning_directory.application import CatalogItemLookup
 from src.modules.learning_directory.entrypoint.api.v1.dependencies import (
     get_catalog_item_lookup,
@@ -97,6 +101,9 @@ def get_study_query_service(
     ],
     room_repo: Annotated[StudyRoomRepo, Depends(get_room_repo)],
     read_repo: Annotated[StudyReadRepo, Depends(get_read_repo)],
+    student_lookup: Annotated[
+        ActiveStudentProfileLookup, Depends(get_active_student_profile_lookup)
+    ],
 ) -> StudyQueryService:
     return StudyQueryService(
         room_repo=room_repo,
@@ -104,6 +111,7 @@ def get_study_query_service(
         session_maker=session_maker,
         max_open_session_minutes=ENVS.STUDY.MAX_OPEN_SESSION_MINUTES,
         timer_grace_minutes=ENVS.STUDY.TIMER_GRACE_MINUTES,
+        student_lookup=student_lookup,
     )
 
 

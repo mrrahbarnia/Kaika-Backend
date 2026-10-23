@@ -30,7 +30,7 @@ class ProgressOut(BaseModel):
 
     Role-specific field availability:
     - Common: current_level, current_xp, next_level, required_xp_for_next_level
-    - Students only: current_streak_days, longest_streak_days, remained_frozen_days (null for counselors)
+    - Students only: current_streak_days, longest_streak_days, remained_frozen_days, total_study_minutes (null for counselors)
     - Counselors only: current_student_count, peak_student_count (null for students)
     """
 
@@ -93,6 +93,16 @@ class ProgressOut(BaseModel):
             description=(
                 "STUDENT ONLY: The number of available frozen days remaining to protect "
                 "the student's streak on missed days. Returns null for counselors."
+            ),
+        ),
+    ]
+    total_study_minutes: Annotated[
+        int | None,
+        Field(
+            default=None,
+            description=(
+                "STUDENT ONLY: The cumulative total study time in minutes. "
+                "Returns null for counselors."
             ),
         ),
     ]

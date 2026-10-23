@@ -38,6 +38,7 @@ class UserGamificationProgressView:
     current_student_count: int | None = None
     peak_student_count: int | None = None
     role: domain.GamificationRole | None = None
+    total_study_minutes: int | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

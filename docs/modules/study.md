@@ -415,6 +415,17 @@ Assigned counselors may use the counselor batch progress endpoint through
 CounselorRelations' assignment lookup. Platform administrators may query their own
 or any student's planned-block progress without counselor assignment.
 
+Study also exposes study statistics through two read endpoints:
+- `GET /statistics?period=weekly|monthly` returns total study minutes and an itemized breakdown for the authenticated student. This endpoint strictly requires a student account (`PlatformRole.USER`) and returns HTTP 403 Forbidden (`StudyAccessDenied`) for counselors or platform administrators.
+- `GET /students/{student_id}/statistics?period=weekly|monthly` returns the same statistics breakdown for any requested student ID. It is accessible to any authenticated caller, but returns HTTP 404 Not Found (`StudyStudentNotFound`) if the target ID is not an active student (such as a counselor, platform administrator, or nonexistent account). Target student verification is performed via Identity's narrow application `ActiveStudentProfileLookup`.
+
+Both endpoints calculate statistics in the `Asia/Tehran` timezone:
+- `weekly`: returns 7 chronological items covering today and the preceding 6 days in `Asia/Tehran`, plus overall `total_minutes`.
+- `monthly`: returns 4 chronological items covering the current calendar month and the preceding 3 calendar months in `Asia/Tehran`, plus overall `total_minutes`.
+
+Only completed study sessions (`StudySessionStatus.COMPLETED`) contribute toward study minutes; duration is floored to completed whole minutes (`int(seconds / 60)`) and attributed to the session's `started_at` timestamp converted to `Asia/Tehran`. Missing days or months are zero-padded to guarantee complete and contiguous series.
+
+
 ## Transaction and Consistency Rules
 
 - Aggregate state changes and their outbox records commit in one transaction.

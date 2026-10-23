@@ -310,6 +310,10 @@ class GamificationService:
                 )
 
             duration_seconds = int((completed_at - started_at).total_seconds())
+            profile.record_study_session(
+                duration_seconds=duration_seconds,
+                at=completed_at,
+            )
             amount_half_units = domain.calculate_study_xp_half_units(
                 duration_seconds=duration_seconds,
                 half_units_per_minute=self._xp_half_units_per_minute,

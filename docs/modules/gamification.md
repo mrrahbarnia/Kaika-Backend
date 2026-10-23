@@ -175,13 +175,14 @@ Authenticated users may read gamification progress, streak day statuses, achieve
   | `current_streak_days` | **integer** | `null` | Current active streak in consecutive days (Student only) |
   | `longest_streak_days` | **integer** | `null` | All-time highest streak record in days (Student only) |
   | `remained_frozen_days` | **integer** | `null` | Remaining frozen days balance (Student only) |
+  | `total_study_minutes` | **integer** | `null` | Cumulative total study time in minutes (Student only) |
   | `current_student_count` | `null` | **integer** | Current active assigned students (Counselor only) |
   | `peak_student_count` | `null` | **integer** | All-time highest concurrent active student record (Counselor only) |
   | `role` *(user endpoint only)* | `"student"` | `"counselor"` | Target user's platform role |
 
   Inapplicable fields for a role are returned as explicit `null` in the JSON response payload.
 - **Streak Days Statuses** (`GET /v1/gamification/me/streaks` and `GET /v1/gamification/users/{user_id}/streaks`): Accepts `from_date` and `to_date` query parameters (interpreted in `Asia/Tehran`). The requested range must span at most 31 strictly consecutive days with `from_date <= to_date`. Returns the status (`COMPLETED`, `FROZEN`, `UNCOMPLETED`, `IN_PROGRESS`, `FUTURE`) for each consecutive date. Requesting streak statuses for a counselor returns HTTP 403 Forbidden.
-- **Achievements** (`GET /v1/gamification/me/achievements` and `GET /v1/gamification/users/{user_id}/achievements`): Returns the achievement families applicable to the user's role (`CONSISTENCY` and `REFERRALS` for students; `REFERRALS` and `STUDENTS` for counselors), each containing current progress, current highest earned level, and the next locked level. The target user endpoint includes the user's platform `role`.
+- **Achievements** (`GET /v1/gamification/me/achievements` and `GET /v1/gamification/users/{user_id}/achievements`): Returns the achievement families applicable to the user's role (`CONSISTENCY` and `REFERRALS` for students; `REFERRALS` and `STUDENTS` for counselors), each containing current progress, current highest earned level, and the next locked level. Families with unlocked badges (`current is not None`) are listed first, followed by locked families (`current is None`). The target user endpoint includes the user's platform `role`.
 - **XP Progress** (`GET /v1/gamification/me/xp`): Returns rounded current XP, current level, next level, and the cumulative XP required for the next level. The next level and next-level requirement are null when the user has reached the highest defined level.
 
 HTTP reads are handled by `GamificationQueryService` in `application/queries.py`.
@@ -192,7 +193,7 @@ State-changing use cases, event consumers, and maintenance remain in
 
 PostgreSQL is authoritative. Gamification follows Class Table Inheritance (CTI) for profile storage:
 - `gamification_profiles` (base table): Owns identity (`user_id`), `role`, `total_xp_half_units`, `level`, `activated_invite_count`, and timestamps. Child tables (`gamification_xp_transactions`, `gamification_achievements`, `gamification_daily_activity`, `gamification_study_sessions`, `gamification_streak_day_decisions`, `gamification_counselor_students`) maintain database foreign keys referencing `gamification_profiles.user_id`.
-- `gamification_student_profiles` (1:1 extension table): Stores student-specific state: `streak_days`, `longest_streak_days`, `frozen_days`, `last_finalized_date`, `last_reconciled_date`.
+- `gamification_student_profiles` (1:1 extension table): Stores student-specific state: `streak_days`, `longest_streak_days`, `frozen_days`, `total_study_seconds`, `last_finalized_date`, `last_reconciled_date`.
 - `gamification_counselor_profiles` (1:1 extension table): Stores counselor-specific state: `current_student_count`, `peak_student_count`.
 
 Profile mutations lock the owning profile row.

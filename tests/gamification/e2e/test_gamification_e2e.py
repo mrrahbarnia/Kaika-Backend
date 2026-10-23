@@ -353,6 +353,7 @@ def test_activation_session_delivery_maintenance_and_profile_api(
                 assert payload["current_streak_days"] == 1
                 assert payload["longest_streak_days"] == 1
                 assert payload["remained_frozen_days"] == 2
+                assert payload["total_study_minutes"] == 20
                 assert payload["current_student_count"] is None
                 assert payload["peak_student_count"] is None
 
@@ -365,6 +366,7 @@ def test_activation_session_delivery_maintenance_and_profile_api(
                 assert user_prog["role"] == gamification_domain.GamificationRole.STUDENT
                 assert user_prog["current_xp"] == 10
                 assert user_prog["longest_streak_days"] == 1
+                assert user_prog["total_study_minutes"] == 20
 
                 # My achievements
                 ach_resp = await client.get(
@@ -1147,6 +1149,7 @@ def test_counselor_gamification_e2e_profile_and_achievements(
                 assert data["current_streak_days"] is None
                 assert data["longest_streak_days"] is None
                 assert data["remained_frozen_days"] is None
+                assert data["total_study_minutes"] is None
                 assert data["current_student_count"] == 0
                 assert data["peak_student_count"] == 0
                 assert data["next_level"] == 2
@@ -1161,6 +1164,7 @@ def test_counselor_gamification_e2e_profile_and_achievements(
                     user_prog.json()["data"]["role"]
                     == gamification_domain.GamificationRole.COUNSELOR
                 )
+                assert user_prog.json()["data"]["total_study_minutes"] is None
 
                 # Target user achievements
                 user_ach = await client.get(
@@ -1244,6 +1248,7 @@ def test_counselor_gamification_e2e_profile_and_achievements(
                 assert data["current_level"] == 3
                 assert data["current_student_count"] == 1
                 assert data["peak_student_count"] == 1
+                assert data["total_study_minutes"] is None
                 assert data["next_level"] == 4
                 assert data["required_xp_for_next_level"] == 150
 
@@ -1384,6 +1389,7 @@ def test_exam_analysis_completed_e2e_xp_and_streak(
                 assert data["current_level"] == 1
                 assert data["current_xp"] == 0
                 assert data["current_streak_days"] == 0
+                assert data["total_study_minutes"] == 0
 
                 # 2. Student completes an exam analysis
                 exam_analysis_id = exam_analysis_domain.ExamAnalysisId(uuid4())
@@ -1468,6 +1474,7 @@ def test_exam_analysis_completed_e2e_xp_and_streak(
                 c_data = c_response.json()["data"]
                 assert c_data["current_xp"] == 0
                 assert c_data["current_streak_days"] is None
+                assert c_data["total_study_minutes"] is None
             finally:
                 app.dependency_overrides.clear()
                 await redis.aclose()

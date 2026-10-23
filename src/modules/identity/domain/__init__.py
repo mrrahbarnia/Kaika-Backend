@@ -9,8 +9,8 @@ from .events import (
     UserRegistered,
 )
 from .registration import Registration
-from .types import CurriculumId, OtpChallengeId, UserId
-from .user import AccountStatus, PlatformRole, User
+from .types import CurriculumId, OtpChallengeId, PlatformRole, UserId
+from .user import AccountStatus, User
 from .value_objects import InvitationCode, PhoneNumber, validate_password
 
 __all__ = [

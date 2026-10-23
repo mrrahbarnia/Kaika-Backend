@@ -40,6 +40,7 @@ class ProgressProjection:
     frozen_days: int | None
     current_student_count: int | None
     peak_student_count: int | None
+    total_study_seconds: int | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -115,6 +116,7 @@ class PostgresGamificationRepository:
                         GamificationStudentProfileModel.streak_days: 0,
                         GamificationStudentProfileModel.longest_streak_days: 0,
                         GamificationStudentProfileModel.frozen_days: max_frozen_days,
+                        GamificationStudentProfileModel.total_study_seconds: 0,
                         GamificationStudentProfileModel.last_finalized_date: (
                             domain.streak_date(at) - timedelta(days=1)
                         ),
@@ -218,6 +220,7 @@ class PostgresGamificationRepository:
                 sa.Nullable(GamificationStudentProfileModel.frozen_days),
                 sa.Nullable(GamificationCounselorProfileModel.current_student_count),
                 sa.Nullable(GamificationCounselorProfileModel.peak_student_count),
+                sa.Nullable(GamificationStudentProfileModel.total_study_seconds),
             )
             .outerjoin(
                 GamificationStudentProfileModel,
@@ -244,6 +247,7 @@ class PostgresGamificationRepository:
             frozen_days,
             current_student_count,
             peak_student_count,
+            total_study_seconds,
         ) = row
 
         is_student = role is domain.GamificationRole.STUDENT
@@ -256,6 +260,7 @@ class PostgresGamificationRepository:
             frozen_days=frozen_days if is_student else None,
             current_student_count=current_student_count if not is_student else None,
             peak_student_count=peak_student_count if not is_student else None,
+            total_study_seconds=total_study_seconds if is_student else None,
         )
 
     async def get_role(
@@ -346,6 +351,7 @@ class PostgresGamificationRepository:
                         GamificationStudentProfileModel.streak_days: profile.streak_days,
                         GamificationStudentProfileModel.longest_streak_days: profile.longest_streak_days,
                         GamificationStudentProfileModel.frozen_days: profile.frozen_days,
+                        GamificationStudentProfileModel.total_study_seconds: profile.total_study_seconds,
                         GamificationStudentProfileModel.last_finalized_date: profile.last_finalized_date,
                         GamificationStudentProfileModel.last_reconciled_date: profile.last_reconciled_date,
                     }
@@ -916,6 +922,9 @@ class PostgresGamificationRepository:
         streak_days = student_model.streak_days if student_model else 0
         longest_streak_days = student_model.longest_streak_days if student_model else 0
         frozen_days = student_model.frozen_days if student_model else 0
+        total_study_seconds = (
+            student_model.total_study_seconds if student_model else 0
+        )
         last_finalized_date = (
             student_model.last_finalized_date
             if student_model
@@ -941,6 +950,7 @@ class PostgresGamificationRepository:
             activated_invite_count=model.activated_invite_count,
             current_student_count=current_student_count,
             peak_student_count=peak_student_count,
+            total_study_seconds=total_study_seconds,
             frozen_days=frozen_days,
             last_finalized_date=last_finalized_date,
             last_reconciled_date=last_reconciled_date,

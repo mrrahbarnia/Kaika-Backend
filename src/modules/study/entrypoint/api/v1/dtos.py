@@ -1,5 +1,6 @@
-from datetime import datetime
-from typing import Annotated, Self
+from datetime import date, datetime
+from enum import StrEnum, auto
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -367,3 +368,45 @@ class LongestActiveSessionOut(BaseModel):
 class ActiveRoomSessionSummaryOut(BaseModel):
     active_members: Annotated[int, Field(ge=0)]
     longest_sessions: tuple[LongestActiveSessionOut, ...]
+
+
+class StudyStatisticsPeriod(StrEnum):
+    WEEKLY = auto()
+    MONTHLY = auto()
+
+
+class DailyStudyStatisticOut(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    date: date
+    study_minutes: Annotated[int, Field(ge=0)]
+
+
+class MonthlyStudyStatisticOut(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    year: int
+    month: Annotated[int, Field(ge=1, le=12)]
+    study_minutes: Annotated[int, Field(ge=0)]
+
+
+class WeeklyStudyStatisticsOut(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    period: Literal[StudyStatisticsPeriod.WEEKLY] = StudyStatisticsPeriod.WEEKLY
+    total_minutes: Annotated[int, Field(ge=0)]
+    items: list[DailyStudyStatisticOut]
+
+
+class MonthlyStudyStatisticsOut(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    period: Literal[StudyStatisticsPeriod.MONTHLY] = StudyStatisticsPeriod.MONTHLY
+    total_minutes: Annotated[int, Field(ge=0)]
+    items: list[MonthlyStudyStatisticOut]
+
+
+type StudyStatisticsOut = Annotated[
+    WeeklyStudyStatisticsOut | MonthlyStudyStatisticsOut,
+    Field(discriminator="period"),
+]

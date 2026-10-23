@@ -58,6 +58,7 @@ class UserGamification(AggregateRoot):
         self.activated_invite_count = 0
         self.current_student_count = 0
         self.peak_student_count = 0
+        self.total_study_seconds = 0
         self.frozen_days = max_frozen_days if role is GamificationRole.STUDENT else 0
         self.last_finalized_date = streak_date(created_at) - timedelta(days=1)
         self.last_reconciled_date = self.last_finalized_date
@@ -82,6 +83,7 @@ class UserGamification(AggregateRoot):
         activated_invite_count: int,
         current_student_count: int = 0,
         peak_student_count: int = 0,
+        total_study_seconds: int = 0,
         frozen_days: int,
         last_finalized_date: date,
         last_reconciled_date: date,
@@ -103,6 +105,7 @@ class UserGamification(AggregateRoot):
                 activated_invite_count,
                 current_student_count,
                 peak_student_count,
+                total_study_seconds,
                 frozen_days,
             )
             < 0
@@ -124,6 +127,7 @@ class UserGamification(AggregateRoot):
         instance.activated_invite_count = activated_invite_count
         instance.current_student_count = current_student_count
         instance.peak_student_count = peak_student_count
+        instance.total_study_seconds = total_study_seconds
         instance.frozen_days = frozen_days
         instance.last_finalized_date = last_finalized_date
         instance.last_reconciled_date = last_reconciled_date
@@ -264,6 +268,18 @@ class UserGamification(AggregateRoot):
         _validate_utc(at)
 
         self.activated_invite_count += 1
+        self.updated_at = at
+
+    def record_study_session(self, *, duration_seconds: int, at: datetime) -> None:
+        _validate_utc(at)
+
+        if duration_seconds < 0:
+            raise errors.InvalidGamificationState("study duration cannot be negative")
+
+        if self.role is not GamificationRole.STUDENT:
+            raise errors.RoleActionNotAllowed("only students track study sessions")
+
+        self.total_study_seconds += duration_seconds
         self.updated_at = at
 
     def record_assigned_student(self, *, at: datetime) -> None:
