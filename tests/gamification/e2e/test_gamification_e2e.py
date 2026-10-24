@@ -264,9 +264,9 @@ def test_activation_session_delivery_maintenance_and_profile_api(
     session_maker = _configure(gamification_containers)
 
     async def scenario() -> None:
+        load_handler_modules()
         await _bootstrap_service(session_maker).seed_required_data()
         app.dependency_overrides[get_session_maker] = lambda: session_maker
-        load_handler_modules()
         redis_client = Redis.from_url(  # # type: ignore
             ENVS.REDIS.get_url, decode_responses=False
         )
@@ -356,6 +356,7 @@ def test_activation_session_delivery_maintenance_and_profile_api(
                 assert payload["total_study_minutes"] == 20
                 assert payload["current_student_count"] is None
                 assert payload["peak_student_count"] is None
+                assert payload["registered_at"] is None
 
                 # Target user progress
                 user_prog_resp = await client.get(
@@ -367,6 +368,7 @@ def test_activation_session_delivery_maintenance_and_profile_api(
                 assert user_prog["current_xp"] == 10
                 assert user_prog["longest_streak_days"] == 1
                 assert user_prog["total_study_minutes"] == 20
+                assert user_prog["registered_at"] is None
 
                 # My achievements
                 ach_resp = await client.get(
@@ -577,6 +579,7 @@ def test_xp_boundaries_late_delivery_achievements_and_monthly_refill(
     session_maker = _configure(gamification_containers)
 
     async def scenario() -> None:
+        load_handler_modules()
         await _bootstrap_service(session_maker).seed_required_data()
         service = _service(session_maker)
 
@@ -1103,6 +1106,7 @@ def test_counselor_gamification_e2e_profile_and_achievements(
     session_maker = _configure(gamification_containers)
 
     async def scenario() -> None:
+        load_handler_modules()
         await _bootstrap_service(session_maker).seed_required_data()
 
         counselor_id = identity_domain.UserId(uuid4())
@@ -1154,6 +1158,7 @@ def test_counselor_gamification_e2e_profile_and_achievements(
                 assert data["peak_student_count"] == 0
                 assert data["next_level"] == 2
                 assert data["required_xp_for_next_level"] == 25
+                assert data["registered_at"] is not None
 
                 # Target user progress
                 user_prog = await client.get(
@@ -1165,6 +1170,7 @@ def test_counselor_gamification_e2e_profile_and_achievements(
                     == gamification_domain.GamificationRole.COUNSELOR
                 )
                 assert user_prog.json()["data"]["total_study_minutes"] is None
+                assert user_prog.json()["data"]["registered_at"] is not None
 
                 # Target user achievements
                 user_ach = await client.get(
@@ -1184,11 +1190,12 @@ def test_counselor_gamification_e2e_profile_and_achievements(
                 )
                 assert streaks_res.status_code == 403
 
+                # Target user streaks for non-student should be 404 Not Found
                 user_streaks_res = await client.get(
                     f"/v1/gamification/users/{counselor_id}/streaks?from_date=2026-08-01&to_date=2026-08-05",
                     headers=headers,
                 )
-                assert user_streaks_res.status_code == 403
+                assert user_streaks_res.status_code == 404
 
                 # Achievements must only include REFERRALS and STUDENTS
                 ach_resp = await client.get(
@@ -1340,8 +1347,8 @@ def test_exam_analysis_completed_e2e_xp_and_streak(
     session_maker = _configure(gamification_containers)
 
     async def scenario() -> None:
-        await _bootstrap_service(session_maker).seed_required_data()
         load_handler_modules()
+        await _bootstrap_service(session_maker).seed_required_data()
         redis = Redis(
             host=gamification_containers.redis_host,
             port=gamification_containers.redis_port,

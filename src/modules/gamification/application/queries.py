@@ -134,6 +134,7 @@ class GamificationQueryService:
             peak_student_count=projection.peak_student_count,
             role=projection.role if include_role else None,
             total_study_minutes=total_study_minutes,
+            registered_at=projection.registered_at,
         )
 
     async def get_streak_days(
@@ -150,11 +151,9 @@ class GamificationQueryService:
 
         async with self._session_maker() as session:
             role = await self._repo.get_role(session, user_id)
-            if role is None:
-                raise domain.InvalidGamificationState("Gamification profile was not found")
             if role is not domain.GamificationRole.STUDENT:
-                raise domain.CounselorStreakNotAvailable(
-                    "streak information is only available for students"
+                raise domain.InvalidGamificationState(
+                    "Gamification profile was not found"
                 )
 
             decisions = await self._repo.get_streak_day_decisions_in_range(

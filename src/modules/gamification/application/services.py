@@ -657,6 +657,7 @@ class GamificationService:
                 or decision.status is not domain.StreakDayStatus.QUALIFIED_PENDING
             ):
                 return
+
             await self._resolve_streak_day(
                 session,
                 profile=profile,
@@ -699,6 +700,7 @@ class GamificationService:
         )
         if status is not domain.StreakDayStatus.ADVANCED:
             return
+
         consistency_definitions = await self._repo.achievement_definitions(
             session, code=domain.AchievementCode.CONSISTENCY
         )

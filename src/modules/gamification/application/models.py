@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 
 from .. import domain
 
@@ -39,6 +39,7 @@ class UserGamificationProgressView:
     peak_student_count: int | None = None
     role: domain.GamificationRole | None = None
     total_study_minutes: int | None = None
+    registered_at: datetime | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

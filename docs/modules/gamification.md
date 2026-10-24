@@ -25,7 +25,7 @@ Gamification defines two user groups with distinct progression and mechanics:
 - Cumulative public XP thresholds for **Counselor**: level 1 at 0, level 2 at 25, level 3 at 50, level 4 at 150, and level 5 at 300.
 - Levels never decrease and have no rewards in MVP.
 - Counselors gain XP exclusively through achievements (`REFERRALS` and `STUDENTS`). Study sessions do not grant XP or advance streaks for counselors.
-- Daily consistency streaks, frozen days, planned rests, and streak recovery challenges are exclusive to students. For counselors, streak and frozen counters are omitted/null, rest/recovery endpoints reject requests, and streak status queries return HTTP 403 Forbidden.
+- Daily consistency streaks, frozen days, planned rests, and streak recovery challenges are exclusive to students. For counselors, streak and frozen counters are omitted/null, rest/recovery endpoints reject requests, current user streak status queries (`/me/streaks`) return HTTP 403 Forbidden for non-students, and target user streak status queries (`/users/{user_id}/streaks`) return HTTP 404 Not Found if the target user is not a student.
 - A student's profile maintains `longest_streak_days` as a projected historical streak record column in `gamification_student_profiles`, guaranteed by database check constraints to be non-negative and greater than or equal to current `streak_days`.
 - A counselor's profile maintains `current_student_count` and `peak_student_count` in `gamification_counselor_profiles`, guaranteed by database check constraints to be non-negative with `peak_student_count >= current_student_count >= 0`. `peak_student_count` tracks the counselor's historical high concurrent student capacity.
 
@@ -178,6 +178,7 @@ Authenticated users may read gamification progress, streak day statuses, achieve
   | `total_study_minutes` | **integer** | `null` | Cumulative total study time in minutes (Student only) |
   | `current_student_count` | `null` | **integer** | Current active assigned students (Counselor only) |
   | `peak_student_count` | `null` | **integer** | All-time highest concurrent active student record (Counselor only) |
+  | `registered_at` | `null` | **string (ISO 8601)** | UTC registration timestamp (Counselor only) |
   | `role` *(user endpoint only)* | `"student"` | `"counselor"` | Target user's platform role |
 
   Inapplicable fields for a role are returned as explicit `null` in the JSON response payload.

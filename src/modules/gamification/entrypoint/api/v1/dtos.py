@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated
 
 from pydantic import BaseModel, Field
@@ -31,7 +31,7 @@ class ProgressOut(BaseModel):
     Role-specific field availability:
     - Common: current_level, current_xp, next_level, required_xp_for_next_level
     - Students only: current_streak_days, longest_streak_days, remained_frozen_days, total_study_minutes (null for counselors)
-    - Counselors only: current_student_count, peak_student_count (null for students)
+    - Counselors only: current_student_count, peak_student_count, registered_at (null for students)
     """
 
     current_level: Annotated[
@@ -123,6 +123,16 @@ class ProgressOut(BaseModel):
             description=(
                 "COUNSELOR ONLY: The counselor's all-time record for highest concurrent active "
                 "student count. Returns null for students."
+            ),
+        ),
+    ]
+    registered_at: Annotated[
+        datetime | None,
+        Field(
+            default=None,
+            description=(
+                "COUNSELOR ONLY: The date and time when the counselor registered in UTC. "
+                "Returns null for students."
             ),
         ),
     ]

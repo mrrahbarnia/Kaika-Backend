@@ -3,6 +3,7 @@ from typing import Annotated, NoReturn
 
 from fastapi import APIRouter, Depends, Query, status
 
+from src.modules.identity import domain as identity_domain
 from src.modules.identity.application import TokenIdentity
 from src.shared.entrypoint import AppBaseException, HTTPResponse, documented_errors
 from src.shared.entrypoint.dependencies import get_token_payload
@@ -38,6 +39,11 @@ def _raise_http(error: Exception) -> NoReturn:
     ) from error
 
 
+def _require_student(identity: TokenIdentity) -> None:
+    if identity.role is not identity_domain.PlatformRole.USER:
+        _raise_http(domain.CounselorStreakNotAvailable())
+
+
 _PROGRESS_ERRORS = documented_errors(
     {
         status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
@@ -47,10 +53,20 @@ _PROGRESS_ERRORS = documented_errors(
     validation=False,
 )
 
-_STREAK_ERRORS = documented_errors(
+_MY_STREAK_ERRORS = documented_errors(
     {
         status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
         status.HTTP_403_FORBIDDEN: "Streak information is only available for students.",
+        status.HTTP_404_NOT_FOUND: "The gamification profile was not found.",
+        status.HTTP_409_CONFLICT: "The gamification profile is unavailable or invalid.",
+        status.HTTP_422_UNPROCESSABLE_CONTENT: "The date range exceeds 31 days or from_date is after to_date.",
+    },
+    validation=False,
+)
+
+_USER_STREAK_ERRORS = documented_errors(
+    {
+        status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
         status.HTTP_404_NOT_FOUND: "The gamification profile was not found.",
         status.HTTP_409_CONFLICT: "The gamification profile is unavailable or invalid.",
         status.HTTP_422_UNPROCESSABLE_CONTENT: "The date range exceeds 31 days or from_date is after to_date.",
@@ -83,6 +99,7 @@ Retrieves gamification progression details for the authenticated caller.
 | `remained_frozen_days` | **integer** | `null` | Remaining frozen days balance (Student only) |
 | `current_student_count` | `null` | **integer** | Current active assigned students (Counselor only) |
 | `peak_student_count` | `null` | **integer** | All-time highest concurrent active student record (Counselor only) |
+| `registered_at` | `null` | **string (ISO 8601)** | Registration timestamp in UTC (Counselor only) |
 
 > **Note**: Inapplicable fields for a role are returned as `null` in the JSON response.
 """
@@ -103,6 +120,7 @@ Retrieves gamification progression details for a specified target user, includin
 | `remained_frozen_days` | **integer** | `null` | Remaining frozen days balance (Student only) |
 | `current_student_count` | `null` | **integer** | Current active assigned students (Counselor only) |
 | `peak_student_count` | `null` | **integer** | All-time highest concurrent active student record (Counselor only) |
+| `registered_at` | `null` | **string (ISO 8601)** | Registration timestamp in UTC (Counselor only) |
 
 > **Note**: Inapplicable fields for a role are returned as `null` in the JSON response.
 """
@@ -113,6 +131,7 @@ Retrieves gamification progression details for a specified target user, includin
     status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.ProgressOut],
     description=_PROGRESS_ENDPOINT_DESCRIPTION,
+    response_model_exclude_none=True,
     response_description="Current user gamification progress retrieved.",
     responses=_PROGRESS_ERRORS,
 )
@@ -143,6 +162,7 @@ async def get_my_progress(
     status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.UserProgressOut],
     description=_USER_PROGRESS_ENDPOINT_DESCRIPTION,
+    response_model_exclude_none=True,
     response_description="Target user gamification progress retrieved.",
     responses=_PROGRESS_ERRORS,
 )
@@ -172,7 +192,7 @@ async def get_user_progress(
     status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.StreakDaysOut],
     response_description="Current user streak statuses for date range retrieved.",
-    responses=_STREAK_ERRORS,
+    responses=_MY_STREAK_ERRORS,
 )
 async def get_my_streaks(
     from_date: Annotated[
@@ -189,6 +209,7 @@ async def get_my_streaks(
         Depends(dependencies.get_gamification_query_service),
     ],
 ) -> HTTPResponse[dtos.StreakDaysOut]:
+    _require_student(identity)
     try:
         days = await service.get_streak_days(
             user_id=domain.UserId(identity.user_id),
@@ -215,7 +236,7 @@ async def get_my_streaks(
     status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.StreakDaysOut],
     response_description="Target user streak statuses for date range retrieved.",
-    responses=_STREAK_ERRORS,
+    responses=_USER_STREAK_ERRORS,
 )
 async def get_user_streaks(
     user_id: domain.UserId,

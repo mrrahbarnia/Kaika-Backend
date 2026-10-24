@@ -43,8 +43,10 @@ def qualifies_study_streak_date(
 ) -> bool:
     if cumulative_seconds < 0:
         raise ValueError("cumulative study time cannot be negative")
+
     if required_seconds < 1:
         raise ValueError("required study time must be positive")
+
     return cumulative_seconds >= required_seconds
 
 

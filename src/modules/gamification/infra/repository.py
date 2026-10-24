@@ -41,6 +41,7 @@ class ProgressProjection:
     current_student_count: int | None
     peak_student_count: int | None
     total_study_seconds: int | None = None
+    registered_at: datetime | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -263,7 +264,8 @@ class PostgresGamificationRepository:
             gamification_student_profiles.frozen_days,
             gamification_counselor_profiles.current_student_count,
             gamification_counselor_profiles.peak_student_count,
-            gamification_student_profiles.total_study_seconds
+            gamification_student_profiles.total_study_seconds,
+            gamification_profiles.created_at
         FROM gamification_profiles
         LEFT OUTER JOIN gamification_student_profiles
             ON gamification_student_profiles.user_id = gamification_profiles.user_id
@@ -282,6 +284,7 @@ class PostgresGamificationRepository:
                 sa.Nullable(GamificationCounselorProfileModel.current_student_count),
                 sa.Nullable(GamificationCounselorProfileModel.peak_student_count),
                 sa.Nullable(GamificationStudentProfileModel.total_study_seconds),
+                GamificationProfileModel.created_at,
             )
             .outerjoin(
                 GamificationStudentProfileModel,
@@ -309,6 +312,7 @@ class PostgresGamificationRepository:
             current_student_count,
             peak_student_count,
             total_study_seconds,
+            created_at,
         ) = row
 
         is_student = role is domain.GamificationRole.STUDENT
@@ -322,6 +326,7 @@ class PostgresGamificationRepository:
             current_student_count=current_student_count if not is_student else None,
             peak_student_count=peak_student_count if not is_student else None,
             total_study_seconds=total_study_seconds if is_student else None,
+            registered_at=created_at if not is_student else None,
         )
 
     async def get_role(
