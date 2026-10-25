@@ -89,7 +89,12 @@ def _raise_http(error: Exception) -> NoReturn:
     elif isinstance(error, application.IdentityAccessDenied):
         code = status.HTTP_403_FORBIDDEN
     elif isinstance(
-        error, (application.StudentNotFound, application.UserProfilesNotFound)
+        error,
+        (
+            application.StudentNotFound,
+            application.CounselorNotFound,
+            application.UserProfilesNotFound,
+        ),
     ):
         code = status.HTTP_404_NOT_FOUND
     elif isinstance(error, application.ActivationRequired):
@@ -100,7 +105,7 @@ def _raise_http(error: Exception) -> NoReturn:
         code = status.HTTP_409_CONFLICT
     elif isinstance(error, application.InvalidOTP):
         code = status.HTTP_400_BAD_REQUEST
-    elif isinstance(error, application.OTPRateLimited):
+    elif isinstance(error, (application.OTPRateLimited, application.LookupRateLimited)):
         code = status.HTTP_429_TOO_MANY_REQUESTS
     elif isinstance(error, (application.OTPUnavailable, RedisError)):
         code = status.HTTP_503_SERVICE_UNAVAILABLE
@@ -615,34 +620,37 @@ async def resolve_user_profiles(
 @user_router.post(
     "/lookup",
     status_code=status.HTTP_200_OK,
-    response_model=HTTPResponse[dtos.StudentLookupOut],
-    response_description="Eligible student identity retrieved.",
+    response_model=HTTPResponse[dtos.CounselorLookupOut],
+    response_description="Eligible counselor identity retrieved.",
     responses=documented_errors(
         {
             status.HTTP_400_BAD_REQUEST: "The phone number is invalid.",
             status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
-            status.HTTP_403_FORBIDDEN: "The caller cannot perform student lookup.",
-            status.HTTP_404_NOT_FOUND: "No eligible active student was found.",
+            status.HTTP_403_FORBIDDEN: "The caller cannot perform counselor lookup.",
+            status.HTTP_404_NOT_FOUND: "No eligible active counselor was found.",
+            status.HTTP_429_TOO_MANY_REQUESTS: "The rate limit was reached.",
+            status.HTTP_503_SERVICE_UNAVAILABLE: "The service is unavailable.",
         }
     ),
 )
-async def lookup_student(
-    payload: dtos.StudentLookupIn,
+async def lookup_counselor(
+    payload: dtos.CounselorLookupIn,
     identity: Annotated[application.TokenIdentity, Depends(get_token_payload)],
     service: Annotated[
         application.IdentityQueryService,
         Depends(dependencies.get_identity_query_service),
     ],
-) -> HTTPResponse[dtos.StudentLookupOut]:
+) -> HTTPResponse[dtos.CounselorLookupOut]:
     try:
-        student = await service.lookup_student_by_phone(
+        counselor = await service.lookup_counselor_by_phone(
             requester=identity,
             phone_number=payload.phone_number,
         )
     except Exception as error:
         _raise_http(error)
+
     return HTTPResponse(
         success=True,
-        message="Student retrieved.",
-        data=dtos.StudentLookupOut.model_validate(student, from_attributes=True),
+        message="Counselor retrieved.",
+        data=dtos.CounselorLookupOut.model_validate(counselor, from_attributes=True),
     )

@@ -373,7 +373,7 @@ class CounselorRelationRepository:
 
         return await self._get_locked_by_student(
             session,
-            domain.StudentId(student_id),
+            student_id,
             include_invitation_id=invitation_id,
         )
 
@@ -789,9 +789,9 @@ class CounselorRelationRepository:
         ).all()
 
         return domain.StudentCounselorRelation.rehydrate(
-            student_id=domain.StudentId(state.student_id),
+            student_id=state.student_id,
             assigned_counselor_id=(
-                domain.CounselorId(state.assigned_counselor_id)
+                state.assigned_counselor_id
                 if state.assigned_counselor_id is not None
                 else None
             ),
@@ -804,9 +804,9 @@ class CounselorRelationRepository:
     @staticmethod
     def _to_domain(model: CounselorInvitationModel) -> domain.StudentInvitation:
         return domain.StudentInvitation(
-            invitation_id=domain.InvitationId(model.id),
-            counselor_id=domain.CounselorId(model.counselor_id),
-            student_id=domain.StudentId(model.student_id),
+            invitation_id=model.id,
+            counselor_id=model.counselor_id,
+            student_id=model.student_id,
             status=model.status,
             created_at=model.created_at,
             decided_at=model.decided_at,

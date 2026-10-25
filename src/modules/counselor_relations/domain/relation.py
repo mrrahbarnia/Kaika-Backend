@@ -197,6 +197,23 @@ class StudentCounselorRelation(AggregateRoot):
             )
         )
 
+    def cancel_student_invitation(
+        self, *, invitation_id: InvitationId, at: datetime
+    ) -> None:
+        invitation = self._pending_invitation(invitation_id)
+        self._validate_decision_time(invitation, at)
+        invitation.status = InvitationStatus.CANCELLED
+        invitation.decided_at = at
+        self.updated_at = at
+        self._record(
+            events.StudentInvitationCancelled(
+                invitation_id=invitation.invitation_id,
+                counselor_id=invitation.counselor_id,
+                student_id=self.student_id,
+                occurred_at=at,
+            )
+        )
+
     def disconnect_counselor(
         self, *, actor_id: UUID, at: datetime
     ) -> StudentInvitation:

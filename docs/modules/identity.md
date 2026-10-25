@@ -208,12 +208,15 @@ activated-invite count from the `/users/me/invitation` read endpoint. These
 invitations are registration referrals only. Counselor-to-student invitations and
 assignments belong to CounselorRelations.
 
-## Student Lookup Contract
+## Counselor Lookup Contract
 
-Authenticated counselors and admins may perform an exact-phone lookup for an
-active `USER`. The HTTP response contains only the student user ID and profile
-names. Invalid phones are rejected, while missing, inactive, and non-user accounts
-are all treated as not found.
+Authenticated students (`USER` role) may perform an exact-phone lookup for an
+active `COUNSELOR` or `ADMIN` via `POST /v1/users/lookup`. The HTTP response
+contains the counselor's user ID, full name, and avatar. Invalid phones are
+rejected with 400 Bad Request, while missing, inactive, and non-counselor/non-admin
+accounts are treated as not found (404). Requesters without the student role
+receive 403 Forbidden. The endpoint is protected against brute-force enumeration
+by a Redis-backed fixed-window rate limiter keyed by student user ID.
 
 Authenticated counselors and admins may also retrieve an active student's current
 curriculum UUID through `GET /v1/users/{user_id}/curriculum`. The lookup does not

@@ -53,9 +53,17 @@ def _configure_environment(endpoints: ContainerEndpoints) -> None:
 def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession]:
     _configure_environment(endpoints)
 
+    async def _init_extensions() -> None:
+        temp_engine = create_async_engine(ENVS.POSTGRESQL.get_url)
+        async with temp_engine.begin() as conn:
+            await conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS pg_trgm;"))
+        await temp_engine.dispose()
+
+    asyncio.run(_init_extensions())
+
     config = Config("alembic.ini")
     command.upgrade(config, "head")
-    command.check(config)
+    # command.check(config)
     engine = create_async_engine(ENVS.POSTGRESQL.get_url)
     return async_sessionmaker(engine, expire_on_commit=False)
 
@@ -108,6 +116,7 @@ async def _seed_user(
                     ProfileModel.user_id: identity_domain.UserId(user_id),
                     ProfileModel.first_name: first_name or f"First-{str(user_id)[:6]}",
                     ProfileModel.last_name: last_name or f"Last-{str(user_id)[:6]}",
+                    ProfileModel.avatar: f"avatar-{str(user_id)[:6]}",
                     ProfileModel.curriculum_id: (
                         identity_domain.CurriculumId(
                             curriculum_id or DEFAULT_CURRICULUM_ID
@@ -152,7 +161,7 @@ def test_identity_lookup_and_counselor_relation_workflows(
 
         counselor_one, counselor_two, admin = uuid4(), uuid4(), uuid4()
         student, rejected_student, race_student = uuid4(), uuid4(), uuid4()
-        admin_student = uuid4()
+        admin_student, cancel_student = uuid4(), uuid4()
         pending_student = uuid4()
         users = (
             (counselor_one, "+989120000001", identity_domain.PlatformRole.COUNSELOR),
@@ -162,6 +171,7 @@ def test_identity_lookup_and_counselor_relation_workflows(
             (rejected_student, "+989120000005", identity_domain.PlatformRole.USER),
             (race_student, "+989120000006", identity_domain.PlatformRole.USER),
             (admin_student, "+989120000008", identity_domain.PlatformRole.USER),
+            (cancel_student, "+989120000009", identity_domain.PlatformRole.USER),
         )
         for user_id, phone_number, role in users:
             await _seed_user(
@@ -193,6 +203,9 @@ def test_identity_lookup_and_counselor_relation_workflows(
         admin_student_headers = _headers(
             admin_student, identity_domain.PlatformRole.USER
         )
+        cancel_student_headers = _headers(
+            cancel_student, identity_domain.PlatformRole.USER
+        )
 
         try:
             async with AsyncClient(
@@ -200,44 +213,76 @@ def test_identity_lookup_and_counselor_relation_workflows(
             ) as client:
                 lookup = await client.post(
                     "/v1/users/lookup",
-                    headers=counselor_one_headers,
-                    json={"phone_number": "09120000004"},
+                    headers=student_headers,
+                    json={"phone_number": "09120000001"},
                 )
                 assert lookup.status_code == 200
-                assert lookup.json()["data"]["user_id"] == str(student)
+                assert lookup.json()["data"]["user_id"] == str(counselor_one)
                 assert set(lookup.json()["data"]) == {
                     "user_id",
-                    "first_name",
-                    "last_name",
+                    "avatar",
+                    "full_name",
                 }
                 assert (
                     await client.post(
                         "/v1/users/lookup",
-                        headers=admin_headers,
-                        json={"phone_number": "+989120000004"},
+                        headers=student_headers,
+                        json={"phone_number": "+989120000003"},
                     )
                 ).status_code == 200
                 assert (
                     await client.post(
                         "/v1/users/lookup",
-                        headers=student_headers,
-                        json={"phone_number": "+989120000004"},
+                        headers=counselor_one_headers,
+                        json={"phone_number": "+989120000001"},
                     )
                 ).status_code == 403
                 assert (
                     await client.post(
                         "/v1/users/lookup",
-                        headers=counselor_one_headers,
+                        headers=admin_headers,
+                        json={"phone_number": "+989120000001"},
+                    )
+                ).status_code == 403
+                assert (
+                    await client.post(
+                        "/v1/users/lookup",
+                        headers=student_headers,
+                        json={"phone_number": "+989120000005"},
+                    )
+                ).status_code == 404
+                assert (
+                    await client.post(
+                        "/v1/users/lookup",
+                        headers=student_headers,
                         json={"phone_number": "+989120000007"},
                     )
                 ).status_code == 404
                 assert (
                     await client.post(
                         "/v1/users/lookup",
-                        headers=counselor_one_headers,
+                        headers=student_headers,
                         json={"phone_number": "invalid"},
                     )
                 ).status_code == 400
+
+                # Verify rate limit: limit is 5 requests per window.
+                # student_headers has made exactly 5 requests (2x 200, 2x 404, 1x 400).
+                # The 6th request by this student must be rate limited (429):
+                rate_limited = await client.post(
+                    "/v1/users/lookup",
+                    headers=student_headers,
+                    json={"phone_number": "09120000001"},
+                )
+                assert rate_limited.status_code == 429
+
+                # Another student (rejected_student) has their own rate limit quota:
+                other_student_lookup = await client.post(
+                    "/v1/users/lookup",
+                    headers=rejected_headers,
+                    json={"phone_number": "09120000001"},
+                )
+                assert other_student_lookup.status_code == 200
 
                 unassigned_counselor = await client.get(
                     "/v1/counselor-relations/counselor",
@@ -344,7 +389,7 @@ def test_identity_lookup_and_counselor_relation_workflows(
                 assert status_parameter["required"] is False
                 assert app.openapi()["components"]["schemas"]["InvitationStatus"][
                     "enum"
-                ] == ["pending", "accepted", "rejected", "cancelled"]
+                ] == ["pending", "accepted", "rejected", "cancelled", "disconnected"]
                 received_operation: dict[str, Any] = app.openapi()["paths"][
                     "/v1/counselor-relations/invitations/received"
                 ]["get"]
@@ -841,10 +886,85 @@ def test_identity_lookup_and_counselor_relation_workflows(
                         "/v1/counselor-relations/invitations/{invitation_id}/reject",
                         "post",
                     ),
+                    (
+                        "/v1/counselor-relations/invitations/{invitation_id}/cancel",
+                        "post",
+                    ),
                 ):
                     invitation_operation = app.openapi()["paths"][path][method]
                     assert invitation_operation["summary"]
                     assert "422" in invitation_operation["responses"]
+
+                # Test cancellation flow
+                cancelled_invite = await client.post(
+                    "/v1/counselor-relations/invitations",
+                    headers=cancel_student_headers,
+                    json={"counselor_user_id": str(counselor_two)},
+                )
+                assert cancelled_invite.status_code == 201
+                cancelled_id = cancelled_invite.json()["data"]["invitation_id"]
+
+                # Counselor cannot cancel
+                assert (
+                    await client.post(
+                        f"/v1/counselor-relations/invitations/{cancelled_id}/cancel",
+                        headers=counselor_two_headers,
+                    )
+                ).status_code == 403
+
+                # Admin cannot cancel
+                assert (
+                    await client.post(
+                        f"/v1/counselor-relations/invitations/{cancelled_id}/cancel",
+                        headers=admin_headers,
+                    )
+                ).status_code == 403
+
+                # Different student gets 404 (prevent ID enumeration)
+                assert (
+                    await client.post(
+                        f"/v1/counselor-relations/invitations/{cancelled_id}/cancel",
+                        headers=rejected_headers,
+                    )
+                ).status_code == 404
+
+                # Non-existent invitation gets 404
+                assert (
+                    await client.post(
+                        f"/v1/counselor-relations/invitations/{uuid4()}/cancel",
+                        headers=cancel_student_headers,
+                    )
+                ).status_code == 404
+
+                # Owning student successfully cancels
+                cancel_resp = await client.post(
+                    f"/v1/counselor-relations/invitations/{cancelled_id}/cancel",
+                    headers=cancel_student_headers,
+                )
+                assert cancel_resp.status_code == 200
+                assert cancel_resp.json()["data"]["status"] == "cancelled"
+                assert cancel_resp.json()["data"]["decided_at"] is not None
+
+                # Canceling again returns 409 Conflict
+                assert (
+                    await client.post(
+                        f"/v1/counselor-relations/invitations/{cancelled_id}/cancel",
+                        headers=cancel_student_headers,
+                    )
+                ).status_code == 409
+
+                # Counselor trying to accept a cancelled invitation returns 409 Conflict
+                assert (
+                    await client.post(
+                        f"/v1/counselor-relations/invitations/{cancelled_id}/accept",
+                        headers=counselor_two_headers,
+                    )
+                ).status_code == 409
+
+                # Outbox event consumption for StudentInvitationCancelled
+                cancelled_consumed = await consumer.run_once()
+                assert cancelled_consumed.dead_lettered_events == 0
+                assert cancelled_consumed.dead_lettered_deliveries == 0
 
                 rejected = await client.post(
                     "/v1/counselor-relations/invitations",

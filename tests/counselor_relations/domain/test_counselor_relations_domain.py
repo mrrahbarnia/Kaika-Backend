@@ -156,3 +156,44 @@ def test_naive_and_backdated_timestamps_are_rejected() -> None:
             counselor_id=cid(),
             at=NOW - timedelta(seconds=1),
         )
+
+
+def test_cancel_pending_invitation_records_event_and_updates_status() -> None:
+    aggregate = relation()
+    counselor_id = cid()
+    invitation_id = iid()
+    aggregate.invite_counselor(
+        invitation_id=invitation_id,
+        counselor_id=counselor_id,
+        at=NOW + timedelta(minutes=1),
+    )
+    aggregate.collect_events()
+
+    cancel_at = NOW + timedelta(minutes=2)
+    aggregate.cancel_student_invitation(
+        invitation_id=invitation_id, at=cancel_at
+    )
+
+    assert aggregate.invitations[0].status is domain.InvitationStatus.CANCELLED
+    assert aggregate.invitations[0].decided_at == cancel_at
+    assert len(aggregate.events) == 1
+    cancelled_event = aggregate.events[0]
+    assert isinstance(cancelled_event, domain.StudentInvitationCancelled)
+    assert cancelled_event.invitation_id == invitation_id
+    assert cancelled_event.counselor_id == counselor_id
+    assert cancelled_event.student_id == aggregate.student_id
+    assert cancelled_event.occurred_at == cancel_at
+
+    # Canceling again raises InvitationDecisionNotAllowed
+    with pytest.raises(domain.InvitationDecisionNotAllowed):
+        aggregate.cancel_student_invitation(
+            invitation_id=invitation_id, at=cancel_at + timedelta(minutes=1)
+        )
+
+
+def test_cancel_nonexistent_invitation_raises_not_found() -> None:
+    aggregate = relation()
+    with pytest.raises(domain.InvitationNotFound):
+        aggregate.cancel_student_invitation(
+            invitation_id=iid(), at=NOW + timedelta(minutes=1)
+        )

@@ -33,6 +33,7 @@ from ....infra import (
     PostgresStudentCurriculumLookup,
     PostgresUserRepository,
     RedisOTPStore,
+    RedisRateLimiter,
 )
 
 
@@ -99,13 +100,26 @@ def get_auth_service(
     )
 
 
+def get_rate_limiter(
+    redis_client: Annotated[Redis, Depends(get_redis_client)],
+) -> RedisRateLimiter:
+    return RedisRateLimiter(redis=redis_client)
+
+
 def get_identity_query_service(
     session_maker: Annotated[
         async_sessionmaker[AsyncSession], Depends(get_identity_session_maker)
     ],
     repo: Annotated[PostgresUserRepository, Depends(get_repo)],
+    rate_limiter: Annotated[RedisRateLimiter, Depends(get_rate_limiter)],
 ) -> IdentityQueryService:
-    return IdentityQueryService(repo=repo, session_maker=session_maker)
+    return IdentityQueryService(
+        repo=repo,
+        session_maker=session_maker,
+        rate_limiter=rate_limiter,
+        lookup_rate_limit_requests=ENVS.IDENTITY.LOOKUP_RATE_LIMIT_REQUESTS,
+        lookup_rate_limit_window_seconds=ENVS.IDENTITY.LOOKUP_RATE_LIMIT_WINDOW_SECONDS,
+    )
 
 
 def get_active_student_profile_lookup() -> ActiveStudentProfileLookup:

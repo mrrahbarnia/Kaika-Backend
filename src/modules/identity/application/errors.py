@@ -13,6 +13,14 @@ class StudentNotFound(IdentityApplicationError):
     default_message = "student not found"
 
 
+class CounselorNotFound(IdentityApplicationError):
+    default_message = "counselor not found"
+
+
+class LookupRateLimited(IdentityApplicationError):
+    default_message = "rate limit reached"
+
+
 class UserProfilesNotFound(IdentityApplicationError):
     default_message = "one or more user profiles were not found"
 

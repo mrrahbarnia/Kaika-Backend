@@ -105,6 +105,16 @@ class StudentLookupOut(BaseModel):
     last_name: str
 
 
+class CounselorLookupIn(BaseModel):
+    phone_number: Annotated[StrippedStr, Field(max_length=13)]
+
+
+class CounselorLookupOut(BaseModel):
+    user_id: UserId
+    avatar: str
+    full_name: str
+
+
 class UserProfilesResolveIn(BaseModel):
     user_ids: Annotated[list[UserId], Field(min_length=1, max_length=100)]
 

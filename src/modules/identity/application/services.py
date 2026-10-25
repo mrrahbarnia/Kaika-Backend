@@ -19,6 +19,7 @@ from ..infra import (
     PostgresRegistrationRepository,
     PostgresUserRepository,
     RedisOTPStore,
+    RedisRateLimiter,
 )
 from . import errors
 from .models import (
@@ -407,9 +408,15 @@ class IdentityQueryService:
         *,
         repo: PostgresUserRepository,
         session_maker: async_sessionmaker[AsyncSession],
+        rate_limiter: RedisRateLimiter | None = None,
+        lookup_rate_limit_requests: int,
+        lookup_rate_limit_window_seconds: int,
     ) -> None:
         self._repo = repo
         self._session_maker = session_maker
+        self._rate_limiter = rate_limiter
+        self._lookup_rate_limit_requests = lookup_rate_limit_requests
+        self._lookup_rate_limit_window_seconds = lookup_rate_limit_window_seconds
 
     async def get_invitation_summary(
         self, *, user_id: domain.UserId
@@ -462,6 +469,35 @@ class IdentityQueryService:
         if curriculum_id is None:
             raise errors.StudentNotFound()
         return CurriculumSelection(curriculum_id=curriculum_id)
+
+    async def lookup_counselor_by_phone(
+        self, *, requester: TokenIdentity, phone_number: str
+    ) -> UserProfile:
+        if requester.role is not domain.PlatformRole.USER:
+            raise errors.IdentityAccessDenied()
+
+        if self._rate_limiter is not None:
+            allowed = await self._rate_limiter.is_allowed(
+                key=f"rate_limit:counselor_lookup:{requester.user_id}",
+                limit=self._lookup_rate_limit_requests,
+                window_seconds=self._lookup_rate_limit_window_seconds,
+            )
+            if not allowed:
+                raise errors.LookupRateLimited()
+
+        normalized_phone = domain.PhoneNumber(phone_number)
+        async with self._session_maker() as session:
+            record = await self._repo.get_active_counselor_profile_by_phone(
+                session, normalized_phone
+            )
+        if record is None:
+            raise errors.CounselorNotFound()
+
+        return UserProfile(
+            user_id=record.user_id,
+            avatar=record.avatar,
+            full_name=f"{record.first_name.strip()} {record.last_name.strip()}",
+        )
 
     async def lookup_student_by_phone(
         self, *, requester: TokenIdentity, phone_number: str

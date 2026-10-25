@@ -2,6 +2,7 @@ from .jwt import JWT, InvalidRegistrationToken
 from .notifier import ConsoleOTPNotifier
 from .otp import HMACOTPCodeCodec, RedisOTPStore
 from .password_encryptor import PasswordEncryptor
+from .rate_limiter import RedisRateLimiter
 from .repository import (
     PostgresActiveStudentProfileLookup,
     PostgresCounselorInvitationRecipientLookup,
@@ -24,4 +25,5 @@ __all__ = [
     "PostgresStudentCurriculumLookup",
     "PostgresUserRepository",
     "RedisOTPStore",
+    "RedisRateLimiter",
 ]

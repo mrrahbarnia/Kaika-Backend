@@ -340,6 +340,50 @@ async def reject_invitation(
     )
 
 
+@router.post(
+    "/invitations/{invitation_id}/cancel",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.InvitationOut],
+    response_description="Student invitation cancelled.",
+    summary="Cancel a pending student invitation",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The invitation state is invalid.",
+            status.HTTP_401_UNAUTHORIZED: "The access token is missing or invalid.",
+            status.HTTP_403_FORBIDDEN: "A student account is required.",
+            status.HTTP_404_NOT_FOUND: "The invitation was not found.",
+            status.HTTP_409_CONFLICT: "The invitation is not in a cancellable state.",
+        }
+    )
+    | {
+        status.HTTP_422_UNPROCESSABLE_CONTENT: {
+            "model": HTTPErrorResponse | HTTPValidationErrorResponse,
+            "description": "The invitation ID failed validation.",
+        }
+    },
+)
+async def cancel_invitation(
+    invitation_id: domain.InvitationId,
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    service: Annotated[
+        application.CounselorRelationService, Depends(dependencies.get_service)
+    ],
+) -> HTTPResponse[dtos.InvitationOut]:
+    _require_any_role(identity, identity_domain.PlatformRole.USER)
+    try:
+        invitation = await service.cancel(
+            domain.StudentId(identity.user_id), invitation_id
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse[dtos.InvitationOut](
+        success=True,
+        message="Counselor invitation cancelled.",
+        data=dtos.InvitationOut.model_validate(invitation, from_attributes=True),
+    )
+
+
 @router.get(
     "/students",
     status_code=status.HTTP_200_OK,

@@ -119,6 +119,37 @@ class CounselorRelationService:
             accept=False,
         )
 
+    async def cancel(
+        self,
+        student_id: domain.StudentId,
+        invitation_id: domain.InvitationId,
+    ) -> InvitationView:
+        cancelled_at = _now()
+        async with self._session_maker.begin() as session:
+            relation = await self._repo.get_locked_by_invitation(session, invitation_id)
+            if relation is None:
+                raise errors.StudentInvitationNotFound()
+
+            invitation = next(
+                item
+                for item in relation.invitations
+                if item.invitation_id == invitation_id
+            )
+            if invitation.student_id != student_id:
+                raise errors.StudentInvitationNotFound()
+
+            relation.cancel_student_invitation(
+                invitation_id=invitation_id, at=cancelled_at
+            )
+            await self._repo.update(session, relation)
+            await self._outbox_writer.write(
+                session=session,
+                events=relation.collect_events(),
+                schema_version=1,
+            )
+
+        return _view(invitation)
+
     async def _decide(
         self,
         *,

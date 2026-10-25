@@ -168,6 +168,57 @@ class PostgresUserRepository:
             last_name=last_name,
         )
 
+    async def get_active_counselor_profile_by_phone(
+        self, session: AsyncSession, phone_number: domain.PhoneNumber
+    ) -> UserProfileRecord | None:
+        """
+        SELECT identity_accounts.id, identity_profiles.avatar, identity_profiles.first_name, identity_profiles.last_name
+        FROM identity_accounts
+        JOIN identity_profiles ON identity_accounts.id = identity_profiles.user_id
+        WHERE identity_accounts.phone_number = :phone_number
+          AND identity_accounts.status = 'ACTIVE'
+          AND identity_accounts.role IN ('COUNSELOR', 'ADMIN')
+        LIMIT 1;
+        """
+        row = (
+            (
+                await session.execute(
+                    sa.select(
+                        AccountModel.id,
+                        ProfileModel.avatar,
+                        ProfileModel.first_name,
+                        ProfileModel.last_name,
+                    )
+                    .select_from(AccountModel)
+                    .join(ProfileModel, AccountModel.id == ProfileModel.user_id)
+                    .where(
+                        AccountModel.phone_number == str(phone_number),
+                        AccountModel.status == domain.AccountStatus.ACTIVE,
+                        AccountModel.role.in_(
+                            (
+                                domain.PlatformRole.COUNSELOR,
+                                domain.PlatformRole.ADMIN,
+                            )
+                        ),
+                    )
+                    .limit(1)
+                )
+            )
+            .tuples()
+            .one_or_none()
+        )
+        if row is None:
+            return None
+        user_id, avatar, first_name, last_name = row
+        if avatar is None:
+            return None
+        return UserProfileRecord(
+            user_id=domain.UserId(user_id),
+            avatar=avatar,
+            first_name=first_name,
+            last_name=last_name,
+        )
+
     async def get_active_profiles_by_ids(
         self,
         session: AsyncSession,

@@ -2,6 +2,7 @@ from .counselor_relations import CounselorRelations
 from .events import Events
 from .fastapi import FastAPI
 from .gamification import Gamification
+from .identity import Identity
 from .jwt import JWT
 from .notifications import Notifications
 from .otp import OTP
@@ -19,6 +20,7 @@ __all__ = [
     "Events",
     "FastAPI",
     "Gamification",
+    "Identity",
     "Notifications",
     "PostgreSQL",
     "Redis",

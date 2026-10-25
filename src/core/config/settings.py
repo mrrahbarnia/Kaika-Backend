@@ -23,6 +23,7 @@ class _ENVS(BaseSettings):
     STUDY_PLANNING: schemas.StudyPlanning = schemas.StudyPlanning()
     NOTIFICATIONS: schemas.Notifications = schemas.Notifications()
     COUNSELOR_RELATIONS: schemas.CounselorRelations = schemas.CounselorRelations()
+    IDENTITY: schemas.Identity = schemas.Identity()
     # COURSE: schemas.Course
 
 

@@ -96,6 +96,8 @@ payloads are public deployment contracts.
 All endpoints require Identity authentication. Students may create invitations for
 active counselors or administrators and list all their sent invitations, optionally
 filtered to one invitation status. Omitting the status filter returns every status.
+Students may cancel their pending invitations via
+`POST /v1/counselor-relations/invitations/{invitation_id}/cancel`.
 Counselors and administrators may list invitations addressed to their own user ID,
 optionally filtered to one invitation status. Omitting the filter returns every
 status.
