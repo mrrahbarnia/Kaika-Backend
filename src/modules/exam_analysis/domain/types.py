@@ -44,7 +44,6 @@ class QuestionReason(StrEnum):
     INSUFFICIENT_TEST_MASTERY = auto()
 
     # Skill related
-    TIME_SHORTAGE = auto()
     POOR_TIME_MANAGEMENT = auto()
     QUESTION_READING_OR_COMPREHENSION_ERROR = auto()
     SOLVING_OR_CALCULATION_ERROR = auto()
@@ -71,7 +70,6 @@ REASON_TO_CATEGORY: dict[QuestionReason, ReasonCategory] = {
     QuestionReason.INCOMPLETE_LEARNING: ReasonCategory.KNOWLEDGE,
     QuestionReason.FORGOTTEN: ReasonCategory.KNOWLEDGE,
     QuestionReason.INSUFFICIENT_TEST_MASTERY: ReasonCategory.KNOWLEDGE,
-    QuestionReason.TIME_SHORTAGE: ReasonCategory.SKILL,
     QuestionReason.POOR_TIME_MANAGEMENT: ReasonCategory.SKILL,
     QuestionReason.QUESTION_READING_OR_COMPREHENSION_ERROR: ReasonCategory.SKILL,
     QuestionReason.SOLVING_OR_CALCULATION_ERROR: ReasonCategory.SKILL,

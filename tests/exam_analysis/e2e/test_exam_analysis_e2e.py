@@ -505,7 +505,7 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                             "question_number": 3,
                             "topic_id": str(topic_catalog_id),
                             "response_status": "unanswered",
-                            "reason": "time_shortage",
+                            "reason": "poor_time_management",
                             "solution_understanding": "self_understood",
                         },
                         {
@@ -1240,7 +1240,7 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                             "question_number": 1,
                             "topic_id": str(topic_catalog_id),
                             "response_status": "unanswered",
-                            "reason": "time_shortage",
+                            "reason": "poor_time_management",
                             "solution_understanding": "self_understood",
                         }
                     ],

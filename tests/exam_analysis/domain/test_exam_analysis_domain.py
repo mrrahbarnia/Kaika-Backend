@@ -315,7 +315,6 @@ def test_question_reason_category_mapping() -> None:
         domain.QuestionReason.INSUFFICIENT_TEST_MASTERY.category
         is domain.ReasonCategory.KNOWLEDGE
     )
-    assert domain.QuestionReason.TIME_SHORTAGE.category is domain.ReasonCategory.SKILL
     assert (
         domain.QuestionReason.POOR_TIME_MANAGEMENT.category
         is domain.ReasonCategory.SKILL
@@ -718,7 +717,7 @@ def test_complete_succeeds_when_all_questions_analyzed() -> None:
         exam_subject_result_id=subj.id,
         question_number=3,
         response_status=domain.ResponseStatus.UNANSWERED,
-        reason=domain.QuestionReason.TIME_SHORTAGE,
+        reason=domain.QuestionReason.POOR_TIME_MANAGEMENT,
         topic_id=topic_2,
     )
     q4 = _question_analysis(
@@ -861,7 +860,7 @@ def test_report_generation_deterministic_distribution_and_tie_breaking() -> None
         exam_subject_result_id=subj1.id,
         question_number=2,
         response_status=domain.ResponseStatus.UNANSWERED,
-        reason=domain.QuestionReason.TIME_SHORTAGE,
+        reason=domain.QuestionReason.HESITATION_BETWEEN_OPTIONS,
         topic_id=topic_b,
     )
     analysis.upsert_questions(subject_id=sub1, incoming_questions=[q1, q2])
@@ -885,7 +884,7 @@ def test_report_generation_deterministic_distribution_and_tie_breaking() -> None
         exam_subject_result_id=subj2.id,
         question_number=3,
         response_status=domain.ResponseStatus.UNANSWERED,
-        reason=domain.QuestionReason.TIME_SHORTAGE,
+        reason=domain.QuestionReason.HESITATION_BETWEEN_OPTIONS,
         topic_id=topic_b,
     )
     q6 = _question_analysis(
@@ -920,7 +919,7 @@ def test_report_generation_deterministic_distribution_and_tie_breaking() -> None
     assert (
         reasons[domain.QuestionReason.SOLVING_OR_CALCULATION_ERROR.value] == 2
     )
-    assert reasons[domain.QuestionReason.TIME_SHORTAGE.value] == 2
+    assert reasons[domain.QuestionReason.HESITATION_BETWEEN_OPTIONS.value] == 2
     assert reasons[domain.QuestionReason.NOT_STUDIED.value] == 1
     assert reasons[domain.QuestionReason.POOR_TIME_MANAGEMENT.value] == 1
     assert reasons[domain.QuestionReason.STRESS_OR_ANXIETY.value] == 1
