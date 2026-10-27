@@ -126,6 +126,7 @@ class StudySession(AggregateRoot):
         if self.mode is StudySessionMode.TIMER:
             if self.planned_duration_minutes is None:
                 raise RuntimeError("timer session requires a planned duration")
+
             planned_end = self.started_at + timedelta(
                 minutes=self.planned_duration_minutes
             )

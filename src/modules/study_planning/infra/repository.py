@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
@@ -11,9 +12,14 @@ from sqlalchemy.orm import InstrumentedAttribute
 
 from .. import domain
 from .db_models import (
+    ActivityBlockDetailsPayload,
+    BlockDetailsPayload,
+    LearningBlockDetailsPayload,
+    QuestionsBlockDetailsPayload,
     StudyPlanBlockModel,
     StudyPlanModel,
     StudyPlanTodoModel,
+    VideoBlockDetailsPayload,
 )
 
 
@@ -40,8 +46,22 @@ class ReportTargetRecord:
     creator_id: domain.CreatorId
     plan_date: date
     source: domain.PlanSource
+    plan_id: domain.PlanId | None = None
     starts_at: datetime | None = None
     ends_at: datetime | None = None
+    catalog_id: domain.CatalogId | None = None
+    question_mode: domain.QuestionMode | None = None
+    has_existing_report: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class StudyBlockExecutionInfo:
+    plan_id: domain.PlanId
+    student_id: domain.StudentId
+    plan_date: date
+    block_kind: domain.BlockKind
+    catalog_id: domain.CatalogId
+    question_mode: domain.QuestionMode | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -135,15 +155,16 @@ class _BlockDetails:
     instructor_ids: tuple[domain.InstructorId, ...] = ()
 
 
-def _required_string(details: dict[str, object], key: str) -> str:
+def _required_string(details: Mapping[str, object], key: str) -> str:
     value = details.get(key)
     if not isinstance(value, str):
         raise domain.InvalidStudyPlan("block details are invalid")
+
     return value
 
 
 def _enum_value[E: StrEnum](
-    details: dict[str, object], key: str, enum_type: type[E]
+    details: Mapping[str, object], key: str, enum_type: type[E]
 ) -> E:
     try:
         return enum_type(_required_string(details, key))
@@ -151,21 +172,21 @@ def _enum_value[E: StrEnum](
         raise domain.InvalidStudyPlan("block details are invalid") from error
 
 
-def _catalog_id(details: dict[str, object]) -> domain.CatalogId:
+def _catalog_id(details: Mapping[str, object]) -> domain.CatalogId:
     try:
         return domain.CatalogId(UUID(_required_string(details, "catalog_id")))
     except ValueError as error:
         raise domain.InvalidStudyPlan("block catalog detail is invalid") from error
 
 
-def _note(details: dict[str, object]) -> str | None:
+def _note(details: Mapping[str, object]) -> str | None:
     value = details.get("note")
     if value is not None and not isinstance(value, str):
         raise domain.InvalidStudyPlan("block note detail is invalid")
     return value
 
 
-def _expect_keys(details: dict[str, object], keys: set[str]) -> None:
+def _expect_keys(details: Mapping[str, object], keys: set[str]) -> None:
     if set(details) != keys:
         raise domain.InvalidStudyPlan("block detail shape is invalid")
 
@@ -644,6 +665,108 @@ class StudyPlanRepo:
             return None
         return self.decode_block_details(block.kind, block.details).catalog_id
 
+    async def get_block_execution_info(
+        self, session: AsyncSession, block_id: domain.PlanBlockId
+    ) -> StudyBlockExecutionInfo | None:
+        """
+        SELECT
+            study_plans.id, study_plans.student_id, study_plans.plan_date,
+            study_plan_blocks.kind, study_plan_blocks.details
+        FROM study_plans
+        JOIN study_plan_blocks ON study_plan_blocks.plan_id = study_plans.id
+        WHERE study_plan_blocks.id = :block_id
+          AND study_plan_blocks.kind IN ('STUDY', 'REVIEW', 'VIDEO', 'QUESTIONS');
+        """
+        row = (
+            (
+                await session.execute(
+                    sa.select(
+                        StudyPlanModel.id,
+                        StudyPlanModel.student_id,
+                        StudyPlanModel.plan_date,
+                        StudyPlanBlockModel.kind,
+                        StudyPlanBlockModel.details,
+                    )
+                    .join(
+                        StudyPlanBlockModel,
+                        StudyPlanBlockModel.plan_id == StudyPlanModel.id,
+                    )
+                    .where(
+                        StudyPlanBlockModel.id == block_id,
+                        StudyPlanBlockModel.kind.in_(
+                            (
+                                domain.BlockKind.STUDY,
+                                domain.BlockKind.REVIEW,
+                                domain.BlockKind.VIDEO,
+                                domain.BlockKind.QUESTIONS,
+                            )
+                        ),
+                    )
+                )
+            )
+            .tuples()
+            .one_or_none()
+        )
+        if row is None:
+            return None
+
+        plan_id, student_id, plan_date, kind, details = row
+        return self._parse_block_execution_info(
+            plan_id=plan_id,
+            student_id=student_id,
+            plan_date=plan_date,
+            kind=kind,
+            details=details,
+        )
+
+    @staticmethod
+    def _parse_block_execution_info(
+        *,
+        plan_id: domain.PlanId,
+        student_id: domain.StudentId,
+        plan_date: date,
+        kind: domain.BlockKind,
+        details: BlockDetailsPayload,
+    ) -> StudyBlockExecutionInfo:
+        match kind:
+            case domain.BlockKind.QUESTIONS:
+                q_data = cast(QuestionsBlockDetailsPayload, details)
+                return StudyBlockExecutionInfo(
+                    plan_id=plan_id,
+                    student_id=student_id,
+                    plan_date=plan_date,
+                    block_kind=kind,
+                    catalog_id=domain.CatalogId(UUID(q_data["catalog_id"])),
+                    question_mode=domain.QuestionMode(q_data["question_mode"]),
+                )
+
+            case domain.BlockKind.STUDY | domain.BlockKind.REVIEW:
+                l_data = cast(LearningBlockDetailsPayload, details)
+                return StudyBlockExecutionInfo(
+                    plan_id=plan_id,
+                    student_id=student_id,
+                    plan_date=plan_date,
+                    block_kind=kind,
+                    catalog_id=domain.CatalogId(UUID(l_data["catalog_id"])),
+                    question_mode=None,
+                )
+
+            case domain.BlockKind.VIDEO:
+                v_data = cast(VideoBlockDetailsPayload, details)
+                return StudyBlockExecutionInfo(
+                    plan_id=plan_id,
+                    student_id=student_id,
+                    plan_date=plan_date,
+                    block_kind=kind,
+                    catalog_id=domain.CatalogId(UUID(v_data["catalog_id"])),
+                    question_mode=None,
+                )
+
+            case domain.BlockKind.ACTIVITY:
+                raise domain.InvalidStudyPlan(
+                    "activity blocks do not have execution telemetry"
+                )
+
     async def _insert_blocks(
         self, session: AsyncSession, plan: domain.StudyPlan
     ) -> None:
@@ -661,27 +784,31 @@ class StudyPlanRepo:
     def _block_values(
         plan: domain.StudyPlan, block: domain.PlanBlock
     ) -> dict[Any, Any]:
+        details: BlockDetailsPayload
         match block:
             case domain.ActivityBlock():
-                details: dict[str, object] = {
+                activity_payload: ActivityBlockDetailsPayload = {
                     "activity_type": block.activity_type.value,
                     "note": block.note,
                 }
+                details = activity_payload
             case domain.StudyBlock() | domain.ReviewBlock():
-                details = {
+                learning_payload: LearningBlockDetailsPayload = {
                     "catalog_id": str(block.catalog_id),
                     "material": block.material.value,
                     "resource_ids": [str(item) for item in block.resource_ids],
                     "note": block.note,
                 }
+                details = learning_payload
             case domain.VideoBlock():
-                details = {
+                video_payload: VideoBlockDetailsPayload = {
                     "catalog_id": str(block.catalog_id),
                     "instructor_ids": [str(item) for item in block.instructor_ids],
                     "note": block.note,
                 }
+                details = video_payload
             case domain.QuestionsBlock():
-                details = {
+                questions_payload: QuestionsBlockDetailsPayload = {
                     "catalog_id": str(block.catalog_id),
                     "question_type": block.question_type.value,
                     "question_mode": block.question_mode.value,
@@ -690,6 +817,7 @@ class StudyPlanRepo:
                     "resource_ids": [str(item) for item in block.resource_ids],
                     "note": block.note,
                 }
+                details = questions_payload
             case _:
                 raise ValueError("Invalid block kind")
 
@@ -703,7 +831,7 @@ class StudyPlanRepo:
         }
 
     @staticmethod
-    def _resource_ids(details: dict[str, object]) -> tuple[domain.ResourceId, ...]:
+    def _resource_ids(details: Mapping[str, object]) -> tuple[domain.ResourceId, ...]:
         values = details.get("resource_ids", [])
         if not _is_string_list(values):
             raise domain.InvalidStudyPlan("block resource details are invalid")
@@ -716,7 +844,7 @@ class StudyPlanRepo:
 
     @staticmethod
     def _instructor_ids(
-        details: dict[str, object],
+        details: Mapping[str, object],
     ) -> tuple[domain.InstructorId, ...]:
         values = details.get("instructor_ids", [])
         if not _is_string_list(values):
@@ -732,7 +860,7 @@ class StudyPlanRepo:
     def decode_block_details(
         cls,
         kind: domain.BlockKind,
-        details: dict[str, object],
+        details: BlockDetailsPayload,
     ) -> _BlockDetails:
         note = _note(details)
         if kind is domain.BlockKind.ACTIVITY:
@@ -1202,8 +1330,9 @@ class StudyPlanReportRepo:
     ) -> ReportTargetRecord | None:
         """
         SELECT
-            study_plans.student_id, study_plans.creator_id, study_plans.plan_date,
-            study_plans.source, study_plan_blocks.starts_at, study_plan_blocks.ends_at
+            study_plans.id, study_plans.student_id, study_plans.creator_id, study_plans.plan_date,
+            study_plans.source, study_plan_blocks.starts_at, study_plan_blocks.ends_at,
+            study_plan_blocks.details, study_plan_blocks.report
         FROM study_plans
         JOIN study_plan_blocks ON study_plan_blocks.plan_id = study_plans.id
         WHERE study_plan_blocks.id = :block_id
@@ -1213,12 +1342,15 @@ class StudyPlanReportRepo:
             (
                 await session.execute(
                     sa.select(
+                        StudyPlanModel.id,
                         StudyPlanModel.student_id,
                         StudyPlanModel.creator_id,
                         StudyPlanModel.plan_date,
                         StudyPlanModel.source,
                         StudyPlanBlockModel.starts_at,
                         StudyPlanBlockModel.ends_at,
+                        StudyPlanBlockModel.details,
+                        StudyPlanBlockModel.report,
                     )
                     .join(
                         StudyPlanBlockModel,
@@ -1235,14 +1367,34 @@ class StudyPlanReportRepo:
         )
         if row is None:
             return None
-        student_id, creator_id, plan_date, source, starts_at, ends_at = row
+        (
+            plan_id,
+            student_id,
+            creator_id,
+            plan_date,
+            source,
+            starts_at,
+            ends_at,
+            details,
+            report,
+        ) = row
+        q_data = cast(QuestionsBlockDetailsPayload, details)
+        catalog_id = domain.CatalogId(UUID(q_data["catalog_id"]))
+        question_mode = domain.QuestionMode(q_data["question_mode"])
+        has_existing_report = (
+            isinstance(report, dict) and report.get("question_result") is not None
+        )
         return ReportTargetRecord(
             student_id=student_id,
             creator_id=creator_id,
             plan_date=plan_date,
             source=source,
+            plan_id=plan_id,
             starts_at=starts_at,
             ends_at=ends_at,
+            catalog_id=catalog_id,
+            question_mode=question_mode,
+            has_existing_report=has_existing_report,
         )
 
     @staticmethod

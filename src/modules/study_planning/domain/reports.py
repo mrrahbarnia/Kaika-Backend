@@ -3,18 +3,8 @@ from enum import StrEnum, auto
 
 from src.shared.const import AggregateRoot
 
-from . import errors, types
+from . import errors, events, types
 from .plan import TEHRAN
-
-
-class QuestionOutcomeReason(StrEnum):
-    CARELESSNESS = auto()
-    CONCEPTUAL_WEAKNESS = auto()
-    FORGETFULNESS = auto()
-    CALCULATION_PROBLEM = auto()
-    TIME_SHORTAGE = auto()
-    OPTION_HESITATION = auto()
-    OTHER = auto()
 
 
 class LearningIncompleteReason(StrEnum):
@@ -39,7 +29,7 @@ def _validate_note(note: str | None, name: str) -> None:
 
 
 def _validate_other_note(
-    reason: QuestionOutcomeReason | LearningIncompleteReason | None,
+    reason: types.QuestionOutcomeReason | LearningIncompleteReason | None,
     note: str | None,
     name: str,
     *,
@@ -47,12 +37,16 @@ def _validate_other_note(
 ) -> None:
     _validate_note(note, name)
     if (note is not None) and (
-        reason not in (QuestionOutcomeReason.OTHER, LearningIncompleteReason.OTHER)
+        reason
+        not in (types.QuestionOutcomeReason.OTHER, LearningIncompleteReason.OTHER)
     ):
         raise errors.InvalidStudyPlanReport(f"{name} is allowed only for OTHER")
     if (
         required_when_other
-        and (reason in (QuestionOutcomeReason.OTHER, LearningIncompleteReason.OTHER))
+        and (
+            reason
+            in (types.QuestionOutcomeReason.OTHER, LearningIncompleteReason.OTHER)
+        )
         and (note is None)
     ):
         raise errors.InvalidStudyPlanReport(f"{name} is required for OTHER")
@@ -192,12 +186,17 @@ class QuestionResult(AggregateRoot):
         actual_question_count: int,
         wrong_question_count: int,
         unanswered_question_count: int,
-        wrong_reason: QuestionOutcomeReason | None,
-        unanswered_reason: QuestionOutcomeReason | None,
+        wrong_reason: types.QuestionOutcomeReason | None,
+        unanswered_reason: types.QuestionOutcomeReason | None,
         wrong_reason_other_note: str | None,
         unanswered_reason_other_note: str | None,
         note: str | None,
         at: datetime,
+        plan_id: types.PlanId | None = None,
+        plan_date: date | None = None,
+        catalog_id: types.CatalogId | None = None,
+        question_mode: types.QuestionMode | None = None,
+        is_revision: bool = False,
     ) -> None:
         super().__init__()
         if (
@@ -236,10 +235,40 @@ class QuestionResult(AggregateRoot):
         self.unanswered_reason_other_note = unanswered_reason_other_note
         self.note = note
         self.updated_at = at
+        self.plan_id = plan_id
+        self.plan_date = plan_date
+        self.catalog_id = catalog_id
+        self.question_mode = question_mode
+        self.is_revision = is_revision
+
+        if (
+            plan_id is not None
+            and plan_date is not None
+            and catalog_id is not None
+            and question_mode is not None
+        ):
+            self._record(
+                events.QuestionReportSubmitted(
+                    plan_id=plan_id,
+                    block_id=block_id,
+                    student_id=student_id,
+                    plan_date=plan_date,
+                    catalog_id=catalog_id,
+                    question_mode=question_mode,
+                    actual_question_count=actual_question_count,
+                    correct_question_count=self.correct_question_count,
+                    wrong_question_count=wrong_question_count,
+                    unanswered_question_count=unanswered_question_count,
+                    wrong_reason=wrong_reason,
+                    unanswered_reason=unanswered_reason,
+                    is_revision=is_revision,
+                    occurred_at=at,
+                )
+            )
 
     @staticmethod
     def _validate_reason(
-        count: int, reason: QuestionOutcomeReason | None, name: str
+        count: int, reason: types.QuestionOutcomeReason | None, name: str
     ) -> None:
         if (count > 0) != (reason is not None):
             raise errors.InvalidStudyPlanReport(

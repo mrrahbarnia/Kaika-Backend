@@ -8,10 +8,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import domain
 from .db_models import (
+    ActivityBlockDetailsPayload,
+    BlockDetailsPayload,
     FavoriteStudyPlanBlockModel,
     FavoriteStudyPlanModel,
     FavoriteStudyPlanOwnerModel,
     FavoriteStudyPlanTodoModel,
+    LearningBlockDetailsPayload,
+    QuestionsBlockDetailsPayload,
+    VideoBlockDetailsPayload,
 )
 from .repository import StudyPlanRepo
 
@@ -257,28 +262,34 @@ class FavoriteStudyPlanRepo:
             await session.execute(sa.insert(FavoriteStudyPlanBlockModel).values(blocks))
 
     @staticmethod
-    def _block_details(block: domain.FavoriteBlock) -> dict[str, object]:
+    def _block_details(block: domain.FavoriteBlock) -> BlockDetailsPayload:
         if block.kind is domain.BlockKind.ACTIVITY:
             if block.activity_type is None:
                 raise domain.InvalidStudyPlan("favorite activity detail is invalid")
-            return {"activity_type": block.activity_type.value, "note": block.note}
+            activity_payload: ActivityBlockDetailsPayload = {
+                "activity_type": block.activity_type.value,
+                "note": block.note,
+            }
+            return activity_payload
         if block.kind in (domain.BlockKind.STUDY, domain.BlockKind.REVIEW):
             if block.catalog_id is None or block.material is None:
                 raise domain.InvalidStudyPlan("favorite material detail is invalid")
-            return {
+            learning_payload: LearningBlockDetailsPayload = {
                 "catalog_id": str(block.catalog_id),
                 "material": block.material.value,
                 "resource_ids": [str(item) for item in block.resource_ids],
                 "note": block.note,
             }
+            return learning_payload
         if block.kind is domain.BlockKind.VIDEO:
             if block.catalog_id is None:
                 raise domain.InvalidStudyPlan("favorite video detail is invalid")
-            return {
+            video_payload: VideoBlockDetailsPayload = {
                 "catalog_id": str(block.catalog_id),
                 "instructor_ids": [str(item) for item in block.instructor_ids],
                 "note": block.note,
             }
+            return video_payload
         if block.kind is domain.BlockKind.QUESTIONS:
             if (
                 block.catalog_id is None
@@ -287,7 +298,7 @@ class FavoriteStudyPlanRepo:
                 or block.question_origin is None
             ):
                 raise domain.InvalidStudyPlan("favorite question detail is invalid")
-            return {
+            questions_payload: QuestionsBlockDetailsPayload = {
                 "catalog_id": str(block.catalog_id),
                 "question_type": block.question_type.value,
                 "question_mode": block.question_mode.value,
@@ -296,7 +307,8 @@ class FavoriteStudyPlanRepo:
                 "resource_ids": [str(item) for item in block.resource_ids],
                 "note": block.note,
             }
-        return {"note": block.note}
+            return questions_payload
+        raise domain.InvalidStudyPlan("favorite block kind is invalid")
 
     async def _load(
         self, session: AsyncSession, root: FavoriteStudyPlanModel

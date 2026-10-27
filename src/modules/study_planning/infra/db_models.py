@@ -1,4 +1,5 @@
 from datetime import date, datetime, time
+from typing import TypedDict
 
 import sqlalchemy as sa
 import sqlalchemy.orm as so
@@ -7,6 +8,42 @@ from sqlalchemy.dialects.postgresql import BIGINT, JSONB
 from src.shared.infra import BaseModel
 
 from .. import domain
+
+
+class ActivityBlockDetailsPayload(TypedDict):
+    activity_type: str
+    note: str | None
+
+
+class LearningBlockDetailsPayload(TypedDict):
+    catalog_id: str
+    material: str
+    resource_ids: list[str]
+    note: str | None
+
+
+class VideoBlockDetailsPayload(TypedDict):
+    catalog_id: str
+    instructor_ids: list[str]
+    note: str | None
+
+
+class QuestionsBlockDetailsPayload(TypedDict):
+    catalog_id: str
+    question_type: str
+    question_mode: str
+    question_origin: str
+    suggested_question_count: int | None
+    resource_ids: list[str]
+    note: str | None
+
+
+type BlockDetailsPayload = (
+    ActivityBlockDetailsPayload
+    | LearningBlockDetailsPayload
+    | VideoBlockDetailsPayload
+    | QuestionsBlockDetailsPayload
+)
 
 _BLOCK_DETAILS_CHECK = """
 (kind = 'ACTIVITY'
@@ -290,7 +327,7 @@ class FavoriteStudyPlanBlockModel(BaseModel):
     start_time: so.Mapped[time] = so.mapped_column(sa.Time)
     end_time: so.Mapped[time] = so.mapped_column(sa.Time)
     kind: so.Mapped[domain.BlockKind] = so.mapped_column(sa.Enum(domain.BlockKind))
-    details: so.Mapped[dict[str, object]] = so.mapped_column(JSONB)
+    details: so.Mapped[BlockDetailsPayload] = so.mapped_column(JSONB)
 
 
 class StudyPlanTodoModel(BaseModel):
@@ -363,5 +400,5 @@ class StudyPlanBlockModel(BaseModel):
     starts_at: so.Mapped[datetime]
     ends_at: so.Mapped[datetime]
     kind: so.Mapped[domain.BlockKind] = so.mapped_column(sa.Enum(domain.BlockKind))
-    details: so.Mapped[dict[str, object]] = so.mapped_column(JSONB)
+    details: so.Mapped[BlockDetailsPayload] = so.mapped_column(JSONB)
     report: so.Mapped[dict[str, object] | None] = so.mapped_column(JSONB)

@@ -131,6 +131,12 @@ src/modules/<module>/
 - Prefer Class Table Inheritance (CTI) with 1:1 extension tables over Single Table Inheritance (STI) with sparse or nullable columns whenever domain entities have distinct role specializations or polymorphic variants with disjoint attributes. The base table stores identity and common attributes, preserving database-enforced foreign key integrity for polymorphic child tables (such as transactions, achievements, or activity logs). Dedicated 1:1 role extension tables hold specialized state, enforce non-null invariants and check constraints, and eliminate cross-role column contamination.
 - ORM classes are database mappings, not mutable application state. Repositories must use explicit SQLAlchemy statements for inserts, selects, updates, and deletes; do not use `session.add()`, `session.add_all()`, or identity-map attribute mutation. Select explicit columns for small result shapes. When conversion to a domain object or application record requires more than four mapped columns, select or return the mapped SQLAlchemy model as one typed row shape, then map it without mutating it.
 - Pass model-column keyed dictionaries to SQLAlchemy writes, for example `.values({Model.field: value})` and `.on_conflict_do_update(set_={Model.field: value})`. Do not use keyword arguments or string field names for persisted values.
+- ORM column definitions must rely strictly on SQLAlchemy 2.0 type-driven nullability inference: use `Mapped[T]` for non-nullable columns and `Mapped[T | None]` for nullable columns. Do not explicitly pass `nullable=False` or `nullable=True` to `mapped_column()`.
+- Do not set python `default=None` on nullable columns (`Mapped[T | None]`); SQLAlchemy naturally evaluates omitted columns to SQL `NULL`.
+- Separate Python `default` from `server_default`: use Python `default=...` for static constants and domain enum members (such as `default=0`, `default=False`, or `default=MyStatus.PENDING`), and reserve `server_default` strictly for dynamic SQL expressions/functions such as timestamp tracking (`server_default=sa.func.now()`).
+- In ORM models inheriting `MappedAsDataclass`, order all columns without Python defaults (including primary keys, foreign keys, server-default timestamps, and nullable columns without defaults) before any columns declaring a Python `default=...` to avoid Python dataclass parameter ordering errors.
+- Avoid attribute name shadowing with standard library types in ORM models: when a column is named `date`, import `datetime as dt` and annotate as `date: Mapped[dt.date] = mapped_column(sa.Date)` rather than `date: Mapped[date]`.
+- For descending multi-column index definitions in `__table_args__`, specify descending columns with `sa.text("<column_name> DESC")` rather than `sa.column(...).desc()`.
 - Name repository creation and mutation methods `add` and `update`. Prefer one `get_by_id` with an optional keyword-only `DBLock` only when an explicitly approved locking workflow needs it; ordinary reads and read-before-write workflows do not receive an active lock by default.
 - Explicit Core/ORM DML executed with `session.execute()` must not be followed by a redundant `flush()`. Use `flush()` only when a concrete unit-of-work synchronization requirement exists.
 - When `AsyncSession.execute()` returns rows containing selected columns or entities and callers unpack or index those values, call `.tuples()` before terminal methods such as `.all()`, `.one()`, or `.one_or_none()` so the row elements retain their static types. Do not rely on untyped `Row` iteration or `Row.tuple()`. For a single selected entity or column, prefer `scalars()` or `scalar()` unless the code must distinguish no row from a row containing SQL `NULL`.
@@ -223,3 +229,10 @@ theoretically cleaner but different pattern.
 3. Proactively ask clarifying questions using interactive questions before writing a plan.
 4. Present a comprehensive plan in an artifact document with feedback requested.
 5. Wait for explicit user confirmation (the "Proceed" action) before writing or editing code.
+
+## Collaboration & Engineering Peer Persona
+
+- Act as a senior technical colleague and thought partner: do not blindly accept ideas, and never reject ideas without concrete, objective technical reasons.
+- Critically evaluate all design, schema, and architectural suggestions against Kaika's domain boundaries, PostgreSQL performance, typing rigor, and concurrency guarantees.
+- When pushing back, explicitly explain the root issue, trade-offs, and failure modes, and always propose constructive, well-reasoned alternatives.
+- When an approach is sound and aligns with project invariants, endorse it with clear technical justification.

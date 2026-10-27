@@ -8,10 +8,7 @@ from src.shared.const import AggregateRoot
 from . import errors, types
 from .plan import (
     ActivityType,
-    BlockKind,
-    QuestionMode,
     QuestionOrigin,
-    QuestionType,
     StudyMaterial,
     TodoKind,
 )
@@ -56,14 +53,14 @@ class FavoriteTodo:
 @dataclass(frozen=True, kw_only=True)
 class FavoriteBlock:
     block_id: types.FavoritePlanBlockId
-    kind: BlockKind
+    kind: types.BlockKind
     start_time: ClockTime
     end_time: ClockTime
     activity_type: ActivityType | None = None
     catalog_id: types.CatalogId | None = None
     material: StudyMaterial | None = None
-    question_type: QuestionType | None = None
-    question_mode: QuestionMode | None = None
+    question_type: types.QuestionType | None = None
+    question_mode: types.QuestionMode | None = None
     question_origin: QuestionOrigin | None = None
     suggested_question_count: int | None = None
     resource_ids: tuple[types.ResourceId, ...] = ()
@@ -77,18 +74,23 @@ class FavoriteBlock:
             raise errors.InvalidStudyPlan(
                 "favorite blocks must have a positive duration"
             )
+
         if self.note is not None and not self.note.strip():
             raise errors.InvalidStudyPlan("favorite block note must not be blank")
+
         if (
             self.suggested_question_count is not None
             and self.suggested_question_count <= 0
         ):
             raise errors.InvalidStudyPlan("suggested question count must be positive")
+
         if len(set(self.resource_ids)) != len(self.resource_ids):
             raise errors.InvalidStudyPlan("favorite resources must be unique")
+
         if len(set(self.instructor_ids)) != len(self.instructor_ids):
             raise errors.InvalidStudyPlan("favorite instructors must be unique")
-        if self.kind is BlockKind.ACTIVITY:
+
+        if self.kind is types.BlockKind.ACTIVITY:
             if (
                 self.activity_type is None
                 or self.catalog_id is not None
@@ -103,7 +105,8 @@ class FavoriteBlock:
                 raise errors.InvalidStudyPlan(
                     "activity favorite block detail is invalid"
                 )
-        elif self.kind in (BlockKind.STUDY, BlockKind.REVIEW):
+
+        elif self.kind in (types.BlockKind.STUDY, types.BlockKind.REVIEW):
             if (
                 self.activity_type is not None
                 or self.catalog_id is None
@@ -117,6 +120,7 @@ class FavoriteBlock:
                 raise errors.InvalidStudyPlan(
                     "learning favorite block detail is invalid"
                 )
+
             if (
                 self.material is not StudyMaterial.SUPPLEMENTARY_BOOK_LESSON
                 and self.resource_ids
@@ -124,7 +128,8 @@ class FavoriteBlock:
                 raise errors.InvalidStudyPlan(
                     "only supplementary-book favorites accept resources"
                 )
-        elif self.kind is BlockKind.VIDEO:
+
+        elif self.kind is types.BlockKind.VIDEO:
             if (
                 self.activity_type is not None
                 or self.catalog_id is None
@@ -136,7 +141,8 @@ class FavoriteBlock:
                 or self.resource_ids
             ):
                 raise errors.InvalidStudyPlan("video favorite block detail is invalid")
-        elif self.kind is BlockKind.QUESTIONS:
+
+        elif self.kind is types.BlockKind.QUESTIONS:
             if (
                 self.activity_type is not None
                 or self.catalog_id is None
@@ -149,6 +155,7 @@ class FavoriteBlock:
                 raise errors.InvalidStudyPlan(
                     "question favorite block detail is invalid"
                 )
+
             if (
                 self.question_origin is not QuestionOrigin.SUPPLEMENTARY_BOOK_LESSON
                 and self.resource_ids
@@ -156,6 +163,7 @@ class FavoriteBlock:
                 raise errors.InvalidStudyPlan(
                     "only supplementary-book questions accept resources"
                 )
+
         else:
             raise errors.InvalidStudyPlan("favorite block kind is invalid")
 

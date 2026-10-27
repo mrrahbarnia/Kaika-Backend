@@ -23,14 +23,6 @@ class TodoKind(StrEnum):
     OTHER = auto()
 
 
-class BlockKind(StrEnum):
-    ACTIVITY = auto()
-    STUDY = auto()
-    REVIEW = auto()
-    VIDEO = auto()
-    QUESTIONS = auto()
-
-
 class ActivityType(StrEnum):
     SCHOOL = auto()
     CLASS = auto()
@@ -45,18 +37,6 @@ class StudyMaterial(StrEnum):
     TEXTBOOK = auto()
     SUPPLEMENTARY_BOOK_LESSON = auto()
     CLASS_NOTES = auto()
-
-
-class QuestionType(StrEnum):
-    TEST = auto()
-    DESCRIPTIVE = auto()
-
-
-class QuestionMode(StrEnum):
-    EDUCATIONAL = auto()
-    PRACTICE = auto()
-    TIMED = auto()
-    EXAM = auto()
 
 
 class QuestionOrigin(StrEnum):
@@ -181,8 +161,8 @@ class ActivityBlock:
         _validate_note(self.note)
 
     @property
-    def kind(self) -> BlockKind:
-        return BlockKind.ACTIVITY
+    def kind(self) -> types.BlockKind:
+        return types.BlockKind.ACTIVITY
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -201,8 +181,8 @@ class StudyBlock:
         _validate_resources(self.material, self.resource_ids)
 
     @property
-    def kind(self) -> BlockKind:
-        return BlockKind.STUDY
+    def kind(self) -> types.BlockKind:
+        return types.BlockKind.STUDY
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -221,8 +201,8 @@ class ReviewBlock:
         _validate_resources(self.material, self.resource_ids)
 
     @property
-    def kind(self) -> BlockKind:
-        return BlockKind.REVIEW
+    def kind(self) -> types.BlockKind:
+        return types.BlockKind.REVIEW
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -240,8 +220,8 @@ class VideoBlock:
         _validate_unique_ids(self.instructor_ids, "video instructors must be unique")
 
     @property
-    def kind(self) -> BlockKind:
-        return BlockKind.VIDEO
+    def kind(self) -> types.BlockKind:
+        return types.BlockKind.VIDEO
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -250,8 +230,8 @@ class QuestionsBlock:
     starts_at: datetime
     ends_at: datetime
     catalog_id: types.CatalogId
-    question_type: QuestionType
-    question_mode: QuestionMode
+    question_type: types.QuestionType
+    question_mode: types.QuestionMode
     question_origin: QuestionOrigin
     suggested_question_count: int | None = None
     resource_ids: tuple[types.ResourceId, ...] = ()
@@ -275,8 +255,8 @@ class QuestionsBlock:
             )
 
     @property
-    def kind(self) -> BlockKind:
-        return BlockKind.QUESTIONS
+    def kind(self) -> types.BlockKind:
+        return types.BlockKind.QUESTIONS
 
 
 type LearningBlock = StudyBlock | ReviewBlock | VideoBlock | QuestionsBlock

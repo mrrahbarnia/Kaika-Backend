@@ -126,6 +126,11 @@ class StudyPlanReportService:
                 unanswered_reason_other_note=command.unanswered_reason_other_note,
                 note=command.note,
                 at=at,
+                plan_id=target.plan_id,
+                plan_date=target.plan_date,
+                catalog_id=target.catalog_id,
+                question_mode=target.question_mode,
+                is_revision=target.has_existing_report,
             )
             await self._repo.upsert_question_result(session, result)
             await self._write(session, result)
