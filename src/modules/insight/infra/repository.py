@@ -27,7 +27,7 @@ class InsightReportRecord:
     period_start_date: dt.date
     period_end_date: dt.date
     status: domain.InsightReportStatus
-    evidence_payload: dict[str, Any]
+    evidence_payload: domain.StructuredReportDict
     narrative_text: str | None
     has_habit_telemetry: bool
     reviewed_by_user_id: domain.UserId | None
@@ -146,7 +146,7 @@ class PostgresInsightRepository:
         period_start_date: dt.date,
         period_end_date: dt.date,
         status: domain.InsightReportStatus,
-        evidence_payload: dict[str, Any],
+        evidence_payload: domain.StructuredReportDict,
         has_habit_telemetry: bool,
         exam_analysis_ids: tuple[domain.ExamAnalysisId, ...],
         narrative_text: str | None = None,
@@ -870,3 +870,173 @@ class PostgresInsightRepository:
         )
         result = await session.execute(stmt)
         return int(result.scalar_one_or_none() or 0)
+
+    async def get_active_student_ids_in_period(
+        self,
+        session: AsyncSession,
+        *,
+        start_date: dt.date,
+        end_date: dt.date,
+    ) -> list[domain.UserId]:
+        stmt = (
+            sa.select(DailyTelemetryModel.student_id)
+            .where(
+                DailyTelemetryModel.date >= start_date,
+                DailyTelemetryModel.date <= end_date,
+            )
+            .distinct()
+        )
+        result = await session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def batch_get_telemetry_for_students(
+        self,
+        session: AsyncSession,
+        *,
+        student_ids: list[domain.UserId],
+        start_date: dt.date,
+        end_date: dt.date,
+    ) -> dict[domain.UserId, list[domain.HabitTelemetrySnapshot]]:
+        if not student_ids:
+            return {}
+
+        stmt = (
+            sa.select(
+                DailyTelemetryModel.student_id,
+                DailyTelemetryModel.catalog_id,
+                sa.func.sum(DailyTelemetryModel.planned_minutes).label(
+                    "planned_minutes"
+                ),
+                sa.func.sum(DailyTelemetryModel.actual_minutes).label(
+                    "actual_minutes"
+                ),
+                sa.func.sum(DailyTelemetryModel.unplanned_minutes).label(
+                    "unplanned_minutes"
+                ),
+                sa.func.sum(DailyTelemetryModel.study_minutes).label(
+                    "study_minutes"
+                ),
+                sa.func.sum(DailyTelemetryModel.review_minutes).label(
+                    "review_minutes"
+                ),
+                sa.func.sum(DailyTelemetryModel.video_minutes).label(
+                    "video_minutes"
+                ),
+                sa.func.sum(DailyTelemetryModel.timed_question_minutes).label(
+                    "timed_question_minutes"
+                ),
+                sa.func.sum(
+                    DailyTelemetryModel.practice_question_minutes
+                ).label("practice_question_minutes"),
+                sa.func.sum(
+                    DailyTelemetryModel.educational_question_minutes
+                ).label("educational_question_minutes"),
+                sa.func.sum(
+                    DailyTelemetryModel.exam_question_minutes
+                ).label("exam_question_minutes"),
+                sa.func.sum(
+                    DailyTelemetryModel.question_blocks_executed_count
+                ).label("question_blocks_executed_count"),
+            )
+            .where(
+                DailyTelemetryModel.student_id.in_(student_ids),
+                DailyTelemetryModel.date >= start_date,
+                DailyTelemetryModel.date <= end_date,
+            )
+            .group_by(
+                DailyTelemetryModel.student_id, DailyTelemetryModel.catalog_id
+            )
+        )
+        result = await session.execute(stmt)
+        rows = result.tuples().all()
+
+        mapped: dict[domain.UserId, list[domain.HabitTelemetrySnapshot]] = {
+            s_id: [] for s_id in student_ids
+        }
+        for row in rows:
+            student_id = row[0]
+            snapshot = domain.HabitTelemetrySnapshot(
+                catalog_id=row[1],
+                planned_minutes=int(row[2] or 0),
+                actual_minutes=int(row[3] or 0),
+                unplanned_minutes=int(row[4] or 0),
+                study_minutes=int(row[5] or 0),
+                review_minutes=int(row[6] or 0),
+                video_minutes=int(row[7] or 0),
+                timed_question_minutes=int(row[8] or 0),
+                practice_question_minutes=int(row[9] or 0),
+                educational_question_minutes=int(row[10] or 0),
+                exam_question_minutes=int(row[11] or 0),
+                question_blocks_executed_count=int(row[12] or 0),
+            )
+            if student_id in mapped:
+                mapped[student_id].append(snapshot)
+            else:
+                mapped[student_id] = [snapshot]
+        return mapped
+
+    async def batch_add_reports(
+        self,
+        session: AsyncSession,
+        *,
+        reports: list[domain.InsightReport],
+    ) -> None:
+        if not reports:
+            return
+
+        report_rows: list[dict[Any, Any]] = [
+            {
+                InsightReportModel.id: r.id,
+                InsightReportModel.student_id: r.student_id,
+                InsightReportModel.period_start_date: r.period_start_date,
+                InsightReportModel.period_end_date: r.period_end_date,
+                InsightReportModel.status: r.status,
+                InsightReportModel.evidence_payload: r.evidence_payload,
+                InsightReportModel.narrative_text: r.narrative_text,
+                InsightReportModel.has_habit_telemetry: r.has_habit_telemetry,
+                InsightReportModel.reviewed_by_user_id: r.reviewed_by_user_id,
+                InsightReportModel.counselor_reviewed_at: r.counselor_reviewed_at,
+                InsightReportModel.published_at: r.published_at,
+            }
+            for r in reports
+        ]
+        stmt = pg_insert(InsightReportModel).values(report_rows)
+        await session.execute(stmt)
+
+        exam_rows: list[dict[Any, Any]] = []
+        for r in reports:
+            for exam_id in r.exam_analysis_ids:
+                exam_rows.append(
+                    {
+                        InsightReportExamModel.report_id: r.id,
+                        InsightReportExamModel.exam_analysis_id: exam_id,
+                    }
+                )
+        if exam_rows:
+            exams_stmt = pg_insert(InsightReportExamModel).values(exam_rows)
+            await session.execute(exams_stmt)
+
+    async def update_report_evidence_and_narrative(
+        self,
+        session: AsyncSession,
+        *,
+        id: domain.InsightReportId,
+        status: domain.InsightReportStatus,
+        evidence_payload: domain.StructuredReportDict,
+        narrative_text: str,
+        published_at: datetime | None = None,
+    ) -> None:
+        values_dict: dict[Any, Any] = {
+            InsightReportModel.status: status,
+            InsightReportModel.evidence_payload: evidence_payload,
+            InsightReportModel.narrative_text: narrative_text,
+        }
+        if published_at is not None:
+            values_dict[InsightReportModel.published_at] = published_at
+
+        stmt = (
+            sa.update(InsightReportModel)
+            .where(InsightReportModel.id == id)
+            .values(values_dict)
+        )
+        await session.execute(stmt)

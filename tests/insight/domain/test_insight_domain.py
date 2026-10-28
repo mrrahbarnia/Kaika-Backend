@@ -1,0 +1,638 @@
+from datetime import UTC, date, datetime
+from uuid import uuid4
+
+import pytest
+
+from src.modules.insight import domain
+
+NOW = datetime(2026, 10, 27, 12, 0, tzinfo=UTC)
+START_DATE = date(2026, 10, 1)
+END_DATE = date(2026, 10, 14)
+
+
+def make_subject_snapshot(
+    *,
+    catalog_id: domain.CatalogId | None = None,
+    total_questions: int = 20,
+    correct_count: int = 15,
+    wrong_count: int = 4,
+    unanswered_count: int = 1,
+    accuracy_rate: float = 0.75,
+    reasons_count: dict[str, int] | None = None,
+    subject_weight: float = 1.0,
+) -> domain.ExamSubjectSnapshot:
+    return domain.ExamSubjectSnapshot(
+        catalog_id=catalog_id or domain.CatalogId(uuid4()),
+        total_questions=total_questions,
+        correct_count=correct_count,
+        wrong_count=wrong_count,
+        unanswered_count=unanswered_count,
+        accuracy_rate=accuracy_rate,
+        reasons_count=reasons_count if reasons_count is not None else {},
+        subject_weight=subject_weight,
+    )
+
+
+def make_habit_snapshot(
+    *,
+    catalog_id: domain.CatalogId | None = None,
+    planned_minutes: int = 120,
+    actual_minutes: int = 110,
+    study_minutes: int = 60,
+    review_minutes: int = 20,
+    video_minutes: int = 0,
+    timed_question_minutes: int = 10,
+    practice_question_minutes: int = 20,
+) -> domain.HabitTelemetrySnapshot:
+    return domain.HabitTelemetrySnapshot(
+        catalog_id=catalog_id or domain.CatalogId(uuid4()),
+        planned_minutes=planned_minutes,
+        actual_minutes=actual_minutes,
+        study_minutes=study_minutes,
+        review_minutes=review_minutes,
+        video_minutes=video_minutes,
+        timed_question_minutes=timed_question_minutes,
+        practice_question_minutes=practice_question_minutes,
+    )
+
+
+def make_structured_payload() -> domain.StructuredReportPayload:
+    cat_id = domain.CatalogId(uuid4())
+    chart = domain.ChartPayload(
+        chart_type=domain.ChartType.RATIO_COMPARISON,
+        student_value=12.0,
+        recommended_value=35.0,
+        unit="PERCENT",
+        labels=("شما", "پیشنهادی"),
+        data_points=(12.0, 35.0),
+    )
+    metrics_map: dict[str, float | int | str] = {"delta": 5.0}
+    evidence = domain.EvidenceCard(
+        chart=chart,
+        metrics=metrics_map,
+        historical_comparison="بهبود نسبت به دوره قبل",
+    )
+    recommendation = domain.RecommendationCard(
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        confidence_level=domain.ConfidenceLevel.CONFIRMED,
+        repetition_count=2,
+        action_text="اضافه کردن ۱ باکس تست زمان‌دار",
+        target_block_count=1,
+    )
+    section = domain.InsightReportSection(
+        section_id="speed_deficit_1",
+        category=domain.InsightCategory.BOTTLENECK,
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+        headline="کنترل زمان",
+        narrative="توضیحات عملکرد",
+        evidence=evidence,
+        recommendation=recommendation,
+    )
+    summary = domain.ReportSummaryPayload(
+        total_superpowers=0,
+        total_bottlenecks=1,
+        has_habit_telemetry=True,
+    )
+    return domain.StructuredReportPayload(
+        general_narrative="علی جان، روند پیشرفت دو هفته اخیر شما قابل تقدیر است.",
+        summary=summary,
+        sections=(section,),
+    )
+
+
+def make_empty_evidence() -> domain.StructuredReportDict:
+    return {
+        "general_narrative": "",
+        "summary": {
+            "total_superpowers": 0,
+            "total_bottlenecks": 0,
+            "has_habit_telemetry": True,
+        },
+        "sections": [],
+    }
+
+
+# ==========================================
+# 1. Directional Delta & Heuristic Rules Tests
+# ==========================================
+
+
+def test_directional_deltas_without_previous_exam() -> None:
+    current = make_subject_snapshot(wrong_count=4, subject_weight=2.0)
+    delta = domain.evaluate_directional_deltas(current, None)
+
+    assert delta.accuracy_delta == 0.0
+    assert delta.error_delta == 0
+    assert delta.mark_impact == 8.0
+
+
+def test_directional_deltas_with_previous_exam() -> None:
+    current = make_subject_snapshot(
+        accuracy_rate=0.80, wrong_count=2, subject_weight=1.5
+    )
+    previous = make_subject_snapshot(
+        accuracy_rate=0.60, wrong_count=6, subject_weight=1.5
+    )
+    delta = domain.evaluate_directional_deltas(current, previous)
+
+    assert delta.accuracy_delta == 0.20
+    assert delta.error_delta == -4
+    assert delta.mark_impact == 6.0
+
+
+def test_evaluate_speed_deficit_triggered() -> None:
+    subject = make_subject_snapshot(
+        reasons_count={"POOR_TIME_MANAGEMENT": 3}, subject_weight=2.0
+    )
+    # Total minutes = 60 + 20 + 10 = 90. Timed = 10 -> ratio = 11.1% (< 25%)
+    habit = make_habit_snapshot(
+        study_minutes=60,
+        review_minutes=20,
+        timed_question_minutes=10,
+        practice_question_minutes=0,
+    )
+
+    signal = domain.evaluate_speed_deficit(subject, habit)
+    assert signal is not None
+    assert signal.category is domain.InsightCategory.BOTTLENECK
+    assert signal.pattern_type is domain.PatternType.SPEED_DEFICIT
+    assert signal.mark_impact == 6.0
+    assert signal.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
+    assert signal.target_block_count == 1
+
+
+def test_evaluate_speed_deficit_not_triggered_when_timed_practice_adequate() -> None:
+    subject = make_subject_snapshot(reasons_count={"POOR_TIME_MANAGEMENT": 3})
+    # Total = 100, timed = 40 -> 40% (>= 25%)
+    habit = make_habit_snapshot(
+        study_minutes=60,
+        timed_question_minutes=40,
+        practice_question_minutes=0,
+        review_minutes=0,
+    )
+
+    signal = domain.evaluate_speed_deficit(subject, habit)
+    assert signal is None
+
+
+def test_evaluate_ebbinghaus_decay_triggered() -> None:
+    subject = make_subject_snapshot(
+        reasons_count={"FORGOTTEN": 4}, subject_weight=1.5
+    )
+    habit = make_habit_snapshot(review_minutes=15)  # < 45 min
+
+    signal = domain.evaluate_ebbinghaus_decay(subject, habit)
+    assert signal is not None
+    assert signal.category is domain.InsightCategory.BOTTLENECK
+    assert signal.pattern_type is domain.PatternType.EBBINGHAUS_DECAY
+    assert signal.mark_impact == 6.0
+    assert (
+        signal.prescription_type
+        is domain.PrescriptionType.INCREASE_REVIEW_DOSAGE
+    )
+
+
+def test_evaluate_ebbinghaus_decay_not_triggered_when_review_adequate() -> None:
+    subject = make_subject_snapshot(reasons_count={"FORGOTTEN": 4})
+    habit = make_habit_snapshot(review_minutes=60)  # >= 45 min
+
+    signal = domain.evaluate_ebbinghaus_decay(subject, habit)
+    assert signal is None
+
+
+def test_evaluate_winning_formula_breakthrough() -> None:
+    subject = make_subject_snapshot(
+        accuracy_rate=0.85, correct_count=17, subject_weight=1.0
+    )
+    habit = make_habit_snapshot()
+
+    # Baseline was 0.70, current is 0.85 (+15% gain >= 10%)
+    signal = domain.evaluate_winning_formula(
+        subject, habit, baseline_accuracy=0.70
+    )
+    assert signal is not None
+    assert signal.category is domain.InsightCategory.SUPERPOWER
+    assert signal.pattern_type is domain.PatternType.WINNING_FORMULA
+    assert signal.prescription_type is None
+
+
+def test_curate_top_signals_limits_to_balanced_duo() -> None:
+    cat = domain.CatalogId(uuid4())
+    chart = domain.ChartPayload(
+        chart_type=domain.ChartType.RATIO_COMPARISON, student_value=1.0
+    )
+
+    signals: list[domain.EvaluatedSignal] = [
+        domain.EvaluatedSignal(
+            category=domain.InsightCategory.SUPERPOWER,
+            pattern_type=domain.PatternType.WINNING_FORMULA,
+            catalog_id=cat,
+            mark_impact=10.0,
+            headline="Win 1",
+            chart=chart,
+            prescription_type=None,
+            action_text="Keep up",
+        ),
+        domain.EvaluatedSignal(
+            category=domain.InsightCategory.SUPERPOWER,
+            pattern_type=domain.PatternType.WINNING_FORMULA,
+            catalog_id=cat,
+            mark_impact=20.0,
+            headline="Win 2",
+            chart=chart,
+            prescription_type=None,
+            action_text="Keep up",
+        ),
+        domain.EvaluatedSignal(
+            category=domain.InsightCategory.SUPERPOWER,
+            pattern_type=domain.PatternType.WINNING_FORMULA,
+            catalog_id=cat,
+            mark_impact=5.0,
+            headline="Win 3",
+            chart=chart,
+            prescription_type=None,
+            action_text="Keep up",
+        ),
+        domain.EvaluatedSignal(
+            category=domain.InsightCategory.BOTTLENECK,
+            pattern_type=domain.PatternType.SPEED_DEFICIT,
+            catalog_id=cat,
+            mark_impact=30.0,
+            headline="Loss 1",
+            chart=chart,
+            prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+            action_text="Practice",
+        ),
+        domain.EvaluatedSignal(
+            category=domain.InsightCategory.BOTTLENECK,
+            pattern_type=domain.PatternType.EBBINGHAUS_DECAY,
+            catalog_id=cat,
+            mark_impact=15.0,
+            headline="Loss 2",
+            chart=chart,
+            prescription_type=domain.PrescriptionType.INCREASE_REVIEW_DOSAGE,
+            action_text="Review",
+        ),
+        domain.EvaluatedSignal(
+            category=domain.InsightCategory.BOTTLENECK,
+            pattern_type=domain.PatternType.SPEED_DEFICIT,
+            catalog_id=cat,
+            mark_impact=8.0,
+            headline="Loss 3",
+            chart=chart,
+            prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+            action_text="Practice",
+        ),
+    ]
+
+    curated = domain.curate_top_signals(
+        signals, max_superpowers=2, max_bottlenecks=2
+    )
+
+    assert len(curated) == 4
+    superpowers = [
+        s for s in curated if s.category is domain.InsightCategory.SUPERPOWER
+    ]
+    bottlenecks = [
+        s for s in curated if s.category is domain.InsightCategory.BOTTLENECK
+    ]
+
+    assert len(superpowers) == 2
+    assert superpowers[0].mark_impact == 20.0
+    assert superpowers[1].mark_impact == 10.0
+
+    assert len(bottlenecks) == 2
+    assert bottlenecks[0].mark_impact == 30.0
+    assert bottlenecks[1].mark_impact == 15.0
+
+
+# ==========================================
+# 2. InsightReport Aggregate Root Tests
+# ==========================================
+
+
+def test_create_report_validates_invariants() -> None:
+    student_id = domain.UserId(uuid4())
+    report_id = domain.InsightReportId(uuid4())
+    exam_id = domain.ExamAnalysisId(uuid4())
+
+    with pytest.raises(domain.InvalidPeriodWindowError):
+        domain.InsightReport.create(
+            id=report_id,
+            student_id=student_id,
+            period_start_date=END_DATE,
+            period_end_date=START_DATE,
+            exam_analysis_ids=(exam_id,),
+            has_habit_telemetry=True,
+            at=NOW,
+        )
+
+    with pytest.raises(domain.EmptyExamAnalysisListError):
+        domain.InsightReport.create(
+            id=report_id,
+            student_id=student_id,
+            period_start_date=START_DATE,
+            period_end_date=END_DATE,
+            exam_analysis_ids=(),
+            has_habit_telemetry=True,
+            at=NOW,
+        )
+
+
+def test_report_lifecycle_attach_narrative_with_counselor() -> None:
+    student_id = domain.UserId(uuid4())
+    report_id = domain.InsightReportId(uuid4())
+    exam_id = domain.ExamAnalysisId(uuid4())
+
+    report = domain.InsightReport.create(
+        id=report_id,
+        student_id=student_id,
+        period_start_date=START_DATE,
+        period_end_date=END_DATE,
+        exam_analysis_ids=(exam_id,),
+        has_habit_telemetry=True,
+        at=NOW,
+    )
+    payload = make_structured_payload()
+    report.attach_narrative(
+        payload=payload, has_assigned_counselor=True, at=NOW
+    )
+
+    assert report.status is domain.InsightReportStatus.PENDING_COUNSELOR_REVIEW
+    assert report.narrative_text == payload.general_narrative
+    assert (
+        report.evidence_payload["general_narrative"]
+        == payload.general_narrative
+    )
+
+    events = report.collect_events()
+    assert len(events) == 1
+    assert isinstance(events[0], domain.InsightReportAwaitingCounselor)
+    assert events[0].report_id == report_id
+
+
+def test_report_lifecycle_attach_narrative_unassigned_student() -> None:
+    student_id = domain.UserId(uuid4())
+    report_id = domain.InsightReportId(uuid4())
+    exam_id = domain.ExamAnalysisId(uuid4())
+
+    report = domain.InsightReport.create(
+        id=report_id,
+        student_id=student_id,
+        period_start_date=START_DATE,
+        period_end_date=END_DATE,
+        exam_analysis_ids=(exam_id,),
+        has_habit_telemetry=True,
+        at=NOW,
+    )
+
+    payload = make_structured_payload()
+    report.attach_narrative(
+        payload=payload, has_assigned_counselor=False, at=NOW
+    )
+
+    assert report.status is domain.InsightReportStatus.PUBLISHED
+    assert report.published_at == NOW
+
+    events = report.collect_events()
+    assert len(events) == 1
+    assert isinstance(events[0], domain.InsightReportPublished)
+    assert events[0].is_auto_released is False
+
+
+def test_report_counselor_approve() -> None:
+    student_id = domain.UserId(uuid4())
+    counselor_id = domain.UserId(uuid4())
+    report_id = domain.InsightReportId(uuid4())
+    exam_id = domain.ExamAnalysisId(uuid4())
+
+    report = domain.InsightReport(
+        id=report_id,
+        student_id=student_id,
+        period_start_date=START_DATE,
+        period_end_date=END_DATE,
+        exam_analysis_ids=(exam_id,),
+        status=domain.InsightReportStatus.PENDING_COUNSELOR_REVIEW,
+        evidence_payload=make_empty_evidence(),
+        narrative_text="Text",
+        has_habit_telemetry=True,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+
+    report.approve(counselor_id=counselor_id, at=NOW)
+
+    assert report.status is domain.InsightReportStatus.PUBLISHED
+    assert report.reviewed_by_user_id == counselor_id
+    assert report.published_at == NOW
+
+    events = report.collect_events()
+    assert len(events) == 1
+    assert isinstance(events[0], domain.InsightReportPublished)
+    assert events[0].is_auto_released is False
+
+
+def test_report_counselor_reject() -> None:
+    student_id = domain.UserId(uuid4())
+    counselor_id = domain.UserId(uuid4())
+    report_id = domain.InsightReportId(uuid4())
+    exam_id = domain.ExamAnalysisId(uuid4())
+
+    report = domain.InsightReport(
+        id=report_id,
+        student_id=student_id,
+        period_start_date=START_DATE,
+        period_end_date=END_DATE,
+        exam_analysis_ids=(exam_id,),
+        status=domain.InsightReportStatus.PENDING_COUNSELOR_REVIEW,
+        evidence_payload=make_empty_evidence(),
+        narrative_text="Text",
+        has_habit_telemetry=True,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+
+    report.reject(counselor_id=counselor_id, at=NOW)
+
+    assert report.status is domain.InsightReportStatus.REJECTED
+    assert report.reviewed_by_user_id == counselor_id
+    assert report.published_at is None
+    assert len(report.collect_events()) == 0
+
+
+def test_report_auto_release_sla() -> None:
+    student_id = domain.UserId(uuid4())
+    report_id = domain.InsightReportId(uuid4())
+    exam_id = domain.ExamAnalysisId(uuid4())
+
+    report = domain.InsightReport(
+        id=report_id,
+        student_id=student_id,
+        period_start_date=START_DATE,
+        period_end_date=END_DATE,
+        exam_analysis_ids=(exam_id,),
+        status=domain.InsightReportStatus.PENDING_COUNSELOR_REVIEW,
+        evidence_payload=make_empty_evidence(),
+        narrative_text="Text",
+        has_habit_telemetry=True,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+
+    report.auto_release_sla(at=NOW)
+
+    assert report.status is domain.InsightReportStatus.EXPIRED_AUTO_PUBLISHED
+    assert report.published_at == NOW
+
+    events = report.collect_events()
+    assert len(events) == 1
+    assert isinstance(events[0], domain.InsightReportPublished)
+    assert events[0].is_auto_released is True
+
+
+def test_report_immutability_guards() -> None:
+    student_id = domain.UserId(uuid4())
+    counselor_id = domain.UserId(uuid4())
+    report_id = domain.InsightReportId(uuid4())
+    exam_id = domain.ExamAnalysisId(uuid4())
+
+    report = domain.InsightReport(
+        id=report_id,
+        student_id=student_id,
+        period_start_date=START_DATE,
+        period_end_date=END_DATE,
+        exam_analysis_ids=(exam_id,),
+        status=domain.InsightReportStatus.PUBLISHED,
+        evidence_payload=make_empty_evidence(),
+        narrative_text="Text",
+        has_habit_telemetry=True,
+        created_at=NOW,
+        updated_at=NOW,
+        published_at=NOW,
+    )
+
+    with pytest.raises(domain.ReportImmutableError):
+        report.approve(counselor_id=counselor_id, at=NOW)
+
+    with pytest.raises(domain.ReportImmutableError):
+        report.reject(counselor_id=counselor_id, at=NOW)
+
+    with pytest.raises(domain.ReportImmutableError):
+        report.auto_release_sla(at=NOW)
+
+
+# ==========================================
+# 3. StudentHabitLedger & Pattern Tracker Tests
+# ==========================================
+
+
+def test_pattern_2_strike_confirmation() -> None:
+    student_id = domain.UserId(uuid4())
+    ledger_id = domain.StudentHabitLedgerId(uuid4())
+    ledger = domain.StudentHabitLedger(id=ledger_id, student_id=student_id)
+
+    cat_id = domain.CatalogId(uuid4())
+
+    # Strike 1: EMERGING
+    p1 = ledger.register_pattern_occurrence(
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    assert p1.status is domain.PatternStatus.EMERGING
+    assert p1.occurrences_count == 1
+
+    # Strike 2: CONFIRMED
+    p2 = ledger.register_pattern_occurrence(
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    assert p2 is p1
+    assert p2.status is domain.PatternStatus.CONFIRMED
+    assert p2.occurrences_count == 2
+
+
+def test_pattern_2_clean_exam_resolution() -> None:
+    student_id = domain.UserId(uuid4())
+    ledger_id = domain.StudentHabitLedgerId(uuid4())
+    ledger = domain.StudentHabitLedger(id=ledger_id, student_id=student_id)
+
+    cat_id = domain.CatalogId(uuid4())
+
+    # Create confirmed pattern
+    p = ledger.register_pattern_occurrence(
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    p.register_occurrence(NOW)
+    assert p.occurrences_count == 2
+
+    # Clean exam 1 -> still not resolved
+    resolved = ledger.record_clean_exam(
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    assert not resolved
+    assert p.consecutive_clean_count == 1
+
+    # Clean exam 2 -> RESOLVED!
+    resolved = ledger.record_clean_exam(
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    assert resolved
+    assert p.status is domain.PatternStatus.RESOLVED
+    assert p.consecutive_clean_count == 2
+
+
+def test_prescription_compliance_progress() -> None:
+    student_id = domain.UserId(uuid4())
+    ledger_id = domain.StudentHabitLedgerId(uuid4())
+    ledger = domain.StudentHabitLedger(id=ledger_id, student_id=student_id)
+
+    cat_id = domain.CatalogId(uuid4())
+    pattern_id = domain.PatternTrackerId(uuid4())
+
+    prescription = ledger.add_prescription(
+        pattern_id=pattern_id,
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        target_catalog_id=cat_id,
+        target_block_count=2,
+        at=NOW,
+    )
+
+    assert prescription.target_block_count == 2
+    assert prescription.current_completed_count == 0
+
+    # Step 1
+    ledger.increment_prescription_progress(target_catalog_id=cat_id, at=NOW)
+    assert prescription.current_completed_count == 1
+
+    # Step 2 -> Target reached!
+    ledger.increment_prescription_progress(target_catalog_id=cat_id, at=NOW)
+    assert prescription.current_completed_count == 2
+    assert prescription.compliance_status is domain.ComplianceStatus.COMPLIED
+
+
+def test_record_exam_analysis_nudge() -> None:
+    student_id = domain.UserId(uuid4())
+    ledger_id = domain.StudentHabitLedgerId(uuid4())
+    ledger = domain.StudentHabitLedger(id=ledger_id, student_id=student_id)
+
+    ledger.record_exam_analysis_nudge(
+        period_start_date=START_DATE,
+        period_end_date=END_DATE,
+        study_minutes=450,
+        at=NOW,
+    )
+
+    events = ledger.collect_events()
+    assert len(events) == 1
+    assert isinstance(events[0], domain.StudentExamAnalysisNudgeRequested)
+    assert events[0].student_id == student_id
+    assert events[0].study_minutes == 450

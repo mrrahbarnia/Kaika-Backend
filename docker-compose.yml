@@ -51,13 +51,13 @@ services:
   #     - db
   #   restart: always
 
-  # gamification_scheduler:
+  # scheduler:
   #   build:
   #     context: .
   #     dockerfile: Dockerfile
   #     target: testing
   #     network: host
-  #   command: python -u -m src.modules.gamification.entrypoint.scheduler
+  #   command: python -u -m src.core.scheduler
   #   volumes:
   #     - ./src:/app/src/
   #   env_file:

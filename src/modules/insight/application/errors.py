@@ -1,0 +1,22 @@
+from src.shared.const import MessageError
+
+
+class InsightApplicationError(MessageError):
+    default_message = "an insight application error occurred"
+
+
+class ReportNotFound(InsightApplicationError):
+    default_message = "the requested insight report was not found"
+
+
+class ReportNotReady(InsightApplicationError):
+    default_message = "the insight report is not ready for review"
+
+
+class CounselorUnauthorized(InsightApplicationError):
+    default_message = "counselor is not authorized to review this student report"
+
+
+class LLMSynthesisError(InsightApplicationError):
+    default_message = "failed to synthesize report narrative"
+

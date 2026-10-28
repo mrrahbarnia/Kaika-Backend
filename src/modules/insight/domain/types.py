@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from enum import StrEnum, auto
-from typing import NewType
+from typing import NewType, TypedDict
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -8,6 +8,7 @@ TEHRAN_TIMEZONE = "Asia/Tehran"
 TEHRAN = ZoneInfo(TEHRAN_TIMEZONE)
 
 InsightReportId = NewType("InsightReportId", UUID)
+StudentHabitLedgerId = NewType("StudentHabitLedgerId", UUID)
 PatternTrackerId = NewType("PatternTrackerId", UUID)
 PrescriptionId = NewType("PrescriptionId", UUID)
 DailyTelemetryId = NewType("DailyTelemetryId", UUID)
@@ -61,6 +62,18 @@ class InsightCategory(StrEnum):
     BOTTLENECK = auto()
 
 
+class ChartType(StrEnum):
+    RATIO_COMPARISON = auto()
+    ERROR_DISTRIBUTION = auto()
+    LONGITUDINAL_FREQUENCY = auto()
+    TREND_DELTA = auto()
+
+
+class ConfidenceLevel(StrEnum):
+    EMERGING = auto()
+    CONFIRMED = auto()
+
+
 @dataclass(frozen=True, kw_only=True)
 class HabitTelemetrySnapshot:
     catalog_id: CatalogId | None
@@ -97,3 +110,100 @@ class ExamSubjectSnapshot:
     reasons_count: dict[str, int]
     subject_weight: float = 1.0
 
+
+@dataclass(frozen=True, kw_only=True)
+class ChartPayload:
+    chart_type: ChartType
+    student_value: float
+    recommended_value: float | None = None
+    unit: str = "PERCENT"
+    labels: tuple[str, ...] = ()
+    data_points: tuple[float, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class EvidenceCard:
+    chart: ChartPayload
+    metrics: dict[str, float | int | str]
+    historical_comparison: str | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class RecommendationCard:
+    prescription_type: PrescriptionType | None
+    confidence_level: ConfidenceLevel
+    repetition_count: int
+    action_text: str
+    target_block_count: int = 0
+
+
+@dataclass(frozen=True, kw_only=True)
+class InsightReportSection:
+    section_id: str
+    category: InsightCategory
+    pattern_type: PatternType
+    catalog_id: CatalogId
+    headline: str
+    narrative: str
+    evidence: EvidenceCard
+    recommendation: RecommendationCard
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReportSummaryPayload:
+    total_superpowers: int
+    total_bottlenecks: int
+    has_habit_telemetry: bool
+
+
+@dataclass(frozen=True, kw_only=True)
+class StructuredReportPayload:
+    general_narrative: str
+    summary: ReportSummaryPayload
+    sections: tuple[InsightReportSection, ...]
+
+
+class ChartPayloadDict(TypedDict):
+    chart_type: str
+    student_value: float
+    recommended_value: float | None
+    unit: str
+    labels: list[str]
+    data_points: list[float]
+
+
+class EvidenceCardDict(TypedDict):
+    chart: ChartPayloadDict
+    metrics: dict[str, float | int | str]
+    historical_comparison: str | None
+
+
+class RecommendationCardDict(TypedDict):
+    prescription_type: str | None
+    confidence_level: str
+    repetition_count: int
+    action_text: str
+    target_block_count: int
+
+
+class ReportSectionDict(TypedDict):
+    section_id: str
+    category: str
+    pattern_type: str
+    catalog_id: str
+    headline: str
+    narrative: str
+    evidence: EvidenceCardDict
+    recommendation: RecommendationCardDict
+
+
+class ReportSummaryDict(TypedDict):
+    total_superpowers: int
+    total_bottlenecks: int
+    has_habit_telemetry: bool
+
+
+class StructuredReportDict(TypedDict):
+    general_narrative: str
+    summary: ReportSummaryDict
+    sections: list[ReportSectionDict]

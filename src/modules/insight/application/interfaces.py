@@ -1,0 +1,17 @@
+from datetime import date
+from typing import Protocol
+
+from .. import domain
+from .models import SynthesizedReportPayload
+
+
+class NarrativeSynthesizer(Protocol):
+    async def synthesize(
+        self,
+        *,
+        student_id: domain.UserId,
+        period_start: date,
+        period_end: date,
+        sections: tuple[domain.InsightReportSection, ...],
+        has_habit_telemetry: bool,
+    ) -> SynthesizedReportPayload: ...

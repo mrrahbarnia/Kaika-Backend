@@ -38,17 +38,17 @@ def build_service() -> GamificationService:
     )
 
 
-async def run_scheduler() -> None:
-    service = build_service()
+def register_gamification_jobs(
+    scheduler: AsyncIOScheduler, service: GamificationService | None = None
+) -> None:
+    svc = service or build_service()
 
     async def run_maintenance() -> None:
-        processed = await service.run_maintenance(
+        processed = await svc.run_maintenance(
             batch_size=ENVS.GAMIFICATION.MAINTENANCE_BATCH_SIZE
         )
         logger.info("Gamification maintenance completed", extra={"profiles": processed})
 
-    await run_maintenance()
-    scheduler = AsyncIOScheduler(timezone=STREAK_TIME_ZONE)
     scheduler.add_job(  # # type: ignore
         run_maintenance,
         CronTrigger(
@@ -62,6 +62,12 @@ async def run_scheduler() -> None:
         max_instances=1,
         misfire_grace_time=86_400,
     )
+
+
+async def run_scheduler() -> None:
+    service = build_service()
+    scheduler = AsyncIOScheduler(timezone=STREAK_TIME_ZONE)
+    register_gamification_jobs(scheduler, service)
     scheduler.start()
     stopping = asyncio.Event()
     loop = asyncio.get_running_loop()

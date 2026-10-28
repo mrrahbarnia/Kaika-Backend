@@ -1,3 +1,9 @@
+from .circuit_breaker import (
+    CircuitBreakerError,
+    CircuitBreakerExhaustedError,
+    CircuitBreakerState,
+    MultiKeyCircuitBreaker,
+)
 from .db_models import (
     BlockQuestionResultModel,
     DailyTelemetryModel,
@@ -6,6 +12,10 @@ from .db_models import (
     InsightReportModel,
     StudentPatternModel,
     StudentPrescriptionModel,
+)
+from .llm_adapter import (
+    PydanticAINarrativeSynthesizer,
+    StubNarrativeSynthesizer,
 )
 from .repository import (
     BlockQuestionResultRecord,
@@ -20,6 +30,9 @@ from .repository import (
 __all__ = [
     "BlockQuestionResultModel",
     "BlockQuestionResultRecord",
+    "CircuitBreakerError",
+    "CircuitBreakerExhaustedError",
+    "CircuitBreakerState",
     "DailyTelemetryModel",
     "DailyTelemetryRecord",
     "EventReceiptModel",
@@ -27,7 +40,10 @@ __all__ = [
     "InsightReportModel",
     "InsightReportRecord",
     "InsightReportSummaryRecord",
+    "MultiKeyCircuitBreaker",
     "PostgresInsightRepository",
+    "PydanticAINarrativeSynthesizer",
+    "StubNarrativeSynthesizer",
     "StudentPatternModel",
     "StudentPatternRecord",
     "StudentPrescriptionModel",

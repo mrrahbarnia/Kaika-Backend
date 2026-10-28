@@ -1,0 +1,251 @@
+from datetime import date, datetime
+from uuid import uuid4
+
+from src.shared.const import AggregateRoot
+
+from . import errors, events, types
+
+
+class StudentPattern:
+    id: types.PatternTrackerId
+    student_id: types.UserId
+    pattern_type: types.PatternType
+    catalog_id: types.CatalogId
+    status: types.PatternStatus
+    occurrences_count: int
+    consecutive_clean_count: int
+    first_detected_at: datetime
+    last_detected_at: datetime
+    resolved_at: datetime | None
+
+    def __init__(
+        self,
+        *,
+        id: types.PatternTrackerId,
+        student_id: types.UserId,
+        pattern_type: types.PatternType,
+        catalog_id: types.CatalogId,
+        status: types.PatternStatus,
+        occurrences_count: int,
+        consecutive_clean_count: int,
+        first_detected_at: datetime,
+        last_detected_at: datetime,
+        resolved_at: datetime | None = None,
+    ) -> None:
+        self.id = id
+        self.student_id = student_id
+        self.pattern_type = pattern_type
+        self.catalog_id = catalog_id
+        self.status = status
+        self.occurrences_count = occurrences_count
+        self.consecutive_clean_count = consecutive_clean_count
+        self.first_detected_at = first_detected_at
+        self.last_detected_at = last_detected_at
+        self.resolved_at = resolved_at
+
+    def register_occurrence(self, at: datetime) -> None:
+        if self.status is types.PatternStatus.RESOLVED:
+            raise errors.PatternAlreadyResolvedError()
+
+        self.occurrences_count += 1
+        self.consecutive_clean_count = 0
+        self.last_detected_at = at
+
+        # 2-strike escalation
+        if (
+            self.status is types.PatternStatus.EMERGING
+            and self.occurrences_count >= 2
+        ):
+            self.status = types.PatternStatus.CONFIRMED
+
+    def record_clean_exam(self, at: datetime) -> bool:
+        if self.status is types.PatternStatus.RESOLVED:
+            return False
+
+        self.consecutive_clean_count += 1
+        # 2 clean exams resolves the pattern
+        if self.consecutive_clean_count >= 2:
+            self.status = types.PatternStatus.RESOLVED
+            self.resolved_at = at
+            return True
+        return False
+
+
+class StudentPrescription:
+    id: types.PrescriptionId
+    student_id: types.UserId
+    pattern_id: types.PatternTrackerId
+    prescription_type: types.PrescriptionType
+    target_catalog_id: types.CatalogId
+    target_block_count: int
+    current_completed_count: int
+    compliance_status: types.ComplianceStatus
+    outcome_status: types.OutcomeStatus
+    created_at: datetime
+    updated_at: datetime
+
+    def __init__(
+        self,
+        *,
+        id: types.PrescriptionId,
+        student_id: types.UserId,
+        pattern_id: types.PatternTrackerId,
+        prescription_type: types.PrescriptionType,
+        target_catalog_id: types.CatalogId,
+        target_block_count: int,
+        current_completed_count: int,
+        compliance_status: types.ComplianceStatus,
+        outcome_status: types.OutcomeStatus,
+        created_at: datetime,
+        updated_at: datetime,
+    ) -> None:
+        if target_block_count <= 0:
+            raise errors.InvalidPrescriptionTargetError()
+
+        self.id = id
+        self.student_id = student_id
+        self.pattern_id = pattern_id
+        self.prescription_type = prescription_type
+        self.target_catalog_id = target_catalog_id
+        self.target_block_count = target_block_count
+        self.current_completed_count = current_completed_count
+        self.compliance_status = compliance_status
+        self.outcome_status = outcome_status
+        self.created_at = created_at
+        self.updated_at = updated_at
+
+    def increment_progress(self, at: datetime) -> None:
+        if self.compliance_status is not types.ComplianceStatus.PENDING:
+            return
+
+        self.current_completed_count += 1
+        self.updated_at = at
+
+        if self.current_completed_count >= self.target_block_count:
+            self.compliance_status = types.ComplianceStatus.COMPLIED
+
+
+class StudentHabitLedger(AggregateRoot):
+    def __init__(
+        self,
+        *,
+        id: types.StudentHabitLedgerId,
+        student_id: types.UserId,
+        patterns: dict[tuple[types.PatternType, types.CatalogId], StudentPattern]
+        | None = None,
+        prescriptions: list[StudentPrescription] | None = None,
+    ) -> None:
+        super().__init__()
+        self.id = id
+        self.student_id = student_id
+        self._patterns = patterns if patterns is not None else {}
+        self._prescriptions = prescriptions if prescriptions is not None else []
+
+    @property
+    def patterns(
+        self,
+    ) -> dict[tuple[types.PatternType, types.CatalogId], StudentPattern]:
+        return self._patterns
+
+    @property
+    def prescriptions(self) -> list[StudentPrescription]:
+        return self._prescriptions
+
+    def register_pattern_occurrence(
+        self,
+        *,
+        pattern_type: types.PatternType,
+        catalog_id: types.CatalogId,
+        at: datetime,
+    ) -> StudentPattern:
+        key = (pattern_type, catalog_id)
+        existing = self._patterns.get(key)
+        if existing is not None and existing.status is not types.PatternStatus.RESOLVED:
+            existing.register_occurrence(at)
+            return existing
+
+        pattern = StudentPattern(
+            id=types.PatternTrackerId(uuid4()),
+            student_id=self.student_id,
+            pattern_type=pattern_type,
+            catalog_id=catalog_id,
+            status=types.PatternStatus.EMERGING,
+            occurrences_count=1,
+            consecutive_clean_count=0,
+            first_detected_at=at,
+            last_detected_at=at,
+        )
+        self._patterns[key] = pattern
+        return pattern
+
+    def record_clean_exam(
+        self,
+        *,
+        pattern_type: types.PatternType,
+        catalog_id: types.CatalogId,
+        at: datetime,
+    ) -> bool:
+        key = (pattern_type, catalog_id)
+        existing = self._patterns.get(key)
+        if existing is not None:
+            return existing.record_clean_exam(at)
+        return False
+
+    def add_prescription(
+        self,
+        *,
+        pattern_id: types.PatternTrackerId,
+        prescription_type: types.PrescriptionType,
+        target_catalog_id: types.CatalogId,
+        target_block_count: int,
+        at: datetime,
+    ) -> StudentPrescription:
+        prescription = StudentPrescription(
+            id=types.PrescriptionId(uuid4()),
+            student_id=self.student_id,
+            pattern_id=pattern_id,
+            prescription_type=prescription_type,
+            target_catalog_id=target_catalog_id,
+            target_block_count=target_block_count,
+            current_completed_count=0,
+            compliance_status=types.ComplianceStatus.PENDING,
+            outcome_status=types.OutcomeStatus.PENDING,
+            created_at=at,
+            updated_at=at,
+        )
+        self._prescriptions.append(prescription)
+        return prescription
+
+    def increment_prescription_progress(
+        self,
+        *,
+        target_catalog_id: types.CatalogId,
+        at: datetime,
+    ) -> bool:
+        updated = False
+        for p in self._prescriptions:
+            if (
+                p.target_catalog_id == target_catalog_id
+                and p.compliance_status is types.ComplianceStatus.PENDING
+            ):
+                p.increment_progress(at)
+                updated = True
+        return updated
+
+    def record_exam_analysis_nudge(
+        self,
+        *,
+        period_start_date: date,
+        period_end_date: date,
+        study_minutes: int,
+        at: datetime,
+    ) -> None:
+        self._record(
+            events.StudentExamAnalysisNudgeRequested(
+                student_id=self.student_id,
+                period_start_date=period_start_date,
+                period_end_date=period_end_date,
+                study_minutes=study_minutes,
+                occurred_at=at,
+            )
+        )

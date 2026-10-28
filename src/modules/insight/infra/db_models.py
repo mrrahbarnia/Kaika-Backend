@@ -1,6 +1,5 @@
 import datetime as dt
 from datetime import datetime
-from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -50,7 +49,9 @@ class InsightReportModel(BaseModel):
     status: so.Mapped[domain.InsightReportStatus] = so.mapped_column(
         sa.Enum(domain.InsightReportStatus)
     )
-    evidence_payload: so.Mapped[dict[str, Any]] = so.mapped_column(JSONB)
+    evidence_payload: so.Mapped[domain.StructuredReportDict] = (
+        so.mapped_column(JSONB)
+    )
     created_at: so.Mapped[datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
