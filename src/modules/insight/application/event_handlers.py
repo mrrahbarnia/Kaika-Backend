@@ -1,6 +1,11 @@
 from uuid import uuid4
 
-from src.modules.events import EventHandlerContext, register_handler
+from src.modules.events import (
+    EventHandlerContext,
+    register_event,
+    register_handler,
+)
+from src.modules.exam_analysis.domain import ExamAnalysisCompleted
 from src.modules.study.domain import StudySessionCompleted
 from src.modules.study_planning.domain import (
     BlockKind,
@@ -11,6 +16,10 @@ from src.modules.study_planning.domain import (
 
 from .. import domain
 from ..infra import PostgresInsightRepository
+
+register_event(domain.InsightReportAwaitingCounselor)
+register_event(domain.InsightReportPublished)
+register_event(domain.StudentExamAnalysisNudgeRequested)
 
 
 @register_handler(StudyBlockSessionCompleted)
@@ -155,4 +164,27 @@ async def handle_question_report_submitted(
             correct_count=event.correct_question_count,
             wrong_count=event.wrong_question_count,
             unanswered_count=event.unanswered_question_count,
+        )
+
+
+@register_handler(ExamAnalysisCompleted)
+async def handle_exam_analysis_completed(
+    event: ExamAnalysisCompleted,
+    context: EventHandlerContext,
+) -> None:
+    handler_name = "insight.handle_exam_analysis_completed"
+    async with context.session_maker.begin() as session:
+        repo = PostgresInsightRepository()
+        if not await repo.record_receipt(
+            session, event_id=event.event_id, handler_name=handler_name
+        ):
+            return
+
+        exam_date = event.exam_date or event.occurred_at.date()
+        await repo.record_completed_exam(
+            session,
+            exam_analysis_id=domain.ExamAnalysisId(event.exam_analysis_id),
+            student_id=domain.UserId(event.student_id),
+            exam_title=event.exam_title,
+            exam_date=exam_date,
         )

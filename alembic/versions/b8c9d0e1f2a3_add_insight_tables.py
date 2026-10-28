@@ -156,7 +156,29 @@ def upgrade() -> None:
         postgresql_where=sa.text("status = 'PENDING_COUNSELOR_REVIEW'"),
     )
 
-    # 3. insight_report_exams
+    # 3. insight_completed_exams
+    op.create_table(
+        "insight_completed_exams",
+        sa.Column("exam_analysis_id", sa.Uuid(), nullable=False),
+        sa.Column("student_id", sa.Uuid(), nullable=False),
+        sa.Column("exam_title", sa.String(length=128), nullable=False),
+        sa.Column("exam_date", sa.Date(), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.func.now(),
+            nullable=False,
+        ),
+        sa.PrimaryKeyConstraint("exam_analysis_id"),
+    )
+    op.create_index(
+        "ix_insight_completed_exams_student_date",
+        "insight_completed_exams",
+        ["student_id", sa.literal_column("exam_date DESC"), sa.literal_column("exam_analysis_id DESC")],
+        unique=False,
+    )
+
+    # 4. insight_report_exams
     op.create_table(
         "insight_report_exams",
         sa.Column("report_id", sa.Uuid(), nullable=False),
@@ -170,6 +192,11 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["report_id"], ["insight_reports.id"], ondelete="CASCADE"
         ),
+        sa.ForeignKeyConstraint(
+            ["exam_analysis_id"],
+            ["insight_completed_exams.exam_analysis_id"],
+            ondelete="RESTRICT",
+        ),
         sa.PrimaryKeyConstraint("report_id", "exam_analysis_id", name="pk_insight_report_exams"),
     )
     op.create_index(
@@ -179,7 +206,7 @@ def upgrade() -> None:
         unique=False,
     )
 
-    # 4. insight_student_patterns
+    # 5. insight_student_patterns
     op.create_table(
         "insight_student_patterns",
         sa.Column("id", sa.Uuid(), nullable=False),
@@ -486,6 +513,12 @@ def downgrade() -> None:
         table_name="insight_report_exams",
     )
     op.drop_table("insight_report_exams")
+
+    op.drop_index(
+        "ix_insight_completed_exams_student_date",
+        table_name="insight_completed_exams",
+    )
+    op.drop_table("insight_completed_exams")
 
     op.drop_index(
         "ix_insight_reports_counselor_pending",

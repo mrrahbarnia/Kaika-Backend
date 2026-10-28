@@ -93,7 +93,9 @@ class InsightReportExamModel(BaseModel):
         primary_key=True,
     )
     exam_analysis_id: so.Mapped[domain.ExamAnalysisId] = so.mapped_column(
-        sa.Uuid(as_uuid=True), primary_key=True
+        sa.Uuid(as_uuid=True),
+        sa.ForeignKey("insight_completed_exams.exam_analysis_id", ondelete="RESTRICT"),
+        primary_key=True,
     )
     created_at: so.Mapped[datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
@@ -338,6 +340,31 @@ class EventReceiptModel(BaseModel):
     event_id: so.Mapped[UUID] = so.mapped_column(sa.Uuid(as_uuid=True))
     handler_name: so.Mapped[str] = so.mapped_column(sa.String(128))
     processed_at: so.Mapped[datetime] = so.mapped_column(
+        sa.DateTime(timezone=True),
+        server_default=sa.func.now(),
+    )
+
+
+class CompletedExamProjectionModel(BaseModel):
+    __tablename__ = "insight_completed_exams"
+    __table_args__ = (
+        sa.Index(
+            "ix_insight_completed_exams_student_date",
+            "student_id",
+            sa.text("exam_date DESC"),
+            sa.text("exam_analysis_id DESC"),
+        ),
+    )
+
+    exam_analysis_id: so.Mapped[domain.ExamAnalysisId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), primary_key=True
+    )
+    student_id: so.Mapped[domain.UserId] = so.mapped_column(
+        sa.Uuid(as_uuid=True)
+    )
+    exam_title: so.Mapped[str] = so.mapped_column(sa.String(128))
+    exam_date: so.Mapped[dt.date] = so.mapped_column(sa.Date)
+    created_at: so.Mapped[datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
     )

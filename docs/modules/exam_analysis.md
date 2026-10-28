@@ -138,7 +138,7 @@ To provide ultra-fast reads without repeated joins, groupings, and scoring recal
 ## Outbox and Cross-Module Integration
 
 - Events:
-  - `ExamAnalysisCompleted(exam_analysis_id=..., student_id=...)`: Emitted on `DRAFT -> COMPLETED`.
+  - `ExamAnalysisCompleted(exam_analysis_id=..., student_id=..., exam_title=..., exam_date=...)`: Emitted on `DRAFT -> COMPLETED`.
   - `ExamAnalysisReadByCounselor(exam_analysis_id=...)`: Emitted only when
     `counselor_read_at` changes from `None` on the first assigned counselor/admin
     report read.

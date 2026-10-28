@@ -14,4 +14,5 @@ class NarrativeSynthesizer(Protocol):
         period_end: date,
         sections: tuple[domain.InsightReportSection, ...],
         has_habit_telemetry: bool,
+        exam_titles: tuple[str, ...] = (),
     ) -> SynthesizedReportPayload: ...

@@ -6,6 +6,7 @@ from .circuit_breaker import (
 )
 from .db_models import (
     BlockQuestionResultModel,
+    CompletedExamProjectionModel,
     DailyTelemetryModel,
     EventReceiptModel,
     InsightReportExamModel,
@@ -19,6 +20,7 @@ from .llm_adapter import (
 )
 from .repository import (
     BlockQuestionResultRecord,
+    CompletedExamRecord,
     DailyTelemetryRecord,
     InsightReportRecord,
     InsightReportSummaryRecord,
@@ -35,6 +37,8 @@ __all__ = [
     "CircuitBreakerError",
     "CircuitBreakerExhaustedError",
     "CircuitBreakerState",
+    "CompletedExamProjectionModel",
+    "CompletedExamRecord",
     "DailyTelemetryModel",
     "DailyTelemetryRecord",
     "EventReceiptModel",

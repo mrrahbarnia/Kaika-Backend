@@ -22,24 +22,26 @@ class CircuitBreakerState(StrEnum):
 
 
 class KeyCircuitState:
-    def __init__(self, api_key: str) -> None:
+    def __init__(self, api_key: str, *, name: str | None = None) -> None:
         self.api_key = api_key
         self.state = CircuitBreakerState.CLOSED
         self.consecutive_failures = 0
         self.tripped_at: datetime | None = None
         self.trial_in_progress = False
+        self.name = name if name is not None else self.masked_key
 
     @property
     def masked_key(self) -> str:
         if len(self.api_key) <= 8:
             return "***"
+
         return f"{self.api_key[:4]}...{self.api_key[-4:]}"
 
 
 class MultiKeyCircuitBreaker:
     def __init__(
         self,
-        api_keys: list[str],
+        api_keys: dict[str, str] | list[str],
         *,
         failure_threshold: int = 3,
         cooldown_seconds: float = 300.0,
@@ -47,7 +49,16 @@ class MultiKeyCircuitBreaker:
         if not api_keys:
             raise ValueError("at least one API key must be provided")
 
-        self._keys = [KeyCircuitState(k) for k in api_keys]
+        if isinstance(api_keys, dict):
+            self._keys = [
+                KeyCircuitState(api_key=key, name=name)
+                for name, key in api_keys.items()
+            ]
+        else:
+            self._keys = [
+                KeyCircuitState(api_key=k, name=f"key_{i + 1}")
+                for i, k in enumerate(api_keys)
+            ]
         self._failure_threshold = failure_threshold
         self._cooldown_seconds = cooldown_seconds
         self._rr_index = 0
@@ -70,7 +81,7 @@ class MultiKeyCircuitBreaker:
                     logger.warning(
                         "Circuit breaker key cooldown elapsed; entering HALF_OPEN trial probe",
                         extra={
-                            "key": key_state.masked_key,
+                            "key_name": key_state.name,
                             "cooldown_seconds": self._cooldown_seconds,
                         },
                     )
@@ -79,8 +90,7 @@ class MultiKeyCircuitBreaker:
         available: list[KeyCircuitState] = []
         for k in self._keys:
             if k.state is CircuitBreakerState.CLOSED or (
-                k.state is CircuitBreakerState.HALF_OPEN
-                and not k.trial_in_progress
+                k.state is CircuitBreakerState.HALF_OPEN and not k.trial_in_progress
             ):
                 available.append(k)
 
@@ -108,7 +118,7 @@ class MultiKeyCircuitBreaker:
         if key_state.state is CircuitBreakerState.HALF_OPEN:
             logger.info(
                 "Circuit breaker trial probe succeeded; transitioning key to CLOSED",
-                extra={"key": key_state.masked_key},
+                extra={"key_name": key_state.name},
             )
 
         key_state.state = CircuitBreakerState.CLOSED
@@ -116,9 +126,7 @@ class MultiKeyCircuitBreaker:
         key_state.tripped_at = None
         key_state.trial_in_progress = False
 
-    def record_failure(
-        self, api_key: str, error: Exception, now: datetime
-    ) -> None:
+    def record_failure(self, api_key: str, error: Exception, now: datetime) -> None:
         key_state = self._find_key(api_key)
         if key_state is None:
             return
@@ -133,7 +141,7 @@ class MultiKeyCircuitBreaker:
             logger.warning(
                 "Circuit breaker trial probe failed; immediately tripping key to OPEN",
                 extra={
-                    "key": key_state.masked_key,
+                    "key_name": key_state.name,
                     "error": str(error),
                     "cooldown_seconds": self._cooldown_seconds,
                 },
@@ -146,7 +154,7 @@ class MultiKeyCircuitBreaker:
             logger.warning(
                 "Circuit breaker threshold reached; tripping key to OPEN",
                 extra={
-                    "key": key_state.masked_key,
+                    "key_name": key_state.name,
                     "consecutive_failures": key_state.consecutive_failures,
                     "threshold": self._failure_threshold,
                     "error": str(error),
@@ -156,6 +164,6 @@ class MultiKeyCircuitBreaker:
 
     def _find_key(self, api_key: str) -> KeyCircuitState | None:
         for k in self._keys:
-            if k.api_key == api_key:
+            if k.api_key == api_key or k.name == api_key:
                 return k
         return None

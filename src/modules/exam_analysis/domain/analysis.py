@@ -565,6 +565,8 @@ class ExamAnalysis(AggregateRoot):
             events.ExamAnalysisCompleted(
                 exam_analysis_id=self.id,
                 student_id=self.student_id,
+                exam_title=self.title,
+                exam_date=self.exam_date,
             )
         )
         return report

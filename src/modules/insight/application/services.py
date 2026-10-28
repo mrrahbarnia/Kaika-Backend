@@ -43,62 +43,94 @@ class InsightCommandService:
     ) -> int:
         now = self._clock()
         generated_count = 0
+        after_student_id: domain.UserId | None = None
+        batch_size = max(1, command.batch_size)
 
-        async with self._session_maker.begin() as session:
-            student_ids = await self._repo.get_active_student_ids_in_period(
-                session,
-                start_date=command.period_start_date,
-                end_date=command.period_end_date,
-            )
+        while True:
+            # Phase 1: Read Phase (Read session, closes immediately)
+            async with self._session_maker() as read_session:
+                chunk_students = await self._repo.get_eligible_student_ids_chunk(
+                    read_session,
+                    start_date=command.period_start_date,
+                    end_date=command.period_end_date,
+                    after_student_id=after_student_id,
+                    limit=batch_size,
+                )
+                if not chunk_students:
+                    break
 
-            # Process students in batches
-            batch_size = max(1, command.batch_size)
-            for i in range(0, len(student_ids), batch_size):
-                chunk = student_ids[i : i + batch_size]
-                telemetry_map = await self._repo.batch_get_telemetry_for_students(
-                    session,
-                    student_ids=chunk,
+                telemetry_flags = await self._repo.get_students_habit_telemetry_flags(
+                    read_session,
+                    student_ids=chunk_students,
                     start_date=command.period_start_date,
                     end_date=command.period_end_date,
                 )
 
-                batch_reports: list[domain.InsightReport] = []
+                exam_map = await self._repo.get_completed_exams_for_students(
+                    read_session,
+                    student_ids=chunk_students,
+                    start_date=command.period_start_date,
+                    end_date=command.period_end_date,
+                )
 
-                for student_id in chunk:
-                    # Check if a report already exists for this period
-                    existing = await self._repo.get_report_by_period(
-                        session,
+            # Phase 2: In-Memory Phase (Zero DB connection held)
+            # Tri-State Student Segmentation (Invariant #2 in docs/modules/insight.md):
+            # Segment 1: Active WITH Exam (completed exams >= 1) -> generate InsightReport
+            # Segment 2: Active WITHOUT Exam (has telemetry, 0 exams) -> Nudge event to Outbox
+            # Segment 3: Inactive (0 telemetry, 0 exams) -> Skip silently
+            batch_reports: list[domain.InsightReport] = []
+            nudge_events: list[domain.StudentExamAnalysisNudgeRequested] = []
+
+            for student_id in chunk_students:
+                completed_exams = exam_map.get(student_id, [])
+                has_habit = telemetry_flags.get(student_id, False)
+
+                if completed_exams:
+                    # Segment 1: Active with completed exam(s)
+                    exam_analysis_ids = tuple(
+                        e.exam_analysis_id for e in completed_exams
+                    )
+                    report = domain.InsightReport.create(
+                        id=domain.InsightReportId(uuid4()),
                         student_id=student_id,
                         period_start_date=command.period_start_date,
                         period_end_date=command.period_end_date,
-                    )
-                    if existing is not None:
-                        continue
-
-                    habits = telemetry_map.get(student_id, [])
-                    has_habit_telemetry = len(habits) > 0 and any(
-                        h.actual_minutes > 0 for h in habits
-                    )
-
-                    # Build draft report
-                    report_id = domain.InsightReportId(uuid4())
-                    synthetic_exam_id = domain.ExamAnalysisId(uuid4())
-                    draft_report = domain.InsightReport.create(
-                        id=report_id,
-                        student_id=student_id,
-                        period_start_date=command.period_start_date,
-                        period_end_date=command.period_end_date,
-                        exam_analysis_ids=(synthetic_exam_id,),
-                        has_habit_telemetry=has_habit_telemetry,
+                        exam_analysis_ids=exam_analysis_ids,
+                        has_habit_telemetry=has_habit,
                         at=now,
                     )
-                    batch_reports.append(draft_report)
+                    batch_reports.append(report)
 
-                if batch_reports:
-                    await self._repo.batch_add_reports(
-                        session, reports=batch_reports
+                elif has_habit:
+                    # Segment 2: Active with study habits but 0 completed exams
+                    nudge = domain.StudentExamAnalysisNudgeRequested(
+                        student_id=student_id,
+                        period_start_date=command.period_start_date,
+                        period_end_date=command.period_end_date,
+                        study_minutes=0,
                     )
-                    generated_count += len(batch_reports)
+                    nudge_events.append(nudge)
+
+                else:
+                    # Segment 3: Inactive -> skip silently
+                    pass
+
+            # Phase 3: Write Phase (Short write tx, < 5ms)
+            if batch_reports or nudge_events:
+                async with self._session_maker.begin() as write_session:
+                    if batch_reports:
+                        await self._repo.batch_add_reports(
+                            write_session, reports=batch_reports
+                        )
+                    if nudge_events:
+                        await self._outbox_writer.write(
+                            session=write_session,
+                            events=nudge_events,
+                            schema_version=1,
+                        )
+
+            generated_count += len(batch_reports)
+            after_student_id = chunk_students[-1]
 
         return generated_count
 
@@ -123,6 +155,12 @@ class InsightCommandService:
                 start_date=report.period_start_date,
                 end_date=report.period_end_date,
             )
+
+            # Hydrate completed exams to get their titles for contextual narratives
+            exam_records = await self._repo.get_completed_exams_by_ids(
+                session, exam_ids=report.exam_analysis_ids
+            )
+            exam_titles = tuple(e.exam_title for e in exam_records if e.exam_title)
 
             # Evaluate diagnostic rules across subjects
             detected_signals: list[domain.EvaluatedSignal] = []
@@ -195,6 +233,7 @@ class InsightCommandService:
                 period_end=report.period_end_date,
                 sections=tuple(sections_list),
                 has_habit_telemetry=report.has_habit_telemetry,
+                exam_titles=exam_titles,
             )
 
             # Update section narratives from synthesized output
@@ -202,9 +241,7 @@ class InsightCommandService:
             synth_map = {s.section_id: s for s in synth_result.sections}
             for sec in sections_list:
                 synth_sec = synth_map.get(sec.section_id)
-                sec_narrative = (
-                    synth_sec.narrative if synth_sec else sec.headline
-                )
+                sec_narrative = synth_sec.narrative if synth_sec else sec.headline
                 final_sections.append(
                     domain.InsightReportSection(
                         section_id=sec.section_id,
