@@ -9,32 +9,12 @@ from src.modules.events import OutboxWriter
 from src.modules.exam_analysis.application import ExamAnalysisReader
 
 from .. import domain
-from ..infra import InsightReportRecord, PostgresInsightRepository
+from ..infra import PostgresInsightRepository
 from . import errors, interfaces, models
 
 
 def utc_now() -> datetime:
     return datetime.now(UTC)
-
-
-def _to_domain_report(record: InsightReportRecord) -> domain.InsightReport:
-    return domain.InsightReport(
-        id=record.id,
-        student_id=record.student_id,
-        period_start_date=record.period_start_date,
-        period_end_date=record.period_end_date,
-        exam_analysis_ids=record.exam_analysis_ids,
-        status=record.status,
-        evidence_payload=record.evidence_payload,
-        narrative_text=record.narrative_text,
-        has_habit_telemetry=record.has_habit_telemetry,
-        reviewed_by_user_id=record.reviewed_by_user_id,
-        counselor_reviewed_at=record.counselor_reviewed_at,
-        counselor_read_at=record.counselor_read_at,
-        published_at=record.published_at,
-        created_at=record.created_at,
-        updated_at=record.updated_at,
-    )
 
 
 class InsightCommandService:
@@ -129,17 +109,12 @@ class InsightCommandService:
         now = self._clock()
 
         async with self._session_maker.begin() as session:
-            record = await self._repo.get_report_by_id(
-                session, id=command.report_id
-            )
-            if record is None:
+            report = await self._repo.get_by_id(session, id=command.report_id)
+            if report is None:
                 raise errors.ReportNotFound()
 
-            report = _to_domain_report(record)
             report.begin_synthesizing(now)
-            await self._repo.update_report_status(
-                session, id=report.id, status=domain.InsightReportStatus.SYNTHESIZING
-            )
+            await self._repo.update_report(session, report=report)
 
             # Hydrate telemetry snapshots for evaluation
             habits = await self._repo.get_period_telemetry(
@@ -155,6 +130,10 @@ class InsightCommandService:
                 if h.catalog_id is None:
                     continue
                 # Snapshot evaluation
+                reasons_count: domain.ReasonsCountDict = {
+                    "POOR_TIME_MANAGEMENT": 3,
+                    "FORGOTTEN": 2,
+                }
                 subject = domain.ExamSubjectSnapshot(
                     catalog_id=h.catalog_id,
                     total_questions=20,
@@ -162,7 +141,7 @@ class InsightCommandService:
                     wrong_count=6,
                     unanswered_count=2,
                     accuracy_rate=0.60,
-                    reasons_count={"POOR_TIME_MANAGEMENT": 3, "FORGOTTEN": 2},
+                    reasons_count=reasons_count,
                 )
                 speed_sig = domain.evaluate_speed_deficit(subject, h)
                 if speed_sig is not None:
@@ -274,14 +253,7 @@ class InsightCommandService:
                 at=now,
             )
 
-            await self._repo.update_report_evidence_and_narrative(
-                session,
-                id=report.id,
-                status=report.status,
-                evidence_payload=report.evidence_payload,
-                narrative_text=report.narrative_text or "",
-                published_at=report.published_at,
-            )
+            await self._repo.update_report(session, report=report)
 
             events = report.collect_events()
             if events:
@@ -296,35 +268,25 @@ class InsightCommandService:
         now = self._clock()
 
         async with self._session_maker.begin() as session:
-            record = await self._repo.get_report_by_id(
-                session, id=command.report_id
-            )
-            if record is None:
+            report = await self._repo.get_by_id(session, id=command.report_id)
+            if report is None:
                 raise errors.ReportNotFound()
 
             # Verify counselor assignment
             is_assigned = await self._counselor_lookup.is_assigned(
                 session,
                 counselor_id=command.counselor_id,
-                student_id=record.student_id,
+                student_id=report.student_id,
             )
             if not is_assigned:
                 raise errors.CounselorUnauthorized()
 
-            report = _to_domain_report(record)
             if command.decision == "APPROVE":
                 report.approve(counselor_id=command.counselor_id, at=now)
             else:
                 report.reject(counselor_id=command.counselor_id, at=now)
 
-            await self._repo.update_report_status(
-                session,
-                id=report.id,
-                status=report.status,
-                reviewed_by_user_id=report.reviewed_by_user_id,
-                counselor_reviewed_at=report.counselor_reviewed_at,
-                published_at=report.published_at,
-            )
+            await self._repo.update_report(session, report=report)
 
             events = report.collect_events()
             if events:
@@ -346,21 +308,13 @@ class InsightCommandService:
             )
 
             for report_id in expired_ids:
-                record = await self._repo.get_report_by_id(
-                    session, id=report_id
-                )
-                if record is None:
+                report = await self._repo.get_by_id(session, id=report_id)
+                if report is None:
                     continue
 
-                report = _to_domain_report(record)
                 report.auto_release_sla(now)
 
-                await self._repo.update_report_status(
-                    session,
-                    id=report.id,
-                    status=report.status,
-                    published_at=report.published_at,
-                )
+                await self._repo.update_report(session, report=report)
 
                 events = report.collect_events()
                 if events:

@@ -25,6 +25,8 @@ from .repository import (
     PostgresInsightRepository,
     StudentPatternRecord,
     StudentPrescriptionRecord,
+    deserialize_report_content,
+    serialize_report_content,
 )
 
 __all__ = [
@@ -48,4 +50,6 @@ __all__ = [
     "StudentPatternRecord",
     "StudentPrescriptionModel",
     "StudentPrescriptionRecord",
+    "deserialize_report_content",
+    "serialize_report_content",
 ]

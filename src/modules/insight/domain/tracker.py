@@ -52,10 +52,7 @@ class StudentPattern:
         self.last_detected_at = at
 
         # 2-strike escalation
-        if (
-            self.status is types.PatternStatus.EMERGING
-            and self.occurrences_count >= 2
-        ):
+        if self.status is types.PatternStatus.EMERGING and self.occurrences_count >= 2:
             self.status = types.PatternStatus.CONFIRMED
 
     def record_clean_exam(self, at: datetime) -> bool:
@@ -68,6 +65,7 @@ class StudentPattern:
             self.status = types.PatternStatus.RESOLVED
             self.resolved_at = at
             return True
+
         return False
 
 
@@ -176,6 +174,7 @@ class StudentHabitLedger(AggregateRoot):
             last_detected_at=at,
         )
         self._patterns[key] = pattern
+
         return pattern
 
     def record_clean_exam(
@@ -189,6 +188,7 @@ class StudentHabitLedger(AggregateRoot):
         existing = self._patterns.get(key)
         if existing is not None:
             return existing.record_clean_exam(at)
+
         return False
 
     def add_prescription(
@@ -214,6 +214,7 @@ class StudentHabitLedger(AggregateRoot):
             updated_at=at,
         )
         self._prescriptions.append(prescription)
+
         return prescription
 
     def increment_prescription_progress(
@@ -230,6 +231,7 @@ class StudentHabitLedger(AggregateRoot):
             ):
                 p.increment_progress(at)
                 updated = True
+
         return updated
 
     def record_exam_analysis_nudge(

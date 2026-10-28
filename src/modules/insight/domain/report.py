@@ -5,77 +5,6 @@ from src.shared.const import AggregateRoot
 from . import errors, events, types
 
 
-def _serialize_structured_payload(
-    payload: types.StructuredReportPayload,
-) -> types.StructuredReportDict:
-    sections_list: list[types.ReportSectionDict] = []
-    for s in payload.sections:
-        chart_dict: types.ChartPayloadDict = {
-            "chart_type": s.evidence.chart.chart_type.value,
-            "student_value": s.evidence.chart.student_value,
-            "recommended_value": s.evidence.chart.recommended_value,
-            "unit": s.evidence.chart.unit,
-            "labels": list(s.evidence.chart.labels),
-            "data_points": list(s.evidence.chart.data_points),
-        }
-        evidence_dict: types.EvidenceCardDict = {
-            "chart": chart_dict,
-            "metrics": s.evidence.metrics,
-            "historical_comparison": s.evidence.historical_comparison,
-        }
-        recommendation_dict: types.RecommendationCardDict = {
-            "prescription_type": (
-                s.recommendation.prescription_type.value
-                if s.recommendation.prescription_type
-                else None
-            ),
-            "confidence_level": s.recommendation.confidence_level.value,
-            "repetition_count": s.recommendation.repetition_count,
-            "action_text": s.recommendation.action_text,
-            "target_block_count": s.recommendation.target_block_count,
-        }
-        section_dict: types.ReportSectionDict = {
-            "section_id": s.section_id,
-            "category": s.category.value,
-            "pattern_type": s.pattern_type.value,
-            "catalog_id": str(s.catalog_id),
-            "headline": s.headline,
-            "narrative": s.narrative,
-            "evidence": evidence_dict,
-            "recommendation": recommendation_dict,
-        }
-        sections_list.append(section_dict)
-
-    summary_dict: types.ReportSummaryDict = {
-        "total_superpowers": payload.summary.total_superpowers,
-        "total_bottlenecks": payload.summary.total_bottlenecks,
-        "has_habit_telemetry": payload.summary.has_habit_telemetry,
-    }
-
-    result: types.StructuredReportDict = {
-        "general_narrative": payload.general_narrative,
-        "summary": summary_dict,
-        "sections": sections_list,
-    }
-    return result
-
-
-def _empty_structured_report(
-    *, has_habit_telemetry: bool = False
-) -> types.StructuredReportDict:
-    summary_dict: types.ReportSummaryDict = {
-        "total_superpowers": 0,
-        "total_bottlenecks": 0,
-        "has_habit_telemetry": has_habit_telemetry,
-    }
-    result: types.StructuredReportDict = {
-        "general_narrative": "",
-        "summary": summary_dict,
-        "sections": [],
-    }
-    return result
-
-
 class InsightReport(AggregateRoot):
     id: types.InsightReportId
     student_id: types.UserId
@@ -83,8 +12,9 @@ class InsightReport(AggregateRoot):
     period_end_date: date
     exam_analysis_ids: tuple[types.ExamAnalysisId, ...]
     status: types.InsightReportStatus
-    evidence_payload: types.StructuredReportDict
-    narrative_text: str | None
+    general_narrative: str
+    summary: types.ReportSummaryPayload
+    sections: tuple[types.InsightReportSection, ...]
     has_habit_telemetry: bool
     reviewed_by_user_id: types.UserId | None
     counselor_reviewed_at: datetime | None
@@ -102,8 +32,9 @@ class InsightReport(AggregateRoot):
         period_end_date: date,
         exam_analysis_ids: tuple[types.ExamAnalysisId, ...],
         status: types.InsightReportStatus,
-        evidence_payload: types.StructuredReportDict,
-        narrative_text: str | None,
+        general_narrative: str,
+        summary: types.ReportSummaryPayload,
+        sections: tuple[types.InsightReportSection, ...],
         has_habit_telemetry: bool,
         created_at: datetime,
         updated_at: datetime,
@@ -125,8 +56,9 @@ class InsightReport(AggregateRoot):
         self.period_end_date = period_end_date
         self.exam_analysis_ids = exam_analysis_ids
         self.status = status
-        self.evidence_payload = evidence_payload
-        self.narrative_text = narrative_text
+        self.general_narrative = general_narrative
+        self.summary = summary
+        self.sections = sections
         self.has_habit_telemetry = has_habit_telemetry
         self.reviewed_by_user_id = reviewed_by_user_id
         self.counselor_reviewed_at = counselor_reviewed_at
@@ -145,7 +77,9 @@ class InsightReport(AggregateRoot):
         period_end_date: date,
         exam_analysis_ids: tuple[types.ExamAnalysisId, ...],
         has_habit_telemetry: bool,
-        evidence_payload: types.StructuredReportDict | None = None,
+        general_narrative: str = "",
+        summary: types.ReportSummaryPayload | None = None,
+        sections: tuple[types.InsightReportSection, ...] = (),
         at: datetime,
     ) -> "InsightReport":
         return cls(
@@ -155,12 +89,17 @@ class InsightReport(AggregateRoot):
             period_end_date=period_end_date,
             exam_analysis_ids=exam_analysis_ids,
             status=types.InsightReportStatus.GENERATING,
-            evidence_payload=(
-                evidence_payload
-                if evidence_payload is not None
-                else _empty_structured_report(has_habit_telemetry=has_habit_telemetry)
+            general_narrative=general_narrative,
+            summary=(
+                summary
+                if summary is not None
+                else types.ReportSummaryPayload(
+                    total_superpowers=0,
+                    total_bottlenecks=0,
+                    has_habit_telemetry=has_habit_telemetry,
+                )
             ),
-            narrative_text=None,
+            sections=sections,
             has_habit_telemetry=has_habit_telemetry,
             created_at=at,
             updated_at=at,
@@ -196,8 +135,9 @@ class InsightReport(AggregateRoot):
         ):
             raise errors.InvalidReportStatusTransitionError()
 
-        self.evidence_payload = _serialize_structured_payload(payload)
-        self.narrative_text = payload.general_narrative
+        self.general_narrative = payload.general_narrative
+        self.summary = payload.summary
+        self.sections = payload.sections
         self.updated_at = at
 
         if has_assigned_counselor:

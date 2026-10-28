@@ -99,6 +99,24 @@ class QuestionModeMetricsSnapshot:
     unanswered_count: int
 
 
+class ReasonsCountDict(TypedDict, total=False):
+    NOT_STUDIED: int
+    INCOMPLETE_LEARNING: int
+    FORGOTTEN: int
+    INSUFFICIENT_TEST_MASTERY: int
+    TIME_SHORTAGE: int
+    POOR_TIME_MANAGEMENT: int
+    QUESTION_READING_OR_COMPREHENSION_ERROR: int
+    SOLVING_OR_CALCULATION_ERROR: int
+    HESITATION_BETWEEN_OPTIONS: int
+    STRESS_OR_ANXIETY: int
+    DISTRACTION_OR_LOW_FOCUS: int
+    POOR_PHYSICAL_CONDITION: int
+
+
+ReasonsCount = ReasonsCountDict
+
+
 @dataclass(frozen=True, kw_only=True)
 class ExamSubjectSnapshot:
     catalog_id: CatalogId
@@ -107,7 +125,7 @@ class ExamSubjectSnapshot:
     wrong_count: int
     unanswered_count: int
     accuracy_rate: float
-    reasons_count: dict[str, int]
+    reasons_count: ReasonsCountDict
     subject_weight: float = 1.0
 
 
@@ -203,7 +221,7 @@ class ReportSummaryDict(TypedDict):
     has_habit_telemetry: bool
 
 
-class StructuredReportDict(TypedDict):
+class ReportContentDict(TypedDict):
     general_narrative: str
     summary: ReportSummaryDict
     sections: list[ReportSectionDict]

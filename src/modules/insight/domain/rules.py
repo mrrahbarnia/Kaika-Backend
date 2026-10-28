@@ -34,9 +34,7 @@ def evaluate_directional_deltas(
             mark_impact=float(current_exam.wrong_count * current_exam.subject_weight),
         )
 
-    accuracy_delta = round(
-        current_exam.accuracy_rate - previous_exam.accuracy_rate, 4
-    )
+    accuracy_delta = round(current_exam.accuracy_rate - previous_exam.accuracy_rate, 4)
     error_delta = current_exam.wrong_count - previous_exam.wrong_count
     mark_impact = round(abs(error_delta) * current_exam.subject_weight, 2)
 
@@ -55,7 +53,7 @@ def evaluate_speed_deficit(
     if time_management_errors <= 0:
         return None
 
-    timed_minutes = habit.timed_question_minutes if habit is not None else 0
+    timed_question_minutes = habit.timed_question_minutes if habit is not None else 0
     total_study_minutes = (
         (
             habit.study_minutes
@@ -71,16 +69,16 @@ def evaluate_speed_deficit(
     )
 
     timed_ratio = (
-        (timed_minutes / total_study_minutes) if total_study_minutes > 0 else 0.0
+        (timed_question_minutes / total_study_minutes)
+        if total_study_minutes > 0
+        else 0.0
     )
 
     # Triggered if timed test ratio is under-dosed (< 25%)
     if timed_ratio < 0.25:
         student_val = round(timed_ratio * 100, 1)
         recommended_val = 35.0
-        mark_impact = round(
-            float(time_management_errors * subject.subject_weight), 2
-        )
+        mark_impact = round(float(time_management_errors * subject.subject_weight), 2)
 
         return EvaluatedSignal(
             category=types.InsightCategory.BOTTLENECK,
@@ -157,16 +155,18 @@ def evaluate_winning_formula(
     if subject.wrong_count == 0 and subject.total_questions >= 5:
         is_zero_error_mastery = True
 
-    if not is_breakthrough and not is_zero_error_mastery and subject.accuracy_rate < 0.70:
+    if (
+        not is_breakthrough
+        and not is_zero_error_mastery
+        and subject.accuracy_rate < 0.70
+    ):
         return None
 
     student_val = round(subject.accuracy_rate * 100, 1)
     base_val = (
         round(baseline_accuracy * 100, 1) if baseline_accuracy is not None else 60.0
     )
-    mark_impact = round(
-        float(subject.correct_count * subject.subject_weight * 1.5), 2
-    )
+    mark_impact = round(float(subject.correct_count * subject.subject_weight * 1.5), 2)
 
     return EvaluatedSignal(
         category=types.InsightCategory.SUPERPOWER,
@@ -193,12 +193,8 @@ def curate_top_signals(
     max_superpowers: int = 2,
     max_bottlenecks: int = 2,
 ) -> list[EvaluatedSignal]:
-    superpowers = [
-        s for s in signals if s.category is types.InsightCategory.SUPERPOWER
-    ]
-    bottlenecks = [
-        s for s in signals if s.category is types.InsightCategory.BOTTLENECK
-    ]
+    superpowers = [s for s in signals if s.category is types.InsightCategory.SUPERPOWER]
+    bottlenecks = [s for s in signals if s.category is types.InsightCategory.BOTTLENECK]
 
     superpowers.sort(key=lambda s: s.mark_impact, reverse=True)
     bottlenecks.sort(key=lambda s: s.mark_impact, reverse=True)

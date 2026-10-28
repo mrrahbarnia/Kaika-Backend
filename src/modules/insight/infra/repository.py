@@ -20,6 +20,122 @@ from .db_models import (
 )
 
 
+def serialize_report_content(
+    *,
+    general_narrative: str,
+    summary: domain.ReportSummaryPayload,
+    sections: tuple[domain.InsightReportSection, ...],
+) -> domain.ReportContentDict:
+    sections_list: list[domain.ReportSectionDict] = []
+    for s in sections:
+        chart_dict: domain.ChartPayloadDict = {
+            "chart_type": s.evidence.chart.chart_type.value,
+            "student_value": s.evidence.chart.student_value,
+            "recommended_value": s.evidence.chart.recommended_value,
+            "unit": s.evidence.chart.unit,
+            "labels": list(s.evidence.chart.labels),
+            "data_points": list(s.evidence.chart.data_points),
+        }
+        evidence_dict: domain.EvidenceCardDict = {
+            "chart": chart_dict,
+            "metrics": s.evidence.metrics,
+            "historical_comparison": s.evidence.historical_comparison,
+        }
+        recommendation_dict: domain.RecommendationCardDict = {
+            "prescription_type": (
+                s.recommendation.prescription_type.value
+                if s.recommendation.prescription_type
+                else None
+            ),
+            "confidence_level": s.recommendation.confidence_level.value,
+            "repetition_count": s.recommendation.repetition_count,
+            "action_text": s.recommendation.action_text,
+            "target_block_count": s.recommendation.target_block_count,
+        }
+        section_dict: domain.ReportSectionDict = {
+            "section_id": s.section_id,
+            "category": s.category.value,
+            "pattern_type": s.pattern_type.value,
+            "catalog_id": str(s.catalog_id),
+            "headline": s.headline,
+            "narrative": s.narrative,
+            "evidence": evidence_dict,
+            "recommendation": recommendation_dict,
+        }
+        sections_list.append(section_dict)
+
+    summary_dict: domain.ReportSummaryDict = {
+        "total_superpowers": summary.total_superpowers,
+        "total_bottlenecks": summary.total_bottlenecks,
+        "has_habit_telemetry": summary.has_habit_telemetry,
+    }
+
+    result: domain.ReportContentDict = {
+        "general_narrative": general_narrative,
+        "summary": summary_dict,
+        "sections": sections_list,
+    }
+    return result
+
+
+def deserialize_report_content(
+    content: domain.ReportContentDict,
+) -> tuple[str, domain.ReportSummaryPayload, tuple[domain.InsightReportSection, ...]]:
+    general_narrative = content.get("general_narrative", "")
+    summary_data = content.get("summary", {})
+    summary = domain.ReportSummaryPayload(
+        total_superpowers=summary_data.get("total_superpowers", 0),
+        total_bottlenecks=summary_data.get("total_bottlenecks", 0),
+        has_habit_telemetry=summary_data.get("has_habit_telemetry", False),
+    )
+    sections_list: list[domain.InsightReportSection] = []
+    for s in content.get("sections", []):
+        ev_data = s["evidence"]
+        ch_data = ev_data["chart"]
+        rec_val = ch_data.get("recommended_value")
+        recommended_value: float | None = (
+            float(rec_val) if rec_val is not None else None
+        )
+        chart = domain.ChartPayload(
+            chart_type=domain.ChartType(ch_data["chart_type"]),
+            student_value=float(ch_data["student_value"]),
+            recommended_value=recommended_value,
+            unit=str(ch_data.get("unit", "PERCENT")),
+            labels=tuple(ch_data.get("labels", ())),
+            data_points=tuple(ch_data.get("data_points", ())),
+        )
+        evidence = domain.EvidenceCard(
+            chart=chart,
+            metrics=dict(ev_data.get("metrics", {})),
+            historical_comparison=ev_data.get("historical_comparison"),
+        )
+        rec_data = s["recommendation"]
+        presc_val = rec_data.get("prescription_type")
+        prescription_type: domain.PrescriptionType | None = (
+            domain.PrescriptionType(presc_val) if presc_val is not None else None
+        )
+        recommendation = domain.RecommendationCard(
+            prescription_type=prescription_type,
+            confidence_level=domain.ConfidenceLevel(rec_data["confidence_level"]),
+            repetition_count=int(rec_data.get("repetition_count", 0)),
+            action_text=str(rec_data.get("action_text", "")),
+            target_block_count=int(rec_data.get("target_block_count", 0)),
+        )
+        section = domain.InsightReportSection(
+            section_id=str(s["section_id"]),
+            category=domain.InsightCategory(s["category"]),
+            pattern_type=domain.PatternType(s["pattern_type"]),
+            catalog_id=domain.CatalogId(UUID(str(s["catalog_id"]))),
+            headline=str(s["headline"]),
+            narrative=str(s["narrative"]),
+            evidence=evidence,
+            recommendation=recommendation,
+        )
+        sections_list.append(section)
+
+    return general_narrative, summary, tuple(sections_list)
+
+
 @dataclass(frozen=True, kw_only=True)
 class InsightReportRecord:
     id: domain.InsightReportId
@@ -27,8 +143,7 @@ class InsightReportRecord:
     period_start_date: dt.date
     period_end_date: dt.date
     status: domain.InsightReportStatus
-    evidence_payload: domain.StructuredReportDict
-    narrative_text: str | None
+    report_content: domain.ReportContentDict
     has_habit_telemetry: bool
     reviewed_by_user_id: domain.UserId | None
     counselor_reviewed_at: datetime | None
@@ -146,10 +261,9 @@ class PostgresInsightRepository:
         period_start_date: dt.date,
         period_end_date: dt.date,
         status: domain.InsightReportStatus,
-        evidence_payload: domain.StructuredReportDict,
+        report_content: domain.ReportContentDict,
         has_habit_telemetry: bool,
         exam_analysis_ids: tuple[domain.ExamAnalysisId, ...],
-        narrative_text: str | None = None,
         reviewed_by_user_id: domain.UserId | None = None,
         counselor_reviewed_at: datetime | None = None,
         published_at: datetime | None = None,
@@ -161,8 +275,7 @@ class PostgresInsightRepository:
                 InsightReportModel.period_start_date: period_start_date,
                 InsightReportModel.period_end_date: period_end_date,
                 InsightReportModel.status: status,
-                InsightReportModel.evidence_payload: evidence_payload,
-                InsightReportModel.narrative_text: narrative_text,
+                InsightReportModel.report_content: report_content,
                 InsightReportModel.has_habit_telemetry: has_habit_telemetry,
                 InsightReportModel.reviewed_by_user_id: reviewed_by_user_id,
                 InsightReportModel.counselor_reviewed_at: counselor_reviewed_at,
@@ -191,7 +304,6 @@ class PostgresInsightRepository:
         reviewed_by_user_id: domain.UserId | None = None,
         counselor_reviewed_at: datetime | None = None,
         published_at: datetime | None = None,
-        narrative_text: str | None = None,
     ) -> None:
         values_dict: dict[Any, Any] = {InsightReportModel.status: status}
         if reviewed_by_user_id is not None:
@@ -200,8 +312,6 @@ class PostgresInsightRepository:
             values_dict[InsightReportModel.counselor_reviewed_at] = counselor_reviewed_at
         if published_at is not None:
             values_dict[InsightReportModel.published_at] = published_at
-        if narrative_text is not None:
-            values_dict[InsightReportModel.narrative_text] = narrative_text
 
         stmt = (
             sa.update(InsightReportModel)
@@ -227,7 +337,56 @@ class PostgresInsightRepository:
         )
         await session.execute(stmt)
 
-    async def get_report_by_id(
+    async def _hydrate_report(
+        self,
+        session: AsyncSession,
+        model: InsightReportModel,
+    ) -> domain.InsightReport:
+        exams_stmt = (
+            sa.select(InsightReportExamModel.exam_analysis_id)
+            .where(InsightReportExamModel.report_id == model.id)
+            .order_by(InsightReportExamModel.created_at.asc())
+        )
+        exams_result = await session.execute(exams_stmt)
+        exam_ids: tuple[domain.ExamAnalysisId, ...] = tuple(
+            exams_result.scalars().all()
+        )
+        general_narrative, summary, sections = deserialize_report_content(
+            model.report_content
+        )
+        return domain.InsightReport(
+            id=model.id,
+            student_id=model.student_id,
+            period_start_date=model.period_start_date,
+            period_end_date=model.period_end_date,
+            exam_analysis_ids=exam_ids,
+            status=model.status,
+            general_narrative=general_narrative,
+            summary=summary,
+            sections=sections,
+            has_habit_telemetry=model.has_habit_telemetry,
+            reviewed_by_user_id=model.reviewed_by_user_id,
+            counselor_reviewed_at=model.counselor_reviewed_at,
+            counselor_read_at=model.counselor_read_at,
+            published_at=model.published_at,
+            created_at=model.created_at,
+            updated_at=model.updated_at,
+        )
+
+    async def get_by_id(
+        self,
+        session: AsyncSession,
+        *,
+        id: domain.InsightReportId,
+    ) -> domain.InsightReport | None:
+        stmt = sa.select(InsightReportModel).where(InsightReportModel.id == id)
+        result = await session.execute(stmt)
+        model = result.scalar_one_or_none()
+        if model is None:
+            return None
+        return await self._hydrate_report(session, model)
+
+    async def get_report_record_by_id(
         self,
         session: AsyncSession,
         *,
@@ -255,8 +414,7 @@ class PostgresInsightRepository:
             period_start_date=model.period_start_date,
             period_end_date=model.period_end_date,
             status=model.status,
-            evidence_payload=model.evidence_payload,
-            narrative_text=model.narrative_text,
+            report_content=model.report_content,
             has_habit_telemetry=model.has_habit_telemetry,
             reviewed_by_user_id=model.reviewed_by_user_id,
             counselor_reviewed_at=model.counselor_reviewed_at,
@@ -266,6 +424,14 @@ class PostgresInsightRepository:
             updated_at=model.updated_at,
             exam_analysis_ids=exam_ids,
         )
+
+    async def get_report_by_id(
+        self,
+        session: AsyncSession,
+        *,
+        id: domain.InsightReportId,
+    ) -> InsightReportRecord | None:
+        return await self.get_report_record_by_id(session, id=id)
 
     async def get_report_by_period(
         self,
@@ -301,8 +467,7 @@ class PostgresInsightRepository:
             period_start_date=model.period_start_date,
             period_end_date=model.period_end_date,
             status=model.status,
-            evidence_payload=model.evidence_payload,
-            narrative_text=model.narrative_text,
+            report_content=model.report_content,
             has_habit_telemetry=model.has_habit_telemetry,
             reviewed_by_user_id=model.reviewed_by_user_id,
             counselor_reviewed_at=model.counselor_reviewed_at,
@@ -991,8 +1156,11 @@ class PostgresInsightRepository:
                 InsightReportModel.period_start_date: r.period_start_date,
                 InsightReportModel.period_end_date: r.period_end_date,
                 InsightReportModel.status: r.status,
-                InsightReportModel.evidence_payload: r.evidence_payload,
-                InsightReportModel.narrative_text: r.narrative_text,
+                InsightReportModel.report_content: serialize_report_content(
+                    general_narrative=r.general_narrative,
+                    summary=r.summary,
+                    sections=r.sections,
+                ),
                 InsightReportModel.has_habit_telemetry: r.has_habit_telemetry,
                 InsightReportModel.reviewed_by_user_id: r.reviewed_by_user_id,
                 InsightReportModel.counselor_reviewed_at: r.counselor_reviewed_at,
@@ -1016,20 +1184,18 @@ class PostgresInsightRepository:
             exams_stmt = pg_insert(InsightReportExamModel).values(exam_rows)
             await session.execute(exams_stmt)
 
-    async def update_report_evidence_and_narrative(
+    async def update_report_content(
         self,
         session: AsyncSession,
         *,
         id: domain.InsightReportId,
         status: domain.InsightReportStatus,
-        evidence_payload: domain.StructuredReportDict,
-        narrative_text: str,
+        report_content: domain.ReportContentDict,
         published_at: datetime | None = None,
     ) -> None:
         values_dict: dict[Any, Any] = {
             InsightReportModel.status: status,
-            InsightReportModel.evidence_payload: evidence_payload,
-            InsightReportModel.narrative_text: narrative_text,
+            InsightReportModel.report_content: report_content,
         }
         if published_at is not None:
             values_dict[InsightReportModel.published_at] = published_at
@@ -1037,6 +1203,33 @@ class PostgresInsightRepository:
         stmt = (
             sa.update(InsightReportModel)
             .where(InsightReportModel.id == id)
+            .values(values_dict)
+        )
+        await session.execute(stmt)
+
+    async def update_report(
+        self,
+        session: AsyncSession,
+        *,
+        report: domain.InsightReport,
+    ) -> None:
+        report_content = serialize_report_content(
+            general_narrative=report.general_narrative,
+            summary=report.summary,
+            sections=report.sections,
+        )
+        values_dict: dict[Any, Any] = {
+            InsightReportModel.status: report.status,
+            InsightReportModel.report_content: report_content,
+            InsightReportModel.reviewed_by_user_id: report.reviewed_by_user_id,
+            InsightReportModel.counselor_reviewed_at: report.counselor_reviewed_at,
+            InsightReportModel.counselor_read_at: report.counselor_read_at,
+            InsightReportModel.published_at: report.published_at,
+            InsightReportModel.updated_at: report.updated_at,
+        }
+        stmt = (
+            sa.update(InsightReportModel)
+            .where(InsightReportModel.id == report.id)
             .values(values_dict)
         )
         await session.execute(stmt)

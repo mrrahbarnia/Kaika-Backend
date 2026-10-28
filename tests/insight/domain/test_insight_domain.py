@@ -18,7 +18,7 @@ def make_subject_snapshot(
     wrong_count: int = 4,
     unanswered_count: int = 1,
     accuracy_rate: float = 0.75,
-    reasons_count: dict[str, int] | None = None,
+    reasons_count: domain.ReasonsCountDict | None = None,
     subject_weight: float = 1.0,
 ) -> domain.ExamSubjectSnapshot:
     return domain.ExamSubjectSnapshot(
@@ -101,16 +101,12 @@ def make_structured_payload() -> domain.StructuredReportPayload:
     )
 
 
-def make_empty_evidence() -> domain.StructuredReportDict:
-    return {
-        "general_narrative": "",
-        "summary": {
-            "total_superpowers": 0,
-            "total_bottlenecks": 0,
-            "has_habit_telemetry": True,
-        },
-        "sections": [],
-    }
+def make_empty_summary() -> domain.ReportSummaryPayload:
+    return domain.ReportSummaryPayload(
+        total_superpowers=0,
+        total_bottlenecks=0,
+        has_habit_telemetry=True,
+    )
 
 
 # ==========================================
@@ -360,11 +356,9 @@ def test_report_lifecycle_attach_narrative_with_counselor() -> None:
     )
 
     assert report.status is domain.InsightReportStatus.PENDING_COUNSELOR_REVIEW
-    assert report.narrative_text == payload.general_narrative
-    assert (
-        report.evidence_payload["general_narrative"]
-        == payload.general_narrative
-    )
+    assert report.general_narrative == payload.general_narrative
+    assert report.summary == payload.summary
+    assert report.sections == payload.sections
 
     events = report.collect_events()
     assert len(events) == 1
@@ -414,8 +408,9 @@ def test_report_counselor_approve() -> None:
         period_end_date=END_DATE,
         exam_analysis_ids=(exam_id,),
         status=domain.InsightReportStatus.PENDING_COUNSELOR_REVIEW,
-        evidence_payload=make_empty_evidence(),
-        narrative_text="Text",
+        general_narrative="Text",
+        summary=make_empty_summary(),
+        sections=(),
         has_habit_telemetry=True,
         created_at=NOW,
         updated_at=NOW,
@@ -446,8 +441,9 @@ def test_report_counselor_reject() -> None:
         period_end_date=END_DATE,
         exam_analysis_ids=(exam_id,),
         status=domain.InsightReportStatus.PENDING_COUNSELOR_REVIEW,
-        evidence_payload=make_empty_evidence(),
-        narrative_text="Text",
+        general_narrative="Text",
+        summary=make_empty_summary(),
+        sections=(),
         has_habit_telemetry=True,
         created_at=NOW,
         updated_at=NOW,
@@ -473,8 +469,9 @@ def test_report_auto_release_sla() -> None:
         period_end_date=END_DATE,
         exam_analysis_ids=(exam_id,),
         status=domain.InsightReportStatus.PENDING_COUNSELOR_REVIEW,
-        evidence_payload=make_empty_evidence(),
-        narrative_text="Text",
+        general_narrative="Text",
+        summary=make_empty_summary(),
+        sections=(),
         has_habit_telemetry=True,
         created_at=NOW,
         updated_at=NOW,
@@ -504,8 +501,9 @@ def test_report_immutability_guards() -> None:
         period_end_date=END_DATE,
         exam_analysis_ids=(exam_id,),
         status=domain.InsightReportStatus.PUBLISHED,
-        evidence_payload=make_empty_evidence(),
-        narrative_text="Text",
+        general_narrative="Text",
+        summary=make_empty_summary(),
+        sections=(),
         has_habit_telemetry=True,
         created_at=NOW,
         updated_at=NOW,

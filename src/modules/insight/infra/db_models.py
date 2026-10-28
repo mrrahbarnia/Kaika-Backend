@@ -49,7 +49,7 @@ class InsightReportModel(BaseModel):
     status: so.Mapped[domain.InsightReportStatus] = so.mapped_column(
         sa.Enum(domain.InsightReportStatus)
     )
-    evidence_payload: so.Mapped[domain.StructuredReportDict] = (
+    report_content: so.Mapped[domain.ReportContentDict] = (
         so.mapped_column(JSONB)
     )
     created_at: so.Mapped[datetime] = so.mapped_column(
@@ -61,7 +61,6 @@ class InsightReportModel(BaseModel):
         server_default=sa.func.now(),
         onupdate=sa.func.now(),
     )
-    narrative_text: so.Mapped[str | None] = so.mapped_column(sa.Text)
     reviewed_by_user_id: so.Mapped[domain.UserId | None] = so.mapped_column(
         sa.Uuid(as_uuid=True)
     )

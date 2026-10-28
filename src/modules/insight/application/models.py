@@ -62,8 +62,7 @@ class StudentReportDetailView:
     period_start_date: date
     period_end_date: date
     status: domain.InsightReportStatus
-    evidence_payload: domain.StructuredReportDict
-    narrative_text: str | None
+    report_content: domain.ReportContentDict
     has_habit_telemetry: bool
     published_at: datetime | None
 
@@ -75,8 +74,7 @@ class CounselorReportDetailView:
     period_start_date: date
     period_end_date: date
     status: domain.InsightReportStatus
-    evidence_payload: domain.StructuredReportDict
-    narrative_text: str | None
+    report_content: domain.ReportContentDict
     has_habit_telemetry: bool
     published_at: datetime | None
     counselor_reviewed_at: datetime | None

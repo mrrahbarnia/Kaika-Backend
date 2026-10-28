@@ -103,8 +103,7 @@ def upgrade() -> None:
         sa.Column("period_start_date", sa.Date(), nullable=False),
         sa.Column("period_end_date", sa.Date(), nullable=False),
         sa.Column("status", insight_report_status, nullable=False),
-        sa.Column("evidence_payload", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
-        sa.Column("narrative_text", sa.Text(), nullable=True),
+        sa.Column("report_content", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column(
             "has_habit_telemetry",
             sa.Boolean(),

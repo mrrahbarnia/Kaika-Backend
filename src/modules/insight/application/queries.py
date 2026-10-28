@@ -67,7 +67,7 @@ class InsightQueryService:
         student_id: domain.UserId,
     ) -> models.StudentReportDetailView:
         async with self._session_maker() as session:
-            record = await self._repo.get_report_by_id(session, id=report_id)
+            record = await self._repo.get_report_record_by_id(session, id=report_id)
             if record is None or record.student_id != student_id:
                 raise errors.ReportNotFound()
 
@@ -83,8 +83,7 @@ class InsightQueryService:
                 period_start_date=record.period_start_date,
                 period_end_date=record.period_end_date,
                 status=record.status,
-                evidence_payload=record.evidence_payload,
-                narrative_text=record.narrative_text,
+                report_content=record.report_content,
                 has_habit_telemetry=record.has_habit_telemetry,
                 published_at=record.published_at,
             )
@@ -96,7 +95,7 @@ class InsightQueryService:
         counselor_id: domain.UserId,
     ) -> models.CounselorReportDetailView:
         async with self._session_maker.begin() as session:
-            record = await self._repo.get_report_by_id(session, id=report_id)
+            record = await self._repo.get_report_record_by_id(session, id=report_id)
             if record is None:
                 raise errors.ReportNotFound()
 
@@ -121,8 +120,7 @@ class InsightQueryService:
                 period_start_date=record.period_start_date,
                 period_end_date=record.period_end_date,
                 status=record.status,
-                evidence_payload=record.evidence_payload,
-                narrative_text=record.narrative_text,
+                report_content=record.report_content,
                 has_habit_telemetry=record.has_habit_telemetry,
                 published_at=record.published_at,
                 counselor_reviewed_at=record.counselor_reviewed_at,
