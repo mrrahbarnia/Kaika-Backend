@@ -23,7 +23,7 @@ from ..application import (
     InsightCommandService,
 )
 from ..domain import TEHRAN_TIMEZONE
-from ..infra import PostgresInsightRepository, StubNarrativeSynthesizer
+from ..infra import PostgresInsightRepository
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,6 @@ def build_insight_service() -> InsightCommandService:
         repo=PostgresInsightRepository(),
         session_maker=SESSION_MAKER,
         outbox_writer=OutboxWriter(PostgresEventRepo()),
-        synthesizer=StubNarrativeSynthesizer(),
         counselor_lookup=PostgresCounselorAssignmentLookup(),
     )
 

@@ -36,6 +36,12 @@ class InsightReportModel(BaseModel):
             "status",
             postgresql_where=sa.text("status = 'PENDING_COUNSELOR_REVIEW'"),
         ),
+        sa.Index(
+            "ix_insight_reports_synthesis_queue",
+            "created_at",
+            "id",
+            postgresql_where=sa.text("status IN ('GENERATING', 'SYNTHESIZING')"),
+        ),
     )
 
     id: so.Mapped[domain.InsightReportId] = so.mapped_column(

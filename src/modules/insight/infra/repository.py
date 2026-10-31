@@ -8,6 +8,8 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.shared.const import DBLock
+
 from .. import domain
 from .db_models import (
     BlockQuestionResultModel,
@@ -616,6 +618,74 @@ class PostgresInsightRepository:
             )
             .order_by(InsightReportModel.created_at.asc())
             .limit(limit)
+        )
+        result = await session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def claim_pending_generating_reports(
+        self,
+        session: AsyncSession,
+        *,
+        batch_size: int,
+        now: datetime,
+        stale_before: datetime,
+        db_lock: DBLock | None = None,
+    ) -> list[domain.InsightReportId]:
+        """
+        [SELECT set_config('lock_timeout', :timeout, true);]
+
+        UPDATE insight_reports
+        SET status = 'SYNTHESIZING',
+            updated_at = :now
+        WHERE insight_reports.id IN (
+            SELECT insight_reports.id
+            FROM insight_reports
+            WHERE (insight_reports.status = 'GENERATING')
+               OR (insight_reports.status = 'SYNTHESIZING' AND insight_reports.updated_at <= :stale_before)
+            ORDER BY insight_reports.created_at ASC, insight_reports.id ASC
+            LIMIT :batch_size
+            FOR UPDATE SKIP LOCKED
+        )
+        RETURNING insight_reports.id;
+        """
+        lock = db_lock or DBLock(is_active=True, timeout_second=2, skip_locked=True)
+        if lock.is_active:
+            await session.execute(
+                sa.select(
+                    sa.func.set_config(
+                        "lock_timeout",
+                        f"{lock.timeout_second}s",
+                        True,
+                    )
+                )
+            )
+
+        ready = InsightReportModel.status == domain.InsightReportStatus.GENERATING
+        stale = sa.and_(
+            InsightReportModel.status == domain.InsightReportStatus.SYNTHESIZING,
+            InsightReportModel.updated_at <= stale_before,
+        )
+        claimable_subquery = (
+            sa.select(InsightReportModel.id)
+            .where(sa.or_(ready, stale))
+            .order_by(
+                InsightReportModel.created_at.asc(),
+                InsightReportModel.id.asc(),
+            )
+            .limit(batch_size)
+            .with_for_update(skip_locked=True)
+            .scalar_subquery()
+        )
+        stmt = (
+            sa.update(InsightReportModel)
+            .where(InsightReportModel.id.in_(claimable_subquery))
+            .values(
+                {
+                    InsightReportModel.status: domain.InsightReportStatus.SYNTHESIZING,
+                    InsightReportModel.updated_at: now,
+                }
+            )
+            .returning(InsightReportModel.id)
         )
         result = await session.execute(stmt)
         return list(result.scalars().all())

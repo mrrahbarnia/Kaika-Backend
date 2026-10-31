@@ -115,6 +115,10 @@ class InsightReport(AggregateRoot):
 
     def begin_synthesizing(self, at: datetime) -> None:
         self._check_mutable()
+        if self.status is types.InsightReportStatus.SYNTHESIZING:
+            self.updated_at = at
+            return
+
         if self.status is not types.InsightReportStatus.GENERATING:
             raise errors.InvalidReportStatusTransitionError()
 

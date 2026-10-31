@@ -16,7 +16,6 @@ from .db_models import (
 )
 from .llm_adapter import (
     PydanticAINarrativeSynthesizer,
-    StubNarrativeSynthesizer,
 )
 from .repository import (
     BlockQuestionResultRecord,
@@ -49,7 +48,6 @@ __all__ = [
     "MultiKeyCircuitBreaker",
     "PostgresInsightRepository",
     "PydanticAINarrativeSynthesizer",
-    "StubNarrativeSynthesizer",
     "StudentPatternModel",
     "StudentPatternRecord",
     "StudentPrescriptionModel",

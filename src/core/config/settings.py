@@ -24,6 +24,7 @@ class _ENVS(BaseSettings):
     NOTIFICATIONS: schemas.Notifications = schemas.Notifications()
     COUNSELOR_RELATIONS: schemas.CounselorRelations = schemas.CounselorRelations()
     IDENTITY: schemas.Identity = schemas.Identity()
+    INSIGHT: schemas.Insight
     # COURSE: schemas.Course
 
 

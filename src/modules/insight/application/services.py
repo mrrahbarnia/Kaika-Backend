@@ -1,3 +1,5 @@
+import asyncio
+import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -12,6 +14,8 @@ from .. import domain
 from ..infra import PostgresInsightRepository
 from . import errors, interfaces, models
 
+logger = logging.getLogger(__name__)
+
 
 def utc_now() -> datetime:
     return datetime.now(UTC)
@@ -24,8 +28,8 @@ class InsightCommandService:
         repo: PostgresInsightRepository,
         session_maker: async_sessionmaker[AsyncSession],
         outbox_writer: OutboxWriter,
-        synthesizer: interfaces.NarrativeSynthesizer,
         counselor_lookup: CounselorAssignmentLookup,
+        synthesizer: interfaces.NarrativeSynthesizer | None = None,
         exam_reader: ExamAnalysisReader | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
@@ -227,6 +231,11 @@ class InsightCommandService:
                 )
 
             # Call synthesizer
+            if self._synthesizer is None:
+                raise errors.LLMSynthesisError(
+                    "Narrative synthesizer is not configured for this service instance"
+                )
+
             synth_result = await self._synthesizer.synthesize(
                 student_id=report.student_id,
                 period_start=report.period_start_date,
@@ -297,6 +306,48 @@ class InsightCommandService:
                 await self._outbox_writer.write(
                     session=session, events=events, schema_version=1
                 )
+
+    async def process_synthesis_batch(
+        self,
+        *,
+        batch_size: int = 6,
+        lease_seconds: float = 240.0,
+        max_concurrency: int = 3,
+    ) -> int:
+        now = self._clock()
+        stale_before = now - timedelta(seconds=lease_seconds)
+
+        # 1. Claim batch in a short transaction (< 3ms)
+        async with self._session_maker.begin() as claim_session:
+            claimed_ids = await self._repo.claim_pending_generating_reports(
+                claim_session,
+                batch_size=batch_size,
+                now=now,
+                stale_before=stale_before,
+            )
+
+        if not claimed_ids:
+            return 0
+
+        # 2. Process claimed reports with bounded concurrency (matching API key pool)
+        semaphore = asyncio.Semaphore(max_concurrency)
+
+        async def _process_one(report_id: domain.InsightReportId) -> bool:
+            async with semaphore:
+                try:
+                    await self.synthesize_report_narrative(
+                        models.SynthesizeReportNarrativeCommand(report_id=report_id)
+                    )
+                    return True
+                except Exception:
+                    logger.exception(
+                        "Report narrative synthesis failed",
+                        extra={"report_id": str(report_id)},
+                    )
+                    return False
+
+        results = await asyncio.gather(*[_process_one(rid) for rid in claimed_ids])
+        return sum(1 for r in results if r)
 
     async def counselor_decide(
         self,

@@ -155,6 +155,13 @@ def upgrade() -> None:
         unique=False,
         postgresql_where=sa.text("status = 'PENDING_COUNSELOR_REVIEW'"),
     )
+    op.create_index(
+        "ix_insight_reports_synthesis_queue",
+        "insight_reports",
+        ["created_at", "id"],
+        unique=False,
+        postgresql_where=sa.text("status IN ('GENERATING', 'SYNTHESIZING')"),
+    )
 
     # 3. insight_completed_exams
     op.create_table(
@@ -524,6 +531,11 @@ def downgrade() -> None:
         "ix_insight_reports_counselor_pending",
         table_name="insight_reports",
         postgresql_where=sa.text("status = 'PENDING_COUNSELOR_REVIEW'"),
+    )
+    op.drop_index(
+        "ix_insight_reports_synthesis_queue",
+        table_name="insight_reports",
+        postgresql_where=sa.text("status IN ('GENERATING', 'SYNTHESIZING')"),
     )
     op.drop_index(
         "ix_insight_reports_student_period_page",
