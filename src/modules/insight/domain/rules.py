@@ -1,4 +1,6 @@
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from uuid import UUID
 
 from . import types
 
@@ -201,3 +203,253 @@ def curate_top_signals(
 
     curated = superpowers[:max_superpowers] + bottlenecks[:max_bottlenecks]
     return curated
+
+
+def hydrate_subject_snapshots(
+    subjects: Iterable[types.CompletedExamSubjectDict],
+) -> dict[types.CatalogId, types.ExamSubjectSnapshot]:
+    snapshots: dict[types.CatalogId, types.ExamSubjectSnapshot] = {}
+
+    for s_dict in subjects:
+        try:
+            catalog_id = types.CatalogId(UUID(s_dict["subject_id"]))
+        except (ValueError, TypeError):
+            continue
+
+        if catalog_id in snapshots:
+            continue
+
+        accuracy_rate = round(s_dict["score_percentage"] / 100.0, 4)
+
+        snapshots[catalog_id] = types.ExamSubjectSnapshot(
+            catalog_id=catalog_id,
+            total_questions=s_dict["total_questions"],
+            correct_count=s_dict["correct_count"],
+            wrong_count=s_dict["wrong_count"],
+            unanswered_count=s_dict["unanswered_count"],
+            accuracy_rate=accuracy_rate,
+            reasons_count=s_dict["reasons_count"],
+        )
+
+    return snapshots
+
+
+def evaluate_signals(
+    *,
+    habits: list[types.HabitTelemetrySnapshot],
+    snapshots: dict[types.CatalogId, types.ExamSubjectSnapshot],
+) -> list[EvaluatedSignal]:
+    detected_signals: list[EvaluatedSignal] = []
+
+    for h in habits:
+        if h.catalog_id is None:
+            continue
+
+        subject_snap: types.ExamSubjectSnapshot | None = snapshots.get(h.catalog_id)
+        if subject_snap is None:
+            continue
+
+        speed_sig = evaluate_speed_deficit(subject_snap, h)
+        if speed_sig is not None:
+            detected_signals.append(speed_sig)
+        ebb_sig = evaluate_ebbinghaus_decay(subject_snap, h)
+        if ebb_sig is not None:
+            detected_signals.append(ebb_sig)
+        win_sig = evaluate_winning_formula(subject_snap, h)
+        if win_sig is not None:
+            detected_signals.append(win_sig)
+
+    return detected_signals
+
+
+def build_report_sections(
+    signals: Sequence[EvaluatedSignal],
+    *,
+    pattern_occurrences: Mapping[tuple[types.PatternType, types.CatalogId], int],
+) -> list[types.InsightReportSection]:
+    sections: list[types.InsightReportSection] = []
+    for idx, sig in enumerate(signals):
+        chart = sig.chart
+        metrics_map: dict[str, float | int | str] = {
+            "student_value": chart.student_value,
+            "recommended_value": chart.recommended_value or 0.0,
+            "mark_impact": sig.mark_impact,
+        }
+        evidence = types.EvidenceCard(
+            chart=chart,
+            metrics=metrics_map,
+        )
+
+        pattern_key = (sig.pattern_type, sig.catalog_id)
+        occurrences = pattern_occurrences.get(pattern_key, 0)
+        if occurrences >= 1:
+            confidence_level = types.ConfidenceLevel.CONFIRMED
+            repetition_count = occurrences + 1
+        else:
+            confidence_level = types.ConfidenceLevel.EMERGING
+            repetition_count = 1
+
+        recommendation = types.RecommendationCard(
+            prescription_type=sig.prescription_type,
+            confidence_level=confidence_level,
+            repetition_count=repetition_count,
+            action_text=sig.action_text,
+            target_block_count=sig.target_block_count,
+        )
+        sections.append(
+            types.InsightReportSection(
+                section_id=f"section_{idx + 1}_{sig.pattern_type.value}",
+                category=sig.category,
+                pattern_type=sig.pattern_type,
+                catalog_id=sig.catalog_id,
+                headline=sig.headline,
+                narrative="",  # To be filled by synthesizer
+                evidence=evidence,
+                recommendation=recommendation,
+            )
+        )
+
+    return sections
+
+
+def assemble_structured_report(
+    *,
+    sections: Sequence[types.InsightReportSection],
+    general_narrative: str,
+    section_narratives: Mapping[str, str],
+    has_habit_telemetry: bool,
+) -> types.StructuredReportPayload:
+    final_sections: list[types.InsightReportSection] = []
+    for sec in sections:
+        sec_narrative = section_narratives.get(sec.section_id, sec.headline)
+        final_sections.append(
+            types.InsightReportSection(
+                section_id=sec.section_id,
+                category=sec.category,
+                pattern_type=sec.pattern_type,
+                catalog_id=sec.catalog_id,
+                headline=sec.headline,
+                narrative=sec_narrative,
+                evidence=sec.evidence,
+                recommendation=sec.recommendation,
+            )
+        )
+
+    superpowers_count = sum(
+        1 for s in final_sections if s.category is types.InsightCategory.SUPERPOWER
+    )
+    bottlenecks_count = sum(
+        1 for s in final_sections if s.category is types.InsightCategory.BOTTLENECK
+    )
+
+    return types.StructuredReportPayload(
+        general_narrative=general_narrative,
+        summary=types.ReportSummaryPayload(
+            total_superpowers=superpowers_count,
+            total_bottlenecks=bottlenecks_count,
+            has_habit_telemetry=has_habit_telemetry,
+        ),
+        sections=tuple(final_sections),
+    )
+
+
+def evaluate_student_cadence(
+    *,
+    exam_analysis_count: int,
+    has_habit_telemetry: bool,
+) -> types.StudentCadenceAction:
+    if exam_analysis_count >= 1:
+        return types.StudentCadenceAction.GENERATE_REPORT
+
+    if has_habit_telemetry:
+        return types.StudentCadenceAction.SEND_NUDGE
+
+    return types.StudentCadenceAction.SKIP_INACTIVE
+
+
+def classify_block_telemetry(
+    *,
+    block_kind: types.TelemetryBlockKind,
+    question_mode: types.TelemetryQuestionMode | None,
+    duration_minutes: int,
+) -> types.BlockTelemetryBreakdown:
+    study_minutes = (
+        duration_minutes if block_kind is types.TelemetryBlockKind.STUDY else 0
+    )
+    review_minutes = (
+        duration_minutes if block_kind is types.TelemetryBlockKind.REVIEW else 0
+    )
+    video_minutes = (
+        duration_minutes if block_kind is types.TelemetryBlockKind.VIDEO else 0
+    )
+
+    timed_question_minutes = 0
+    practice_question_minutes = 0
+    educational_question_minutes = 0
+    exam_question_minutes = 0
+    question_blocks_executed_count = 0
+
+    if block_kind is types.TelemetryBlockKind.QUESTIONS:
+        question_blocks_executed_count = 1
+        if question_mode is types.TelemetryQuestionMode.TIMED:
+            timed_question_minutes = duration_minutes
+        elif question_mode is types.TelemetryQuestionMode.PRACTICE:
+            practice_question_minutes = duration_minutes
+        elif question_mode is types.TelemetryQuestionMode.EDUCATIONAL:
+            educational_question_minutes = duration_minutes
+        elif question_mode is types.TelemetryQuestionMode.EXAM:
+            exam_question_minutes = duration_minutes
+
+    return types.BlockTelemetryBreakdown(
+        study_minutes=study_minutes,
+        review_minutes=review_minutes,
+        video_minutes=video_minutes,
+        timed_question_minutes=timed_question_minutes,
+        practice_question_minutes=practice_question_minutes,
+        educational_question_minutes=educational_question_minutes,
+        exam_question_minutes=exam_question_minutes,
+        question_blocks_executed_count=question_blocks_executed_count,
+    )
+
+
+def resolve_prescription_remedy(
+    *,
+    block_kind: types.TelemetryBlockKind,
+    question_mode: types.TelemetryQuestionMode | None,
+) -> types.PrescriptionType | None:
+    if (
+        block_kind is types.TelemetryBlockKind.QUESTIONS
+        and question_mode is types.TelemetryQuestionMode.TIMED
+    ):
+        return types.PrescriptionType.ADD_TIMED_TESTS
+
+    if block_kind is types.TelemetryBlockKind.REVIEW:
+        return types.PrescriptionType.INCREASE_REVIEW_DOSAGE
+
+    return None
+
+
+def normalize_exam_subjects(
+    subjects: Iterable[types.ExamSubjectScoreInput],
+) -> list[types.CompletedExamSubjectDict]:
+    subjects_data: list[types.CompletedExamSubjectDict] = []
+    for s in subjects:
+        reasons_dict: types.ReasonsCountDict = {}
+        for k, v in s.reasons_count.items():
+            reason_key = (k.name if hasattr(k, "name") else str(k)).upper()
+            if reason_key in types.ReasonsCountDict.__annotations__:
+                reasons_dict[reason_key] = v  # type: ignore[literal-required]
+
+        subjects_data.append(
+            {
+                "subject_id": str(s.subject_id),
+                "score_percentage": s.score_percentage,
+                "total_questions": s.total_questions,
+                "correct_count": s.correct_count,
+                "wrong_count": s.wrong_count,
+                "unanswered_count": s.unanswered_count,
+                "reasons_count": reasons_dict,
+            }
+        )
+
+    return subjects_data

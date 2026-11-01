@@ -1,4 +1,4 @@
-from uuid import uuid4
+from uuid6 import uuid7
 
 from src.modules.events import (
     EventHandlerContext,
@@ -8,8 +8,6 @@ from src.modules.events import (
 from src.modules.exam_analysis.domain import ExamAnalysisCompleted
 from src.modules.study.domain import StudySessionCompleted
 from src.modules.study_planning.domain import (
-    BlockKind,
-    QuestionMode,
     QuestionReportSubmitted,
     StudyBlockSessionCompleted,
 )
@@ -43,54 +41,42 @@ async def handle_study_block_session_completed(
         date = event.plan_date
         duration = event.duration_minutes
 
-        study_minutes = duration if event.block_kind is BlockKind.STUDY else 0
-        review_minutes = duration if event.block_kind is BlockKind.REVIEW else 0
-        video_minutes = duration if event.block_kind is BlockKind.VIDEO else 0
+        domain_block_kind = domain.TelemetryBlockKind(event.block_kind.value)
+        domain_question_mode = (
+            domain.TelemetryQuestionMode(event.question_mode.value)
+            if event.question_mode is not None
+            else None
+        )
 
-        timed_question_minutes = 0
-        practice_question_minutes = 0
-        educational_question_minutes = 0
-        exam_question_minutes = 0
-        question_blocks_executed_count = 0
-
-        if event.block_kind is BlockKind.QUESTIONS:
-            question_blocks_executed_count = 1
-            if event.question_mode is QuestionMode.TIMED:
-                timed_question_minutes = duration
-            elif event.question_mode is QuestionMode.PRACTICE:
-                practice_question_minutes = duration
-            elif event.question_mode is QuestionMode.EDUCATIONAL:
-                educational_question_minutes = duration
-            elif event.question_mode is QuestionMode.EXAM:
-                exam_question_minutes = duration
+        breakdown = domain.classify_block_telemetry(
+            block_kind=domain_block_kind,
+            question_mode=domain_question_mode,
+            duration_minutes=duration,
+        )
 
         await repo.upsert_daily_telemetry(
             session,
-            id=domain.DailyTelemetryId(uuid4()),
+            id=domain.DailyTelemetryId(uuid7()),
             student_id=student_id,
             date=date,
             catalog_id=catalog_id,
             planned_minutes=0,
             actual_minutes=duration,
             unplanned_minutes=0,
-            study_minutes=study_minutes,
-            review_minutes=review_minutes,
-            video_minutes=video_minutes,
-            timed_question_minutes=timed_question_minutes,
-            practice_question_minutes=practice_question_minutes,
-            educational_question_minutes=educational_question_minutes,
-            exam_question_minutes=exam_question_minutes,
-            question_blocks_executed_count=question_blocks_executed_count,
+            study_minutes=breakdown.study_minutes,
+            review_minutes=breakdown.review_minutes,
+            video_minutes=breakdown.video_minutes,
+            timed_question_minutes=breakdown.timed_question_minutes,
+            practice_question_minutes=breakdown.practice_question_minutes,
+            educational_question_minutes=breakdown.educational_question_minutes,
+            exam_question_minutes=breakdown.exam_question_minutes,
+            question_blocks_executed_count=breakdown.question_blocks_executed_count,
         )
 
-        prescription_type: domain.PrescriptionType | None = None
-        if (
-            event.block_kind is BlockKind.QUESTIONS
-            and event.question_mode is QuestionMode.TIMED
-        ):
-            prescription_type = domain.PrescriptionType.ADD_TIMED_TESTS
-        elif event.block_kind is BlockKind.REVIEW:
-            prescription_type = domain.PrescriptionType.INCREASE_REVIEW_DOSAGE
+        prescription_type = domain.resolve_prescription_remedy(
+            block_kind=domain_block_kind,
+            question_mode=domain_question_mode,
+        )
 
         if prescription_type is not None:
             await repo.increment_prescription_progress(
@@ -129,7 +115,7 @@ async def handle_study_session_completed(
 
         await repo.upsert_daily_telemetry(
             session,
-            id=domain.DailyTelemetryId(uuid4()),
+            id=domain.DailyTelemetryId(uuid7()),
             student_id=student_id,
             date=date,
             catalog_id=catalog_id,
@@ -181,25 +167,7 @@ async def handle_exam_analysis_completed(
             return
 
         exam_date = event.exam_date or event.occurred_at.date()
-        subjects_data: list[domain.CompletedExamSubjectDict] = []
-        for s in event.subjects:
-            reasons_dict: domain.ReasonsCountDict = {}
-            for k, v in s.reasons_count.items():
-                reason_key = (k.name if hasattr(k, "name") else str(k)).upper()
-                if reason_key in domain.ReasonsCountDict.__annotations__:
-                    reasons_dict[reason_key] = v  # type: ignore[literal-required]
-
-            subjects_data.append(
-                {
-                    "subject_id": str(s.subject_id),
-                    "score_percentage": s.score_percentage,
-                    "total_questions": s.total_questions,
-                    "correct_count": s.correct_count,
-                    "wrong_count": s.wrong_count,
-                    "unanswered_count": s.unanswered_count,
-                    "reasons_count": reasons_dict,
-                }
-            )
+        subjects_data = domain.normalize_exam_subjects(event.subjects)
 
         await repo.record_completed_exam(
             session,

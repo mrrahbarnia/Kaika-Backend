@@ -1,6 +1,7 @@
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum, auto
-from typing import NewType, TypedDict
+from typing import Any, NewType, Protocol, TypedDict
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -72,6 +73,40 @@ class ChartType(StrEnum):
 class ConfidenceLevel(StrEnum):
     EMERGING = auto()
     CONFIRMED = auto()
+
+
+class TelemetryBlockKind(StrEnum):
+    STUDY = auto()
+    REVIEW = auto()
+    VIDEO = auto()
+    QUESTIONS = auto()
+    REST = auto()
+    OTHER = auto()
+
+
+class TelemetryQuestionMode(StrEnum):
+    TIMED = auto()
+    PRACTICE = auto()
+    EDUCATIONAL = auto()
+    EXAM = auto()
+
+
+class StudentCadenceAction(StrEnum):
+    GENERATE_REPORT = auto()
+    SEND_NUDGE = auto()
+    SKIP_INACTIVE = auto()
+
+
+@dataclass(frozen=True, kw_only=True)
+class BlockTelemetryBreakdown:
+    study_minutes: int = 0
+    review_minutes: int = 0
+    video_minutes: int = 0
+    timed_question_minutes: int = 0
+    practice_question_minutes: int = 0
+    educational_question_minutes: int = 0
+    exam_question_minutes: int = 0
+    question_blocks_executed_count: int = 0
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -235,3 +270,26 @@ class CompletedExamSubjectDict(TypedDict):
     wrong_count: int
     unanswered_count: int
     reasons_count: ReasonsCountDict
+
+
+class ExamSubjectScoreInput(Protocol):
+    @property
+    def subject_id(self) -> UUID | str: ...
+
+    @property
+    def score_percentage(self) -> float: ...
+
+    @property
+    def total_questions(self) -> int: ...
+
+    @property
+    def correct_count(self) -> int: ...
+
+    @property
+    def wrong_count(self) -> int: ...
+
+    @property
+    def unanswered_count(self) -> int: ...
+
+    @property
+    def reasons_count(self) -> Mapping[Any, int]: ...

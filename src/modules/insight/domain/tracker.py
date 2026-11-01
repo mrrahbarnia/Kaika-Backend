@@ -1,5 +1,6 @@
 from datetime import date, datetime
-from uuid import uuid4
+
+from uuid6 import uuid7
 
 from src.shared.const import AggregateRoot
 
@@ -163,7 +164,7 @@ class StudentHabitLedger(AggregateRoot):
             return existing
 
         pattern = StudentPattern(
-            id=types.PatternTrackerId(uuid4()),
+            id=types.PatternTrackerId(uuid7()),
             student_id=self.student_id,
             pattern_type=pattern_type,
             catalog_id=catalog_id,
@@ -201,7 +202,7 @@ class StudentHabitLedger(AggregateRoot):
         at: datetime,
     ) -> StudentPrescription:
         prescription = StudentPrescription(
-            id=types.PrescriptionId(uuid4()),
+            id=types.PrescriptionId(uuid7()),
             student_id=self.student_id,
             pattern_id=pattern_id,
             prescription_type=prescription_type,
