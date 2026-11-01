@@ -12,6 +12,9 @@ class Insight(BaseSettings):
     POLL_INTERVAL_SECONDS: float = Field(gt=0)
     DEFAULT_LLM_PROVIDER: str = Field(default="openai")
     DEFAULT_LLM_MODEL: str = Field(default="gpt-4o-mini")
+    OPENAI_MODEL: str = Field(default="gpt-4o-mini")
+    GEMINI_MODEL: str = Field(default="gemini-1.5-flash")
+    ANTHROPIC_MODEL: str = Field(default="claude-3-5-sonnet-latest")
     LLM_API_KEYS: list[str]
 
     @field_validator("LLM_API_KEYS", mode="before")

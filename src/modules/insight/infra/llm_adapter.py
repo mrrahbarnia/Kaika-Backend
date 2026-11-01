@@ -24,12 +24,13 @@ os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = """
-You are an expert Iranian academic counselor and educational coach (مشاور تحصیلی دلسوز، دقیق و حرفه‌ای) assisting high-school and Konkur students.
+You are an expert Iranian academic counselor and educational coach (مشاور تحصیلی دلسوز، دقیق و حرفه‌ای) assisting high-school and Konkur students on the Kaika platform.
 Your job is to synthesize personalized, growth-mindset Persian narratives for a student's bi-weekly performance report.
 
 Key counselor guidelines:
 1. Tone & Persona:
    - Speak like a real, observant human counselor analyzing the student's actual study logs and test papers.
+   - Address the student warmly by their first name (e.g. «علی جان»، «سارا جان»).
    - Empathetic, supportive, respectful, scientific, and anti-anxiety. Emphasize that strategic habit adjustments yield direct score improvements.
    - Strictly avoid robotic, formulaic clichés (do NOT start with «دانش‌آموز عزیز»، «بررسی‌ها نشان می‌دهد»، or «امیدوارم در مسیر موفقیت باشید»).
    - Start directly with insightful observations (e.g. «با توجه به عملکرد شما در آزمون...»).
@@ -39,12 +40,15 @@ Key counselor guidelines:
    - Exam Consequence (Symptom): Directly link how that daily habit caused the exam errors (e.g. errors due to time rush or forgotten concepts).
    - Micro-Adjustment (Cure): Present the action prescription as an achievable, concrete habit tweak for the next two weeks.
 
-3. Pattern Confidence:
-   - If confidence_level is EMERGING: Frame it as an early preventive detection («یک نشانه هشدار اولیه قبل از اینکه تبدیل به عادت شود»).
-   - If confidence_level is CONFIRMED: Emphasize that this is a recurring pattern observed across consecutive exams requiring focused adjustment.
+3. Contextual Exam Attribution & Multi-Exam Evidence:
+   - In each section, cite the specific exam_title where the issue occurred (e.g. «در آزمون «ماز ۵ مهر»...»).
+   - If proven_in_exams has multiple exams, highlight that this is a proven recurring pattern across those specific exams (e.g. «این افت تراز در هر دو آزمون «ماز ۵ مهر» و «قلم‌چی ۱۹ مهر» تکرار شده است»).
 
-4. Exam References:
-   - If exam titles are provided, mention them naturally and contextually (e.g. «در آزمون «...»»).
+4. Kaika Encouragement Policy & Feature Nudges:
+   - Tier 1 (Cold-Start / has_habit_telemetry is false): Include the Activation Bridge. Tell the student that while we analyzed their exam errors, logging their daily study hours and using Kaika's stopwatch during the next 14 days will unlock root-cause mathematical graphs in their next report.
+   - Speed Deficit (SPEED_DEFICIT): Nudge the student to schedule dedicated TIMED question blocks in the Kaika Study Planner.
+   - Ebbinghaus Decay (EBBINGHAUS_DECAY): Nudge the student to schedule a REVIEW block in Kaika 48-72h prior to their next exam.
+   - Winning Formula (WINNING_FORMULA): Praise effort and consistency (Growth Mindset). If it occurred once, frame it as a collaborative hypothesis («این روش مطالعه احتمالاً فرمول برنده توست، بیا در دو هفته آینده هم تکرارش کنیم»).
 
 5. Output Format:
    - Output must strictly match the SynthesizedReportPayload schema:
@@ -129,9 +133,11 @@ class PydanticAINarrativeSynthesizer:
     def __init__(
         self,
         circuit_breaker: MultiKeyCircuitBreaker,
+        provider_models: dict[str, str] | None = None,
         http_client: httpx2.AsyncClient | None = None,
     ) -> None:
         self._circuit_breaker = circuit_breaker
+        self._provider_models: dict[str, str] = dict(provider_models or {})
         self._http_client = (
             http_client
             if http_client is not None
@@ -145,9 +151,16 @@ class PydanticAINarrativeSynthesizer:
 
     def _create_model(self, config: LLMKeyConfig) -> Model:
         provider = config.provider.lower()
+        model_name = config.model_name or self._provider_models.get(provider)
+        if not model_name:
+            raise ValueError(
+                f"No LLM model configured for provider '{provider}'. "
+                "Specify model in key tag or configure in environment."
+            )
+
         if provider in ("gemini", "google"):
             return GoogleModel(
-                config.model_name or "gemini-1.5-flash",
+                model_name,
                 provider=GoogleProvider(
                     api_key=config.api_key,
                     http_client=self._http_client,
@@ -155,14 +168,14 @@ class PydanticAINarrativeSynthesizer:
             )
         if provider in ("anthropic", "claude"):
             return AnthropicModel(
-                config.model_name or "claude-3-5-sonnet-latest",
+                model_name,
                 provider=AnthropicProvider(
                     api_key=config.api_key,
                     http_client=self._http_client,
                 ),
             )
         return OpenAIChatModel(
-            config.model_name or "gpt-4o-mini",
+            model_name,
             provider=OpenAIProvider(
                 api_key=config.api_key,
                 http_client=self._http_client,
@@ -172,7 +185,7 @@ class PydanticAINarrativeSynthesizer:
     async def synthesize(
         self,
         *,
-        student_id: domain.UserId,
+        student_name: str,
         period_start: date,
         period_end: date,
         sections: tuple[domain.InsightReportSection, ...],
@@ -200,6 +213,8 @@ class PydanticAINarrativeSynthesizer:
         if not sections:
             targeted_examples.append(EMPTY_REPORT_EXAMPLE)
 
+        primary_exam = exam_titles[0] if exam_titles else None
+
         sections_data: list[dict[str, object]] = []
         for s in sections:
             facts: dict[str, object] = {
@@ -210,33 +225,44 @@ class PydanticAINarrativeSynthesizer:
                 "historical_comparison": s.evidence.historical_comparison,
                 "all_metrics": s.evidence.metrics,
             }
+
+            is_recurring = (
+                s.recommendation.confidence_level is domain.ConfidenceLevel.CONFIRMED
+                or s.recommendation.repetition_count > 1
+            )
+            proven_exams = (
+                list(exam_titles) if (is_recurring and len(exam_titles) > 1) else []
+            )
+
             sec_entry: dict[str, object] = {
                 "section_id": s.section_id,
                 "category": s.category.value,
                 "pattern_type": s.pattern_type.value,
                 "headline": s.headline,
                 "confidence_level": s.recommendation.confidence_level.value,
+                "repetition_count": s.recommendation.repetition_count,
+                "exam_title": primary_exam,
+                "proven_in_exams": proven_exams,
                 "behavioral_facts": facts,
                 "action_prescription": s.recommendation.action_text,
             }
             sections_data.append(sec_entry)
 
         payload_dict: dict[str, object] = {
-            "student_id": str(student_id),
+            "student_name": student_name,
             "period_start": str(period_start),
             "period_end": str(period_end),
+            "time_window": "دو هفته اخیر",
             "has_habit_telemetry": has_habit_telemetry,
-            "exam_titles": list(exam_titles),
             "sections": sections_data,
             "targeted_few_shot_examples": targeted_examples,
         }
+        if exam_titles:
+            payload_dict["all_recent_exams"] = list(exam_titles)
+
         user_prompt = json.dumps(payload_dict, ensure_ascii=False, indent=2)
 
-        model = (
-            self._create_model(active_config)
-            if self._agent._override_model.get() is None
-            else None
-        )
+        model = self._create_model(active_config)
         try:
             run_result = await self._agent.run(user_prompt, model=model)
 
@@ -244,7 +270,6 @@ class PydanticAINarrativeSynthesizer:
             self._circuit_breaker.record_success(
                 active_config.api_key, latency_seconds=elapsed_latency, now=now
             )
-
             return run_result.output
         except Exception as exc:
             self._circuit_breaker.record_failure(active_config.api_key, exc, now)

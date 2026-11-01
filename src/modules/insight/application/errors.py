@@ -17,6 +17,10 @@ class CounselorUnauthorized(InsightApplicationError):
     default_message = "counselor is not authorized to review this student report"
 
 
+class StudentProfileNotFound(InsightApplicationError):
+    default_message = "active student profile was not found"
+
+
 class LLMSynthesisError(InsightApplicationError):
     default_message = "failed to synthesize report narrative"
 

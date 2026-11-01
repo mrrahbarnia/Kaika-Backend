@@ -44,7 +44,7 @@ class ExamComparisonRecord:
     title: str
     status: domain.ExamAnalysisStatus
     exam_date: date
-    report_data: dict[str, Any] | None
+    report_data: domain.ExamReportDataDict | dict[str, Any] | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -737,7 +737,7 @@ class ExamAnalysisRepo:
         analysis_id: domain.ExamAnalysisId,
         student_id: domain.UserId,
         exam_date: date,
-        report_data: dict[str, Any],
+        report_data: domain.ExamReportDataDict,
         now: datetime,
     ) -> None:
         """

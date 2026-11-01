@@ -181,10 +181,31 @@ async def handle_exam_analysis_completed(
             return
 
         exam_date = event.exam_date or event.occurred_at.date()
+        subjects_data: list[domain.CompletedExamSubjectDict] = []
+        for s in event.subjects:
+            reasons_dict: domain.ReasonsCountDict = {}
+            for k, v in s.reasons_count.items():
+                reason_key = (k.name if hasattr(k, "name") else str(k)).upper()
+                if reason_key in domain.ReasonsCountDict.__annotations__:
+                    reasons_dict[reason_key] = v  # type: ignore[literal-required]
+
+            subjects_data.append(
+                {
+                    "subject_id": str(s.subject_id),
+                    "score_percentage": s.score_percentage,
+                    "total_questions": s.total_questions,
+                    "correct_count": s.correct_count,
+                    "wrong_count": s.wrong_count,
+                    "unanswered_count": s.unanswered_count,
+                    "reasons_count": reasons_dict,
+                }
+            )
+
         await repo.record_completed_exam(
             session,
             exam_analysis_id=domain.ExamAnalysisId(event.exam_analysis_id),
             student_id=domain.UserId(event.student_id),
             exam_title=event.exam_title,
             exam_date=exam_date,
+            subjects=subjects_data,
         )

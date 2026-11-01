@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
-from typing import Any
+from uuid import UUID
 
 from uuid6 import uuid7
 
@@ -8,7 +8,7 @@ from src.shared.const import AggregateRoot
 
 from . import errors, events, types
 from .report import generate_exam_report_data
-from .scoring import ExamScoringPolicy
+from .scoring import NegativeMarkingScoringPolicy
 
 
 def _now() -> datetime:
@@ -151,7 +151,7 @@ class SubjectResult:
         proposed_wrong: int | None = None,
         proposed_unanswered: int | None = None,
         proposed_uncertain_correct: int | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> list[types.QuestionCountMismatchDict]:
         target_wrong = proposed_wrong if proposed_wrong is not None else self.wrong
         target_unanswered = (
             proposed_unanswered if proposed_unanswered is not None else self.unanswered
@@ -162,7 +162,7 @@ class SubjectResult:
             else self.uncertain_correct
         )
 
-        missing_details: list[dict[str, Any]] = []
+        missing_details: list[types.QuestionCountMismatchDict] = []
 
         if self.wrong_count != target_wrong:
             missing_details.append(
@@ -533,9 +533,10 @@ class ExamAnalysis(AggregateRoot):
 
     def complete(
         self,
-        scoring_policy: ExamScoringPolicy,
+        scoring_policy: NegativeMarkingScoringPolicy | None = None,
+        *,
         at: datetime | None = None,
-    ) -> dict[str, Any]:
+    ) -> types.ExamReportDataDict:
         now = at or _now()
         self.assert_can_complete()
 
@@ -544,7 +545,7 @@ class ExamAnalysis(AggregateRoot):
                 "at least one subject result is required to complete exam analysis"
             )
 
-        all_missing: list[dict[str, Any]] = []
+        all_missing: list[types.QuestionCountMismatchDict] = []
         for subj in self.subjects.values():
             mismatches = subj.check_completed_equality()
             all_missing.extend(mismatches)
@@ -561,12 +562,26 @@ class ExamAnalysis(AggregateRoot):
         self.version += 1
         self.updated_at = now
 
+        subjects_payload: list[events.ExamSubjectScorePayload] = [
+            events.ExamSubjectScorePayload(
+                subject_id=types.SubjectId(UUID(s["subject_id"])),
+                score_percentage=s["percentage"],
+                total_questions=s["total_questions"],
+                correct_count=s["correct"],
+                wrong_count=s["wrong"],
+                unanswered_count=s["unanswered"],
+                reasons_count=dict(s["reason_distribution"]),
+            )
+            for s in report["subjects"]
+        ]
+
         self._record(
             events.ExamAnalysisCompleted(
                 exam_analysis_id=self.id,
                 student_id=self.student_id,
                 exam_title=self.title,
                 exam_date=self.exam_date,
+                subjects=tuple(subjects_payload),
             )
         )
         return report

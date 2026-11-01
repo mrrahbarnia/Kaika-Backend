@@ -18,27 +18,36 @@ from .errors import (
     PeriodWindowOverlap,
     TooManyQuestionAnalysesForResponseState,
 )
-from .events import ExamAnalysisCompleted, ExamAnalysisReadByCounselor
+from .events import (
+    ExamAnalysisCompleted,
+    ExamAnalysisReadByCounselor,
+    ExamSubjectScorePayload,
+)
 from .period_window import PeriodWindow
 from .report import (
     SubjectReportData,
     build_subject_report,
     generate_exam_report_data,
 )
-from .scoring import ExamScoringPolicy, NegativeMarkingScoringPolicy
+from .scoring import NegativeMarkingScoringPolicy
 from .types import (
     REASON_TO_CATEGORY,
     CounselorExamReadStatus,
     ExamAnalysisId,
     ExamAnalysisStatus,
+    ExamReportDataDict,
+    ExamReportSummaryDict,
     PeriodWindowId,
     QuestionAnalysisId,
+    QuestionCountMismatchDict,
     QuestionReason,
     ReasonCategory,
     ResponseStatus,
     SolutionUnderstanding,
     SubjectId,
+    SubjectReportDict,
     SubjectResultId,
+    TooManyQuestionAnalysesDetailsDict,
     TopicId,
     UserId,
 )
@@ -60,7 +69,9 @@ __all__ = [
     "ExamAnalysisWindowNotFound",
     "ExamComparisonCandidate",
     "ExamComparisonRequiresCompletedAnalyses",
-    "ExamScoringPolicy",
+    "ExamReportDataDict",
+    "ExamReportSummaryDict",
+    "ExamSubjectScorePayload",
     "InvalidExamAnalysisTitle",
     "InvalidExamComparison",
     "InvalidExamDate",
@@ -73,14 +84,17 @@ __all__ = [
     "PeriodWindowOverlap",
     "QuestionAnalysis",
     "QuestionAnalysisId",
+    "QuestionCountMismatchDict",
     "QuestionReason",
     "ReasonCategory",
     "ResponseStatus",
     "SolutionUnderstanding",
     "SubjectId",
     "SubjectReportData",
+    "SubjectReportDict",
     "SubjectResult",
     "SubjectResultId",
+    "TooManyQuestionAnalysesDetailsDict",
     "TooManyQuestionAnalysesForResponseState",
     "TopicId",
     "UserId",

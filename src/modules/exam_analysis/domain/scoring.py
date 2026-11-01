@@ -1,16 +1,4 @@
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Protocol
-
-
-class ExamScoringPolicy(Protocol):
-    def calculate_percentage(
-        self,
-        *,
-        total_questions: int,
-        correct: int,
-        wrong: int,
-        unanswered: int,
-    ) -> Decimal: ...
 
 
 class NegativeMarkingScoringPolicy:
@@ -30,7 +18,7 @@ class NegativeMarkingScoringPolicy:
         total_questions: int,
         correct: int,
         wrong: int,
-        unanswered: int,
+        unanswered: int = 0,
     ) -> Decimal:
         if total_questions <= 0:
             raise ValueError("total_questions must be positive")

@@ -1,5 +1,6 @@
 import base64
 import binascii
+from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from typing import Any, cast
 from uuid import UUID
@@ -60,7 +61,7 @@ def _decode_cursor(
 
 
 def _subject_percentages(
-    report_data: dict[str, Any],
+    report_data: Mapping[str, Any],
 ) -> dict[domain.SubjectId, float]:
     raw_subjects: object = report_data.get("subjects")
     if not isinstance(raw_subjects, list):

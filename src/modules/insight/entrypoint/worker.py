@@ -7,6 +7,7 @@ from src.core.config import ENVS
 from src.modules.counselor_relations.infra import PostgresCounselorAssignmentLookup
 from src.modules.events import OutboxWriter
 from src.modules.events.infrastructure import PostgresEventRepo
+from src.modules.identity.infra import PostgresActiveStudentProfileLookup
 from src.shared.infra import SESSION_MAKER
 
 from ..application import InsightCommandService
@@ -34,13 +35,26 @@ def build_insight_worker_service(
         max_acceptable_latency_seconds=20.0,
         slow_threshold=2,
     )
-    synthesizer = PydanticAINarrativeSynthesizer(circuit_breaker=circuit_breaker)
+    provider_models: dict[str, str] = {
+        "openai": settings.OPENAI_MODEL,
+        "gemini": settings.GEMINI_MODEL,
+        "google": settings.GEMINI_MODEL,
+        "anthropic": settings.ANTHROPIC_MODEL,
+        "claude": settings.ANTHROPIC_MODEL,
+    }
+    synthesizer = PydanticAINarrativeSynthesizer(
+        circuit_breaker=circuit_breaker,
+        provider_models=provider_models,
+    )
+    counselor_lookup = PostgresCounselorAssignmentLookup()
+    outbox_writer = OutboxWriter(PostgresEventRepo())
     return InsightCommandService(
         repo=PostgresInsightRepository(),
         session_maker=SESSION_MAKER,
-        outbox_writer=OutboxWriter(PostgresEventRepo()),
+        outbox_writer=outbox_writer,
         synthesizer=synthesizer,
-        counselor_lookup=PostgresCounselorAssignmentLookup(),
+        counselor_lookup=counselor_lookup,
+        student_lookup=PostgresActiveStudentProfileLookup(),
     )
 
 

@@ -1,6 +1,6 @@
-from typing import Any
-
 from src.shared.const import DomainError
+
+from . import types
 
 
 class ExamAnalysisDomainError(DomainError):
@@ -32,10 +32,10 @@ class TooManyQuestionAnalysesForResponseState(ExamAnalysisDomainError):
         self,
         message: str | None = None,
         *,
-        details: dict[str, Any] | None = None,
+        details: types.TooManyQuestionAnalysesDetailsDict | None = None,
     ) -> None:
         super().__init__(message)
-        self.details: dict[str, Any] | None = details
+        self.details: types.TooManyQuestionAnalysesDetailsDict | None = details
 
 
 class ExamAnalysisIncomplete(ExamAnalysisDomainError):
@@ -45,10 +45,10 @@ class ExamAnalysisIncomplete(ExamAnalysisDomainError):
         self,
         message: str | None = None,
         *,
-        details: list[dict[str, Any]] | None = None,
+        details: list[types.QuestionCountMismatchDict] | None = None,
     ) -> None:
         super().__init__(message)
-        self.details: list[dict[str, Any]] | None = details
+        self.details: list[types.QuestionCountMismatchDict] | None = details
 
 
 class ExamAnalysisAlreadyCompleted(ExamAnalysisDomainError):

@@ -64,14 +64,12 @@ class ExamAnalysisService:
         session_maker: async_sessionmaker[AsyncSession],
         repo: ExamAnalysisRepo,
         outbox_writer: OutboxWriter,
-        scoring_policy: domain.ExamScoringPolicy,
         curriculum_lookup: CurriculumLookup,
         student_curriculum_lookup: StudentCurriculumLookup,
     ) -> None:
         self._session_maker = session_maker
         self._repo = repo
         self._outbox_writer = outbox_writer
-        self._scoring_policy = scoring_policy
         self._curriculum_lookup = curriculum_lookup
         self._student_curriculum_lookup = student_curriculum_lookup
 
@@ -432,7 +430,7 @@ class ExamAnalysisService:
             )
 
             expected_version = analysis.version
-            report_data = analysis.complete(self._scoring_policy, at=now)
+            report_data = analysis.complete(at=now)
 
             await self._repo.save_report_projection(
                 session,

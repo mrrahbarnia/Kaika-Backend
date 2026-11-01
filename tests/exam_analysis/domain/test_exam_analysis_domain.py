@@ -189,33 +189,27 @@ def test_negative_marking_scoring_policy() -> None:
     # adjusted = 7 - (2 / 3) = 6.333333333333333...
     # percentage = 63.33%
     score = policy.calculate_percentage(
-        total_questions=10, correct=7, wrong=2, unanswered=1
+        total_questions=10,
+        correct=7,
+        wrong=2,
     )
     assert score == Decimal("63.33")
 
     # 100% correct
-    perfect = policy.calculate_percentage(
-        total_questions=10, correct=10, wrong=0, unanswered=0
-    )
+    perfect = policy.calculate_percentage(total_questions=10, correct=10, wrong=0)
     assert perfect == Decimal("100.00")
 
     # 100% unanswered
-    blank = policy.calculate_percentage(
-        total_questions=10, correct=0, wrong=0, unanswered=10
-    )
+    blank = policy.calculate_percentage(total_questions=10, correct=0, wrong=0)
     assert blank == Decimal("0.00")
 
     # All wrong (negative score clamped to 2 decimals)
     # 3 questions, 0 correct, 3 wrong -> (0 - 3/3)/3 * 100 = -33.33%
-    all_wrong = policy.calculate_percentage(
-        total_questions=3, correct=0, wrong=3, unanswered=0
-    )
+    all_wrong = policy.calculate_percentage(total_questions=3, correct=0, wrong=3)
     assert all_wrong == Decimal("-33.33")
 
     # Half correct, half wrong: 3 correct, 3 wrong out of 6 -> (3 - 1)/6 * 100 = 33.33%
-    half_wrong = policy.calculate_percentage(
-        total_questions=6, correct=3, wrong=3, unanswered=0
-    )
+    half_wrong = policy.calculate_percentage(total_questions=6, correct=3, wrong=3)
     assert half_wrong == Decimal("33.33")
 
 
@@ -223,13 +217,9 @@ def test_negative_marking_scoring_policy() -> None:
 def test_negative_marking_scoring_policy_rejects_zero_or_negative_total() -> None:
     policy = domain.NegativeMarkingScoringPolicy()
     with pytest.raises(ValueError, match="positive"):
-        policy.calculate_percentage(
-            total_questions=0, correct=0, wrong=0, unanswered=0
-        )
+        policy.calculate_percentage(total_questions=0, correct=0, wrong=0)
     with pytest.raises(ValueError, match="positive"):
-        policy.calculate_percentage(
-            total_questions=-5, correct=0, wrong=0, unanswered=0
-        )
+        policy.calculate_percentage(total_questions=-5, correct=0, wrong=0)
 
 
 @pytest.mark.domain
@@ -301,16 +291,12 @@ def test_question_analysis_rejects_non_positive_question_number() -> None:
 
 @pytest.mark.domain
 def test_question_reason_category_mapping() -> None:
-    assert (
-        domain.QuestionReason.NOT_STUDIED.category is domain.ReasonCategory.KNOWLEDGE
-    )
+    assert domain.QuestionReason.NOT_STUDIED.category is domain.ReasonCategory.KNOWLEDGE
     assert (
         domain.QuestionReason.INCOMPLETE_LEARNING.category
         is domain.ReasonCategory.KNOWLEDGE
     )
-    assert (
-        domain.QuestionReason.FORGOTTEN.category is domain.ReasonCategory.KNOWLEDGE
-    )
+    assert domain.QuestionReason.FORGOTTEN.category is domain.ReasonCategory.KNOWLEDGE
     assert (
         domain.QuestionReason.INSUFFICIENT_TEST_MASTERY.category
         is domain.ReasonCategory.KNOWLEDGE
@@ -574,9 +560,7 @@ def test_upsert_questions_rejects_exceeding_counts_in_draft() -> None:
         response_status=domain.ResponseStatus.WRONG,
     )
 
-    with pytest.raises(
-        domain.TooManyQuestionAnalysesForResponseState
-    ) as exc_info:
+    with pytest.raises(domain.TooManyQuestionAnalysesForResponseState) as exc_info:
         analysis.upsert_questions(
             subject_id=sub_id,
             incoming_questions=[q1, q2, q3],
@@ -591,7 +575,9 @@ def test_upsert_questions_rejects_exceeding_counts_in_draft() -> None:
 
 
 @pytest.mark.domain
-def test_updating_subject_result_rejects_if_existing_questions_exceed_new_counts() -> None:
+def test_updating_subject_result_rejects_if_existing_questions_exceed_new_counts() -> (
+    None
+):
     analysis = _analysis()
     sub_id = _subject_id()
     subj = analysis.upsert_subject(
@@ -619,9 +605,7 @@ def test_updating_subject_result_rejects_if_existing_questions_exceed_new_counts
     )
 
     # Now attempt to reduce wrong count to 1 while 2 WRONG questions are already saved
-    with pytest.raises(
-        domain.TooManyQuestionAnalysesForResponseState
-    ) as exc_info:
+    with pytest.raises(domain.TooManyQuestionAnalysesForResponseState) as exc_info:
         analysis.upsert_subject(
             subject_id=sub_id,
             total_questions=10,
@@ -809,9 +793,7 @@ def test_first_counselor_read_sets_timestamp_and_records_one_event() -> None:
     assert event.exam_analysis_id == analysis.id
     assert event.occurred_at == first_read_at
 
-    assert not analysis.mark_read_by_counselor(
-        at=first_read_at + timedelta(minutes=5)
-    )
+    assert not analysis.mark_read_by_counselor(at=first_read_at + timedelta(minutes=5))
     assert analysis.counselor_read_at == first_read_at
     assert analysis.version == original_version
     assert analysis.updated_at == original_updated_at
@@ -901,9 +883,7 @@ def test_report_generation_deterministic_distribution_and_tie_breaking() -> None
         reason=domain.QuestionReason.STRESS_OR_ANXIETY,
         topic_id=topic_a,
     )
-    analysis.upsert_questions(
-        subject_id=sub2, incoming_questions=[q3, q4, q5, q6, q7]
-    )
+    analysis.upsert_questions(subject_id=sub2, incoming_questions=[q3, q4, q5, q6, q7])
 
     report = analysis.complete(DEFAULT_POLICY, at=NOW)
 
@@ -916,9 +896,7 @@ def test_report_generation_deterministic_distribution_and_tie_breaking() -> None
     assert summary["questions_requiring_analysis"] == 7
 
     reasons = report["reason_distribution"]
-    assert (
-        reasons[domain.QuestionReason.SOLVING_OR_CALCULATION_ERROR.value] == 2
-    )
+    assert reasons[domain.QuestionReason.SOLVING_OR_CALCULATION_ERROR.value] == 2
     assert reasons[domain.QuestionReason.HESITATION_BETWEEN_OPTIONS.value] == 2
     assert reasons[domain.QuestionReason.NOT_STUDIED.value] == 1
     assert reasons[domain.QuestionReason.POOR_TIME_MANAGEMENT.value] == 1

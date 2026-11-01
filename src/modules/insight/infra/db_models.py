@@ -370,6 +370,10 @@ class CompletedExamProjectionModel(BaseModel):
     )
     exam_title: so.Mapped[str] = so.mapped_column(sa.String(128))
     exam_date: so.Mapped[dt.date] = so.mapped_column(sa.Date)
+    subjects: so.Mapped[list[domain.CompletedExamSubjectDict]] = so.mapped_column(
+        JSONB,
+        server_default=sa.text("'[]'::jsonb"),
+    )
     created_at: so.Mapped[datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),

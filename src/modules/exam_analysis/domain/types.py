@@ -1,5 +1,5 @@
 from enum import StrEnum, auto
-from typing import NewType
+from typing import NewType, TypedDict
 from uuid import UUID
 
 ExamAnalysisId = NewType("ExamAnalysisId", UUID)
@@ -84,3 +84,53 @@ REASON_TO_CATEGORY: dict[QuestionReason, ReasonCategory] = {
         ReasonCategory.PHYSICAL_PSYCHOLOGICAL_ENVIRONMENTAL
     ),
 }
+
+
+class QuestionCountMismatchDict(TypedDict):
+    subject_id: str
+    response_status: str
+    expected: int
+    actual: int
+    missing: int
+
+
+class TooManyQuestionAnalysesDetailsDict(TypedDict):
+    subject_id: str
+    response_status: str
+    max_allowed: int
+    actual: int
+
+
+class SubjectReportDict(TypedDict):
+    subject_id: str
+    total_questions: int
+    correct: int
+    wrong: int
+    unanswered: int
+    uncertain_correct: int
+    percentage: float
+    questions_requiring_analysis: int
+    reason_distribution: dict[QuestionReason, int]
+    category_distribution: dict[str, int]
+    topic_distribution: dict[str, int]
+    most_frequent_reason: str | None
+    most_frequent_topic_id: str | None
+
+
+class ExamReportSummaryDict(TypedDict):
+    subject_count: int
+    total_questions: int
+    correct: int
+    wrong: int
+    unanswered: int
+    uncertain_correct: int
+    questions_requiring_analysis: int
+
+
+class ExamReportDataDict(TypedDict):
+    title: str
+    summary: ExamReportSummaryDict
+    subjects: list[SubjectReportDict]
+    reason_distribution: dict[QuestionReason, int]
+    category_distribution: dict[str, int]
+    topic_distribution: dict[str, int]

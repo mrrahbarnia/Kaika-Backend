@@ -17,16 +17,12 @@ from src.modules.learning_directory.entrypoint.api.v1.dependencies import (
 )
 from src.shared.entrypoint.dependencies import get_session_maker
 
-from .... import application, domain
+from .... import application
 from ....infra import ExamAnalysisRepo
 
 
 def get_exam_analysis_repo() -> ExamAnalysisRepo:
     return ExamAnalysisRepo()
-
-
-def get_scoring_policy() -> domain.ExamScoringPolicy:
-    return domain.NegativeMarkingScoringPolicy()
 
 
 def get_counselor_assignment_lookup() -> CounselorAssignmentLookup:
@@ -38,7 +34,6 @@ def get_exam_analysis_service(
         async_sessionmaker[AsyncSession], Depends(get_session_maker)
     ],
     repo: Annotated[ExamAnalysisRepo, Depends(get_exam_analysis_repo)],
-    scoring_policy: Annotated[domain.ExamScoringPolicy, Depends(get_scoring_policy)],
     curriculum_lookup: Annotated[CurriculumLookup, Depends(get_curriculum_lookup)],
     student_curriculum_lookup: Annotated[
         StudentCurriculumLookup, Depends(get_student_curriculum_lookup)
@@ -48,7 +43,6 @@ def get_exam_analysis_service(
         session_maker=session_maker,
         repo=repo,
         outbox_writer=OutboxWriter(PostgresEventRepo()),
-        scoring_policy=scoring_policy,
         curriculum_lookup=curriculum_lookup,
         student_curriculum_lookup=student_curriculum_lookup,
     )

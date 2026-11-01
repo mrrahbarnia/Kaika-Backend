@@ -225,3 +225,13 @@ class ReportContentDict(TypedDict):
     general_narrative: str
     summary: ReportSummaryDict
     sections: list[ReportSectionDict]
+
+
+class CompletedExamSubjectDict(TypedDict):
+    subject_id: str
+    score_percentage: float
+    total_questions: int
+    correct_count: int
+    wrong_count: int
+    unanswered_count: int
+    reasons_count: ReasonsCountDict

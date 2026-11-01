@@ -119,13 +119,12 @@ The `exam_analysis` module owns a student's **retrospective analysis of an exam*
 
 ## Scoring Policy
 
-Scoring arithmetic is encapsulated behind `ExamScoringPolicy`:
-- `NegativeMarkingScoringPolicy`:
-  - `adjusted_score = correct - (wrong * penalty)` where default `penalty = 1/3`.
-  - `percentage = (adjusted_score / total_questions) * 100`.
-  - `CORRECT_UNCERTAIN` is already included in `correct` and receives full positive value.
-  - `unanswered` questions have zero penalty.
-  - Calculations utilize `Decimal` precision, rounded to two decimal places at presentation boundaries.
+Scoring arithmetic is encapsulated in `NegativeMarkingScoringPolicy`:
+- `adjusted_score = correct - (wrong * penalty)` where default `penalty = 1/3`.
+- `percentage = (adjusted_score / total_questions) * 100`.
+- `CORRECT_UNCERTAIN` is already included in `correct` and receives full positive value.
+- `unanswered` questions have zero penalty.
+- Calculations utilize `Decimal` precision, rounded to two decimal places at presentation boundaries.
 
 ## Read Projection (`exam_analysis_reports`)
 

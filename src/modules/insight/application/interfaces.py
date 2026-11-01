@@ -10,7 +10,7 @@ class NarrativeSynthesizer(Protocol):
     async def synthesize(
         self,
         *,
-        student_id: domain.UserId,
+        student_name: str,
         period_start: date,
         period_end: date,
         sections: tuple[domain.InsightReportSection, ...],

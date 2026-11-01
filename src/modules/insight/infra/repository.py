@@ -234,6 +234,7 @@ class CompletedExamRecord:
     student_id: domain.UserId
     exam_title: str
     exam_date: dt.date
+    subjects: list[domain.CompletedExamSubjectDict]
     created_at: datetime
 
 
@@ -398,6 +399,7 @@ class PostgresInsightRepository:
         model = result.scalar_one_or_none()
         if model is None:
             return None
+
         return await self._hydrate_report(session, model)
 
     async def get_report_record_by_id(
@@ -1283,19 +1285,25 @@ class PostgresInsightRepository:
         student_id: domain.UserId,
         exam_title: str,
         exam_date: dt.date,
+        subjects: list[domain.CompletedExamSubjectDict] | None = None,
     ) -> None:
+        values_dict: dict[Any, Any] = {
+            CompletedExamProjectionModel.exam_analysis_id: exam_analysis_id,
+            CompletedExamProjectionModel.student_id: student_id,
+            CompletedExamProjectionModel.exam_title: exam_title,
+            CompletedExamProjectionModel.exam_date: exam_date,
+            CompletedExamProjectionModel.subjects: subjects or [],
+        }
         stmt = (
             pg_insert(CompletedExamProjectionModel)
-            .values(
-                {
-                    CompletedExamProjectionModel.exam_analysis_id: exam_analysis_id,
-                    CompletedExamProjectionModel.student_id: student_id,
+            .values(values_dict)
+            .on_conflict_do_update(
+                index_elements=[CompletedExamProjectionModel.exam_analysis_id],
+                set_={
                     CompletedExamProjectionModel.exam_title: exam_title,
                     CompletedExamProjectionModel.exam_date: exam_date,
-                }
-            )
-            .on_conflict_do_nothing(
-                index_elements=[CompletedExamProjectionModel.exam_analysis_id]
+                    CompletedExamProjectionModel.subjects: subjects or [],
+                },
             )
         )
         await session.execute(stmt)
@@ -1337,6 +1345,7 @@ class PostgresInsightRepository:
                     student_id=m.student_id,
                     exam_title=m.exam_title,
                     exam_date=m.exam_date,
+                    subjects=list(m.subjects or []),
                     created_at=m.created_at,
                 )
             )
@@ -1363,6 +1372,7 @@ class PostgresInsightRepository:
                 student_id=m.student_id,
                 exam_title=m.exam_title,
                 exam_date=m.exam_date,
+                subjects=list(m.subjects or []),
                 created_at=m.created_at,
             )
             for m in models
