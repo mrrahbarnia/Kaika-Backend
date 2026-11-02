@@ -33,7 +33,12 @@ Key counselor guidelines:
    - Ebbinghaus Decay (EBBINGHAUS_DECAY): Nudge the student to schedule a REVIEW block in Kaika 48-72h prior to their next exam.
    - Winning Formula (WINNING_FORMULA): Praise effort and consistency (Growth Mindset). If it occurred once, frame it as a collaborative hypothesis («این روش مطالعه احتمالاً فرمول برنده توست، بیا در دو هفته آینده هم تکرارش کنیم»).
 
-5. Output Format:
+5. Performance Volatility & Inconsistency (نوسان عملکرد):
+   - When stability is 'fluctuating' (نوسانی), the student performed well in some exams (clean_in_exams) but faced the bottleneck in others (triggered_in_exams).
+   - Acknowledge both! Praise their successful exams where they controlled the issue, while highlighting that lack of stability in the other exams indicates the habit is not yet fully consolidated.
+   - Frame this as an encouraging breakthrough hypothesis: «این نوسان نشان می‌دهد که راهکار درست را بلدی، اما هنوز به یک عادت پایدار در تمام آزمون‌ها تبدیلش نکردی. در دو هفته آینده هدف ما تثبیت این مهارت است».
+
+6. Output Format:
    - Output must strictly match the SynthesizedReportPayload schema:
      - general_narrative: Warm, cohesive Persian overview paragraph evaluating the 14-day cycle.
      - sections: List of synthesized section narratives, each containing the exact section_id, narrative, and action_text.
@@ -144,9 +149,8 @@ def build_narrative_user_prompt(
             "student_value": s.evidence.chart.student_value,
             "recommended_value": s.evidence.chart.recommended_value,
             "unit": s.evidence.chart.unit,
-            "mark_impact": s.evidence.metrics.get("mark_impact"),
+            "mark_impact": s.evidence.metrics.mark_impact,
             "historical_comparison": s.evidence.historical_comparison,
-            "all_metrics": s.evidence.metrics,
         }
 
         is_recurring = (
@@ -161,6 +165,15 @@ def build_narrative_user_prompt(
         subject_name = cat_info[0] if cat_info else None
         topic_name = cat_info[1] if cat_info else None
 
+        sec_metrics = s.evidence.metrics
+        stability = sec_metrics.stability.value
+        triggered_exams: list[str] = (
+            list(sec_metrics.triggered_exams)
+            if sec_metrics.triggered_exams
+            else (proven_exams if proven_exams else ([primary_exam] if primary_exam else []))
+        )
+        clean_exams: list[str] = list(sec_metrics.clean_exams)
+
         sec_entry: dict[str, object] = {
             "section_id": s.section_id,
             "category": s.category.value,
@@ -170,8 +183,9 @@ def build_narrative_user_prompt(
             "headline": s.headline,
             "confidence_level": s.recommendation.confidence_level.value,
             "repetition_count": s.recommendation.repetition_count,
-            "exam_title": primary_exam,
-            "proven_in_exams": proven_exams,
+            "stability": stability,
+            "triggered_in_exams": triggered_exams,
+            "clean_in_exams": clean_exams,
             "behavioral_facts": facts,
             "action_prescription": s.recommendation.action_text,
         }

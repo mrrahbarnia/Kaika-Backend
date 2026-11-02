@@ -23,6 +23,9 @@ class EvaluatedSignal:
     prescription_type: types.PrescriptionType | None
     action_text: str
     target_block_count: int = 0
+    stability: types.PatternStability = types.PatternStability.ISOLATED
+    triggered_exams: tuple[str, ...] = ()
+    clean_exams: tuple[str, ...] = ()
 
 
 def evaluate_directional_deltas(
@@ -205,30 +208,69 @@ def curate_top_signals(
     return curated
 
 
+def hydrate_catalog_snapshots(
+    exam_records: Iterable[
+        tuple[
+            str, types.ExamAnalysisId, Iterable[types.CompletedExamSubjectDict]
+        ]
+    ],
+) -> dict[types.CatalogId, list[types.ExamSubjectSnapshot]]:
+    """Hydrates all exam subject snapshots grouped by catalog item preserving exam attribution."""
+    snapshots: dict[types.CatalogId, list[types.ExamSubjectSnapshot]] = {}
+
+    for exam_title, exam_id, subjects in exam_records:
+        for s_dict in subjects:
+            try:
+                catalog_id = types.CatalogId(UUID(str(s_dict["subject_id"])))
+            except (ValueError, TypeError):
+                continue
+
+            accuracy_rate = round(float(s_dict["score_percentage"]) / 100.0, 4)
+            snap = types.ExamSubjectSnapshot(
+                catalog_id=catalog_id,
+                total_questions=int(s_dict["total_questions"]),
+                correct_count=int(s_dict["correct_count"]),
+                wrong_count=int(s_dict["wrong_count"]),
+                unanswered_count=int(s_dict["unanswered_count"]),
+                accuracy_rate=accuracy_rate,
+                reasons_count=s_dict["reasons_count"],
+                exam_analysis_id=exam_id,
+                exam_title=exam_title,
+            )
+            snapshots.setdefault(catalog_id, []).append(snap)
+
+    return snapshots
+
+
 def hydrate_subject_snapshots(
     subjects: Iterable[types.CompletedExamSubjectDict],
+    *,
+    exam_analysis_id: types.ExamAnalysisId,
+    exam_title: str,
 ) -> dict[types.CatalogId, types.ExamSubjectSnapshot]:
     snapshots: dict[types.CatalogId, types.ExamSubjectSnapshot] = {}
 
     for s_dict in subjects:
         try:
-            catalog_id = types.CatalogId(UUID(s_dict["subject_id"]))
+            catalog_id = types.CatalogId(UUID(str(s_dict["subject_id"])))
         except (ValueError, TypeError):
             continue
 
         if catalog_id in snapshots:
             continue
 
-        accuracy_rate = round(s_dict["score_percentage"] / 100.0, 4)
+        accuracy_rate = round(float(s_dict["score_percentage"]) / 100.0, 4)
 
         snapshots[catalog_id] = types.ExamSubjectSnapshot(
             catalog_id=catalog_id,
-            total_questions=s_dict["total_questions"],
-            correct_count=s_dict["correct_count"],
-            wrong_count=s_dict["wrong_count"],
-            unanswered_count=s_dict["unanswered_count"],
+            total_questions=int(s_dict["total_questions"]),
+            correct_count=int(s_dict["correct_count"]),
+            wrong_count=int(s_dict["wrong_count"]),
+            unanswered_count=int(s_dict["unanswered_count"]),
             accuracy_rate=accuracy_rate,
             reasons_count=s_dict["reasons_count"],
+            exam_analysis_id=exam_analysis_id,
+            exam_title=exam_title,
         )
 
     return snapshots
@@ -237,7 +279,10 @@ def hydrate_subject_snapshots(
 def evaluate_signals(
     *,
     habits: list[types.HabitTelemetrySnapshot],
-    snapshots: dict[types.CatalogId, types.ExamSubjectSnapshot],
+    snapshots: (
+        Mapping[types.CatalogId, types.ExamSubjectSnapshot]
+        | Mapping[types.CatalogId, Sequence[types.ExamSubjectSnapshot]]
+    ),
 ) -> list[EvaluatedSignal]:
     detected_signals: list[EvaluatedSignal] = []
 
@@ -245,19 +290,145 @@ def evaluate_signals(
         if h.catalog_id is None:
             continue
 
-        subject_snap: types.ExamSubjectSnapshot | None = snapshots.get(h.catalog_id)
-        if subject_snap is None:
+        raw_snaps = snapshots.get(h.catalog_id)
+        if raw_snaps is None:
             continue
 
-        speed_sig = evaluate_speed_deficit(subject_snap, h)
+        subject_snaps: Sequence[types.ExamSubjectSnapshot] = (
+            [raw_snaps]
+            if isinstance(raw_snaps, types.ExamSubjectSnapshot)
+            else list(raw_snaps)
+        )
+        if not subject_snaps:
+            continue
+
+        # 1. Evaluate Speed Deficit with exam timeline
+        speed_triggered_exams: list[str] = []
+        speed_clean_exams: list[str] = []
+        speed_sig: EvaluatedSignal | None = None
+
+        for snap in subject_snaps:
+            time_errors = snap.reasons_count.get("POOR_TIME_MANAGEMENT", 0)
+            sig = evaluate_speed_deficit(snap, h)
+            exam_label = snap.exam_title or "آزمون"
+            if sig is not None:
+                if speed_sig is None or sig.mark_impact > speed_sig.mark_impact:
+                    speed_sig = sig
+                if exam_label not in speed_triggered_exams:
+                    speed_triggered_exams.append(exam_label)
+            elif time_errors == 0:
+                if exam_label not in speed_clean_exams:
+                    speed_clean_exams.append(exam_label)
+
         if speed_sig is not None:
-            detected_signals.append(speed_sig)
-        ebb_sig = evaluate_ebbinghaus_decay(subject_snap, h)
+            if speed_triggered_exams and speed_clean_exams:
+                stability = types.PatternStability.FLUCTUATING
+            elif len(speed_triggered_exams) > 1:
+                stability = types.PatternStability.PERSISTENT
+            else:
+                stability = types.PatternStability.ISOLATED
+
+            detected_signals.append(
+                EvaluatedSignal(
+                    category=speed_sig.category,
+                    pattern_type=speed_sig.pattern_type,
+                    catalog_id=speed_sig.catalog_id,
+                    mark_impact=speed_sig.mark_impact,
+                    headline=speed_sig.headline,
+                    chart=speed_sig.chart,
+                    prescription_type=speed_sig.prescription_type,
+                    action_text=speed_sig.action_text,
+                    target_block_count=speed_sig.target_block_count,
+                    stability=stability,
+                    triggered_exams=tuple(speed_triggered_exams),
+                    clean_exams=tuple(speed_clean_exams),
+                )
+            )
+
+        # 2. Evaluate Ebbinghaus Decay with exam timeline
+        ebb_triggered_exams: list[str] = []
+        ebb_clean_exams: list[str] = []
+        ebb_sig: EvaluatedSignal | None = None
+
+        for snap in subject_snaps:
+            forgotten = snap.reasons_count.get("FORGOTTEN", 0)
+            sig = evaluate_ebbinghaus_decay(snap, h)
+            exam_label = snap.exam_title or "آزمون"
+            if sig is not None:
+                if ebb_sig is None or sig.mark_impact > ebb_sig.mark_impact:
+                    ebb_sig = sig
+                if exam_label not in ebb_triggered_exams:
+                    ebb_triggered_exams.append(exam_label)
+            elif forgotten == 0:
+                if exam_label not in ebb_clean_exams:
+                    ebb_clean_exams.append(exam_label)
+
         if ebb_sig is not None:
-            detected_signals.append(ebb_sig)
-        win_sig = evaluate_winning_formula(subject_snap, h)
+            if ebb_triggered_exams and ebb_clean_exams:
+                stability = types.PatternStability.FLUCTUATING
+            elif len(ebb_triggered_exams) > 1:
+                stability = types.PatternStability.PERSISTENT
+            else:
+                stability = types.PatternStability.ISOLATED
+
+            detected_signals.append(
+                EvaluatedSignal(
+                    category=ebb_sig.category,
+                    pattern_type=ebb_sig.pattern_type,
+                    catalog_id=ebb_sig.catalog_id,
+                    mark_impact=ebb_sig.mark_impact,
+                    headline=ebb_sig.headline,
+                    chart=ebb_sig.chart,
+                    prescription_type=ebb_sig.prescription_type,
+                    action_text=ebb_sig.action_text,
+                    target_block_count=ebb_sig.target_block_count,
+                    stability=stability,
+                    triggered_exams=tuple(ebb_triggered_exams),
+                    clean_exams=tuple(ebb_clean_exams),
+                )
+            )
+
+        # 3. Evaluate Winning Formula with exam timeline
+        win_triggered_exams: list[str] = []
+        win_clean_exams: list[str] = []
+        win_sig: EvaluatedSignal | None = None
+
+        for snap in subject_snaps:
+            sig = evaluate_winning_formula(snap, h)
+            exam_label = snap.exam_title or "آزمون"
+            if sig is not None:
+                if win_sig is None or sig.mark_impact > win_sig.mark_impact:
+                    win_sig = sig
+                if exam_label not in win_triggered_exams:
+                    win_triggered_exams.append(exam_label)
+            else:
+                if exam_label not in win_clean_exams:
+                    win_clean_exams.append(exam_label)
+
         if win_sig is not None:
-            detected_signals.append(win_sig)
+            if win_triggered_exams and win_clean_exams:
+                stability = types.PatternStability.FLUCTUATING
+            elif len(win_triggered_exams) > 1:
+                stability = types.PatternStability.PERSISTENT
+            else:
+                stability = types.PatternStability.ISOLATED
+
+            detected_signals.append(
+                EvaluatedSignal(
+                    category=win_sig.category,
+                    pattern_type=win_sig.pattern_type,
+                    catalog_id=win_sig.catalog_id,
+                    mark_impact=win_sig.mark_impact,
+                    headline=win_sig.headline,
+                    chart=win_sig.chart,
+                    prescription_type=win_sig.prescription_type,
+                    action_text=win_sig.action_text,
+                    target_block_count=win_sig.target_block_count,
+                    stability=stability,
+                    triggered_exams=tuple(win_triggered_exams),
+                    clean_exams=tuple(win_clean_exams),
+                )
+            )
 
     return detected_signals
 
@@ -271,14 +442,21 @@ def build_report_sections(
     sections: list[types.InsightReportSection] = []
     for idx, sig in enumerate(signals):
         chart = sig.chart
-        metrics_map: dict[str, float | int | str] = {
-            "student_value": chart.student_value,
-            "recommended_value": chart.recommended_value or 0.0,
-            "mark_impact": sig.mark_impact,
-        }
+        evidence_metrics = types.EvidenceMetrics(
+            student_value=chart.student_value,
+            recommended_value=(
+                chart.recommended_value
+                if chart.recommended_value is not None
+                else 0.0
+            ),
+            mark_impact=sig.mark_impact,
+            stability=sig.stability,
+            triggered_exams=sig.triggered_exams,
+            clean_exams=sig.clean_exams,
+        )
         evidence = types.EvidenceCard(
             chart=chart,
-            metrics=metrics_map,
+            metrics=evidence_metrics,
         )
 
         pattern_key = (sig.pattern_type, sig.catalog_id)

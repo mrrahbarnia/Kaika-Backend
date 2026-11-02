@@ -19,6 +19,8 @@ def make_subject_snapshot(
     unanswered_count: int = 1,
     accuracy_rate: float = 0.75,
     reasons_count: domain.ReasonsCountDict | None = None,
+    exam_analysis_id: domain.ExamAnalysisId | None = None,
+    exam_title: str = "Test Exam",
     subject_weight: float = 1.0,
 ) -> domain.ExamSubjectSnapshot:
     return domain.ExamSubjectSnapshot(
@@ -29,6 +31,8 @@ def make_subject_snapshot(
         unanswered_count=unanswered_count,
         accuracy_rate=accuracy_rate,
         reasons_count=reasons_count if reasons_count is not None else {},
+        exam_analysis_id=exam_analysis_id or domain.ExamAnalysisId(uuid4()),
+        exam_title=exam_title,
         subject_weight=subject_weight,
     )
 
@@ -66,10 +70,17 @@ def make_structured_payload() -> domain.StructuredReportPayload:
         labels=("شما", "پیشنهادی"),
         data_points=(12.0, 35.0),
     )
-    metrics_map: dict[str, float | int | str] = {"delta": 5.0}
+    evidence_metrics = domain.EvidenceMetrics(
+        student_value=12.0,
+        recommended_value=35.0,
+        mark_impact=5.0,
+        stability=domain.PatternStability.PERSISTENT,
+        triggered_exams=("آزمون ۱",),
+        clean_exams=(),
+    )
     evidence = domain.EvidenceCard(
         chart=chart,
-        metrics=metrics_map,
+        metrics=evidence_metrics,
         historical_comparison="بهبود نسبت به دوره قبل",
     )
     recommendation = domain.RecommendationCard(

@@ -364,11 +364,12 @@ class InsightWorkerService:
         # End of Phase 1 transaction - connection released back to pool!
 
         # --- Phase 2: Async Computation & External LLM I/O (Zero DB Locks) ---
-        all_subjects = [s for exam in exam_records for s in exam.subjects]
-        subject_snapshots = domain.hydrate_subject_snapshots(all_subjects)
+        catalog_snapshots = domain.hydrate_catalog_snapshots(
+            (e.exam_title, e.exam_analysis_id, e.subjects) for e in exam_records
+        )
 
         detected_signals = domain.evaluate_signals(
-            habits=habits, snapshots=subject_snapshots
+            habits=habits, snapshots=catalog_snapshots
         )
 
         # Curate top signals: Balanced Duo (max 2 superpowers + max 2 bottlenecks)

@@ -39,9 +39,17 @@ def serialize_report_content(
             "labels": list(s.evidence.chart.labels),
             "data_points": list(s.evidence.chart.data_points),
         }
+        evidence_metrics_dict: domain.EvidenceMetricsDict = {
+            "student_value": s.evidence.metrics.student_value,
+            "recommended_value": s.evidence.metrics.recommended_value,
+            "mark_impact": s.evidence.metrics.mark_impact,
+            "stability": s.evidence.metrics.stability.value,
+            "triggered_exams": list(s.evidence.metrics.triggered_exams),
+            "clean_exams": list(s.evidence.metrics.clean_exams),
+        }
         evidence_dict: domain.EvidenceCardDict = {
             "chart": chart_dict,
-            "metrics": s.evidence.metrics,
+            "metrics": evidence_metrics_dict,
             "historical_comparison": s.evidence.historical_comparison,
         }
         recommendation_dict: domain.RecommendationCardDict = {
@@ -107,9 +115,24 @@ def deserialize_report_content(
             labels=tuple(ch_data.get("labels", ())),
             data_points=tuple(ch_data.get("data_points", ())),
         )
+        m_data = ev_data.get("metrics", {})
+        evidence_metrics = domain.EvidenceMetrics(
+            student_value=float(m_data.get("student_value", 0.0)),
+            recommended_value=float(m_data.get("recommended_value", 0.0)),
+            mark_impact=float(m_data.get("mark_impact", 0.0)),
+            stability=domain.PatternStability(
+                str(m_data.get("stability", domain.PatternStability.ISOLATED.value))
+            ),
+            triggered_exams=tuple(
+                str(x) for x in m_data.get("triggered_exams", [])
+            ),
+            clean_exams=tuple(
+                str(x) for x in m_data.get("clean_exams", [])
+            ),
+        )
         evidence = domain.EvidenceCard(
             chart=chart,
-            metrics=dict(ev_data.get("metrics", {})),
+            metrics=evidence_metrics,
             historical_comparison=ev_data.get("historical_comparison"),
         )
         rec_data = s["recommendation"]

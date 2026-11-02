@@ -75,6 +75,12 @@ class ConfidenceLevel(StrEnum):
     CONFIRMED = auto()
 
 
+class PatternStability(StrEnum):
+    PERSISTENT = auto()
+    FLUCTUATING = auto()
+    ISOLATED = auto()
+
+
 class TelemetryBlockKind(StrEnum):
     STUDY = auto()
     REVIEW = auto()
@@ -161,6 +167,8 @@ class ExamSubjectSnapshot:
     unanswered_count: int
     accuracy_rate: float
     reasons_count: ReasonsCountDict
+    exam_analysis_id: ExamAnalysisId
+    exam_title: str
     subject_weight: float = 1.0
 
 
@@ -175,9 +183,19 @@ class ChartPayload:
 
 
 @dataclass(frozen=True, kw_only=True)
+class EvidenceMetrics:
+    student_value: float
+    recommended_value: float
+    mark_impact: float
+    stability: PatternStability
+    triggered_exams: tuple[str, ...]
+    clean_exams: tuple[str, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
 class EvidenceCard:
     chart: ChartPayload
-    metrics: dict[str, float | int | str]
+    metrics: EvidenceMetrics
     historical_comparison: str | None = None
 
 
@@ -225,9 +243,18 @@ class ChartPayloadDict(TypedDict):
     data_points: list[float]
 
 
+class EvidenceMetricsDict(TypedDict):
+    student_value: float
+    recommended_value: float
+    mark_impact: float
+    stability: str
+    triggered_exams: list[str]
+    clean_exams: list[str]
+
+
 class EvidenceCardDict(TypedDict):
     chart: ChartPayloadDict
-    metrics: dict[str, float | int | str]
+    metrics: EvidenceMetricsDict
     historical_comparison: str | None
 
 
