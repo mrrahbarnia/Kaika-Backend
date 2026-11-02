@@ -18,7 +18,7 @@ from ..infra import (
     PostgresInsightRepository,
     StudentPatternRecord,
 )
-from . import errors, interfaces, models
+from . import errors, interfaces, models, prompt_builder
 
 logger = logging.getLogger(__name__)
 
@@ -389,8 +389,8 @@ class InsightWorkerService:
             catalog_names=catalog_names,
         )
 
-        # Call synthesizer (mandatory dependency - fail fast)
-        synth_result = await self._synthesizer.synthesize(
+        # Build prompt and call narrative synthesizer
+        user_prompt = prompt_builder.build_narrative_user_prompt(
             student_name=student_name,
             period_start=report.period_start_date,
             period_end=report.period_end_date,
@@ -398,6 +398,10 @@ class InsightWorkerService:
             has_habit_telemetry=report.has_habit_telemetry,
             exam_titles=exam_titles,
             catalog_names=catalog_names,
+        )
+        synth_result = await self._synthesizer.synthesize(
+            system_prompt=prompt_builder.SYSTEM_PROMPT,
+            user_prompt=user_prompt,
         )
 
         # Update section narratives and assemble structured report payload
@@ -474,7 +478,3 @@ class InsightWorkerService:
                 await self._outbox_writer.write(
                     session=session, events=events, schema_version=1
                 )
-
-
-# Backward compatibility alias
-InsightCommandService = InsightWorkerService

@@ -24,7 +24,6 @@ from .models import (
 from .queries import InsightQueryService
 from .services import (
     InsightApiService,
-    InsightCommandService,
     InsightSchedulerService,
     InsightWorkerService,
 )
@@ -37,7 +36,6 @@ __all__ = [
     "GenerateBiweeklyReportsBatchCommand",
     "InsightApiService",
     "InsightApplicationError",
-    "InsightCommandService",
     "InsightQueryService",
     "InsightSchedulerService",
     "InsightWorkerService",
