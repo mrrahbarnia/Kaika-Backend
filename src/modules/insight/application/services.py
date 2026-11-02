@@ -27,7 +27,9 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-class InsightCommandService:
+class InsightApiService:
+    """Application command service handling API operations."""
+
     def __init__(
         self,
         *,
@@ -35,18 +37,62 @@ class InsightCommandService:
         session_maker: async_sessionmaker[AsyncSession],
         outbox_writer: OutboxWriter,
         counselor_lookup: CounselorAssignmentLookup,
-        synthesizer: interfaces.NarrativeSynthesizer | None = None,
-        student_lookup: ActiveStudentProfileLookup | None = None,
-        catalog_lookup: CatalogItemLookup | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._repo = repo
         self._session_maker = session_maker
         self._outbox_writer = outbox_writer
-        self._synthesizer = synthesizer
         self._counselor_lookup = counselor_lookup
-        self._student_lookup = student_lookup
-        self._catalog_lookup = catalog_lookup
+        self._clock = clock or utc_now
+
+    async def counselor_decide(
+        self,
+        command: models.CounselorDecisionCommand,
+    ) -> None:
+        now = self._clock()
+
+        async with self._session_maker.begin() as session:
+            report = await self._repo.get_by_id(session, id=command.report_id)
+            if report is None:
+                raise errors.ReportNotFound()
+
+            # Verify counselor assignment
+            is_assigned = await self._counselor_lookup.is_assigned(
+                session,
+                counselor_id=command.counselor_id,
+                student_id=report.student_id,
+            )
+            if not is_assigned:
+                raise errors.CounselorUnauthorized()
+
+            if command.decision == "APPROVE":
+                report.approve(counselor_id=command.counselor_id, at=now)
+            else:
+                report.reject(counselor_id=command.counselor_id, at=now)
+
+            await self._repo.update_report(session, report=report)
+
+            events = report.collect_events()
+            if events:
+                await self._outbox_writer.write(
+                    session=session, events=events, schema_version=1
+                )
+
+
+class InsightSchedulerService:
+    """Application command service handling scheduled batch jobs (cadence drafting & SLA auto-release)."""
+
+    def __init__(
+        self,
+        *,
+        repo: PostgresInsightRepository,
+        session_maker: async_sessionmaker[AsyncSession],
+        outbox_writer: OutboxWriter,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        self._repo = repo
+        self._session_maker = session_maker
+        self._outbox_writer = outbox_writer
         self._clock = clock or utc_now
 
     async def generate_biweekly_reports(
@@ -149,6 +195,104 @@ class InsightCommandService:
 
         return generated_count
 
+    async def auto_release_expired_reports(
+        self,
+        command: models.AutoReleaseExpiredReportsCommand,
+    ) -> int:
+        now = self._clock()
+        cutoff = now - timedelta(hours=command.sla_hours)
+        auto_released_count = 0
+
+        async with self._session_maker.begin() as session:
+            expired_ids = await self._repo.get_expired_pending_reports(
+                session, expired_before=cutoff
+            )
+
+            for report_id in expired_ids:
+                report = await self._repo.get_by_id(session, id=report_id)
+                if report is None:
+                    continue
+
+                report.auto_release_sla(now)
+
+                await self._repo.update_report(session, report=report)
+
+                events = report.collect_events()
+                if events:
+                    await self._outbox_writer.write(
+                        session=session, events=events, schema_version=1
+                    )
+                auto_released_count += 1
+
+        return auto_released_count
+
+
+class InsightWorkerService:
+    """Application command service handling background worker synthesis and pattern tracking."""
+
+    def __init__(
+        self,
+        *,
+        repo: PostgresInsightRepository,
+        session_maker: async_sessionmaker[AsyncSession],
+        outbox_writer: OutboxWriter,
+        counselor_lookup: CounselorAssignmentLookup,
+        synthesizer: interfaces.NarrativeSynthesizer,
+        student_lookup: ActiveStudentProfileLookup,
+        catalog_lookup: CatalogItemLookup,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        self._repo = repo
+        self._session_maker = session_maker
+        self._outbox_writer = outbox_writer
+        self._counselor_lookup = counselor_lookup
+        self._synthesizer = synthesizer
+        self._student_lookup = student_lookup
+        self._catalog_lookup = catalog_lookup
+        self._clock = clock or utc_now
+
+    async def process_synthesis_batch(
+        self,
+        *,
+        batch_size: int = 6,
+        lease_seconds: float = 240.0,
+        max_concurrency: int = 3,
+    ) -> int:
+        now = self._clock()
+        stale_before = now - timedelta(seconds=lease_seconds)
+
+        # 1. Claim batch in a short transaction (< 3ms)
+        async with self._session_maker.begin() as claim_session:
+            claimed_ids = await self._repo.claim_pending_generating_reports(
+                claim_session,
+                batch_size=batch_size,
+                now=now,
+                stale_before=stale_before,
+            )
+
+        if not claimed_ids:
+            return 0
+
+        # 2. Process claimed reports with bounded concurrency (matching API key pool)
+        semaphore = asyncio.Semaphore(max_concurrency)
+
+        async def _process_one(report_id: domain.InsightReportId) -> bool:
+            async with semaphore:
+                try:
+                    await self.synthesize_report_narrative(
+                        models.SynthesizeReportNarrativeCommand(report_id=report_id)
+                    )
+                    return True
+                except Exception:
+                    logger.exception(
+                        "Report narrative synthesis failed",
+                        extra={"report_id": str(report_id)},
+                    )
+                    return False
+
+        results = await asyncio.gather(*[_process_one(rid) for rid in claimed_ids])
+        return sum(1 for r in results if r)
+
     async def synthesize_report_narrative(
         self,
         command: models.SynthesizeReportNarrativeCommand,
@@ -178,11 +322,6 @@ class InsightCommandService:
             )
             exam_titles = tuple(e.exam_title for e in exam_records if e.exam_title)
 
-            if self._student_lookup is None:
-                raise errors.LLMSynthesisError(
-                    "Student profile lookup is not configured for this service instance"
-                )
-
             student_profile = await self._student_lookup.get_active_student_profile(
                 session, user_id=report.student_id
             )
@@ -197,31 +336,30 @@ class InsightCommandService:
 
             # Hydrate catalog item details for contextual headlines and LLM grounding
             catalog_names: dict[domain.CatalogId, tuple[str, str | None]] = {}
-            if self._catalog_lookup is not None:
-                relevant_catalog_ids: set[UUID] = set()
-                for exam in exam_records:
-                    for s in exam.subjects:
-                        with suppress(ValueError, TypeError):
-                            relevant_catalog_ids.add(UUID(str(s["subject_id"])))
-                for h in habits:
-                    if h.catalog_id is not None:
-                        relevant_catalog_ids.add(UUID(str(h.catalog_id)))
+            relevant_catalog_ids: set[UUID] = set()
+            for exam in exam_records:
+                for s in exam.subjects:
+                    with suppress(ValueError, TypeError):
+                        relevant_catalog_ids.add(UUID(str(s["subject_id"])))
+            for h in habits:
+                if h.catalog_id is not None:
+                    relevant_catalog_ids.add(UUID(str(h.catalog_id)))
 
-                if relevant_catalog_ids:
-                    details_map = await self._catalog_lookup.get_catalog_details_batch(
-                        session, frozenset(relevant_catalog_ids)
+            if relevant_catalog_ids:
+                details_map = await self._catalog_lookup.get_catalog_details_batch(
+                    session, frozenset(relevant_catalog_ids)
+                )
+                for cid, det in details_map.items():
+                    subject_name = det.subject_name or det.name
+                    topic_name = (
+                        det.name
+                        if det.subject_name and det.name != det.subject_name
+                        else None
                     )
-                    for cid, det in details_map.items():
-                        subject_name = det.subject_name or det.name
-                        topic_name = (
-                            det.name
-                            if det.subject_name and det.name != det.subject_name
-                            else None
-                        )
-                        catalog_names[domain.CatalogId(cid)] = (
-                            subject_name,
-                            topic_name,
-                        )
+                    catalog_names[domain.CatalogId(cid)] = (
+                        subject_name,
+                        topic_name,
+                    )
 
         # End of Phase 1 transaction - connection released back to pool!
 
@@ -251,12 +389,7 @@ class InsightCommandService:
             catalog_names=catalog_names,
         )
 
-        # Call synthesizer
-        if self._synthesizer is None:
-            raise errors.LLMSynthesisError(
-                "Narrative synthesizer is not configured for this service instance"
-            )
-
+        # Call synthesizer (mandatory dependency - fail fast)
         synth_result = await self._synthesizer.synthesize(
             student_name=student_name,
             period_start=report.period_start_date,
@@ -342,108 +475,6 @@ class InsightCommandService:
                     session=session, events=events, schema_version=1
                 )
 
-    async def process_synthesis_batch(
-        self,
-        *,
-        batch_size: int = 6,
-        lease_seconds: float = 240.0,
-        max_concurrency: int = 3,
-    ) -> int:
-        now = self._clock()
-        stale_before = now - timedelta(seconds=lease_seconds)
 
-        # 1. Claim batch in a short transaction (< 3ms)
-        async with self._session_maker.begin() as claim_session:
-            claimed_ids = await self._repo.claim_pending_generating_reports(
-                claim_session,
-                batch_size=batch_size,
-                now=now,
-                stale_before=stale_before,
-            )
-
-        if not claimed_ids:
-            return 0
-
-        # 2. Process claimed reports with bounded concurrency (matching API key pool)
-        semaphore = asyncio.Semaphore(max_concurrency)
-
-        async def _process_one(report_id: domain.InsightReportId) -> bool:
-            async with semaphore:
-                try:
-                    await self.synthesize_report_narrative(
-                        models.SynthesizeReportNarrativeCommand(report_id=report_id)
-                    )
-                    return True
-                except Exception:
-                    logger.exception(
-                        "Report narrative synthesis failed",
-                        extra={"report_id": str(report_id)},
-                    )
-                    return False
-
-        results = await asyncio.gather(*[_process_one(rid) for rid in claimed_ids])
-        return sum(1 for r in results if r)
-
-    async def counselor_decide(
-        self,
-        command: models.CounselorDecisionCommand,
-    ) -> None:
-        now = self._clock()
-
-        async with self._session_maker.begin() as session:
-            report = await self._repo.get_by_id(session, id=command.report_id)
-            if report is None:
-                raise errors.ReportNotFound()
-
-            # Verify counselor assignment
-            is_assigned = await self._counselor_lookup.is_assigned(
-                session,
-                counselor_id=command.counselor_id,
-                student_id=report.student_id,
-            )
-            if not is_assigned:
-                raise errors.CounselorUnauthorized()
-
-            if command.decision == "APPROVE":
-                report.approve(counselor_id=command.counselor_id, at=now)
-            else:
-                report.reject(counselor_id=command.counselor_id, at=now)
-
-            await self._repo.update_report(session, report=report)
-
-            events = report.collect_events()
-            if events:
-                await self._outbox_writer.write(
-                    session=session, events=events, schema_version=1
-                )
-
-    async def auto_release_expired_reports(
-        self,
-        command: models.AutoReleaseExpiredReportsCommand,
-    ) -> int:
-        now = self._clock()
-        cutoff = now - timedelta(hours=command.sla_hours)
-        auto_released_count = 0
-
-        async with self._session_maker.begin() as session:
-            expired_ids = await self._repo.get_expired_pending_reports(
-                session, expired_before=cutoff
-            )
-
-            for report_id in expired_ids:
-                report = await self._repo.get_by_id(session, id=report_id)
-                if report is None:
-                    continue
-
-                report.auto_release_sla(now)
-
-                await self._repo.update_report(session, report=report)
-
-                events = report.collect_events()
-                if events:
-                    await self._outbox_writer.write(
-                        session=session, events=events, schema_version=1
-                    )
-                auto_released_count += 1
-
-        return auto_released_count
+# Backward compatibility alias
+InsightCommandService = InsightWorkerService

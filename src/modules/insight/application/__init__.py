@@ -22,7 +22,12 @@ from .models import (
     SynthesizeReportNarrativeCommand,
 )
 from .queries import InsightQueryService
-from .services import InsightCommandService
+from .services import (
+    InsightApiService,
+    InsightCommandService,
+    InsightSchedulerService,
+    InsightWorkerService,
+)
 
 __all__ = [
     "AutoReleaseExpiredReportsCommand",
@@ -30,9 +35,12 @@ __all__ = [
     "CounselorReportDetailView",
     "CounselorUnauthorized",
     "GenerateBiweeklyReportsBatchCommand",
+    "InsightApiService",
     "InsightApplicationError",
     "InsightCommandService",
     "InsightQueryService",
+    "InsightSchedulerService",
+    "InsightWorkerService",
     "LLMSynthesisError",
     "NarrativeSynthesizer",
     "PrescriptionDetailView",

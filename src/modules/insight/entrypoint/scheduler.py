@@ -12,7 +12,6 @@ from apscheduler.triggers.interval import (  # type: ignore[import-untyped]
 )
 
 from src.core.config import ENVS
-from src.modules.counselor_relations.infra import PostgresCounselorAssignmentLookup
 from src.modules.events import OutboxWriter
 from src.modules.events.infrastructure import PostgresEventRepo
 from src.shared.infra import SESSION_MAKER
@@ -20,7 +19,7 @@ from src.shared.infra import SESSION_MAKER
 from ..application import (
     AutoReleaseExpiredReportsCommand,
     GenerateBiweeklyReportsBatchCommand,
-    InsightCommandService,
+    InsightSchedulerService,
 )
 from ..domain import TEHRAN_TIMEZONE
 from ..infra import PostgresInsightRepository
@@ -28,17 +27,20 @@ from ..infra import PostgresInsightRepository
 logger = logging.getLogger(__name__)
 
 
-def build_insight_service() -> InsightCommandService:
-    return InsightCommandService(
+def build_insight_scheduler_service() -> InsightSchedulerService:
+    return InsightSchedulerService(
         repo=PostgresInsightRepository(),
         session_maker=SESSION_MAKER,
         outbox_writer=OutboxWriter(PostgresEventRepo()),
-        counselor_lookup=PostgresCounselorAssignmentLookup(),
     )
 
 
+# Backward-compatible alias
+build_insight_service = build_insight_scheduler_service
+
+
 def register_insight_jobs(
-    scheduler: AsyncIOScheduler, service: InsightCommandService
+    scheduler: AsyncIOScheduler, service: InsightSchedulerService
 ) -> None:
     async def run_biweekly_cycle() -> None:
         today = datetime.now(UTC).date()

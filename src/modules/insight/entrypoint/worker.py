@@ -11,7 +11,7 @@ from src.modules.identity.infra import PostgresActiveStudentProfileLookup
 from src.modules.learning_directory.infra import PostgresCatalogItemLookup
 from src.shared.infra import SESSION_MAKER
 
-from ..application import InsightCommandService
+from ..application import InsightWorkerService
 from ..infra import (
     MultiKeyCircuitBreaker,
     PostgresInsightRepository,
@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 def build_insight_worker_service(
     api_keys: list[str] | None = None,
-) -> InsightCommandService:
+) -> InsightWorkerService:
     settings = ENVS.INSIGHT
     keys: list[str] = api_keys if api_keys is not None else list(settings.LLM_API_KEYS)
 
@@ -49,12 +49,12 @@ def build_insight_worker_service(
     )
     counselor_lookup = PostgresCounselorAssignmentLookup()
     outbox_writer = OutboxWriter(PostgresEventRepo())
-    return InsightCommandService(
+    return InsightWorkerService(
         repo=PostgresInsightRepository(),
         session_maker=SESSION_MAKER,
         outbox_writer=outbox_writer,
-        synthesizer=synthesizer,
         counselor_lookup=counselor_lookup,
+        synthesizer=synthesizer,
         student_lookup=PostgresActiveStudentProfileLookup(),
         catalog_lookup=PostgresCatalogItemLookup(),
     )

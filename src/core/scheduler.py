@@ -13,7 +13,7 @@ from src.modules.gamification.entrypoint.scheduler import (
     register_gamification_jobs,
 )
 from src.modules.insight.entrypoint.scheduler import (
-    build_insight_service,
+    build_insight_scheduler_service,
     register_insight_jobs,
 )
 
@@ -27,7 +27,7 @@ async def run_unified_scheduler() -> None:
     register_gamification_jobs(scheduler)
 
     # 2. Register Insight bi-weekly generation & SLA auto-release jobs
-    insight_service = build_insight_service()
+    insight_service = build_insight_scheduler_service()
     register_insight_jobs(scheduler, insight_service)
 
     scheduler.start()

@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -35,7 +36,7 @@ class SynthesizeReportNarrativeCommand:
 class CounselorDecisionCommand:
     report_id: domain.InsightReportId
     counselor_id: domain.UserId
-    decision: str  # "APPROVE" or "REJECT"
+    decision: Literal["APPROVE", "REJECT"]
 
 
 @dataclass(frozen=True, kw_only=True)
