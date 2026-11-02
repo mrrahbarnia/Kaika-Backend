@@ -1,7 +1,9 @@
 import asyncio
 import logging
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from uuid6 import uuid7
@@ -9,6 +11,7 @@ from uuid6 import uuid7
 from src.modules.counselor_relations.application import CounselorAssignmentLookup
 from src.modules.events import OutboxWriter
 from src.modules.identity.application import ActiveStudentProfileLookup
+from src.modules.learning_directory.application import CatalogItemLookup
 
 from .. import domain
 from ..infra import (
@@ -34,6 +37,7 @@ class InsightCommandService:
         counselor_lookup: CounselorAssignmentLookup,
         synthesizer: interfaces.NarrativeSynthesizer | None = None,
         student_lookup: ActiveStudentProfileLookup | None = None,
+        catalog_lookup: CatalogItemLookup | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._repo = repo
@@ -42,6 +46,7 @@ class InsightCommandService:
         self._synthesizer = synthesizer
         self._counselor_lookup = counselor_lookup
         self._student_lookup = student_lookup
+        self._catalog_lookup = catalog_lookup
         self._clock = clock or utc_now
 
     async def generate_biweekly_reports(
@@ -91,9 +96,7 @@ class InsightCommandService:
             for student_id in chunk_students:
                 completed_exams = exam_map.get(student_id, [])
                 has_habit = telemetry_flags.get(student_id, False)
-                exam_analysis_ids = tuple(
-                    e.exam_analysis_id for e in completed_exams
-                )
+                exam_analysis_ids = tuple(e.exam_analysis_id for e in completed_exams)
 
                 cadence_action = domain.evaluate_student_cadence(
                     exam_analysis_count=len(exam_analysis_ids),
@@ -192,6 +195,34 @@ class InsightCommandService:
                 session, student_id=report.student_id
             )
 
+            # Hydrate catalog item details for contextual headlines and LLM grounding
+            catalog_names: dict[domain.CatalogId, tuple[str, str | None]] = {}
+            if self._catalog_lookup is not None:
+                relevant_catalog_ids: set[UUID] = set()
+                for exam in exam_records:
+                    for s in exam.subjects:
+                        with suppress(ValueError, TypeError):
+                            relevant_catalog_ids.add(UUID(str(s["subject_id"])))
+                for h in habits:
+                    if h.catalog_id is not None:
+                        relevant_catalog_ids.add(UUID(str(h.catalog_id)))
+
+                if relevant_catalog_ids:
+                    details_map = await self._catalog_lookup.get_catalog_details_batch(
+                        session, frozenset(relevant_catalog_ids)
+                    )
+                    for cid, det in details_map.items():
+                        subject_name = det.subject_name or det.name
+                        topic_name = (
+                            det.name
+                            if det.subject_name and det.name != det.subject_name
+                            else None
+                        )
+                        catalog_names[domain.CatalogId(cid)] = (
+                            subject_name,
+                            topic_name,
+                        )
+
         # End of Phase 1 transaction - connection released back to pool!
 
         # --- Phase 2: Async Computation & External LLM I/O (Zero DB Locks) ---
@@ -210,13 +241,14 @@ class InsightCommandService:
         pattern_lookup: dict[
             tuple[domain.PatternType, domain.CatalogId], StudentPatternRecord
         ] = {(p.pattern_type, p.catalog_id): p for p in existing_patterns}
-        pattern_occurrences: dict[
-            tuple[domain.PatternType, domain.CatalogId], int
-        ] = {k: p.occurrences_count for k, p in pattern_lookup.items()}
+        pattern_occurrences: dict[tuple[domain.PatternType, domain.CatalogId], int] = {
+            k: p.occurrences_count for k, p in pattern_lookup.items()
+        }
 
         sections_list = domain.build_report_sections(
             curated_signals,
             pattern_occurrences=pattern_occurrences,
+            catalog_names=catalog_names,
         )
 
         # Call synthesizer
@@ -232,6 +264,7 @@ class InsightCommandService:
             sections=tuple(sections_list),
             has_habit_telemetry=report.has_habit_telemetry,
             exam_titles=exam_titles,
+            catalog_names=catalog_names,
         )
 
         # Update section narratives and assemble structured report payload
@@ -268,11 +301,11 @@ class InsightCommandService:
             await self._repo.update_report(session, report=re_report)
 
             # Persist pattern occurrences and prescriptions
-            for s in structured_payload.sections:
-                pattern_key = (s.pattern_type, s.catalog_id)
+            for sec in structured_payload.sections:
+                pattern_key = (sec.pattern_type, sec.catalog_id)
                 pat_status = (
                     domain.PatternStatus.CONFIRMED
-                    if s.recommendation.confidence_level
+                    if sec.recommendation.confidence_level
                     is domain.ConfidenceLevel.CONFIRMED
                     else domain.PatternStatus.EMERGING
                 )
@@ -286,21 +319,21 @@ class InsightCommandService:
                     session,
                     id=pattern_id,
                     student_id=re_report.student_id,
-                    pattern_type=s.pattern_type,
-                    catalog_id=s.catalog_id,
+                    pattern_type=sec.pattern_type,
+                    catalog_id=sec.catalog_id,
                     status=pat_status,
                     detected_at=now,
                 )
 
-                if s.recommendation.prescription_type is not None:
+                if sec.recommendation.prescription_type is not None:
                     await self._repo.add_prescription(
                         session,
                         id=domain.PrescriptionId(uuid7()),
                         student_id=re_report.student_id,
                         pattern_id=pattern_id,
                         report_id=re_report.id,
-                        prescription_type=s.recommendation.prescription_type,
-                        target_block_count=s.recommendation.target_block_count,
+                        prescription_type=sec.recommendation.prescription_type,
+                        target_block_count=sec.recommendation.target_block_count,
                     )
 
             events = re_report.collect_events()

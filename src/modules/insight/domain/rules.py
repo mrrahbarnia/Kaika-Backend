@@ -266,6 +266,7 @@ def build_report_sections(
     signals: Sequence[EvaluatedSignal],
     *,
     pattern_occurrences: Mapping[tuple[types.PatternType, types.CatalogId], int],
+    catalog_names: Mapping[types.CatalogId, tuple[str, str | None]] | None = None,
 ) -> list[types.InsightReportSection]:
     sections: list[types.InsightReportSection] = []
     for idx, sig in enumerate(signals):
@@ -296,13 +297,24 @@ def build_report_sections(
             action_text=sig.action_text,
             target_block_count=sig.target_block_count,
         )
+
+        cat_info = catalog_names.get(sig.catalog_id) if catalog_names else None
+        if cat_info is not None:
+            subject_name, topic_name = cat_info
+            if topic_name and topic_name != subject_name:
+                headline = f"{sig.headline} در درس {subject_name} (مبحث {topic_name})"
+            else:
+                headline = f"{sig.headline} در درس {subject_name}"
+        else:
+            headline = sig.headline
+
         sections.append(
             types.InsightReportSection(
                 section_id=f"section_{idx + 1}_{sig.pattern_type.value}",
                 category=sig.category,
                 pattern_type=sig.pattern_type,
                 catalog_id=sig.catalog_id,
-                headline=sig.headline,
+                headline=headline,
                 narrative="",  # To be filled by synthesizer
                 evidence=evidence,
                 recommendation=recommendation,

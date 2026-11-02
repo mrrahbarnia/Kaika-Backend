@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.shared.const import DBLock
 
 from .. import domain
+from ..application.interfaces import CatalogItemDetails
 from .db_models import (
     AcademicTrackModel,
     CatalogItemModel,
@@ -1148,6 +1149,89 @@ class PostgresCatalogItemLookup:
             resolved_types = {_to_catalog_item_type(t) for t in allowed_types}
             statement = statement.where(CatalogItemModel.item_type.in_(resolved_types))
         return frozenset((await session.scalars(statement)).all())
+
+    async def get_catalog_details_batch(
+        self,
+        session: AsyncSession,
+        catalog_ids: frozenset[UUID],
+    ) -> dict[UUID, CatalogItemDetails]:
+        """
+        SELECT id, parent_id, name, item_type
+        FROM learning_directory_catalog_items
+        WHERE id IN (:catalog_ids...) AND is_active IS TRUE;
+        """
+        if not catalog_ids:
+            return {}
+
+        items_stmt = (
+            sa.select(CatalogItemModel)
+            .where(
+                CatalogItemModel.id.in_(catalog_ids),
+                CatalogItemModel.is_active.is_(True),
+            )
+            .with_for_update(read=True, key_share=True)
+        )
+        items = tuple((await session.scalars(items_stmt)).all())
+        if not items:
+            return {}
+
+        items_map: dict[UUID, CatalogItemModel] = {model.id: model for model in items}
+        parent_ids_to_fetch: set[domain.CatalogItemId] = {
+            model.parent_id
+            for model in items
+            if model.parent_id is not None
+            and model.item_type is not domain.CatalogItemType.SUBJECT
+        }
+
+        while parent_ids_to_fetch:
+            ancestors_stmt = (
+                sa.select(CatalogItemModel)
+                .where(
+                    CatalogItemModel.id.in_(parent_ids_to_fetch),
+                    CatalogItemModel.is_active.is_(True),
+                )
+                .with_for_update(read=True, key_share=True)
+            )
+            ancestors = tuple((await session.scalars(ancestors_stmt)).all())
+            new_parents: set[domain.CatalogItemId] = set()
+            for a in ancestors:
+                items_map[a.id] = a
+                if (
+                    a.parent_id is not None
+                    and a.item_type is not domain.CatalogItemType.SUBJECT
+                    and a.parent_id not in items_map
+                ):
+                    new_parents.add(a.parent_id)
+            parent_ids_to_fetch = new_parents
+
+        result: dict[UUID, CatalogItemDetails] = {}
+        for req_id in catalog_ids:
+            item = items_map.get(req_id)
+            if item is None:
+                continue
+
+            if item.item_type is domain.CatalogItemType.SUBJECT:
+                subject_name = item.name
+            else:
+                curr: CatalogItemModel | None = item
+                subject_name = None
+                while curr is not None and curr.parent_id is not None:
+                    curr = items_map.get(curr.parent_id)
+                    if (
+                        curr is not None
+                        and curr.item_type is domain.CatalogItemType.SUBJECT
+                    ):
+                        subject_name = curr.name
+                        break
+
+            result[req_id] = CatalogItemDetails(
+                catalog_id=req_id,
+                name=item.name,
+                subject_name=subject_name,
+                item_type=item.item_type.value,
+            )
+
+        return result
 
 
 class PostgresCurriculumLookup:

@@ -55,7 +55,9 @@ def register_insight_jobs(
                 batch_size=50,
             )
         )
-        logger.info("Completed bi-weekly insight generation", extra={"generated": count})
+        logger.info(
+            "Completed bi-weekly insight generation", extra={"generated": count}
+        )
 
     async def run_sla_auto_release() -> None:
         count = await service.auto_release_expired_reports(

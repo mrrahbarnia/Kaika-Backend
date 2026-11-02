@@ -1,4 +1,9 @@
-from .interfaces import CatalogItemLookup, CurriculumLookup, DirectoryReferenceLookup
+from .interfaces import (
+    CatalogItemDetails,
+    CatalogItemLookup,
+    CurriculumLookup,
+    DirectoryReferenceLookup,
+)
 from .models import (
     AcademicStructureView,
     AcademicTrackView,
@@ -19,6 +24,7 @@ from .services import LearningDirectoryBootstrapService
 __all__ = [
     "AcademicStructureView",
     "AcademicTrackView",
+    "CatalogItemDetails",
     "CatalogItemLookup",
     "CatalogItemView",
     "CurriculumCatalogReadResult",

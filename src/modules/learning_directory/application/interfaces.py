@@ -1,7 +1,16 @@
+from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
+
+
+@dataclass(frozen=True, kw_only=True)
+class CatalogItemDetails:
+    catalog_id: UUID
+    name: str
+    subject_name: str | None
+    item_type: str
 
 
 class CatalogItemLookup(Protocol):
@@ -20,6 +29,12 @@ class CatalogItemLookup(Protocol):
         *,
         allowed_types: frozenset[str] | None = None,
     ) -> frozenset[UUID]: ...
+
+    async def get_catalog_details_batch(
+        self,
+        session: AsyncSession,
+        catalog_ids: frozenset[UUID],
+    ) -> dict[UUID, CatalogItemDetails]: ...
 
 
 class DirectoryReferenceLookup(Protocol):
