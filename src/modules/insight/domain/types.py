@@ -58,6 +58,7 @@ class ComplianceStatus(StrEnum):
 class OutcomeStatus(StrEnum):
     PENDING = auto()
     IMPROVED = auto()
+    PARTIALLY_IMPROVED = auto()
     UNRESOLVED = auto()
 
 
@@ -156,6 +157,22 @@ class ReasonsCountDict(TypedDict, total=False):
     STRESS_OR_ANXIETY: int
     DISTRACTION_OR_LOW_FOCUS: int
     POOR_PHYSICAL_CONDITION: int
+
+
+type ExamReasonKey = Literal[
+    "NOT_STUDIED",
+    "INCOMPLETE_LEARNING",
+    "FORGOTTEN",
+    "INSUFFICIENT_TEST_MASTERY",
+    "TIME_SHORTAGE",
+    "POOR_TIME_MANAGEMENT",
+    "QUESTION_READING_OR_COMPREHENSION_ERROR",
+    "SOLVING_OR_CALCULATION_ERROR",
+    "HESITATION_BETWEEN_OPTIONS",
+    "STRESS_OR_ANXIETY",
+    "DISTRACTION_OR_LOW_FOCUS",
+    "POOR_PHYSICAL_CONDITION",
+]
 
 
 ReasonsCount = ReasonsCountDict

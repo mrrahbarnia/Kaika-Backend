@@ -139,15 +139,16 @@ class StudentPrescription:
         else:
             self.compliance_status = types.ComplianceStatus.COMPLIED
 
-    def evaluate_outcome(self, *, is_improved: bool, at: datetime) -> None:
+    def evaluate_outcome(
+        self,
+        *,
+        status: types.OutcomeStatus,
+        at: datetime,
+    ) -> None:
         if self.outcome_status is not types.OutcomeStatus.PENDING:
             return
 
-        self.outcome_status = (
-            types.OutcomeStatus.IMPROVED
-            if is_improved
-            else types.OutcomeStatus.UNRESOLVED
-        )
+        self.outcome_status = status
         self.evaluated_at = at
         self.updated_at = at
 
@@ -295,3 +296,17 @@ class StudentHabitLedger(AggregateRoot):
                 occurred_at=at,
             )
         )
+
+
+def classify_prescription_outcome(
+    *,
+    previous_error_count: int | None,
+    current_error_count: int,
+) -> types.OutcomeStatus:
+    if current_error_count == 0:
+        return types.OutcomeStatus.IMPROVED
+
+    if previous_error_count is not None and current_error_count < previous_error_count:
+        return types.OutcomeStatus.PARTIALLY_IMPROVED
+
+    return types.OutcomeStatus.UNRESOLVED

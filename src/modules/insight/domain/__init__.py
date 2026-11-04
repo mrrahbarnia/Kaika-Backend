@@ -42,6 +42,7 @@ from .tracker import (
     StudentHabitLedger,
     StudentPattern,
     StudentPrescription,
+    classify_prescription_outcome,
 )
 from .types import (
     TEHRAN,
@@ -65,6 +66,7 @@ from .types import (
     EvidenceMetrics,
     EvidenceMetricsDict,
     ExamAnalysisId,
+    ExamReasonKey,
     ExamSubjectScoreInput,
     ExamSubjectSnapshot,
     HabitTelemetrySnapshot,
@@ -124,6 +126,7 @@ __all__ = [
     "EvidenceMetrics",
     "EvidenceMetricsDict",
     "ExamAnalysisId",
+    "ExamReasonKey",
     "ExamSubjectScoreInput",
     "ExamSubjectSnapshot",
     "HabitTelemetrySnapshot",
@@ -172,6 +175,7 @@ __all__ = [
     "assemble_structured_report",
     "build_report_sections",
     "classify_block_telemetry",
+    "classify_prescription_outcome",
     "curate_top_signals",
     "evaluate_directional_deltas",
     "evaluate_ebbinghaus_decay",

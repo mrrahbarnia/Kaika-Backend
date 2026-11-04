@@ -183,17 +183,31 @@ async def handle_exam_analysis_completed(
 
         # Evaluate clinical outcomes for active/pending prescriptions on tested subjects
         student_id = domain.UserId(event.student_id)
+        current_exam_id = domain.ExamAnalysisId(event.exam_analysis_id)
+
         for s in subjects_data:
             cat_id = domain.CatalogId(UUID(str(s["subject_id"])))
             reasons = s["reasons_count"]
 
-            has_poor_time = reasons.get("POOR_TIME_MANAGEMENT", 0) > 0
+            current_poor_time = int(reasons.get("POOR_TIME_MANAGEMENT", 0))
+            prev_poor_time = await repo.get_previous_exam_subject_reason_count(
+                session,
+                student_id=student_id,
+                catalog_id=cat_id,
+                reason="POOR_TIME_MANAGEMENT",
+                exclude_exam_id=current_exam_id,
+            )
+            time_outcome = domain.classify_prescription_outcome(
+                previous_error_count=prev_poor_time,
+                current_error_count=current_poor_time,
+            )
+
             await repo.evaluate_prescription_outcome(
                 session,
                 student_id=student_id,
                 catalog_id=cat_id,
                 prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
-                is_improved=not has_poor_time,
+                outcome_status=time_outcome,
                 at=event.occurred_at,
             )
             await repo.evaluate_prescription_outcome(
@@ -201,16 +215,28 @@ async def handle_exam_analysis_completed(
                 student_id=student_id,
                 catalog_id=cat_id,
                 prescription_type=domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
-                is_improved=not has_poor_time,
+                outcome_status=time_outcome,
                 at=event.occurred_at,
             )
 
-            has_forgotten = reasons.get("FORGOTTEN", 0) > 0
+            current_forgotten = int(reasons.get("FORGOTTEN", 0))
+            prev_forgotten = await repo.get_previous_exam_subject_reason_count(
+                session,
+                student_id=student_id,
+                catalog_id=cat_id,
+                reason="FORGOTTEN",
+                exclude_exam_id=current_exam_id,
+            )
+            review_outcome = domain.classify_prescription_outcome(
+                previous_error_count=prev_forgotten,
+                current_error_count=current_forgotten,
+            )
+
             await repo.evaluate_prescription_outcome(
                 session,
                 student_id=student_id,
                 catalog_id=cat_id,
                 prescription_type=domain.PrescriptionType.INCREASE_REVIEW_DOSAGE,
-                is_improved=not has_forgotten,
+                outcome_status=review_outcome,
                 at=event.occurred_at,
             )

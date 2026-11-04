@@ -27,6 +27,7 @@ from .support import (
     configure_environment,
     create_session_maker,
     ensure_directory_seeded,
+    get_official_chemistry_catalog_id,
     get_official_curriculum_and_subjects,
     make_api_service,
     make_empty_report_content,
@@ -842,7 +843,7 @@ def test_prescription_becomes_inactive_when_counselor_rejects_report(
 def test_prescription_outcome_finalization_improved_and_unresolved(
     insight_containers: ContainerEndpoints,
 ) -> None:
-    """Scenario 7: Clinical outcome finalization (IMPROVED vs UNRESOLVED) following post-prescription exam.
+    """Scenario 7: Clinical outcome finalization (IMPROVED vs PARTIALLY_IMPROVED vs UNRESOLVED).
 
     Clinical Transition Rationale:
     ------------------------------
@@ -850,13 +851,17 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
        - Once compliance is reached (`compliance_status = COMPLIED`), the prescription enters
          the clinical outcome verification phase (`outcome_status = PENDING`).
     2. Subsequent Exam Analysis:
-       - The student takes their next mock exam covering the prescribed subject.
-       - Case A (IMPROVED):
-         - Mathematics exam analysis has 0 `POOR_TIME_MANAGEMENT` errors.
-         - Remedy proved effective in mitigating time pressure.
+       - The student takes their next mock exam covering the prescribed subjects.
+       - Case A (IMPROVED - Full Elimination):
+         - Mathematics: previous exam had 5 `POOR_TIME_MANAGEMENT` errors. Current exam has 0 errors.
+         - Complete elimination of the symptom.
          - `outcome_status` transitions to `OutcomeStatus.IMPROVED` and `evaluated_at = NOW()`.
-       - Case B (UNRESOLVED):
-         - Physics exam analysis still contains `POOR_TIME_MANAGEMENT` errors.
+       - Case B (PARTIALLY_IMPROVED - Measurable Reduction):
+         - Chemistry: previous exam had 7 `POOR_TIME_MANAGEMENT` errors. Current exam has 2 errors.
+         - Errors decreased significantly from 7 to 2 (> 70% reduction).
+         - `outcome_status` transitions to `OutcomeStatus.PARTIALLY_IMPROVED` and `evaluated_at = NOW()`.
+       - Case C (UNRESOLVED - Symptom Persisted):
+         - Physics: previous exam had 3 `POOR_TIME_MANAGEMENT` errors. Current exam still has 3 errors.
          - Despite compliance, the error persisted (suggesting higher dosage or strategy change needed).
          - `outcome_status` transitions to `OutcomeStatus.UNRESOLVED` and `evaluated_at = NOW()`.
     3. Terminal Finalization:
@@ -874,12 +879,19 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
                 math_catalog_id,
                 physics_catalog_id,
             ) = get_official_curriculum_and_subjects()
+            chem_catalog_id = get_official_chemistry_catalog_id()
 
             student_id = domain.UserId(uuid4())
             now = datetime.now(UTC)
+            baseline_exam_date = now.date() - timedelta(days=14)
+            baseline_exam_id = domain.ExamAnalysisId(uuid4())
+
             math_pat_id = domain.PatternTrackerId(uuid4())
+            chem_pat_id = domain.PatternTrackerId(uuid4())
             phys_pat_id = domain.PatternTrackerId(uuid4())
+
             math_presc_id = domain.PrescriptionId(uuid4())
+            chem_presc_id = domain.PrescriptionId(uuid4())
             phys_presc_id = domain.PrescriptionId(uuid4())
 
             async with session_maker.begin() as session:
@@ -894,47 +906,71 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
                 )
 
                 repo = PostgresInsightRepository()
-                # Math: Speed deficit pattern
-                await repo.upsert_pattern(
+                # 1. Baseline Exam 1:
+                # Math: 5 errors, Chem: 7 errors, Phys: 3 errors
+                await repo.record_completed_exam(
                     session,
-                    id=math_pat_id,
+                    exam_analysis_id=baseline_exam_id,
                     student_id=student_id,
-                    pattern_type=domain.PatternType.SPEED_DEFICIT,
-                    catalog_id=math_catalog_id,
-                    status=domain.PatternStatus.CONFIRMED,
-                    detected_at=now,
-                )
-                await repo.add_prescription(
-                    session,
-                    id=math_presc_id,
-                    student_id=student_id,
-                    pattern_id=math_pat_id,
-                    report_id=None,
-                    prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
-                    target_minutes=60,
+                    exam_title="آزمون پایه مرحله ۱",
+                    exam_date=baseline_exam_date,
+                    subjects=[
+                        {
+                            "subject_id": str(math_catalog_id),
+                            "score_percentage": 50.0,
+                            "total_questions": 20,
+                            "correct_count": 10,
+                            "wrong_count": 8,
+                            "unanswered_count": 2,
+                            "reasons_count": {"POOR_TIME_MANAGEMENT": 5},
+                        },
+                        {
+                            "subject_id": str(chem_catalog_id),
+                            "score_percentage": 45.0,
+                            "total_questions": 20,
+                            "correct_count": 9,
+                            "wrong_count": 9,
+                            "unanswered_count": 2,
+                            "reasons_count": {"POOR_TIME_MANAGEMENT": 7},
+                        },
+                        {
+                            "subject_id": str(physics_catalog_id),
+                            "score_percentage": 55.0,
+                            "total_questions": 20,
+                            "correct_count": 11,
+                            "wrong_count": 6,
+                            "unanswered_count": 3,
+                            "reasons_count": {"POOR_TIME_MANAGEMENT": 3},
+                        },
+                    ],
                 )
 
-                # Physics: Speed deficit pattern
-                await repo.upsert_pattern(
-                    session,
-                    id=phys_pat_id,
-                    student_id=student_id,
-                    pattern_type=domain.PatternType.SPEED_DEFICIT,
-                    catalog_id=physics_catalog_id,
-                    status=domain.PatternStatus.CONFIRMED,
-                    detected_at=now,
-                )
-                await repo.add_prescription(
-                    session,
-                    id=phys_presc_id,
-                    student_id=student_id,
-                    pattern_id=phys_pat_id,
-                    report_id=None,
-                    prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
-                    target_minutes=60,
-                )
+                # 2. Seed patterns and prescriptions
+                for pat_id, presc_id, cat_id in [
+                    (math_pat_id, math_presc_id, math_catalog_id),
+                    (chem_pat_id, chem_presc_id, chem_catalog_id),
+                    (phys_pat_id, phys_presc_id, physics_catalog_id),
+                ]:
+                    await repo.upsert_pattern(
+                        session,
+                        id=pat_id,
+                        student_id=student_id,
+                        pattern_type=domain.PatternType.SPEED_DEFICIT,
+                        catalog_id=cat_id,
+                        status=domain.PatternStatus.CONFIRMED,
+                        detected_at=now,
+                    )
+                    await repo.add_prescription(
+                        session,
+                        id=presc_id,
+                        student_id=student_id,
+                        pattern_id=pat_id,
+                        report_id=None,
+                        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+                        target_minutes=60,
+                    )
 
-                # Both prescriptions were complied with by student
+                # All prescriptions were complied with by student
                 await session.execute(
                     sa.text(
                         "UPDATE insight_student_prescriptions "
@@ -943,9 +979,10 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
                     )
                 )
 
-            # Next mock exam arrives:
-            # - Mathematics: 0 POOR_TIME_MANAGEMENT errors -> IMPROVED
-            # - Physics: 3 POOR_TIME_MANAGEMENT errors -> UNRESOLVED
+            # 3. Next mock exam arrives:
+            # - Mathematics: 0 POOR_TIME_MANAGEMENT errors -> IMPROVED (0 errors)
+            # - Chemistry: 2 POOR_TIME_MANAGEMENT errors -> PARTIALLY_IMPROVED (7 -> 2)
+            # - Physics: 3 POOR_TIME_MANAGEMENT errors -> UNRESOLVED (3 -> 3)
             exam_occurred_at = now + timedelta(days=7)
             redis_client = Redis.from_url(ENVS.REDIS.get_url)  # # type: ignore
             context = EventHandlerContext(
@@ -954,7 +991,7 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
             ev = exam_domain.ExamAnalysisCompleted(
                 exam_analysis_id=exam_domain.ExamAnalysisId(uuid4()),
                 student_id=exam_domain.UserId(student_id),
-                exam_title="آزمون جامع سنجش",
+                exam_title="آزمون جامع سنجش مرحله ۲",
                 exam_date=exam_occurred_at.date(),
                 subjects=(
                     exam_domain.ExamSubjectScorePayload(
@@ -967,6 +1004,17 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
                         reasons_count={},  # Clean of time errors -> IMPROVED!
                     ),
                     exam_domain.ExamSubjectScorePayload(
+                        subject_id=exam_domain.SubjectId(chem_catalog_id),
+                        score_percentage=65.0,
+                        total_questions=20,
+                        correct_count=13,
+                        wrong_count=5,
+                        unanswered_count=2,
+                        reasons_count={
+                            exam_domain.QuestionReason.POOR_TIME_MANAGEMENT: 2
+                        },  # 7 -> 2: Significant reduction -> PARTIALLY_IMPROVED!
+                    ),
+                    exam_domain.ExamSubjectScorePayload(
                         subject_id=exam_domain.SubjectId(physics_catalog_id),
                         score_percentage=55.0,
                         total_questions=20,
@@ -975,14 +1023,14 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
                         unanswered_count=3,
                         reasons_count={
                             exam_domain.QuestionReason.POOR_TIME_MANAGEMENT: 3
-                        },  # Still present -> UNRESOLVED!
+                        },  # 3 -> 3: Error persisted -> UNRESOLVED!
                     ),
                 ),
                 occurred_at=exam_occurred_at,
             )
             await event_handlers.handle_exam_analysis_completed(ev, context)
 
-            # Verify terminal outcome evaluations
+            # 4. Verify terminal outcome evaluations
             async with session_maker.begin() as session:
                 math_rec = await repo.get_prescription_by_id(
                     session, prescription_id=math_presc_id
@@ -990,6 +1038,15 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
                 assert math_rec is not None
                 assert math_rec.outcome_status is domain.OutcomeStatus.IMPROVED
                 assert math_rec.evaluated_at == exam_occurred_at
+
+                chem_rec = await repo.get_prescription_by_id(
+                    session, prescription_id=chem_presc_id
+                )
+                assert chem_rec is not None
+                assert (
+                    chem_rec.outcome_status is domain.OutcomeStatus.PARTIALLY_IMPROVED
+                )
+                assert chem_rec.evaluated_at == exam_occurred_at
 
                 phys_rec = await repo.get_prescription_by_id(
                     session, prescription_id=phys_presc_id

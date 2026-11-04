@@ -1083,7 +1083,7 @@ class PostgresInsightRepository:
         *,
         student_id: domain.UserId,
         catalog_id: domain.CatalogId,
-        is_improved: bool,
+        outcome_status: domain.OutcomeStatus,
         at: datetime,
         prescription_type: domain.PrescriptionType | None = None,
     ) -> None:
@@ -1109,16 +1109,46 @@ class PostgresInsightRepository:
             .where(*conditions)
             .values(
                 {
-                    StudentPrescriptionModel.outcome_status: (
-                        domain.OutcomeStatus.IMPROVED
-                        if is_improved
-                        else domain.OutcomeStatus.UNRESOLVED
+                    StudentPrescriptionModel.outcome_status: sa.cast(
+                        outcome_status.name, sa.Enum(domain.OutcomeStatus)
                     ),
                     StudentPrescriptionModel.evaluated_at: at,
                 }
             )
         )
         await session.execute(stmt)
+
+    async def get_previous_exam_subject_reason_count(
+        self,
+        session: AsyncSession,
+        *,
+        student_id: domain.UserId,
+        catalog_id: domain.CatalogId,
+        reason: domain.ExamReasonKey,
+        exclude_exam_id: domain.ExamAnalysisId,
+    ) -> int | None:
+        stmt = (
+            sa.select(CompletedExamProjectionModel)
+            .where(
+                CompletedExamProjectionModel.student_id == student_id,
+                CompletedExamProjectionModel.exam_analysis_id != exclude_exam_id,
+            )
+            .order_by(
+                sa.text("exam_date DESC"),
+                sa.text("exam_analysis_id DESC"),
+            )
+            .limit(1)
+        )
+        result = await session.execute(stmt)
+        exam = result.scalar_one_or_none()
+        if exam is None:
+            return None
+        for s in exam.subjects:
+            if str(s.get("subject_id")) == str(catalog_id):
+                reasons: domain.ReasonsCountDict = s.get("reasons_count") or {}
+                val = reasons.get(reason)
+                return val if val is not None else 0
+        return None
 
     async def upsert_daily_telemetry(
         self,

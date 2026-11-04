@@ -144,6 +144,10 @@ def get_official_curriculum_and_subjects() -> tuple[
     )
 
 
+def get_official_chemistry_catalog_id() -> domain.CatalogId:
+    return domain.CatalogId(uuid4())
+
+
 async def seed_student_account_and_profile(
     session: AsyncSession,
     *,

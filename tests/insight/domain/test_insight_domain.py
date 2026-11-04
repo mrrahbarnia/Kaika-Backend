@@ -667,12 +667,38 @@ def test_prescription_lifecycle_domain_transitions() -> None:
     assert p2.compliance_status is domain.ComplianceStatus.PARTIALLY_COMPLIED
     assert p2.evaluated_at == NOW
 
-    # Case 3: Outcome evaluation -> IMPROVED and UNRESOLVED
-    p2.evaluate_outcome(is_improved=True, at=NOW)
+    # Case 3: Outcome evaluation -> IMPROVED, PARTIALLY_IMPROVED, and UNRESOLVED
+    p2.evaluate_outcome(status=domain.OutcomeStatus.IMPROVED, at=NOW)
     assert p2.outcome_status is domain.OutcomeStatus.IMPROVED
 
-    p1.evaluate_outcome(is_improved=False, at=NOW)
+    p1.evaluate_outcome(status=domain.OutcomeStatus.UNRESOLVED, at=NOW)
     assert p1.outcome_status is domain.OutcomeStatus.UNRESOLVED
+
+    # Case 4: classify_prescription_outcome policy
+    assert (
+        domain.classify_prescription_outcome(
+            previous_error_count=7, current_error_count=0
+        )
+        is domain.OutcomeStatus.IMPROVED
+    )
+    assert (
+        domain.classify_prescription_outcome(
+            previous_error_count=7, current_error_count=2
+        )
+        is domain.OutcomeStatus.PARTIALLY_IMPROVED
+    )
+    assert (
+        domain.classify_prescription_outcome(
+            previous_error_count=7, current_error_count=7
+        )
+        is domain.OutcomeStatus.UNRESOLVED
+    )
+    assert (
+        domain.classify_prescription_outcome(
+            previous_error_count=None, current_error_count=3
+        )
+        is domain.OutcomeStatus.UNRESOLVED
+    )
 
     # Case 4: Cancel -> IGNORED
     p3 = domain.StudentPrescription(

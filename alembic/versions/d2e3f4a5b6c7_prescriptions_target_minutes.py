@@ -21,6 +21,10 @@ def upgrade() -> None:
     op.execute(
         "ALTER TYPE prescriptiontype ADD VALUE IF NOT EXISTS 'STRENGTHEN_FOUNDATIONAL_PRACTICE'"
     )
+    op.execute("ALTER TYPE outcomestatus ADD VALUE IF NOT EXISTS 'PARTIALLY_IMPROVED'")
+    op.execute(
+        "ALTER TYPE outcomestatus ADD VALUE IF NOT EXISTS 'PARTIALLY_IMPROVED'"
+    )
 
     op.drop_constraint(
         "ck_insight_prescriptions_target_positive",
