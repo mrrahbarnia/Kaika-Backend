@@ -65,6 +65,10 @@ def create_scenarios() -> dict[str, EvalScenario]:
                 stability=types.PatternStability.PERSISTENT,
                 triggered_exams=("ماز ۵ مهر", "قلم‌چی ۱۹ مهر"),
                 clean_exams=(),
+                diagnostic_facts={
+                    "unreported_blocks_count": 0,
+                    "pace_ratio": None,
+                },
             ),
             historical_comparison="افت ۱۸ درصدی نسبت به ماه گذشته",
         ),
@@ -98,6 +102,10 @@ def create_scenarios() -> dict[str, EvalScenario]:
                 stability=types.PatternStability.PERSISTENT,
                 triggered_exams=("ماز ۵ مهر", "قلم‌چی ۱۹ مهر"),
                 clean_exams=(),
+                diagnostic_facts={
+                    "unreported_blocks_count": 0,
+                    "pace_ratio": None,
+                },
             ),
             historical_comparison="تکرار افت درصد در آزمون دوم",
         ),
@@ -155,6 +163,10 @@ def create_scenarios() -> dict[str, EvalScenario]:
                 stability=types.PatternStability.ISOLATED,
                 triggered_exams=("سنجش جامع پاییز",),
                 clean_exams=(),
+                diagnostic_facts={
+                    "unreported_blocks_count": 1,
+                    "pace_ratio": None,
+                },
             ),
         ),
         recommendation=types.RecommendationCard(
@@ -205,6 +217,10 @@ def create_scenarios() -> dict[str, EvalScenario]:
                 stability=types.PatternStability.ISOLATED,
                 triggered_exams=("قلم‌چی ۱۹ مهر",),
                 clean_exams=(),
+                diagnostic_facts={
+                    "unreported_blocks_count": 0,
+                    "pace_ratio": None,
+                },
             ),
             historical_comparison="رشد چشمگیر نسبت به میانگین قبلی",
         ),
@@ -262,6 +278,10 @@ def create_scenarios() -> dict[str, EvalScenario]:
                 stability=types.PatternStability.PERSISTENT,
                 triggered_exams=("ماز ۵ مهر", "گزینه‌دو ۱۹ مهر"),
                 clean_exams=(),
+                diagnostic_facts={
+                    "unreported_blocks_count": 0,
+                    "pace_ratio": None,
+                },
             ),
             historical_comparison="۱۰۰ درصد غلط‌ها ناشی از کمبود وقت",
         ),
@@ -313,6 +333,10 @@ def create_scenarios() -> dict[str, EvalScenario]:
                 stability=types.PatternStability.FLUCTUATING,
                 triggered_exams=("ماز ۵ مهر", "سنجش ۱۹ مهر"),
                 clean_exams=("قلم‌چی ۱۲ مهر", "گزینه‌دو ۲۶ مهر"),
+                diagnostic_facts={
+                    "unreported_blocks_count": 0,
+                    "pace_ratio": 1.45,
+                },
             ),
             historical_comparison="عملکرد نوسانی در ۴ آزمون اخیر",
         ),

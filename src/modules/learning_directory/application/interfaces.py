@@ -1,8 +1,16 @@
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
+
+type AcademicTrack = Literal["mathematics", "experimental_sciences", "humanities"]
+
+
+@dataclass(frozen=True, kw_only=True)
+class AcademicContextRecord:
+    grade_ordinal: int
+    track_code: AcademicTrack | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -66,3 +74,7 @@ class CurriculumLookup(Protocol):
         *,
         allowed_types: frozenset[str] | None = None,
     ) -> frozenset[UUID]: ...
+
+    async def get_academic_context(
+        self, session: AsyncSession, curriculum_id: UUID
+    ) -> AcademicContextRecord | None: ...

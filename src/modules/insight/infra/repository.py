@@ -1,7 +1,7 @@
 import datetime as dt
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, TypedDict
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -46,6 +46,7 @@ def serialize_report_content(
             "stability": s.evidence.metrics.stability.value,
             "triggered_exams": list(s.evidence.metrics.triggered_exams),
             "clean_exams": list(s.evidence.metrics.clean_exams),
+            "diagnostic_facts": dict(s.evidence.metrics.diagnostic_facts),
         }
         evidence_dict: domain.EvidenceCardDict = {
             "chart": chart_dict,
@@ -116,6 +117,10 @@ def deserialize_report_content(
             data_points=tuple(ch_data.get("data_points", ())),
         )
         m_data = ev_data.get("metrics", {})
+        diag_facts: domain.DiagnosticFactsDict = dict(
+            m_data.get("diagnostic_facts", {})
+        )
+
         evidence_metrics = domain.EvidenceMetrics(
             student_value=float(m_data.get("student_value", 0.0)),
             recommended_value=float(m_data.get("recommended_value", 0.0)),
@@ -123,12 +128,9 @@ def deserialize_report_content(
             stability=domain.PatternStability(
                 str(m_data.get("stability", domain.PatternStability.ISOLATED.value))
             ),
-            triggered_exams=tuple(
-                str(x) for x in m_data.get("triggered_exams", [])
-            ),
-            clean_exams=tuple(
-                str(x) for x in m_data.get("clean_exams", [])
-            ),
+            triggered_exams=tuple(str(x) for x in m_data.get("triggered_exams", [])),
+            clean_exams=tuple(str(x) for x in m_data.get("clean_exams", [])),
+            diagnostic_facts=diag_facts,
         )
         evidence = domain.EvidenceCard(
             chart=chart,
@@ -259,6 +261,13 @@ class CompletedExamRecord:
     exam_date: dt.date
     subjects: list[domain.CompletedExamSubjectDict]
     created_at: datetime
+
+
+class CatalogBlockReportStatsDict(TypedDict):
+    reported_blocks: int
+    educational_attempted: int
+    educational_correct: int
+    relevant_attempted: int
 
 
 class PostgresInsightRepository:
@@ -1128,6 +1137,147 @@ class PostgresInsightRepository:
         )
         result = await session.execute(stmt)
         return int(result.scalar_one_or_none() or 0)
+
+    async def get_period_question_block_summaries(
+        self,
+        session: AsyncSession,
+        *,
+        student_id: domain.UserId,
+        start_date: dt.date,
+        end_date: dt.date,
+    ) -> dict[domain.CatalogId, domain.QuestionBlockTelemetrySummary]:
+        """
+        -- Query 1: Daily Telemetry Aggregation
+        SELECT
+            insight_daily_telemetry.catalog_id,
+            SUM(insight_daily_telemetry.question_blocks_executed_count) AS total_executed,
+            SUM(
+                insight_daily_telemetry.timed_question_minutes
+                + insight_daily_telemetry.practice_question_minutes
+                + insight_daily_telemetry.exam_question_minutes
+            ) AS relevant_minutes
+        FROM insight_daily_telemetry
+        WHERE insight_daily_telemetry.student_id = :student_id
+          AND insight_daily_telemetry.date >= :start_date
+          AND insight_daily_telemetry.date <= :end_date
+          AND insight_daily_telemetry.catalog_id IS NOT NULL
+        GROUP BY insight_daily_telemetry.catalog_id;
+
+        -- Query 2: Block Question Results Aggregation
+        SELECT
+            insight_block_question_results.catalog_id,
+            insight_block_question_results.question_mode,
+            COUNT(insight_block_question_results.block_id) AS reported_blocks,
+            SUM(insight_block_question_results.attempted_count) AS attempted,
+            SUM(insight_block_question_results.correct_count) AS correct
+        FROM insight_block_question_results
+        WHERE insight_block_question_results.student_id = :student_id
+          AND insight_block_question_results.date >= :start_date
+          AND insight_block_question_results.date <= :end_date
+        GROUP BY
+            insight_block_question_results.catalog_id,
+            insight_block_question_results.question_mode;
+        """
+        telemetry_stmt = (
+            sa.select(
+                DailyTelemetryModel.catalog_id,
+                sa.func.sum(DailyTelemetryModel.question_blocks_executed_count).label(
+                    "total_executed"
+                ),
+                sa.func.sum(
+                    DailyTelemetryModel.timed_question_minutes
+                    + DailyTelemetryModel.practice_question_minutes
+                    + DailyTelemetryModel.exam_question_minutes
+                ).label("relevant_minutes"),
+            )
+            .where(
+                DailyTelemetryModel.student_id == student_id,
+                DailyTelemetryModel.date >= start_date,
+                DailyTelemetryModel.date <= end_date,
+                DailyTelemetryModel.catalog_id.is_not(None),
+            )
+            .group_by(DailyTelemetryModel.catalog_id)
+        )
+        t_res = await session.execute(telemetry_stmt)
+        telemetry_map: dict[domain.CatalogId, tuple[int, int]] = {
+            domain.CatalogId(row[0]): (int(row[1] or 0), int(row[2] or 0))
+            for row in t_res.tuples().all()
+            if row[0] is not None
+        }
+
+        report_stmt = (
+            sa.select(
+                BlockQuestionResultModel.catalog_id,
+                BlockQuestionResultModel.question_mode,
+                sa.func.count(BlockQuestionResultModel.block_id).label(
+                    "reported_blocks"
+                ),
+                sa.func.sum(BlockQuestionResultModel.attempted_count).label(
+                    "attempted"
+                ),
+                sa.func.sum(BlockQuestionResultModel.correct_count).label("correct"),
+            )
+            .where(
+                BlockQuestionResultModel.student_id == student_id,
+                BlockQuestionResultModel.date >= start_date,
+                BlockQuestionResultModel.date <= end_date,
+            )
+            .group_by(
+                BlockQuestionResultModel.catalog_id,
+                BlockQuestionResultModel.question_mode,
+            )
+        )
+        r_res = await session.execute(report_stmt)
+
+        cat_reports: dict[domain.CatalogId, CatalogBlockReportStatsDict] = {}
+        for row in r_res.tuples().all():
+            cid = row[0]
+            mode = str(row[1]).lower()
+            rep_blocks = int(row[2] or 0)
+            att = int(row[3] or 0)
+            corr = int(row[4] or 0)
+
+            stats = cat_reports.setdefault(
+                cid,
+                {
+                    "reported_blocks": 0,
+                    "educational_attempted": 0,
+                    "educational_correct": 0,
+                    "relevant_attempted": 0,
+                },
+            )
+            stats["reported_blocks"] += rep_blocks
+            if mode == "educational":
+                stats["educational_attempted"] += att
+                stats["educational_correct"] += corr
+            elif mode in ("timed", "practice", "exam"):
+                stats["relevant_attempted"] += att
+
+        all_catalog_ids = set(telemetry_map.keys()) | set(cat_reports.keys())
+        summaries: dict[domain.CatalogId, domain.QuestionBlockTelemetrySummary] = {}
+
+        for cid in all_catalog_ids:
+            t_exec, t_rel_mins = telemetry_map.get(cid, (0, 0))
+            r_stats: CatalogBlockReportStatsDict = cat_reports.get(
+                cid,
+                {
+                    "reported_blocks": 0,
+                    "educational_attempted": 0,
+                    "educational_correct": 0,
+                    "relevant_attempted": 0,
+                },
+            )
+            summaries[cid] = domain.QuestionBlockTelemetrySummary(
+                catalog_id=cid,
+                total_executed_blocks=t_exec,
+                reported_blocks_count=r_stats["reported_blocks"],
+                educational_attempted=r_stats["educational_attempted"],
+                educational_correct=r_stats["educational_correct"],
+                relevant_attempted=r_stats["relevant_attempted"],
+                relevant_seconds=t_rel_mins * 60,
+            )
+
+        return summaries
 
     async def get_eligible_student_ids_chunk(
         self,

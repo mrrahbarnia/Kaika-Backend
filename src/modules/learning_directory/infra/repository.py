@@ -9,7 +9,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.shared.const import DBLock
 
 from .. import domain
-from ..application.interfaces import CatalogItemDetails
+from ..application.interfaces import (
+    AcademicContextRecord,
+    AcademicTrack,
+    CatalogItemDetails,
+)
 from .db_models import (
     AcademicTrackModel,
     CatalogItemModel,
@@ -1337,6 +1341,32 @@ class PostgresCurriculumLookup:
             and model.id in relevant_ids
             and (allowed is None or model.item_type in allowed)
         )
+
+    async def get_academic_context(
+        self, session: AsyncSession, curriculum_id: UUID
+    ) -> AcademicContextRecord | None:
+        stmt = (
+            sa.select(GradeModel.ordinal, sa.Nullable(AcademicTrackModel.code))
+            .select_from(CurriculumModel)
+            .join(GradeModel, CurriculumModel.grade_id == GradeModel.id)
+            .outerjoin(
+                AcademicTrackModel, CurriculumModel.track_id == AcademicTrackModel.id
+            )
+            .where(CurriculumModel.id == curriculum_id)
+        )
+        row = (await session.execute(stmt)).tuples().one_or_none()
+        if row is None:
+            return None
+
+        ordinal = int(row[0])
+        track_val: str | None = row[1].value if row[1] is not None else None
+        match track_val:
+            case "mathematics" | "experimental_sciences" | "humanities":
+                track: AcademicTrack | None = track_val
+            case _:
+                track = None
+
+        return AcademicContextRecord(grade_ordinal=ordinal, track_code=track)
 
     async def relevant_active_catalog_items(
         self, session: AsyncSession, curriculum_id: UUID

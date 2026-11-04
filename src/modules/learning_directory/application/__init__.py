@@ -1,4 +1,6 @@
 from .interfaces import (
+    AcademicContextRecord,
+    AcademicTrack,
     CatalogItemDetails,
     CatalogItemLookup,
     CurriculumLookup,
@@ -22,7 +24,9 @@ from .queries import LearningDirectoryQueryService
 from .services import LearningDirectoryBootstrapService
 
 __all__ = [
+    "AcademicContextRecord",
     "AcademicStructureView",
+    "AcademicTrack",
     "AcademicTrackView",
     "CatalogItemDetails",
     "CatalogItemLookup",

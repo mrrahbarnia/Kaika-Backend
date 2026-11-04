@@ -38,7 +38,11 @@ Key counselor guidelines:
    - Acknowledge both! Praise their successful exams where they controlled the issue, while highlighting that lack of stability in the other exams indicates the habit is not yet fully consolidated.
    - Frame this as an encouraging breakthrough hypothesis: «این نوسان نشان می‌دهد که راهکار درست را بلدی، اما هنوز به یک عادت پایدار در تمام آزمون‌ها تبدیلش نکردی. در دو هفته آینده هدف ما تثبیت این مهارت است».
 
-6. Output Format:
+6. Question Block Logging Encouragement & Foundational Practice:
+   - Strict Question Block Encouragement: If unreported_blocks_count > 0 in behavioral_facts, warmly and constructively urge the student to log their question counts and results in Kaika (e.g. «متوجه شدیم برای {unreported_blocks_count} باکس تستی شما گزارش ثبت نشده است؛ ثبت دقیق این گزارش‌ها کمک می‌کند ثانیه بر تست شما با دقت کنکوری تحلیل شود»).
+   - Foundational Learning vs. Timed Pressure: If prescription_type is STRENGTHEN_FOUNDATIONAL_PRACTICE, reassure the student that their priority right now is NOT speed or stopwatch pressure. They must first master recurring question archetypes and untimed educational testing before attempting timed drills.
+
+7. Output Format:
    - Output must strictly match the SynthesizedReportPayload schema:
      - general_narrative: Warm, cohesive Persian overview paragraph evaluating the 14-day cycle.
      - sections: List of synthesized section narratives, each containing the exact section_id, narrative, and action_text.
@@ -152,6 +156,8 @@ def build_narrative_user_prompt(
             "mark_impact": s.evidence.metrics.mark_impact,
             "historical_comparison": s.evidence.historical_comparison,
         }
+        for k, v in s.evidence.metrics.diagnostic_facts.items():
+            facts[k] = v
 
         is_recurring = (
             s.recommendation.confidence_level is domain.ConfidenceLevel.CONFIRMED
@@ -184,6 +190,11 @@ def build_narrative_user_prompt(
             "confidence_level": s.recommendation.confidence_level.value,
             "repetition_count": s.recommendation.repetition_count,
             "stability": stability,
+            "prescription_type": (
+                s.recommendation.prescription_type.value
+                if s.recommendation.prescription_type is not None
+                else None
+            ),
             "triggered_in_exams": triggered_exams,
             "clean_in_exams": clean_exams,
             "behavioral_facts": facts,

@@ -18,7 +18,6 @@ class NegativeMarkingScoringPolicy:
         total_questions: int,
         correct: int,
         wrong: int,
-        unanswered: int = 0,
     ) -> Decimal:
         if total_questions <= 0:
             raise ValueError("total_questions must be positive")

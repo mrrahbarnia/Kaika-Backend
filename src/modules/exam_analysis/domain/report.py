@@ -61,7 +61,6 @@ def build_subject_report(
         total_questions=subject.total_questions,
         correct=subject.correct,
         wrong=subject.wrong,
-        unanswered=subject.unanswered,
     )
     percentage = float(percentage_dec)
 
@@ -157,11 +156,10 @@ def generate_exam_report_data(
         "summary": summary,
         "subjects": [s.to_dict() for s in subject_reports],
         "reason_distribution": dict(
-            sorted(
-                overall_reason_counter.items(), key=lambda item: item[0].value
-            )
+            sorted(overall_reason_counter.items(), key=lambda item: item[0].value)
         ),
         "category_distribution": dict(sorted(overall_category_counter.items())),
         "topic_distribution": dict(sorted(overall_topic_counter.items())),
     }
+
     return report

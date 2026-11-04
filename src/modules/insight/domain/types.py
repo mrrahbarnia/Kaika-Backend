@@ -1,12 +1,14 @@
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum, auto
-from typing import Any, NewType, Protocol, TypedDict
+from typing import Any, Literal, NewType, Protocol, TypedDict
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 TEHRAN_TIMEZONE = "Asia/Tehran"
 TEHRAN = ZoneInfo(TEHRAN_TIMEZONE)
+
+type AcademicTrack = Literal["mathematics", "experimental_sciences", "humanities"]
 
 InsightReportId = NewType("InsightReportId", UUID)
 StudentHabitLedgerId = NewType("StudentHabitLedgerId", UUID)
@@ -43,6 +45,7 @@ class PatternStatus(StrEnum):
 class PrescriptionType(StrEnum):
     ADD_TIMED_TESTS = auto()
     INCREASE_REVIEW_DOSAGE = auto()
+    STRENGTHEN_FOUNDATIONAL_PRACTICE = auto()
 
 
 class ComplianceStatus(StrEnum):
@@ -183,6 +186,39 @@ class ChartPayload:
 
 
 @dataclass(frozen=True, kw_only=True)
+class QuestionBlockTelemetrySummary:
+    catalog_id: CatalogId
+    total_executed_blocks: int
+    reported_blocks_count: int
+    educational_attempted: int
+    educational_correct: int
+    relevant_attempted: int
+    relevant_seconds: int
+
+
+type DiagnosticValue = int | float | str | bool | None
+type DiagnosticFacts = Mapping[str, DiagnosticValue]
+type DiagnosticFactsDict = dict[str, DiagnosticValue]
+
+
+@dataclass(frozen=True, kw_only=True)
+class EvaluatedSignal:
+    category: InsightCategory
+    pattern_type: PatternType
+    catalog_id: CatalogId
+    mark_impact: float
+    headline: str
+    chart: ChartPayload
+    prescription_type: PrescriptionType | None
+    action_text: str
+    target_block_count: int = 0
+    stability: PatternStability = PatternStability.ISOLATED
+    triggered_exams: tuple[str, ...] = ()
+    clean_exams: tuple[str, ...] = ()
+    diagnostic_facts: DiagnosticFacts = field(default_factory=dict[str, Any])
+
+
+@dataclass(frozen=True, kw_only=True)
 class EvidenceMetrics:
     student_value: float
     recommended_value: float
@@ -190,6 +226,7 @@ class EvidenceMetrics:
     stability: PatternStability
     triggered_exams: tuple[str, ...]
     clean_exams: tuple[str, ...]
+    diagnostic_facts: DiagnosticFacts = field(default_factory=dict[str, Any])
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -250,6 +287,7 @@ class EvidenceMetricsDict(TypedDict):
     stability: str
     triggered_exams: list[str]
     clean_exams: list[str]
+    diagnostic_facts: DiagnosticFactsDict
 
 
 class EvidenceCardDict(TypedDict):

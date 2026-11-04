@@ -8,7 +8,10 @@ from src.modules.counselor_relations.infra import PostgresCounselorAssignmentLoo
 from src.modules.events import OutboxWriter
 from src.modules.events.infrastructure import PostgresEventRepo
 from src.modules.identity.infra import PostgresActiveStudentProfileLookup
-from src.modules.learning_directory.infra import PostgresCatalogItemLookup
+from src.modules.learning_directory.infra import (
+    PostgresCatalogItemLookup,
+    PostgresCurriculumLookup,
+)
 from src.shared.infra import SESSION_MAKER
 
 from ..application import InsightWorkerService
@@ -57,6 +60,7 @@ def build_insight_worker_service(
         synthesizer=synthesizer,
         student_lookup=PostgresActiveStudentProfileLookup(),
         catalog_lookup=PostgresCatalogItemLookup(),
+        curriculum_lookup=PostgresCurriculumLookup(),
     )
 
 

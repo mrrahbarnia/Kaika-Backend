@@ -11,7 +11,10 @@ from uuid6 import uuid7
 from src.modules.counselor_relations.application import CounselorAssignmentLookup
 from src.modules.events import OutboxWriter
 from src.modules.identity.application import ActiveStudentProfileLookup
-from src.modules.learning_directory.application import CatalogItemLookup
+from src.modules.learning_directory.application import (
+    CatalogItemLookup,
+    CurriculumLookup,
+)
 
 from .. import domain
 from ..infra import (
@@ -240,6 +243,7 @@ class InsightWorkerService:
         synthesizer: interfaces.NarrativeSynthesizer,
         student_lookup: ActiveStudentProfileLookup,
         catalog_lookup: CatalogItemLookup,
+        curriculum_lookup: CurriculumLookup,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._repo = repo
@@ -249,6 +253,7 @@ class InsightWorkerService:
         self._synthesizer = synthesizer
         self._student_lookup = student_lookup
         self._catalog_lookup = catalog_lookup
+        self._curriculum_lookup = curriculum_lookup
         self._clock = clock or utc_now
 
     async def process_synthesis_batch(
@@ -316,6 +321,13 @@ class InsightWorkerService:
                 end_date=report.period_end_date,
             )
 
+            question_summaries = await self._repo.get_period_question_block_summaries(
+                session,
+                student_id=report.student_id,
+                start_date=report.period_start_date,
+                end_date=report.period_end_date,
+            )
+
             # Hydrate completed exams to get their titles for contextual narratives
             exam_records = await self._repo.get_completed_exams_by_ids(
                 session, exam_ids=report.exam_analysis_ids
@@ -341,6 +353,7 @@ class InsightWorkerService:
                 for s in exam.subjects:
                     with suppress(ValueError, TypeError):
                         relevant_catalog_ids.add(UUID(str(s["subject_id"])))
+
             for h in habits:
                 if h.catalog_id is not None:
                     relevant_catalog_ids.add(UUID(str(h.catalog_id)))
@@ -361,6 +374,16 @@ class InsightWorkerService:
                         topic_name,
                     )
 
+            academic_context = await self._curriculum_lookup.get_academic_context(
+                session, curriculum_id=student_profile.curriculum_id
+            )
+            grade_ordinal = (
+                academic_context.grade_ordinal if academic_context is not None else None
+            )
+            track_code = (
+                academic_context.track_code if academic_context is not None else None
+            )
+
         # End of Phase 1 transaction - connection released back to pool!
 
         # --- Phase 2: Async Computation & External LLM I/O (Zero DB Locks) ---
@@ -369,7 +392,12 @@ class InsightWorkerService:
         )
 
         detected_signals = domain.evaluate_signals(
-            habits=habits, snapshots=catalog_snapshots
+            habits=habits,
+            snapshots=catalog_snapshots,
+            habit_summaries=question_summaries,
+            grade_ordinal=grade_ordinal,
+            track_code=track_code,
+            catalog_names=catalog_names,
         )
 
         # Curate top signals: Balanced Duo (max 2 superpowers + max 2 bottlenecks)

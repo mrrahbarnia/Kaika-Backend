@@ -77,6 +77,10 @@ def make_structured_payload() -> domain.StructuredReportPayload:
         stability=domain.PatternStability.PERSISTENT,
         triggered_exams=("آزمون ۱",),
         clean_exams=(),
+        diagnostic_facts={
+            "unreported_blocks_count": 0,
+            "pace_ratio": None,
+        },
     )
     evidence = domain.EvidenceCard(
         chart=chart,
@@ -645,3 +649,121 @@ def test_record_exam_analysis_nudge() -> None:
     assert isinstance(events[0], domain.StudentExamAnalysisNudgeRequested)
     assert events[0].student_id == student_id
     assert events[0].study_minutes == 450
+
+
+def test_speed_deficit_unreported_blocks_triggers_encouragement() -> None:
+    subject = make_subject_snapshot(
+        reasons_count={"POOR_TIME_MANAGEMENT": 4}, subject_weight=1.0
+    )
+    summary = domain.QuestionBlockTelemetrySummary(
+        catalog_id=subject.catalog_id,
+        total_executed_blocks=3,
+        reported_blocks_count=1,
+        educational_attempted=0,
+        educational_correct=0,
+        relevant_attempted=5,
+        relevant_seconds=300,
+    )
+
+    signal = domain.evaluate_speed_deficit(subject, habit_summary=summary)
+    assert signal is not None
+    assert signal.diagnostic_facts.get("unreported_blocks_count") == 2
+    assert signal.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
+    assert signal.diagnostic_facts.get("pace_ratio") is None
+
+
+def test_speed_deficit_low_educational_accuracy_overrules_timed_tests() -> None:
+    subject = make_subject_snapshot(
+        reasons_count={"POOR_TIME_MANAGEMENT": 5}, subject_weight=1.0
+    )
+    summary = domain.QuestionBlockTelemetrySummary(
+        catalog_id=subject.catalog_id,
+        total_executed_blocks=2,
+        reported_blocks_count=2,
+        educational_attempted=20,
+        educational_correct=6,
+        relevant_attempted=0,
+        relevant_seconds=0,
+    )
+
+    signal = domain.evaluate_speed_deficit(subject, habit_summary=summary)
+    assert signal is not None
+    assert (
+        signal.prescription_type
+        is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
+    )
+    assert signal.target_block_count == 2
+    assert signal.chart.student_value == 30.0
+    assert signal.chart.recommended_value == 70.0
+
+
+def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
+    subject = make_subject_snapshot(
+        reasons_count={"POOR_TIME_MANAGEMENT": 3}, subject_weight=1.0
+    )
+    # Subject: biology -> standard pace = 60s
+    # Case Tier 1: 20 questions in 1400s -> 70s/q (70/60 = 1.17x -> Tier 1)
+    tier1_summary = domain.QuestionBlockTelemetrySummary(
+        catalog_id=subject.catalog_id,
+        total_executed_blocks=2,
+        reported_blocks_count=2,
+        educational_attempted=0,
+        educational_correct=0,
+        relevant_attempted=20,
+        relevant_seconds=1400,
+    )
+    sig_t1 = domain.evaluate_speed_deficit(
+        subject,
+        habit_summary=tier1_summary,
+        subject_name="زیست‌شناسی",
+    )
+    assert sig_t1 is not None
+    assert sig_t1.diagnostic_facts.get("pace_ratio") == 1.17
+    assert sig_t1.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
+    assert sig_t1.target_block_count == 1
+    assert "زمان نقصانی" in sig_t1.action_text
+
+    # Case Tier 2: 20 questions in 1800s -> 90s/q (90/60 = 1.50x -> Tier 2)
+    tier2_summary = domain.QuestionBlockTelemetrySummary(
+        catalog_id=subject.catalog_id,
+        total_executed_blocks=2,
+        reported_blocks_count=2,
+        educational_attempted=0,
+        educational_correct=0,
+        relevant_attempted=20,
+        relevant_seconds=1800,
+    )
+    sig_t2 = domain.evaluate_speed_deficit(
+        subject,
+        habit_summary=tier2_summary,
+        subject_name="زیست‌شناسی",
+    )
+    assert sig_t2 is not None
+    assert sig_t2.diagnostic_facts.get("pace_ratio") == 1.50
+    assert sig_t2.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
+    assert sig_t2.target_block_count == 2
+    assert "ضربدر و منها" in sig_t2.action_text
+
+    # Case Tier 3: 20 questions in 2400s -> 120s/q (120/60 = 2.0x -> Tier 3)
+    tier3_summary = domain.QuestionBlockTelemetrySummary(
+        catalog_id=subject.catalog_id,
+        total_executed_blocks=2,
+        reported_blocks_count=2,
+        educational_attempted=0,
+        educational_correct=0,
+        relevant_attempted=20,
+        relevant_seconds=2400,
+    )
+    sig_t3 = domain.evaluate_speed_deficit(
+        subject,
+        habit_summary=tier3_summary,
+        subject_name="زیست‌شناسی",
+    )
+    assert sig_t3 is not None
+    assert sig_t3.diagnostic_facts.get("pace_ratio") == 2.0
+    assert (
+        sig_t3.prescription_type
+        is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
+    )
+    assert sig_t3.target_block_count == 2
+    assert "زمان آزاد" in sig_t3.action_text
