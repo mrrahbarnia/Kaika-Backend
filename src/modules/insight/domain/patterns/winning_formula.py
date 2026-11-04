@@ -60,7 +60,7 @@ def evaluate_winning_formula(
         ),
         prescription_type=None,
         action_text="تثبیت و استمرار الگوی مطالعاتی فعلی در این درس",
-        target_block_count=0,
+        target_minutes=0,
         diagnostic_facts=cast(types.DiagnosticFacts, diag),
     )
 

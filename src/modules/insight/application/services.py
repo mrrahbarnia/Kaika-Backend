@@ -2,7 +2,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from contextlib import suppress
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -72,6 +72,9 @@ class InsightApiService:
                 report.approve(counselor_id=command.counselor_id, at=now)
             else:
                 report.reject(counselor_id=command.counselor_id, at=now)
+                await self._repo.cancel_prescriptions_for_report(
+                    session, report_id=report.id, at=now
+                )
 
             await self._repo.update_report(session, report=report)
 
@@ -345,9 +348,32 @@ class InsightWorkerService:
 
             student_name: str = student_profile.first_name
 
+            # Finalize older prescriptions from prior cycles whose observation window has closed
+            cutoff_at = datetime.combine(
+                report.period_start_date, time.min, tzinfo=domain.TEHRAN
+            )
+            await self._repo.close_cycle_pending_prescriptions(
+                session, student_id=report.student_id, cutoff_at=cutoff_at
+            )
+
             existing_patterns = await self._repo.get_patterns_for_student(
                 session, student_id=report.student_id
             )
+            active_prescriptions = await self._repo.get_active_prescriptions(
+                session, student_id=report.student_id
+            )
+            pat_to_catalog: dict[domain.PatternTrackerId, domain.CatalogId] = {
+                p.id: p.catalog_id for p in existing_patterns
+            }
+            pending_prescriptions_by_catalog: dict[
+                domain.CatalogId, list[domain.PrescriptionType]
+            ] = {}
+            for pr in active_prescriptions:
+                p_cat_id = pat_to_catalog.get(pr.pattern_id)
+                if p_cat_id is not None:
+                    pending_prescriptions_by_catalog.setdefault(p_cat_id, []).append(
+                        pr.prescription_type
+                    )
 
             # Hydrate catalog item details for contextual headlines and LLM grounding
             catalog_names: dict[domain.CatalogId, tuple[str, str | None]] = {}
@@ -401,6 +427,7 @@ class InsightWorkerService:
             grade_ordinal=grade_ordinal,
             track_code=track_code,
             catalog_names=catalog_names,
+            pending_prescriptions_by_catalog=pending_prescriptions_by_catalog,
         )
 
         # Curate top signals: Balanced Duo (max 2 superpowers + max 2 bottlenecks)
@@ -518,6 +545,9 @@ class InsightWorkerService:
                 )
 
                 if sec.recommendation.prescription_type is not None:
+                    await self._repo.supersede_prescriptions_for_pattern(
+                        session, pattern_id=pattern_id, at=now
+                    )
                     await self._repo.add_prescription(
                         session,
                         id=domain.PrescriptionId(uuid7()),
@@ -525,7 +555,7 @@ class InsightWorkerService:
                         pattern_id=pattern_id,
                         report_id=re_report.id,
                         prescription_type=sec.recommendation.prescription_type,
-                        target_block_count=sec.recommendation.target_block_count,
+                        target_minutes=sec.recommendation.target_minutes,
                     )
 
             events = re_report.collect_events()

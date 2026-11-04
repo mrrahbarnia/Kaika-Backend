@@ -41,6 +41,7 @@ Key counselor guidelines:
 6. Question Block Logging Encouragement & Foundational Practice:
    - Strict Question Block Encouragement: If unreported_blocks_count > 0 in behavioral_facts, warmly and constructively urge the student to log their question counts and results in Kaika (e.g. «متوجه شدیم برای {unreported_blocks_count} باکس تستی شما گزارش ثبت نشده است؛ ثبت دقیق این گزارش‌ها کمک می‌کند ثانیه بر تست شما با دقت کنکوری تحلیل شود»).
    - Foundational Learning vs. Timed Pressure: If prescription_type is STRENGTHEN_FOUNDATIONAL_PRACTICE, reassure the student that their priority right now is NOT speed or stopwatch pressure. They must first master recurring question archetypes and untimed educational testing before attempting timed drills.
+   - Standard Pace & Pacing Transparency: When standard_pace_seconds, actual_pace_seconds, and pace_delta_seconds are present in behavioral_facts, explicitly cite the official Konkur standard time per question for that subject, contrast it with the student's actual pace, and explain why the prescribed target minutes and pacing techniques (such as زمان نقصانی or ضربدر و منها) were chosen to bridge the gap without causing calculation errors.
 
 7. Output Format:
    - Output must strictly match the SynthesizedReportPayload schema:
@@ -130,9 +131,7 @@ def build_narrative_user_prompt(
     sections: tuple[domain.InsightReportSection, ...],
     has_habit_telemetry: bool,
     exam_titles: tuple[str, ...] = (),
-    catalog_names: (
-        Mapping[domain.CatalogId, tuple[str, str | None]] | None
-    ) = None,
+    catalog_names: (Mapping[domain.CatalogId, tuple[str, str | None]] | None) = None,
 ) -> str:
     """Builds structured JSON user prompt payload for LLM narrative synthesis."""
     active_patterns = {s.pattern_type for s in sections}
@@ -176,7 +175,11 @@ def build_narrative_user_prompt(
         triggered_exams: list[str] = (
             list(sec_metrics.triggered_exams)
             if sec_metrics.triggered_exams
-            else (proven_exams if proven_exams else ([primary_exam] if primary_exam else []))
+            else (
+                proven_exams
+                if proven_exams
+                else ([primary_exam] if primary_exam else [])
+            )
         )
         clean_exams: list[str] = list(sec_metrics.clean_exams)
 
@@ -199,6 +202,7 @@ def build_narrative_user_prompt(
             "clean_in_exams": clean_exams,
             "behavioral_facts": facts,
             "action_prescription": s.recommendation.action_text,
+            "target_minutes": s.recommendation.target_minutes,
         }
         sections_data.append(sec_entry)
 
@@ -215,4 +219,3 @@ def build_narrative_user_prompt(
         payload_dict["all_recent_exams"] = list(exam_titles)
 
     return json.dumps(payload_dict, ensure_ascii=False, indent=2)
-

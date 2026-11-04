@@ -62,7 +62,7 @@ def serialize_report_content(
             "confidence_level": s.recommendation.confidence_level.value,
             "repetition_count": s.recommendation.repetition_count,
             "action_text": s.recommendation.action_text,
-            "target_block_count": s.recommendation.target_block_count,
+            "target_minutes": s.recommendation.target_minutes,
         }
         section_dict: domain.ReportSectionDict = {
             "section_id": s.section_id,
@@ -147,7 +147,7 @@ def deserialize_report_content(
             confidence_level=domain.ConfidenceLevel(rec_data["confidence_level"]),
             repetition_count=int(rec_data.get("repetition_count", 0)),
             action_text=str(rec_data.get("action_text", "")),
-            target_block_count=int(rec_data.get("target_block_count", 0)),
+            target_minutes=int(rec_data.get("target_minutes", 0)),
         )
         section = domain.InsightReportSection(
             section_id=str(s["section_id"]),
@@ -213,8 +213,8 @@ class StudentPrescriptionRecord:
     pattern_id: domain.PatternTrackerId
     report_id: domain.InsightReportId | None
     prescription_type: domain.PrescriptionType
-    target_block_count: int
-    current_completed_count: int
+    target_minutes: int
+    current_completed_minutes: int
     compliance_status: domain.ComplianceStatus
     outcome_status: domain.OutcomeStatus
     prescribed_at: datetime
@@ -268,6 +268,9 @@ class CatalogBlockReportStatsDict(TypedDict):
     educational_attempted: int
     educational_correct: int
     relevant_attempted: int
+    relevant_correct: int
+    total_attempted: int
+    total_correct: int
 
 
 class PostgresInsightRepository:
@@ -795,7 +798,7 @@ class PostgresInsightRepository:
         pattern_id: domain.PatternTrackerId,
         report_id: domain.InsightReportId | None,
         prescription_type: domain.PrescriptionType,
-        target_block_count: int,
+        target_minutes: int,
     ) -> None:
         stmt = pg_insert(StudentPrescriptionModel).values(
             {
@@ -804,8 +807,8 @@ class PostgresInsightRepository:
                 StudentPrescriptionModel.pattern_id: pattern_id,
                 StudentPrescriptionModel.report_id: report_id,
                 StudentPrescriptionModel.prescription_type: prescription_type,
-                StudentPrescriptionModel.target_block_count: target_block_count,
-                StudentPrescriptionModel.current_completed_count: 0,
+                StudentPrescriptionModel.target_minutes: target_minutes,
+                StudentPrescriptionModel.current_completed_minutes: 0,
                 StudentPrescriptionModel.compliance_status: domain.ComplianceStatus.PENDING,
                 StudentPrescriptionModel.outcome_status: domain.OutcomeStatus.PENDING,
             }
@@ -819,10 +822,14 @@ class PostgresInsightRepository:
         student_id: domain.UserId,
         catalog_id: domain.CatalogId,
         prescription_type: domain.PrescriptionType,
+        minutes: int,
     ) -> None:
         subquery = (
             sa.select(StudentPatternModel.id)
-            .where(StudentPatternModel.catalog_id == catalog_id)
+            .where(
+                StudentPatternModel.student_id == student_id,
+                StudentPatternModel.catalog_id == catalog_id,
+            )
             .scalar_subquery()
         )
         stmt = (
@@ -836,16 +843,20 @@ class PostgresInsightRepository:
             )
             .values(
                 {
-                    StudentPrescriptionModel.current_completed_count: (
-                        StudentPrescriptionModel.current_completed_count + 1
+                    StudentPrescriptionModel.current_completed_minutes: (
+                        StudentPrescriptionModel.current_completed_minutes + minutes
                     ),
-                    StudentPrescriptionModel.compliance_status: sa.case(
-                        (
-                            StudentPrescriptionModel.current_completed_count + 1
-                            >= StudentPrescriptionModel.target_block_count,
-                            domain.ComplianceStatus.COMPLIED,
+                    StudentPrescriptionModel.compliance_status: sa.cast(
+                        sa.case(
+                            (
+                                StudentPrescriptionModel.current_completed_minutes
+                                + minutes
+                                >= StudentPrescriptionModel.target_minutes,
+                                domain.ComplianceStatus.COMPLIED.name,
+                            ),
+                            else_=domain.ComplianceStatus.PENDING.name,
                         ),
-                        else_=domain.ComplianceStatus.PENDING,
+                        sa.Enum(domain.ComplianceStatus),
                     ),
                 }
             )
@@ -858,10 +869,82 @@ class PostgresInsightRepository:
         *,
         student_id: domain.UserId,
     ) -> list[StudentPrescriptionRecord]:
+        stmt = (
+            sa.select(StudentPrescriptionModel)
+            .join(
+                StudentPatternModel,
+                StudentPrescriptionModel.pattern_id == StudentPatternModel.id,
+            )
+            .outerjoin(
+                InsightReportModel,
+                StudentPrescriptionModel.report_id == InsightReportModel.id,
+            )
+            .where(
+                StudentPrescriptionModel.student_id == student_id,
+                StudentPrescriptionModel.compliance_status
+                == domain.ComplianceStatus.PENDING,
+                StudentPatternModel.status != domain.PatternStatus.RESOLVED,
+                sa.or_(
+                    StudentPrescriptionModel.report_id.is_(None),
+                    InsightReportModel.status != domain.InsightReportStatus.REJECTED,
+                ),
+            )
+        )
+        result = await session.execute(stmt)
+        models = result.scalars().all()
+
+        return [
+            StudentPrescriptionRecord(
+                id=m.id,
+                student_id=m.student_id,
+                pattern_id=m.pattern_id,
+                report_id=m.report_id,
+                prescription_type=m.prescription_type,
+                target_minutes=m.target_minutes,
+                current_completed_minutes=m.current_completed_minutes,
+                compliance_status=m.compliance_status,
+                outcome_status=m.outcome_status,
+                prescribed_at=m.prescribed_at,
+                evaluated_at=m.evaluated_at,
+            )
+            for m in models
+        ]
+
+    async def get_prescription_by_id(
+        self,
+        session: AsyncSession,
+        *,
+        prescription_id: domain.PrescriptionId,
+    ) -> StudentPrescriptionRecord | None:
         stmt = sa.select(StudentPrescriptionModel).where(
-            StudentPrescriptionModel.student_id == student_id,
-            StudentPrescriptionModel.compliance_status
-            == domain.ComplianceStatus.PENDING,
+            StudentPrescriptionModel.id == prescription_id
+        )
+        result = await session.execute(stmt)
+        m = result.scalar_one_or_none()
+        if m is None:
+            return None
+        return StudentPrescriptionRecord(
+            id=m.id,
+            student_id=m.student_id,
+            pattern_id=m.pattern_id,
+            report_id=m.report_id,
+            prescription_type=m.prescription_type,
+            target_minutes=m.target_minutes,
+            current_completed_minutes=m.current_completed_minutes,
+            compliance_status=m.compliance_status,
+            outcome_status=m.outcome_status,
+            prescribed_at=m.prescribed_at,
+            evaluated_at=m.evaluated_at,
+        )
+
+    async def get_prescriptions_for_student(
+        self,
+        session: AsyncSession,
+        *,
+        student_id: domain.UserId,
+    ) -> list[StudentPrescriptionRecord]:
+        stmt = sa.select(StudentPrescriptionModel).where(
+            StudentPrescriptionModel.student_id == student_id
         )
         result = await session.execute(stmt)
         models = result.scalars().all()
@@ -872,8 +955,8 @@ class PostgresInsightRepository:
                 pattern_id=m.pattern_id,
                 report_id=m.report_id,
                 prescription_type=m.prescription_type,
-                target_block_count=m.target_block_count,
-                current_completed_count=m.current_completed_count,
+                target_minutes=m.target_minutes,
+                current_completed_minutes=m.current_completed_minutes,
                 compliance_status=m.compliance_status,
                 outcome_status=m.outcome_status,
                 prescribed_at=m.prescribed_at,
@@ -881,6 +964,161 @@ class PostgresInsightRepository:
             )
             for m in models
         ]
+
+    async def close_cycle_pending_prescriptions(
+        self,
+        session: AsyncSession,
+        *,
+        student_id: domain.UserId,
+        cutoff_at: datetime,
+    ) -> None:
+        stmt = (
+            sa.update(StudentPrescriptionModel)
+            .where(
+                StudentPrescriptionModel.student_id == student_id,
+                StudentPrescriptionModel.compliance_status
+                == domain.ComplianceStatus.PENDING,
+                StudentPrescriptionModel.prescribed_at < cutoff_at,
+            )
+            .values(
+                {
+                    StudentPrescriptionModel.compliance_status: sa.cast(
+                        sa.case(
+                            (
+                                StudentPrescriptionModel.current_completed_minutes == 0,
+                                domain.ComplianceStatus.IGNORED.name,
+                            ),
+                            (
+                                StudentPrescriptionModel.current_completed_minutes
+                                < StudentPrescriptionModel.target_minutes,
+                                domain.ComplianceStatus.PARTIALLY_COMPLIED.name,
+                            ),
+                            else_=domain.ComplianceStatus.COMPLIED.name,
+                        ),
+                        sa.Enum(domain.ComplianceStatus),
+                    ),
+                    StudentPrescriptionModel.evaluated_at: cutoff_at,
+                }
+            )
+        )
+        await session.execute(stmt)
+
+    async def supersede_prescriptions_for_pattern(
+        self,
+        session: AsyncSession,
+        *,
+        pattern_id: domain.PatternTrackerId,
+        at: datetime,
+    ) -> None:
+        stmt = (
+            sa.update(StudentPrescriptionModel)
+            .where(
+                StudentPrescriptionModel.pattern_id == pattern_id,
+                StudentPrescriptionModel.compliance_status
+                == domain.ComplianceStatus.PENDING,
+            )
+            .values(
+                {
+                    StudentPrescriptionModel.compliance_status: sa.cast(
+                        sa.case(
+                            (
+                                StudentPrescriptionModel.current_completed_minutes == 0,
+                                domain.ComplianceStatus.IGNORED.name,
+                            ),
+                            (
+                                StudentPrescriptionModel.current_completed_minutes
+                                < StudentPrescriptionModel.target_minutes,
+                                domain.ComplianceStatus.PARTIALLY_COMPLIED.name,
+                            ),
+                            else_=domain.ComplianceStatus.COMPLIED.name,
+                        ),
+                        sa.Enum(domain.ComplianceStatus),
+                    ),
+                    StudentPrescriptionModel.evaluated_at: at,
+                }
+            )
+        )
+        await session.execute(stmt)
+
+    async def cancel_prescriptions_for_report(
+        self,
+        session: AsyncSession,
+        *,
+        report_id: domain.InsightReportId,
+        at: datetime,
+    ) -> None:
+        stmt = (
+            sa.update(StudentPrescriptionModel)
+            .where(
+                StudentPrescriptionModel.report_id == report_id,
+                StudentPrescriptionModel.compliance_status
+                == domain.ComplianceStatus.PENDING,
+            )
+            .values(
+                {
+                    StudentPrescriptionModel.compliance_status: domain.ComplianceStatus.IGNORED,
+                    StudentPrescriptionModel.evaluated_at: at,
+                }
+            )
+        )
+        await session.execute(stmt)
+
+    async def update_pattern_status(
+        self,
+        session: AsyncSession,
+        *,
+        pattern_id: domain.PatternTrackerId,
+        status: domain.PatternStatus,
+    ) -> None:
+        stmt = (
+            sa.update(StudentPatternModel)
+            .where(StudentPatternModel.id == pattern_id)
+            .values({StudentPatternModel.status: status})
+        )
+        await session.execute(stmt)
+
+    async def evaluate_prescription_outcome(
+        self,
+        session: AsyncSession,
+        *,
+        student_id: domain.UserId,
+        catalog_id: domain.CatalogId,
+        is_improved: bool,
+        at: datetime,
+        prescription_type: domain.PrescriptionType | None = None,
+    ) -> None:
+        subquery = (
+            sa.select(StudentPatternModel.id)
+            .where(
+                StudentPatternModel.student_id == student_id,
+                StudentPatternModel.catalog_id == catalog_id,
+            )
+            .scalar_subquery()
+        )
+        conditions = [
+            StudentPrescriptionModel.student_id == student_id,
+            StudentPrescriptionModel.pattern_id == subquery,
+            StudentPrescriptionModel.outcome_status == domain.OutcomeStatus.PENDING,
+        ]
+        if prescription_type is not None:
+            conditions.append(
+                StudentPrescriptionModel.prescription_type == prescription_type
+            )
+        stmt = (
+            sa.update(StudentPrescriptionModel)
+            .where(*conditions)
+            .values(
+                {
+                    StudentPrescriptionModel.outcome_status: (
+                        domain.OutcomeStatus.IMPROVED
+                        if is_improved
+                        else domain.OutcomeStatus.UNRESOLVED
+                    ),
+                    StudentPrescriptionModel.evaluated_at: at,
+                }
+            )
+        )
+        await session.execute(stmt)
 
     async def upsert_daily_telemetry(
         self,
@@ -1113,7 +1351,7 @@ class PostgresInsightRepository:
         rows = result.tuples().all()
         return [
             domain.QuestionModeMetricsSnapshot(
-                question_mode=domain.TelemetryQuestionMode(str(row[0]).lower()),
+                question_mode=row[0],
                 attempted_count=int(row[1] or 0),
                 correct_count=int(row[2] or 0),
                 wrong_count=int(row[3] or 0),
@@ -1232,7 +1470,7 @@ class PostgresInsightRepository:
         cat_reports: dict[domain.CatalogId, CatalogBlockReportStatsDict] = {}
         for row in r_res.tuples().all():
             cid = row[0]
-            mode = domain.TelemetryQuestionMode(str(row[1]).lower())
+            mode = row[1]
             rep_blocks = int(row[2] or 0)
             att = int(row[3] or 0)
             corr = int(row[4] or 0)
@@ -1244,9 +1482,14 @@ class PostgresInsightRepository:
                     "educational_attempted": 0,
                     "educational_correct": 0,
                     "relevant_attempted": 0,
+                    "relevant_correct": 0,
+                    "total_attempted": 0,
+                    "total_correct": 0,
                 },
             )
             stats["reported_blocks"] += rep_blocks
+            stats["total_attempted"] += att
+            stats["total_correct"] += corr
             if mode is domain.TelemetryQuestionMode.EDUCATIONAL:
                 stats["educational_attempted"] += att
                 stats["educational_correct"] += corr
@@ -1256,6 +1499,7 @@ class PostgresInsightRepository:
                 domain.TelemetryQuestionMode.EXAM,
             ):
                 stats["relevant_attempted"] += att
+                stats["relevant_correct"] += corr
 
         all_catalog_ids = set(telemetry_map.keys()) | set(cat_reports.keys())
         summaries: dict[domain.CatalogId, domain.QuestionBlockTelemetrySummary] = {}
@@ -1269,6 +1513,9 @@ class PostgresInsightRepository:
                     "educational_attempted": 0,
                     "educational_correct": 0,
                     "relevant_attempted": 0,
+                    "relevant_correct": 0,
+                    "total_attempted": 0,
+                    "total_correct": 0,
                 },
             )
             summaries[cid] = domain.QuestionBlockTelemetrySummary(
@@ -1278,7 +1525,10 @@ class PostgresInsightRepository:
                 educational_attempted=r_stats["educational_attempted"],
                 educational_correct=r_stats["educational_correct"],
                 relevant_attempted=r_stats["relevant_attempted"],
+                relevant_correct=r_stats["relevant_correct"],
                 relevant_seconds=t_rel_mins * 60,
+                total_attempted=r_stats["total_attempted"],
+                total_correct=r_stats["total_correct"],
             )
 
         return summaries

@@ -92,7 +92,7 @@ def make_structured_payload() -> domain.StructuredReportPayload:
         confidence_level=domain.ConfidenceLevel.CONFIRMED,
         repetition_count=2,
         action_text="اضافه کردن ۱ باکس تست زمان‌دار",
-        target_block_count=1,
+        target_minutes=45,
     )
     section = domain.InsightReportSection(
         section_id="speed_deficit_1",
@@ -170,27 +170,32 @@ def test_evaluate_speed_deficit_triggered() -> None:
     assert signal.pattern_type is domain.PatternType.SPEED_DEFICIT
     assert signal.mark_impact == 6.0
     assert signal.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
-    assert signal.target_block_count == 1
+    assert signal.target_minutes == 45
 
 
-def test_evaluate_speed_deficit_not_triggered_when_timed_practice_adequate() -> None:
+def test_evaluate_speed_deficit_not_triggered_when_pace_is_fast_or_standard() -> None:
     subject = make_subject_snapshot(reasons_count={"POOR_TIME_MANAGEMENT": 3})
-    # Total = 100, timed = 40 -> 40% (>= 25%)
-    habit = make_habit_snapshot(
-        study_minutes=60,
-        timed_question_minutes=40,
-        practice_question_minutes=0,
-        review_minutes=0,
+    # Biology standard pace = 60s. Student solved 20 questions in 1000s -> 50s/q (pace_ratio = 0.83 <= 1.0)
+    summary = domain.QuestionBlockTelemetrySummary(
+        catalog_id=subject.catalog_id,
+        total_executed_blocks=2,
+        reported_blocks_count=2,
+        educational_attempted=0,
+        educational_correct=0,
+        relevant_attempted=20,
+        relevant_correct=15,
+        relevant_seconds=1000,
     )
-
-    signal = domain.evaluate_speed_deficit(subject, habit)
+    signal = domain.evaluate_speed_deficit(
+        subject,
+        habit_summary=summary,
+        subject_name="زیست‌شناسی",
+    )
     assert signal is None
 
 
 def test_evaluate_ebbinghaus_decay_triggered() -> None:
-    subject = make_subject_snapshot(
-        reasons_count={"FORGOTTEN": 4}, subject_weight=1.5
-    )
+    subject = make_subject_snapshot(reasons_count={"FORGOTTEN": 4}, subject_weight=1.5)
     habit = make_habit_snapshot(review_minutes=15)  # < 45 min
 
     signal = domain.evaluate_ebbinghaus_decay(subject, habit)
@@ -198,10 +203,7 @@ def test_evaluate_ebbinghaus_decay_triggered() -> None:
     assert signal.category is domain.InsightCategory.BOTTLENECK
     assert signal.pattern_type is domain.PatternType.EBBINGHAUS_DECAY
     assert signal.mark_impact == 6.0
-    assert (
-        signal.prescription_type
-        is domain.PrescriptionType.INCREASE_REVIEW_DOSAGE
-    )
+    assert signal.prescription_type is domain.PrescriptionType.INCREASE_REVIEW_DOSAGE
 
 
 def test_evaluate_ebbinghaus_decay_not_triggered_when_review_adequate() -> None:
@@ -219,9 +221,7 @@ def test_evaluate_winning_formula_breakthrough() -> None:
     habit = make_habit_snapshot()
 
     # Baseline was 0.70, current is 0.85 (+15% gain >= 10%)
-    signal = domain.evaluate_winning_formula(
-        subject, habit, baseline_accuracy=0.70
-    )
+    signal = domain.evaluate_winning_formula(subject, habit, baseline_accuracy=0.70)
     assert signal is not None
     assert signal.category is domain.InsightCategory.SUPERPOWER
     assert signal.pattern_type is domain.PatternType.WINNING_FORMULA
@@ -297,9 +297,7 @@ def test_curate_top_signals_limits_to_balanced_duo() -> None:
         ),
     ]
 
-    curated = domain.curate_top_signals(
-        signals, max_superpowers=2, max_bottlenecks=2
-    )
+    curated = domain.curate_top_signals(signals, max_superpowers=2, max_bottlenecks=2)
 
     assert len(curated) == 4
     superpowers = [
@@ -366,9 +364,7 @@ def test_report_lifecycle_attach_narrative_with_counselor() -> None:
         at=NOW,
     )
     payload = make_structured_payload()
-    report.attach_narrative(
-        payload=payload, has_assigned_counselor=True, at=NOW
-    )
+    report.attach_narrative(payload=payload, has_assigned_counselor=True, at=NOW)
 
     assert report.status is domain.InsightReportStatus.PENDING_COUNSELOR_REVIEW
     assert report.general_narrative == payload.general_narrative
@@ -397,9 +393,7 @@ def test_report_lifecycle_attach_narrative_unassigned_student() -> None:
     )
 
     payload = make_structured_payload()
-    report.attach_narrative(
-        payload=payload, has_assigned_counselor=False, at=NOW
-    )
+    report.attach_narrative(payload=payload, has_assigned_counselor=False, at=NOW)
 
     assert report.status is domain.InsightReportStatus.PUBLISHED
     assert report.published_at == NOW
@@ -611,25 +605,91 @@ def test_prescription_compliance_progress() -> None:
     cat_id = domain.CatalogId(uuid4())
     pattern_id = domain.PatternTrackerId(uuid4())
 
-    prescription = ledger.add_prescription(
+    prescription: domain.StudentPrescription = ledger.add_prescription(
         pattern_id=pattern_id,
         prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
         target_catalog_id=cat_id,
-        target_block_count=2,
+        target_minutes=90,
         at=NOW,
     )
 
-    assert prescription.target_block_count == 2
-    assert prescription.current_completed_count == 0
+    assert prescription.target_minutes == 90
+    assert prescription.current_completed_minutes == 0
 
-    # Step 1
-    ledger.increment_prescription_progress(target_catalog_id=cat_id, at=NOW)
-    assert prescription.current_completed_count == 1
+    # Step 1: 45 minutes completed
+    ledger.increment_prescription_progress(target_catalog_id=cat_id, minutes=45, at=NOW)
+    assert prescription.current_completed_minutes == 45
 
-    # Step 2 -> Target reached!
-    ledger.increment_prescription_progress(target_catalog_id=cat_id, at=NOW)
-    assert prescription.current_completed_count == 2
+    # Step 2: another 45 minutes -> 90 reached -> COMPLIED!
+    ledger.increment_prescription_progress(target_catalog_id=cat_id, minutes=45, at=NOW)
+    assert prescription.current_completed_minutes == 90
     assert prescription.compliance_status is domain.ComplianceStatus.COMPLIED
+
+
+def test_prescription_lifecycle_domain_transitions() -> None:
+    student_id = domain.UserId(uuid4())
+    cat_id = domain.CatalogId(uuid4())
+    pat_id = domain.PatternTrackerId(uuid4())
+
+    # Case 1: Evaluate compliance with 0 minutes -> IGNORED
+    p1 = domain.StudentPrescription(
+        id=domain.PrescriptionId(uuid4()),
+        student_id=student_id,
+        pattern_id=pat_id,
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        target_catalog_id=cat_id,
+        target_minutes=60,
+        current_completed_minutes=0,
+        compliance_status=domain.ComplianceStatus.PENDING,
+        outcome_status=domain.OutcomeStatus.PENDING,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    p1.evaluate_compliance(NOW)
+    assert p1.compliance_status is domain.ComplianceStatus.IGNORED
+    assert p1.evaluated_at == NOW
+
+    # Case 2: Evaluate compliance with partial minutes -> PARTIALLY_COMPLIED
+    p2 = domain.StudentPrescription(
+        id=domain.PrescriptionId(uuid4()),
+        student_id=student_id,
+        pattern_id=pat_id,
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        target_catalog_id=cat_id,
+        target_minutes=60,
+        current_completed_minutes=30,
+        compliance_status=domain.ComplianceStatus.PENDING,
+        outcome_status=domain.OutcomeStatus.PENDING,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    p2.evaluate_compliance(NOW)
+    assert p2.compliance_status is domain.ComplianceStatus.PARTIALLY_COMPLIED
+    assert p2.evaluated_at == NOW
+
+    # Case 3: Outcome evaluation -> IMPROVED and UNRESOLVED
+    p2.evaluate_outcome(is_improved=True, at=NOW)
+    assert p2.outcome_status is domain.OutcomeStatus.IMPROVED
+
+    p1.evaluate_outcome(is_improved=False, at=NOW)
+    assert p1.outcome_status is domain.OutcomeStatus.UNRESOLVED
+
+    # Case 4: Cancel -> IGNORED
+    p3 = domain.StudentPrescription(
+        id=domain.PrescriptionId(uuid4()),
+        student_id=student_id,
+        pattern_id=pat_id,
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        target_catalog_id=cat_id,
+        target_minutes=60,
+        current_completed_minutes=0,
+        compliance_status=domain.ComplianceStatus.PENDING,
+        outcome_status=domain.OutcomeStatus.PENDING,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    p3.cancel(NOW)
+    assert p3.compliance_status is domain.ComplianceStatus.IGNORED
 
 
 def test_record_exam_analysis_nudge() -> None:
@@ -680,10 +740,13 @@ def test_speed_deficit_low_educational_accuracy_overrules_timed_tests() -> None:
         catalog_id=subject.catalog_id,
         total_executed_blocks=2,
         reported_blocks_count=2,
-        educational_attempted=20,
-        educational_correct=6,
-        relevant_attempted=0,
-        relevant_seconds=0,
+        educational_attempted=0,
+        educational_correct=0,
+        relevant_attempted=20,
+        relevant_correct=6,
+        relevant_seconds=1800,
+        total_attempted=20,
+        total_correct=6,
     )
 
     signal = domain.evaluate_speed_deficit(subject, habit_summary=summary)
@@ -692,9 +755,9 @@ def test_speed_deficit_low_educational_accuracy_overrules_timed_tests() -> None:
         signal.prescription_type
         is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
     )
-    assert signal.target_block_count == 2
+    assert signal.target_minutes == 90
     assert signal.chart.student_value == 30.0
-    assert signal.chart.recommended_value == 70.0
+    assert signal.chart.recommended_value == 50.0
 
 
 def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
@@ -710,7 +773,10 @@ def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
         educational_attempted=0,
         educational_correct=0,
         relevant_attempted=20,
+        relevant_correct=16,
         relevant_seconds=1400,
+        total_attempted=20,
+        total_correct=16,
     )
     sig_t1 = domain.evaluate_speed_deficit(
         subject,
@@ -719,8 +785,9 @@ def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
     )
     assert sig_t1 is not None
     assert sig_t1.diagnostic_facts.get("pace_ratio") == 1.17
+    assert sig_t1.diagnostic_facts.get("pace_delta_seconds") == 10.0
     assert sig_t1.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
-    assert sig_t1.target_block_count == 1
+    assert sig_t1.target_minutes == 45
     assert "زمان نقصانی" in sig_t1.action_text
 
     # Case Tier 2: 20 questions in 1800s -> 90s/q (90/60 = 1.50x -> Tier 2)
@@ -731,7 +798,10 @@ def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
         educational_attempted=0,
         educational_correct=0,
         relevant_attempted=20,
+        relevant_correct=16,
         relevant_seconds=1800,
+        total_attempted=20,
+        total_correct=16,
     )
     sig_t2 = domain.evaluate_speed_deficit(
         subject,
@@ -740,8 +810,10 @@ def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
     )
     assert sig_t2 is not None
     assert sig_t2.diagnostic_facts.get("pace_ratio") == 1.50
+    assert sig_t2.diagnostic_facts.get("pace_delta_seconds") == 30.0
+    assert sig_t2.diagnostic_facts.get("stepped_target_pace_seconds") == 75
     assert sig_t2.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
-    assert sig_t2.target_block_count == 2
+    assert sig_t2.target_minutes == 60
     assert "ضربدر و منها" in sig_t2.action_text
 
     # Case Tier 3: 20 questions in 2400s -> 120s/q (120/60 = 2.0x -> Tier 3)
@@ -752,7 +824,10 @@ def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
         educational_attempted=0,
         educational_correct=0,
         relevant_attempted=20,
+        relevant_correct=16,
         relevant_seconds=2400,
+        total_attempted=20,
+        total_correct=16,
     )
     sig_t3 = domain.evaluate_speed_deficit(
         subject,
@@ -761,9 +836,74 @@ def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
     )
     assert sig_t3 is not None
     assert sig_t3.diagnostic_facts.get("pace_ratio") == 2.0
+    assert sig_t3.diagnostic_facts.get("pace_delta_seconds") == 60.0
     assert (
         sig_t3.prescription_type
         is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
     )
-    assert sig_t3.target_block_count == 2
+    assert sig_t3.target_minutes == 90
     assert "زمان آزاد" in sig_t3.action_text
+
+
+def test_speed_deficit_foundational_mastery_progression_with_previous_prescription() -> (
+    None
+):
+    subject = make_subject_snapshot(
+        reasons_count={"POOR_TIME_MANAGEMENT": 3}, subject_weight=1.0
+    )
+    # Student had pending STRENGTHEN_FOUNDATIONAL_PRACTICE.
+    # Educational: 20 attempted, 16 correct (80%).
+    # Timed/Practice: 10 attempted, 4 correct (40%).
+    # Total attempted = 30, total correct = 20 -> Overall accuracy = 20/30 = 66.7% >= 50%
+    # Relevant timing: 10 questions in 800s -> 80s/q on 60s Biology (pace ratio 1.33x -> Tier 2)
+    summary = domain.QuestionBlockTelemetrySummary(
+        catalog_id=subject.catalog_id,
+        total_executed_blocks=3,
+        reported_blocks_count=3,
+        educational_attempted=20,
+        educational_correct=16,
+        relevant_attempted=10,
+        relevant_correct=4,
+        relevant_seconds=800,
+        total_attempted=30,
+        total_correct=20,
+    )
+
+    # 1. When has_pending_foundational_prescription=True, combined 66.7% passes foundational gate!
+    # Evaluates pace: 80s/60s = 1.33x -> Tier 2 ADD_TIMED_TESTS!
+    sig_passed = domain.evaluate_speed_deficit(
+        subject,
+        habit_summary=summary,
+        subject_name="زیست‌شناسی",
+        has_pending_foundational_prescription=True,
+    )
+    assert sig_passed is not None
+    assert sig_passed.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
+    assert sig_passed.diagnostic_facts.get("pace_ratio") == 1.33
+
+    # 2. But if overall accuracy was still < 50% (e.g. total 10 correct out of 30 = 33.3%),
+    # STRENGTHEN_FOUNDATIONAL_PRACTICE is continued.
+    low_overall_summary = domain.QuestionBlockTelemetrySummary(
+        catalog_id=subject.catalog_id,
+        total_executed_blocks=3,
+        reported_blocks_count=3,
+        educational_attempted=20,
+        educational_correct=8,
+        relevant_attempted=10,
+        relevant_correct=2,
+        relevant_seconds=800,
+        total_attempted=30,
+        total_correct=10,
+    )
+    sig_continued = domain.evaluate_speed_deficit(
+        subject,
+        habit_summary=low_overall_summary,
+        subject_name="زیست‌شناسی",
+        has_pending_foundational_prescription=True,
+    )
+    assert sig_continued is not None
+    assert (
+        sig_continued.prescription_type
+        is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
+    )
+    assert sig_continued.chart.student_value == 33.3

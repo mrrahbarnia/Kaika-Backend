@@ -193,7 +193,10 @@ class QuestionBlockTelemetrySummary:
     educational_attempted: int
     educational_correct: int
     relevant_attempted: int
+    relevant_correct: int = 0
     relevant_seconds: int
+    total_attempted: int = 0
+    total_correct: int = 0
 
 
 type DiagnosticValue = int | float | str | bool | None
@@ -211,7 +214,7 @@ class EvaluatedSignal:
     chart: ChartPayload
     prescription_type: PrescriptionType | None
     action_text: str
-    target_block_count: int = 0
+    target_minutes: int = 0
     stability: PatternStability = PatternStability.ISOLATED
     triggered_exams: tuple[str, ...] = ()
     clean_exams: tuple[str, ...] = ()
@@ -242,7 +245,7 @@ class RecommendationCard:
     confidence_level: ConfidenceLevel
     repetition_count: int
     action_text: str
-    target_block_count: int = 0
+    target_minutes: int = 0
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -301,7 +304,7 @@ class RecommendationCardDict(TypedDict):
     confidence_level: str
     repetition_count: int
     action_text: str
-    target_block_count: int
+    target_minutes: int
 
 
 class ReportSectionDict(TypedDict):

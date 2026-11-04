@@ -207,3 +207,39 @@ def make_empty_report_content(*, has_habit: bool = True) -> domain.ReportContent
         },
         "sections": [],
     }
+
+
+async def seed_counselor_assignment(
+    session: AsyncSession,
+    *,
+    counselor_id: domain.UserId,
+    student_id: domain.UserId,
+    assigned_at: datetime,
+) -> None:
+    from src.modules.counselor_relations.infra.db_models import StudentRelationModel
+
+    await session.execute(
+        sa.insert(StudentRelationModel).values(
+            {
+                StudentRelationModel.student_id: student_id,
+                StudentRelationModel.assigned_counselor_id: counselor_id,
+                StudentRelationModel.assigned_at: assigned_at,
+                StudentRelationModel.created_at: assigned_at,
+                StudentRelationModel.updated_at: assigned_at,
+            }
+        )
+    )
+
+
+def make_api_service(
+    session_maker: async_sessionmaker[AsyncSession],
+    repo: PostgresInsightRepository,
+    clock: datetime,
+) -> application.InsightApiService:
+    return application.InsightApiService(
+        repo=repo,
+        session_maker=session_maker,
+        outbox_writer=OutboxWriter(PostgresEventRepo()),
+        counselor_lookup=PostgresCounselorAssignmentLookup(),
+        clock=lambda: clock,
+    )

@@ -104,6 +104,34 @@ def get_standard_pace_seconds(
 class SpeedDeficitDiagnostics(TypedDict):
     unreported_blocks_count: int
     pace_ratio: float | None
+    standard_pace_seconds: int
+    actual_pace_seconds: float | None
+    pace_delta_seconds: float | None
+    stepped_target_pace_seconds: int | None
+    prescribed_target_minutes: int
+    foundational_accuracy: float | None
+
+
+def calculate_prescribed_target_minutes(tier: str, weekly_study_minutes: int) -> int:
+    """Calculates prescribed target minutes proportionally based on the student's
+
+    weekly study time in this subject, rounded to 15-minute increments.
+    """
+    if tier == "tier_1":
+        # Tier 1: ~20% of weekly subject time, bounded [30, 90], default 45
+        raw = 0.20 * weekly_study_minutes if weekly_study_minutes > 0 else 45.0
+        clamped = max(30, min(90, round(raw)))
+        return max(30, int(round(clamped / 15.0) * 15))
+    elif tier == "tier_2":
+        # Tier 2: ~30% of weekly subject time, bounded [45, 120], default 60
+        raw = 0.30 * weekly_study_minutes if weekly_study_minutes > 0 else 60.0
+        clamped = max(45, min(120, round(raw)))
+        return max(45, int(round(clamped / 15.0) * 15))
+    else:
+        # Tier 3 & Foundational Gate: ~35% of weekly subject time, bounded [60, 150], default 90
+        raw = 0.35 * weekly_study_minutes if weekly_study_minutes > 0 else 90.0
+        clamped = max(60, min(150, round(raw)))
+        return max(60, int(round(clamped / 15.0) * 15))
 
 
 def evaluate_speed_deficit(
@@ -114,6 +142,8 @@ def evaluate_speed_deficit(
     grade_ordinal: int | None = None,
     track_code: AcademicTrack | None = None,
     subject_name: str | None = None,
+    has_pending_foundational_prescription: bool = False,
+    subject_weekly_minutes: int = 0,
 ) -> types.EvaluatedSignal | None:
     time_management_errors = subject.reasons_count.get("POOR_TIME_MANAGEMENT", 0)
     if time_management_errors <= 0:
@@ -133,58 +163,98 @@ def evaluate_speed_deficit(
         subject_name=subject_name,
     )
 
-    # 1. Telemetry-only fallback check (when granular block reports are absent)
-    if habit_summary is None and habit is not None:
-        total_study_minutes = (
-            habit.study_minutes
-            + habit.review_minutes
-            + habit.video_minutes
-            + habit.timed_question_minutes
-            + habit.practice_question_minutes
-            + habit.educational_question_minutes
-            + habit.exam_question_minutes
-        )
-        if total_study_minutes > 0:
-            timed_ratio = habit.timed_question_minutes / total_study_minutes
-            if timed_ratio >= 0.25:
-                return None
+    # 1. Foundational Mastery Gate (< 50% accuracy)
+    if habit_summary is not None:
+        if not has_pending_foundational_prescription:
+            # First-time: evaluate active testing accuracy (TIMED, EXAM, PRACTICE)
+            if habit_summary.relevant_attempted >= 10:
+                active_acc = (
+                    habit_summary.relevant_correct / habit_summary.relevant_attempted
+                )
+                if active_acc < 0.50:
+                    student_acc = round(active_acc * 100, 1)
+                    recommended_acc = 50.0
+                    target_minutes = calculate_prescribed_target_minutes(
+                        "foundational", subject_weekly_minutes
+                    )
+                    diag_foundational: SpeedDeficitDiagnostics = {
+                        "unreported_blocks_count": unreported_blocks,
+                        "pace_ratio": None,
+                        "standard_pace_seconds": standard_pace,
+                        "actual_pace_seconds": None,
+                        "pace_delta_seconds": None,
+                        "stepped_target_pace_seconds": None,
+                        "prescribed_target_minutes": target_minutes,
+                        "foundational_accuracy": student_acc,
+                    }
+                    return types.EvaluatedSignal(
+                        category=types.InsightCategory.BOTTLENECK,
+                        pattern_type=types.PatternType.SPEED_DEFICIT,
+                        catalog_id=subject.catalog_id,
+                        mark_impact=mark_impact,
+                        headline="نیاز به تقویت یادگیری مفهومی و تست آموزشی قبل از آزمون زمان‌دار",
+                        chart=types.ChartPayload(
+                            chart_type=types.ChartType.RATIO_COMPARISON,
+                            student_value=student_acc,
+                            recommended_value=recommended_acc,
+                            unit="PERCENT",
+                            labels=(
+                                "درصد پاسخ درست شما در تست‌های مهارتی",
+                                "حداقل درصد تسلط پیشنهادی",
+                            ),
+                            data_points=(student_acc, recommended_acc),
+                        ),
+                        prescription_type=types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
+                        action_text=f"تمرکز بر حل تست‌های آموزشی بدون زمان جهت تثبیت مفاهیم و الگوهای حل (اختصاص {target_minutes} دقیقه در هفته)",
+                        target_minutes=target_minutes,
+                        diagnostic_facts=cast(types.DiagnosticFacts, diag_foundational),
+                    )
+        else:
+            # Active foundational prescription exists: evaluate overall accuracy across ALL modes
+            if habit_summary.total_attempted >= 10:
+                overall_acc = (
+                    habit_summary.total_correct / habit_summary.total_attempted
+                )
+                if overall_acc < 0.50:
+                    student_acc = round(overall_acc * 100, 1)
+                    recommended_acc = 50.0
+                    target_minutes = calculate_prescribed_target_minutes(
+                        "foundational", subject_weekly_minutes
+                    )
+                    diag_continue: SpeedDeficitDiagnostics = {
+                        "unreported_blocks_count": unreported_blocks,
+                        "pace_ratio": None,
+                        "standard_pace_seconds": standard_pace,
+                        "actual_pace_seconds": None,
+                        "pace_delta_seconds": None,
+                        "stepped_target_pace_seconds": None,
+                        "prescribed_target_minutes": target_minutes,
+                        "foundational_accuracy": student_acc,
+                    }
+                    return types.EvaluatedSignal(
+                        category=types.InsightCategory.BOTTLENECK,
+                        pattern_type=types.PatternType.SPEED_DEFICIT,
+                        catalog_id=subject.catalog_id,
+                        mark_impact=mark_impact,
+                        headline="استمرار نیاز به تقویت یادگیری مفهومی و حل تست آموزشی",
+                        chart=types.ChartPayload(
+                            chart_type=types.ChartType.RATIO_COMPARISON,
+                            student_value=student_acc,
+                            recommended_value=recommended_acc,
+                            unit="PERCENT",
+                            labels=(
+                                "درصد پاسخ درست کل در تست‌های این درس",
+                                "حداقل درصد تسلط پیشنهادی",
+                            ),
+                            data_points=(student_acc, recommended_acc),
+                        ),
+                        prescription_type=types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
+                        action_text=f"استمرار حل تست‌های آموزشی بدون زمان جهت ارتقای تسلط مفهومی (اختصاص {target_minutes} دقیقه در هفته)",
+                        target_minutes=target_minutes,
+                        diagnostic_facts=cast(types.DiagnosticFacts, diag_continue),
+                    )
 
-    # 2. Foundational Mastery Gate: < 50% accuracy in EDUCATIONAL blocks
-    if habit_summary is not None and habit_summary.educational_attempted >= 10:
-        edu_acc = (
-            habit_summary.educational_correct / habit_summary.educational_attempted
-        )
-        if edu_acc < 0.50:
-            student_acc = round(edu_acc * 100, 1)
-            recommended_acc = 70.0
-            diag: SpeedDeficitDiagnostics = {
-                "unreported_blocks_count": unreported_blocks,
-                "pace_ratio": None,
-            }
-            return types.EvaluatedSignal(
-                category=types.InsightCategory.BOTTLENECK,
-                pattern_type=types.PatternType.SPEED_DEFICIT,
-                catalog_id=subject.catalog_id,
-                mark_impact=mark_impact,
-                headline="نیاز به تقویت یادگیری مفهومی و تست آموزشی قبل از آزمون زمان‌دار",
-                chart=types.ChartPayload(
-                    chart_type=types.ChartType.RATIO_COMPARISON,
-                    student_value=student_acc,
-                    recommended_value=recommended_acc,
-                    unit="PERCENT",
-                    labels=(
-                        "درصد پاسخ درست شما در تست آموزشی",
-                        "حداقل درصد تسلط پیشنهادی",
-                    ),
-                    data_points=(student_acc, recommended_acc),
-                ),
-                prescription_type=types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
-                action_text="تمرکز بر حل تست‌های آموزشی بدون زمان جهت تثبیت مفاهیم و الگوهای حل",
-                target_block_count=2,
-                diagnostic_facts=cast(types.DiagnosticFacts, diag),
-            )
-
-    # 3. Granular Speed / Pace Evaluation in relevant modes (TIMED, PRACTICE, EXAM)
+    # 2. Granular Speed / Pace Evaluation in relevant modes (TIMED, PRACTICE, EXAM)
     relevant_attempted = (
         habit_summary.relevant_attempted if habit_summary is not None else 0
     )
@@ -192,20 +262,29 @@ def evaluate_speed_deficit(
         habit_summary.relevant_seconds if habit_summary is not None else 0
     )
 
-    if relevant_attempted >= 15 and relevant_seconds > 0:
+    if relevant_attempted >= 10 and relevant_seconds > 0:
         actual_pace = round(relevant_seconds / relevant_attempted, 1)
         pace_ratio = round(actual_pace / standard_pace, 2)
+        pace_delta = round(actual_pace - standard_pace, 1)
 
         if pace_ratio <= 1.0:
             return None
 
-        diag_measured: SpeedDeficitDiagnostics = {
-            "unreported_blocks_count": unreported_blocks,
-            "pace_ratio": pace_ratio,
-        }
-
         if pace_ratio <= 1.30:
             # Tier 1: Minor Pace Deficit (1.0x to 1.3x)
+            target_minutes = calculate_prescribed_target_minutes(
+                "tier_1", subject_weekly_minutes
+            )
+            diag_t1: SpeedDeficitDiagnostics = {
+                "unreported_blocks_count": unreported_blocks,
+                "pace_ratio": pace_ratio,
+                "standard_pace_seconds": standard_pace,
+                "actual_pace_seconds": actual_pace,
+                "pace_delta_seconds": pace_delta,
+                "stepped_target_pace_seconds": None,
+                "prescribed_target_minutes": target_minutes,
+                "foundational_accuracy": None,
+            }
             return types.EvaluatedSignal(
                 category=types.InsightCategory.BOTTLENECK,
                 pattern_type=types.PatternType.SPEED_DEFICIT,
@@ -224,13 +303,26 @@ def evaluate_speed_deficit(
                     data_points=(actual_pace, float(standard_pace)),
                 ),
                 prescription_type=types.PrescriptionType.ADD_TIMED_TESTS,
-                action_text=f"اجرای تست‌های زمان‌دار با ریتم استاندارد ({standard_pace} ثانیه) و تمرین زمان نقصانی",
-                target_block_count=1,
-                diagnostic_facts=cast(types.DiagnosticFacts, diag_measured),
+                action_text=f"اجرای تست‌های زمان‌دار با ریتم استاندارد ({standard_pace} ثانیه) و تمرین زمان نقصانی (اختصاص {target_minutes} دقیقه در هفته)",
+                target_minutes=target_minutes,
+                diagnostic_facts=cast(types.DiagnosticFacts, diag_t1),
             )
         elif pace_ratio <= 1.70:
             # Tier 2: Moderate Pace Deficit (1.3x to 1.7x)
-            stepped_target = round(standard_pace * 1.25, 0)
+            stepped_target = int(round(standard_pace * 1.25, 0))
+            target_minutes = calculate_prescribed_target_minutes(
+                "tier_2", subject_weekly_minutes
+            )
+            diag_t2: SpeedDeficitDiagnostics = {
+                "unreported_blocks_count": unreported_blocks,
+                "pace_ratio": pace_ratio,
+                "standard_pace_seconds": standard_pace,
+                "actual_pace_seconds": actual_pace,
+                "pace_delta_seconds": pace_delta,
+                "stepped_target_pace_seconds": stepped_target,
+                "prescribed_target_minutes": target_minutes,
+                "foundational_accuracy": None,
+            }
             return types.EvaluatedSignal(
                 category=types.InsightCategory.BOTTLENECK,
                 pattern_type=types.PatternType.SPEED_DEFICIT,
@@ -249,12 +341,25 @@ def evaluate_speed_deficit(
                     data_points=(actual_pace, float(standard_pace)),
                 ),
                 prescription_type=types.PrescriptionType.ADD_TIMED_TESTS,
-                action_text=f"کاهش پله‌ای زمان حل تست به سمت {int(stepped_target)} ثانیه و تمرین استراتژی ضربدر و منها",
-                target_block_count=2,
-                diagnostic_facts=cast(types.DiagnosticFacts, diag_measured),
+                action_text=f"کاهش پله‌ای زمان حل تست به سمت {stepped_target} ثانیه و تمرین استراتژی ضربدر و منها (اختصاص {target_minutes} دقیقه در هفته)",
+                target_minutes=target_minutes,
+                diagnostic_facts=cast(types.DiagnosticFacts, diag_t2),
             )
         else:
             # Tier 3: Severe Pace Deficit (> 1.7x)
+            target_minutes = calculate_prescribed_target_minutes(
+                "tier_3", subject_weekly_minutes
+            )
+            diag_t3: SpeedDeficitDiagnostics = {
+                "unreported_blocks_count": unreported_blocks,
+                "pace_ratio": pace_ratio,
+                "standard_pace_seconds": standard_pace,
+                "actual_pace_seconds": actual_pace,
+                "pace_delta_seconds": pace_delta,
+                "stepped_target_pace_seconds": None,
+                "prescribed_target_minutes": target_minutes,
+                "foundational_accuracy": None,
+            }
             return types.EvaluatedSignal(
                 category=types.InsightCategory.BOTTLENECK,
                 pattern_type=types.PatternType.SPEED_DEFICIT,
@@ -273,15 +378,24 @@ def evaluate_speed_deficit(
                     data_points=(actual_pace, float(standard_pace)),
                 ),
                 prescription_type=types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
-                action_text="حل مجموعه‌های تستی با زمان آزاد برای یادگیری تیپ‌بندی و افزایش سرعت محاسبات",
-                target_block_count=2,
-                diagnostic_facts=cast(types.DiagnosticFacts, diag_measured),
+                action_text=f"حل مجموعه‌های تستی با زمان آزاد برای یادگیری تیپ‌بندی و افزایش سرعت محاسبات (اختصاص {target_minutes} دقیقه در هفته)",
+                target_minutes=target_minutes,
+                diagnostic_facts=cast(types.DiagnosticFacts, diag_t3),
             )
 
-    # 3. Default Fallback (Insufficient reports or zero blocks)
+    # 3. Default Fallback (Insufficient reports or < 10 attempted questions)
+    target_minutes = calculate_prescribed_target_minutes(
+        "tier_1", subject_weekly_minutes
+    )
     diag_fallback: SpeedDeficitDiagnostics = {
         "unreported_blocks_count": unreported_blocks,
         "pace_ratio": None,
+        "standard_pace_seconds": standard_pace,
+        "actual_pace_seconds": None,
+        "pace_delta_seconds": None,
+        "stepped_target_pace_seconds": None,
+        "prescribed_target_minutes": target_minutes,
+        "foundational_accuracy": None,
     }
     return types.EvaluatedSignal(
         category=types.InsightCategory.BOTTLENECK,
@@ -298,8 +412,8 @@ def evaluate_speed_deficit(
             data_points=(0.0, float(standard_pace)),
         ),
         prescription_type=types.PrescriptionType.ADD_TIMED_TESTS,
-        action_text="اضافه کردن ۱ باکس تست زمان‌دار به برنامه مطالعاتی هفتگی",
-        target_block_count=1,
+        action_text=f"ثبت منظم گزارش آزمونک‌ها و اختصاص {target_minutes} دقیقه در هفته به تست‌های زمان‌دار",
+        target_minutes=target_minutes,
         diagnostic_facts=cast(types.DiagnosticFacts, diag_fallback),
     )
 
@@ -318,5 +432,7 @@ class SpeedDeficitEvaluator:
             grade_ordinal=ctx.grade_ordinal,
             track_code=ctx.track_code,
             subject_name=ctx.subject_name,
+            has_pending_foundational_prescription=ctx.has_pending_foundational_prescription,
+            subject_weekly_minutes=ctx.subject_weekly_minutes,
         )
         return EvaluationOutcome(signal=sig, is_clean=time_errors == 0)

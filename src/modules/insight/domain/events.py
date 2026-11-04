@@ -29,4 +29,3 @@ class StudentExamAnalysisNudgeRequested(DomainEvent):
     period_start_date: date
     period_end_date: date
     study_minutes: int
-

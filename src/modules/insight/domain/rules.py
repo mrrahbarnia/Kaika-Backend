@@ -130,9 +130,10 @@ def evaluate_pattern_timeline(
     grade_ordinal: int | None,
     track_code: AcademicTrack | None,
     subject_name: str | None,
+    has_pending_foundational_prescription: bool = False,
+    subject_weekly_minutes: int = 0,
 ) -> EvaluatedSignal | None:
-    """
-    Evaluates a specific pattern against a chronological timeline of exam snapshots for a subject/topic.
+    """Evaluates a specific pattern against a chronological timeline of exam snapshots for a subject/topic.
 
     Iterates over each exam in the timeline to:
     1. Determine whether the pattern triggered or if the student demonstrated clean performance.
@@ -155,6 +156,8 @@ def evaluate_pattern_timeline(
             grade_ordinal=grade_ordinal,
             track_code=track_code,
             subject_name=subject_name,
+            has_pending_foundational_prescription=has_pending_foundational_prescription,
+            subject_weekly_minutes=subject_weekly_minutes,
         )
         outcome = evaluator.evaluate(ctx)
         exam_label = snap.exam_title or "آزمون"
@@ -205,9 +208,11 @@ def evaluate_signals(
     grade_ordinal: int | None = None,
     track_code: AcademicTrack | None = None,
     catalog_names: (Mapping[types.CatalogId, tuple[str, str | None]] | None) = None,
+    pending_prescriptions_by_catalog: (
+        Mapping[types.CatalogId, Sequence[types.PrescriptionType]] | None
+    ) = None,
 ) -> list[EvaluatedSignal]:
-    """
-    Evaluates learning behavior patterns across curriculum catalogs by correlating
+    """Evaluates learning behavior patterns across curriculum catalogs by correlating
     study telemetry habits with exam performance snapshots.
 
     For each catalog item (subject/topic):
@@ -251,6 +256,28 @@ def evaluate_signals(
         cat_info = catalog_names.get(cat_id) if catalog_names is not None else None
         subject_name = cat_info[0] if cat_info is not None else None
 
+        total_study_mins = (
+            (
+                h.study_minutes
+                + h.review_minutes
+                + h.video_minutes
+                + h.timed_question_minutes
+                + h.practice_question_minutes
+                + h.educational_question_minutes
+                + h.exam_question_minutes
+            )
+            if h is not None
+            else 0
+        )
+        subject_weekly_minutes = max(0, total_study_mins // 2)
+
+        has_foundational = False
+        if pending_prescriptions_by_catalog is not None:
+            prescs = pending_prescriptions_by_catalog.get(cat_id, ())
+            has_foundational = (
+                types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE in prescs
+            )
+
         # Run each registered pattern evaluator over the multi-exam timeline for this catalog
         for evaluator in ALL_PATTERNS:
             sig = evaluate_pattern_timeline(
@@ -261,6 +288,8 @@ def evaluate_signals(
                 grade_ordinal=grade_ordinal,
                 track_code=track_code,
                 subject_name=subject_name,
+                has_pending_foundational_prescription=has_foundational,
+                subject_weekly_minutes=subject_weekly_minutes,
             )
             if sig is not None:
                 detected_signals.append(sig)
@@ -307,7 +336,7 @@ def build_report_sections(
             confidence_level=confidence_level,
             repetition_count=repetition_count,
             action_text=sig.action_text,
-            target_block_count=sig.target_block_count,
+            target_minutes=sig.target_minutes,
         )
 
         cat_info = catalog_names.get(sig.catalog_id) if catalog_names else None

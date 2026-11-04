@@ -131,7 +131,6 @@ Retrieves gamification progression details for a specified target user, includin
     status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.ProgressOut],
     description=_PROGRESS_ENDPOINT_DESCRIPTION,
-    response_model_exclude_none=True,
     response_description="Current user gamification progress retrieved.",
     responses=_PROGRESS_ERRORS,
 )
@@ -162,7 +161,6 @@ async def get_my_progress(
     status_code=status.HTTP_200_OK,
     response_model=HTTPResponse[dtos.UserProgressOut],
     description=_USER_PROGRESS_ENDPOINT_DESCRIPTION,
-    response_model_exclude_none=True,
     response_description="Target user gamification progress retrieved.",
     responses=_PROGRESS_ERRORS,
 )

@@ -1407,6 +1407,7 @@ def test_exam_analysis_completed_e2e_xp_and_streak(
                             exam_analysis_domain.ExamAnalysisCompleted(
                                 exam_analysis_id=exam_analysis_id,
                                 student_id=exam_analysis_domain.UserId(student_id),
+                                exam_title="Test Exam",
                                 occurred_at=now,
                             )
                         ],
@@ -1467,6 +1468,7 @@ def test_exam_analysis_completed_e2e_xp_and_streak(
                             exam_analysis_domain.ExamAnalysisCompleted(
                                 exam_analysis_id=counselor_analysis_id,
                                 student_id=exam_analysis_domain.UserId(counselor_id),
+                                exam_title="Test Exam",
                                 occurred_at=now,
                             )
                         ],

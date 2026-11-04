@@ -27,7 +27,7 @@ from .support import (
 def test_speed_deficit_fallback_claim_lifecycle(
     insight_containers: ContainerEndpoints,
 ) -> None:
-    """Scenario 1: Fallback speed deficit detection (telemetry ratio < 25%) and worker claim lifecycle.
+    """Scenario 1: Fallback speed deficit detection and worker claim lifecycle.
 
     Clinical Pattern Detection Rationale:
     ------------------------------------
@@ -39,22 +39,21 @@ def test_speed_deficit_fallback_claim_lifecycle(
        - Because this condition repeats across multiple exams, the engine classifies it with
          `PatternStability.PERSISTENT` (clean_exams=()).
     3. Study Telemetry Evidence:
-       - During the biweekly window, the student logged 80 minutes of Mathematics study (60 min
-         general study + 20 min review), but dedicated only 10 minutes to timed question practice
-         (`timed_question_minutes = 10`).
-       - The timed practice ratio is 10 / 80 = 12.5%, which is well below the clinical benchmark
-         threshold of 25% (`DEFAULT_BENCHMARK_TIMED_PRACTICE_RATIO = 0.25`).
-       - The student has adequate educational practice mastery (7/10 = 70% >= 50% threshold),
-         confirming that speed—not fundamental conceptual inability—is the true bottleneck.
+       - The student logged 80 minutes of Mathematics study (60 min general study + 20 min review)
+         and completed only 1 brief question set with 5 attempted questions (< 10 questions minimum threshold).
+       - Because question volume is below the empirical pace calculation threshold (< 10 questions),
+         the engine falls back to baseline pacing recommendations with pace_ratio = None.
+       - The student requires structured timed exposure to overcome exam time pressure.
 
     Prescription Recommendation Rationale:
     --------------------------------------
     1. Prescribed Remedy: `PrescriptionType.ADD_TIMED_TESTS`.
-    2. Action Text: "اضافه کردن ۱ باکس تست زمان‌دار به برنامه مطالعاتی هفتگی" (`target_block_count = 1`).
-    3. Clinical Objective:
+    2. Target: 30 minutes (`target_minutes = 30`), calculated dynamically from weekly study volume.
+    3. Action Text: Prescribes regular logging of quiz reports and dedicating 30 minutes weekly to timed sets.
+    4. Clinical Objective:
        - The root cause of the student's exam time deficit is insufficient exposure to timed pacing
          during daily preparation.
-       - The remedy prescribes scheduling one additional weekly timed question block to train
+       - The remedy prescribes scheduling structured weekly timed practice to train
          time-allocation instincts under exam-like constraints without causing student burnout.
 
     Lifecycle Verification:
@@ -88,7 +87,7 @@ def test_speed_deficit_fallback_claim_lifecycle(
 
             repo = PostgresInsightRepository()
             async with session_maker.begin() as session:
-                # 80 mins study (60 min study + 20 min review), only 10 mins timed practice (12.5% < 25%)
+                # 80 mins study (60 min study + 20 min review), brief question practice
                 await repo.upsert_daily_telemetry(
                     session,
                     id=domain.DailyTelemetryId(uuid4()),
@@ -102,6 +101,7 @@ def test_speed_deficit_fallback_claim_lifecycle(
                     question_blocks_executed_count=2,
                 )
 
+                # Less than 10 questions attempted (5 questions) -> triggers fallback path
                 await repo.upsert_block_question_result(
                     session,
                     block_id=uuid4(),
@@ -109,9 +109,9 @@ def test_speed_deficit_fallback_claim_lifecycle(
                     date=date(2026, 10, 5),
                     catalog_id=math_catalog_id,
                     question_mode=domain.TelemetryQuestionMode.TIMED,
-                    attempted_count=10,
-                    correct_count=7,
-                    wrong_count=3,
+                    attempted_count=5,
+                    correct_count=3,
+                    wrong_count=2,
                     unanswered_count=0,
                 )
 
@@ -121,15 +121,15 @@ def test_speed_deficit_fallback_claim_lifecycle(
                     exam_analysis_id=exam_id_1,
                     student_id=student_id,
                     exam_title="آزمون ماز ۵ مهر",
-                    exam_date=date(2026, 10, 6),
+                    exam_date=date(2026, 10, 5),
                     subjects=[
                         {
                             "subject_id": str(math_catalog_id),
-                            "score_percentage": 55.0,
+                            "score_percentage": 50.0,
                             "total_questions": 20,
-                            "correct_count": 11,
+                            "correct_count": 10,
                             "wrong_count": 7,
-                            "unanswered_count": 2,
+                            "unanswered_count": 3,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 4},
                         }
                     ],
@@ -141,11 +141,11 @@ def test_speed_deficit_fallback_claim_lifecycle(
                     exam_analysis_id=exam_id_2,
                     student_id=student_id,
                     exam_title="آزمون قلم‌چی ۱۹ مهر",
-                    exam_date=date(2026, 10, 13),
+                    exam_date=date(2026, 10, 12),
                     subjects=[
                         {
                             "subject_id": str(math_catalog_id),
-                            "score_percentage": 60.0,
+                            "score_percentage": 55.0,
                             "total_questions": 20,
                             "correct_count": 12,
                             "wrong_count": 6,
@@ -201,6 +201,10 @@ def test_speed_deficit_fallback_claim_lifecycle(
                 "آزمون قلم‌چی ۱۹ مهر",
             }
             assert speed_sig.clean_exams == ()
+            assert speed_sig.target_minutes == 30
+            assert speed_sig.diagnostic_facts.get("pace_ratio") is None
+            assert speed_sig.diagnostic_facts.get("standard_pace_seconds") == 90
+            assert speed_sig.diagnostic_facts.get("prescribed_target_minutes") == 30
 
             assert len(prepared_preview.sections) >= 1
             speed_section = next(
@@ -213,6 +217,7 @@ def test_speed_deficit_fallback_claim_lifecycle(
                 speed_section.recommendation.prescription_type
                 is domain.PrescriptionType.ADD_TIMED_TESTS
             )
+            assert speed_section.recommendation.target_minutes == 30
             assert speed_section.evidence.chart is not None
             assert speed_section.catalog_id == math_catalog_id
 
@@ -255,7 +260,7 @@ def test_speed_deficit_fallback_claim_lifecycle(
 def test_speed_deficit_foundational_mastery_gate(
     insight_containers: ContainerEndpoints,
 ) -> None:
-    """Scenario 2: Foundational Mastery Gate (<50% educational accuracy overrules speed deficit).
+    """Scenario 2: Foundational Mastery Gate (<50% active practice accuracy overrules speed deficit).
 
     Clinical Pattern Detection Rationale:
     ------------------------------------
@@ -263,8 +268,8 @@ def test_speed_deficit_foundational_mastery_gate(
     2. Exam Evidence:
        - The student logged 4 error reasons of `POOR_TIME_MANAGEMENT` in their exam analysis.
     3. Habit & Mastery Evidence:
-       - In educational question blocks, the student attempted 20 questions but solved only 6 correctly.
-       - The educational mastery rate is 6 / 20 = 30.0%, falling severely below the 50% foundational threshold.
+       - In active practice blocks (PRACTICE mode), the student attempted 20 questions but solved only 6 correctly.
+       - The active testing mastery rate is 6 / 20 = 30.0%, falling severely below the 50% foundational threshold.
        - Clinical Insight: The student attributes exam errors to "running out of time", but their learning
          data reveals that fundamental conceptual gaps are the root bottleneck. Forcing timed tests on
          unmastered concepts causes cognitive overload and cements incorrect problem-solving habits.
@@ -272,9 +277,9 @@ def test_speed_deficit_foundational_mastery_gate(
     Prescription Recommendation Rationale:
     --------------------------------------
     1. Prescribed Remedy: `PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE`.
-    2. Target: 2 blocks (`target_block_count = 2`).
-    3. Action Text: "تمرکز بر حل تست‌های آموزشی بدون زمان جهت تثبیت مفاهیم و الگوهای حل".
-    4. Chart: Ratio comparison comparing the student's 30% educational mastery against the 70% threshold.
+    2. Target: 60 minutes (`target_minutes = 60`), dynamically allocated from weekly study volume.
+    3. Action Text: Focus on untimed educational tests to consolidate conceptual mastery.
+    4. Chart: Ratio comparison comparing the student's 30% active practice mastery against the 50% threshold.
     """
     configure_environment(insight_containers)
 
@@ -302,7 +307,7 @@ def test_speed_deficit_foundational_mastery_gate(
 
             repo = PostgresInsightRepository()
             async with session_maker.begin() as session:
-                # 2 executed question blocks with 100 mins total
+                # 2 executed question blocks with 100 mins total (60 study + 20 review + 20 practice)
                 await repo.upsert_daily_telemetry(
                     session,
                     id=domain.DailyTelemetryId(uuid4()),
@@ -316,14 +321,14 @@ def test_speed_deficit_foundational_mastery_gate(
                     question_blocks_executed_count=2,
                 )
 
-                # Educational block results: 20 attempted, only 6 correct (30% < 50% gate)
+                # Practice block results: 20 attempted, only 6 correct (30% < 50% gate)
                 await repo.upsert_block_question_result(
                     session,
                     block_id=uuid4(),
                     student_id=student_id,
                     date=date(2026, 10, 5),
                     catalog_id=math_catalog_id,
-                    question_mode=domain.TelemetryQuestionMode.EDUCATIONAL,
+                    question_mode=domain.TelemetryQuestionMode.PRACTICE,
                     attempted_count=20,
                     correct_count=6,
                     wrong_count=14,
@@ -377,11 +382,13 @@ def test_speed_deficit_foundational_mastery_gate(
                 sig.prescription_type
                 is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
             )
-            assert sig.target_block_count == 2
+            assert sig.target_minutes == 60
             assert sig.chart.student_value == 30.0
-            assert sig.chart.recommended_value == 70.0
+            assert sig.chart.recommended_value == 50.0
             assert sig.chart.unit == "PERCENT"
             assert "مفهومی" in sig.headline
+            assert sig.diagnostic_facts.get("foundational_accuracy") == 30.0
+            assert sig.diagnostic_facts.get("prescribed_target_minutes") == 60
 
             section = next(
                 s
@@ -392,8 +399,7 @@ def test_speed_deficit_foundational_mastery_gate(
                 section.recommendation.prescription_type
                 is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
             )
-            assert section.recommendation.target_block_count == 2
-            assert "تست‌های آموزشی بدون زمان" in section.recommendation.action_text
+            assert section.recommendation.target_minutes == 60
         finally:
             await engine.dispose()
 
@@ -415,14 +421,14 @@ def test_speed_deficit_tier1_minor_pace_deficit(
        - The student logged 20 timed questions in 2160 seconds (36 minutes).
        - Actual Pace = 2160 / 20 = 108.0 seconds per question.
        - Pace Ratio = 108.0 / 90.0 = 1.20x.
+       - Pace Delta = 108.0 - 90.0 = +18.0 seconds per question.
        - Because 1.0x < 1.20x <= 1.30x, this is classified as Tier 1 (Minor Deficit).
-       - The student possesses solid understanding but loses ~18 seconds per question due to lack
-         of strict pacing rhythm.
+       - The student possesses solid understanding (16/20 = 80% accuracy) but loses ~18 seconds per question.
 
     Prescription Recommendation Rationale:
     --------------------------------------
     1. Prescribed Remedy: `PrescriptionType.ADD_TIMED_TESTS`.
-    2. Target: 1 block (`target_block_count = 1`).
+    2. Target: 30 minutes (`target_minutes = 30`), personalized from student's study volume.
     3. Action Text: Includes practicing the standard 90s rhythm and "زمان نقصانی" (time deduction technique).
     4. Headline: "تنظیم ریتم و سرعت تست‌زنی با زمان نقصانی".
     """
@@ -444,15 +450,15 @@ def test_speed_deficit_tier1_minor_pace_deficit(
                     session,
                     student_id=student_id,
                     curriculum_id=curriculum_id,
-                    first_name="سینا",
-                    last_name="صالحی",
+                    first_name="سارا",
+                    last_name="کریمی",
                     phone_number=f"+98912{uuid4().int % 10000000:07d}",
                     at=now,
                 )
 
             repo = PostgresInsightRepository()
             async with session_maker.begin() as session:
-                # 36 mins timed questions (2160 seconds)
+                # Total study 116 mins (weekly 58 mins)
                 await repo.upsert_daily_telemetry(
                     session,
                     id=domain.DailyTelemetryId(uuid4()),
@@ -463,10 +469,10 @@ def test_speed_deficit_tier1_minor_pace_deficit(
                     review_minutes=20,
                     timed_question_minutes=36,
                     practice_question_minutes=0,
-                    question_blocks_executed_count=1,
+                    question_blocks_executed_count=2,
                 )
 
-                # 20 questions in timed block (2160s / 20 = 108s -> ratio 1.20x)
+                # 20 timed questions in 2160s (36 mins) -> 108s/q on standard 90s (1.20x)
                 await repo.upsert_block_question_result(
                     session,
                     block_id=uuid4(),
@@ -475,8 +481,8 @@ def test_speed_deficit_tier1_minor_pace_deficit(
                     catalog_id=math_catalog_id,
                     question_mode=domain.TelemetryQuestionMode.TIMED,
                     attempted_count=20,
-                    correct_count=15,
-                    wrong_count=5,
+                    correct_count=16,
+                    wrong_count=4,
                     unanswered_count=0,
                 )
 
@@ -485,16 +491,16 @@ def test_speed_deficit_tier1_minor_pace_deficit(
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
-                    exam_title="آزمون مرحله‌ای قلم‌چی",
-                    exam_date=date(2026, 10, 8),
+                    exam_title="آزمون گزینه دو ۲۳ مهر",
+                    exam_date=date(2026, 10, 12),
                     subjects=[
                         {
                             "subject_id": str(math_catalog_id),
                             "score_percentage": 65.0,
                             "total_questions": 20,
-                            "correct_count": 13,
+                            "correct_count": 14,
                             "wrong_count": 5,
-                            "unanswered_count": 2,
+                            "unanswered_count": 1,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 3},
                         }
                     ],
@@ -523,9 +529,13 @@ def test_speed_deficit_tier1_minor_pace_deficit(
                 for s in prepared.detected_signals
                 if s.pattern_type is domain.PatternType.SPEED_DEFICIT
             )
-            assert sig.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
-            assert sig.target_block_count == 1
             assert sig.diagnostic_facts.get("pace_ratio") == 1.20
+            assert sig.diagnostic_facts.get("standard_pace_seconds") == 90
+            assert sig.diagnostic_facts.get("actual_pace_seconds") == 108.0
+            assert sig.diagnostic_facts.get("pace_delta_seconds") == 18.0
+            assert sig.diagnostic_facts.get("stepped_target_pace_seconds") is None
+            assert sig.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
+            assert sig.target_minutes == 30
             assert "زمان نقصانی" in sig.action_text
             assert "زمان نقصانی" in sig.headline
 
@@ -534,11 +544,11 @@ def test_speed_deficit_tier1_minor_pace_deficit(
                 for s in prepared.sections
                 if s.pattern_type is domain.PatternType.SPEED_DEFICIT
             )
+            assert section.recommendation.target_minutes == 30
             assert (
-                section.recommendation.prescription_type
-                is domain.PrescriptionType.ADD_TIMED_TESTS
+                section.evidence.metrics.diagnostic_facts.get("pace_delta_seconds")
+                == 18.0
             )
-            assert section.recommendation.target_block_count == 1
         finally:
             await engine.dispose()
 
@@ -555,19 +565,20 @@ def test_speed_deficit_tier2_moderate_pace_deficit(
     ------------------------------------
     1. Pattern Detected: `PatternType.SPEED_DEFICIT` (Category: `InsightCategory.BOTTLENECK`).
     2. Pace Benchmark Context:
-       - Grade 12 Experimental track Mathematics has a standard pace of 90 seconds per question.
+       - Grade 12 Experimental track Mathematics standard pace: 90 seconds per question.
     3. Measured Pace Evidence:
        - The student logged 20 timed questions in 2700 seconds (45 minutes).
        - Actual Pace = 2700 / 20 = 135.0 seconds per question.
        - Pace Ratio = 135.0 / 90.0 = 1.50x.
+       - Pace Delta = 135.0 - 90.0 = +45.0 seconds per question.
        - Because 1.30x < 1.50x <= 1.70x, this is classified as Tier 2 (Moderate Deficit).
        - Immediately forcing the student down to 90s would cause frustration and high error rates.
-         Therefore, a stepped target of 125% of standard pace is calculated (90 * 1.25 = 112s).
+         Therefore, a stepped target of 125% of standard pace is calculated (round(90 * 1.25) = 112s).
 
     Prescription Recommendation Rationale:
     --------------------------------------
     1. Prescribed Remedy: `PrescriptionType.ADD_TIMED_TESTS`.
-    2. Target: 2 blocks (`target_block_count = 2`).
+    2. Target: 45 minutes (`target_minutes = 45`), personalized from student's study volume.
     3. Action Text: Prescribes stepwise pace reduction toward 112 seconds and triage strategy ("ضربدر و منها").
     4. Headline: "بهبود پله‌ای سرعت تست‌زنی و مدیریت زمان".
     """
@@ -589,29 +600,29 @@ def test_speed_deficit_tier2_moderate_pace_deficit(
                     session,
                     student_id=student_id,
                     curriculum_id=curriculum_id,
-                    first_name="پوریا",
-                    last_name="عباسی",
+                    first_name="امیررضا",
+                    last_name="صادقی",
                     phone_number=f"+98912{uuid4().int % 10000000:07d}",
                     at=now,
                 )
 
             repo = PostgresInsightRepository()
             async with session_maker.begin() as session:
-                # 45 mins timed questions (2700 seconds)
+                # Total study 125 mins (weekly 62 mins)
                 await repo.upsert_daily_telemetry(
                     session,
                     id=domain.DailyTelemetryId(uuid4()),
                     student_id=student_id,
                     date=date(2026, 10, 6),
                     catalog_id=math_catalog_id,
-                    study_minutes=70,
+                    study_minutes=60,
                     review_minutes=20,
                     timed_question_minutes=45,
                     practice_question_minutes=0,
-                    question_blocks_executed_count=1,
+                    question_blocks_executed_count=2,
                 )
 
-                # 20 questions in timed block (2700s / 20 = 135s -> ratio 1.50x)
+                # 20 timed questions in 2700s (45 mins) -> 135s/q on standard 90s (1.50x)
                 await repo.upsert_block_question_result(
                     session,
                     block_id=uuid4(),
@@ -620,8 +631,8 @@ def test_speed_deficit_tier2_moderate_pace_deficit(
                     catalog_id=math_catalog_id,
                     question_mode=domain.TelemetryQuestionMode.TIMED,
                     attempted_count=20,
-                    correct_count=14,
-                    wrong_count=6,
+                    correct_count=16,
+                    wrong_count=4,
                     unanswered_count=0,
                 )
 
@@ -630,16 +641,16 @@ def test_speed_deficit_tier2_moderate_pace_deficit(
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
-                    exam_title="آزمون جامع ماز",
-                    exam_date=date(2026, 10, 9),
+                    exam_title="آزمون گاج ۲۴ مهر",
+                    exam_date=date(2026, 10, 12),
                     subjects=[
                         {
                             "subject_id": str(math_catalog_id),
-                            "score_percentage": 55.0,
+                            "score_percentage": 60.0,
                             "total_questions": 20,
-                            "correct_count": 11,
-                            "wrong_count": 6,
-                            "unanswered_count": 3,
+                            "correct_count": 13,
+                            "wrong_count": 5,
+                            "unanswered_count": 2,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 4},
                         }
                     ],
@@ -668,10 +679,14 @@ def test_speed_deficit_tier2_moderate_pace_deficit(
                 for s in prepared.detected_signals
                 if s.pattern_type is domain.PatternType.SPEED_DEFICIT
             )
-            assert sig.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
-            assert sig.target_block_count == 2
             assert sig.diagnostic_facts.get("pace_ratio") == 1.50
-            assert "112" in sig.action_text  # stepped target: 90 * 1.25 = 112
+            assert sig.diagnostic_facts.get("standard_pace_seconds") == 90
+            assert sig.diagnostic_facts.get("actual_pace_seconds") == 135.0
+            assert sig.diagnostic_facts.get("pace_delta_seconds") == 45.0
+            assert sig.diagnostic_facts.get("stepped_target_pace_seconds") == 112
+            assert sig.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
+            assert sig.target_minutes == 45
+            assert "112" in sig.action_text
             assert "ضربدر و منها" in sig.action_text
 
             section = next(
@@ -679,8 +694,13 @@ def test_speed_deficit_tier2_moderate_pace_deficit(
                 for s in prepared.sections
                 if s.pattern_type is domain.PatternType.SPEED_DEFICIT
             )
-            assert section.recommendation.target_block_count == 2
-            assert "پله‌ای" in section.headline
+            assert section.recommendation.target_minutes == 45
+            assert (
+                section.evidence.metrics.diagnostic_facts.get(
+                    "stepped_target_pace_seconds"
+                )
+                == 112
+            )
         finally:
             await engine.dispose()
 
@@ -697,11 +717,12 @@ def test_speed_deficit_tier3_severe_pace_deficit(
     ------------------------------------
     1. Pattern Detected: `PatternType.SPEED_DEFICIT` (Category: `InsightCategory.BOTTLENECK`).
     2. Pace Benchmark Context:
-       - Grade 12 Experimental track Mathematics has a standard pace of 90 seconds per question.
+       - Grade 12 Experimental track Mathematics standard pace: 90 seconds per question.
     3. Measured Pace Evidence:
        - The student logged 20 timed questions in 3600 seconds (60 minutes).
        - Actual Pace = 3600 / 20 = 180.0 seconds per question.
        - Pace Ratio = 180.0 / 90.0 = 2.0x.
+       - Pace Delta = 180.0 - 90.0 = +90.0 seconds per question.
        - Because 2.0x > 1.70x, this is classified as Tier 3 (Severe Pace Deficit).
        - Taking twice the allocated exam time indicates that the student has not internalized
          question typology or calculation shortcuts. Forcing timed testing here leads to panic.
@@ -709,7 +730,7 @@ def test_speed_deficit_tier3_severe_pace_deficit(
     Prescription Recommendation Rationale:
     --------------------------------------
     1. Prescribed Remedy: `PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE`.
-    2. Target: 2 blocks (`target_block_count = 2`).
+    2. Target: 60 minutes (`target_minutes = 60`), personalized from student's study volume.
     3. Action Text: "حل مجموعه‌های تستی با زمان آزاد برای یادگیری تیپ‌بندی و افزایش سرعت محاسبات".
     4. Headline: "چالش جدی در سرعت حل و نیاز به تسلط بر الگوهای تست".
     """
@@ -731,15 +752,15 @@ def test_speed_deficit_tier3_severe_pace_deficit(
                     session,
                     student_id=student_id,
                     curriculum_id=curriculum_id,
-                    first_name="آرمان",
-                    last_name="قاسمی",
+                    first_name="نیما",
+                    last_name="حسینی",
                     phone_number=f"+98912{uuid4().int % 10000000:07d}",
                     at=now,
                 )
 
             repo = PostgresInsightRepository()
             async with session_maker.begin() as session:
-                # 60 mins timed questions (3600 seconds)
+                # Total study 140 mins (weekly 70 mins)
                 await repo.upsert_daily_telemetry(
                     session,
                     id=domain.DailyTelemetryId(uuid4()),
@@ -750,10 +771,10 @@ def test_speed_deficit_tier3_severe_pace_deficit(
                     review_minutes=20,
                     timed_question_minutes=60,
                     practice_question_minutes=0,
-                    question_blocks_executed_count=1,
+                    question_blocks_executed_count=2,
                 )
 
-                # 20 questions in 3600s -> 180s/q -> ratio 2.0x (> 1.70x Tier 3)
+                # 20 timed questions in 3600s (60 mins) -> 180s/q on standard 90s (2.0x)
                 await repo.upsert_block_question_result(
                     session,
                     block_id=uuid4(),
@@ -762,8 +783,8 @@ def test_speed_deficit_tier3_severe_pace_deficit(
                     catalog_id=math_catalog_id,
                     question_mode=domain.TelemetryQuestionMode.TIMED,
                     attempted_count=20,
-                    correct_count=13,
-                    wrong_count=7,
+                    correct_count=15,
+                    wrong_count=5,
                     unanswered_count=0,
                 )
 
@@ -772,16 +793,16 @@ def test_speed_deficit_tier3_severe_pace_deficit(
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
-                    exam_title="آزمون آزمایشی سنجش",
-                    exam_date=date(2026, 10, 10),
+                    exam_title="آزمون قلم‌چی ۲۶ مهر",
+                    exam_date=date(2026, 10, 13),
                     subjects=[
                         {
                             "subject_id": str(math_catalog_id),
                             "score_percentage": 50.0,
                             "total_questions": 20,
-                            "correct_count": 10,
-                            "wrong_count": 8,
-                            "unanswered_count": 2,
+                            "correct_count": 11,
+                            "wrong_count": 6,
+                            "unanswered_count": 3,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 5},
                         }
                     ],
@@ -810,14 +831,17 @@ def test_speed_deficit_tier3_severe_pace_deficit(
                 for s in prepared.detected_signals
                 if s.pattern_type is domain.PatternType.SPEED_DEFICIT
             )
+            assert sig.diagnostic_facts.get("pace_ratio") == 2.0
+            assert sig.diagnostic_facts.get("standard_pace_seconds") == 90
+            assert sig.diagnostic_facts.get("actual_pace_seconds") == 180.0
+            assert sig.diagnostic_facts.get("pace_delta_seconds") == 90.0
             assert (
                 sig.prescription_type
                 is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
             )
-            assert sig.target_block_count == 2
-            assert sig.diagnostic_facts.get("pace_ratio") == 2.0
-            assert "زمان آزاد" in sig.action_text
+            assert sig.target_minutes == 60
             assert "تیپ‌بندی" in sig.action_text
+            assert "الگوهای تست" in sig.headline
 
             section = next(
                 s
@@ -828,7 +852,7 @@ def test_speed_deficit_tier3_severe_pace_deficit(
                 section.recommendation.prescription_type
                 is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
             )
-            assert section.recommendation.target_block_count == 2
+            assert section.recommendation.target_minutes == 60
         finally:
             await engine.dispose()
 
@@ -839,27 +863,29 @@ def test_speed_deficit_tier3_severe_pace_deficit(
 def test_speed_deficit_unreported_blocks_encouragement_policy(
     insight_containers: ContainerEndpoints,
 ) -> None:
-    """Scenario 6: Encouragement Policy triggered by executed blocks without submitted reports.
+    """Scenario 6: Encouragement Policy with Unreported Blocks & Empirical Pace Calculation.
 
     Clinical Pattern Detection Rationale:
     ------------------------------------
     1. Pattern Detected: `PatternType.SPEED_DEFICIT` (Category: `InsightCategory.BOTTLENECK`).
     2. Telemetry Compliance Gap:
        - In daily study telemetry, the student completed 3 question blocks in the study room
-         (`question_blocks_executed_count = 3`).
+         (`question_blocks_executed_count = 3`, 90 minutes total).
        - However, the student submitted only 1 question result report (`reported_blocks_count = 1`).
        - Unreported blocks count = 3 - 1 = 2 unreported blocks.
-    3. Clinical Objective:
-       - Because 2 blocks were unrecorded, exact seconds-per-question cannot be computed with full
-         precision (`pace_ratio` is None in fallback mode).
-       - Kaika's encouragement policy flags `unreported_blocks_count = 2` in the diagnostic facts
-         and section evidence metrics to constructively urge the student to log question outcomes.
+    3. Empirical Pace Calculation:
+       - The single reported block contained 20 questions in 2700 seconds (45 minutes).
+       - Actual pace = 2700 / 20 = 135.0 seconds per question on 90s standard Math.
+       - Pace Ratio = 1.50x (Tier 2 Moderate Deficit).
+       - Rather than discarding this data, Kaika calculates the empirical pace ratio (1.50x),
+         prescribes Tier 2 stepped pacing (112s), AND surfaces `unreported_blocks_count = 2`
+         in the diagnostic facts and section evidence to constructively encourage logging all blocks.
 
     Prescription Recommendation Rationale:
     --------------------------------------
     1. Prescribed Remedy: `PrescriptionType.ADD_TIMED_TESTS`.
-    2. Target: 1 block (`target_block_count = 1`).
-    3. Verification: Asserts `unreported_blocks_count == 2` in diagnostic facts across signal and section.
+    2. Target: 45 minutes (`target_minutes = 45`).
+    3. Verification: Asserts `unreported_blocks_count == 2`, `pace_ratio == 1.50`, and stepped target 112s.
     """
     configure_environment(insight_containers)
 
@@ -879,39 +905,39 @@ def test_speed_deficit_unreported_blocks_encouragement_policy(
                     session,
                     student_id=student_id,
                     curriculum_id=curriculum_id,
-                    first_name="رویا",
-                    last_name="کریمی",
+                    first_name="فاطمه",
+                    last_name="تقوی",
                     phone_number=f"+98912{uuid4().int % 10000000:07d}",
                     at=now,
                 )
 
             repo = PostgresInsightRepository()
             async with session_maker.begin() as session:
-                # 3 executed question blocks logged in timer telemetry
+                # 3 executed question blocks in study room, but only 1 reported in app
                 await repo.upsert_daily_telemetry(
                     session,
                     id=domain.DailyTelemetryId(uuid4()),
                     student_id=student_id,
-                    date=date(2026, 10, 5),
+                    date=date(2026, 10, 8),
                     catalog_id=math_catalog_id,
-                    study_minutes=90,
+                    study_minutes=60,
                     review_minutes=20,
-                    timed_question_minutes=15,
+                    timed_question_minutes=45,
                     practice_question_minutes=0,
                     question_blocks_executed_count=3,
                 )
 
-                # Only 1 question result report submitted (3 executed - 1 reported = 2 unreported)
+                # The 1 reported block has 20 questions in 2700s (45m) -> 135s/q on 90s Math (1.50x)
                 await repo.upsert_block_question_result(
                     session,
                     block_id=uuid4(),
                     student_id=student_id,
-                    date=date(2026, 10, 5),
+                    date=date(2026, 10, 8),
                     catalog_id=math_catalog_id,
                     question_mode=domain.TelemetryQuestionMode.TIMED,
-                    attempted_count=5,
-                    correct_count=4,
-                    wrong_count=1,
+                    attempted_count=20,
+                    correct_count=16,
+                    wrong_count=4,
                     unanswered_count=0,
                 )
 
@@ -920,15 +946,15 @@ def test_speed_deficit_unreported_blocks_encouragement_policy(
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
-                    exam_title="آزمون آزمایشی قلم‌چی",
-                    exam_date=date(2026, 10, 8),
+                    exam_title="آزمون سنجش ۲۷ مهر",
+                    exam_date=date(2026, 10, 13),
                     subjects=[
                         {
                             "subject_id": str(math_catalog_id),
-                            "score_percentage": 50.0,
+                            "score_percentage": 58.0,
                             "total_questions": 20,
-                            "correct_count": 10,
-                            "wrong_count": 8,
+                            "correct_count": 12,
+                            "wrong_count": 6,
                             "unanswered_count": 2,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 3},
                         }
@@ -958,8 +984,13 @@ def test_speed_deficit_unreported_blocks_encouragement_policy(
                 for s in prepared.detected_signals
                 if s.pattern_type is domain.PatternType.SPEED_DEFICIT
             )
+            # Verifies both unreported block encouragement AND empirical pace ratio calculation
             assert sig.diagnostic_facts.get("unreported_blocks_count") == 2
-            assert sig.diagnostic_facts.get("pace_ratio") is None
+            assert sig.diagnostic_facts.get("pace_ratio") == 1.50
+            assert sig.diagnostic_facts.get("actual_pace_seconds") == 135.0
+            assert sig.diagnostic_facts.get("standard_pace_seconds") == 90
+            assert sig.diagnostic_facts.get("pace_delta_seconds") == 45.0
+            assert sig.diagnostic_facts.get("stepped_target_pace_seconds") == 112
             assert sig.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
 
             section = next(
@@ -971,6 +1002,178 @@ def test_speed_deficit_unreported_blocks_encouragement_policy(
                 section.evidence.metrics.diagnostic_facts.get("unreported_blocks_count")
                 == 2
             )
+            assert section.evidence.metrics.diagnostic_facts.get("pace_ratio") == 1.50
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.e2e
+def test_speed_deficit_foundational_mastery_progression_with_previous_prescription(
+    insight_containers: ContainerEndpoints,
+) -> None:
+    """Scenario 7: Clinical Progression Gate with Active Previous Foundational Prescription.
+
+    Clinical Pattern Detection Rationale:
+    ------------------------------------
+    1. Historical Baseline:
+       - In the previous report cycle, the student had poor time management combined with low foundational mastery,
+         receiving an active `STRENGTHEN_FOUNDATIONAL_PRACTICE` prescription.
+    2. Progressive Evaluation Rule:
+       - On this new exam cycle, the student still logs `POOR_TIME_MANAGEMENT` errors on Mathematics.
+       - Because an active `STRENGTHEN_FOUNDATIONAL_PRACTICE` prescription is pending, the evaluation engine
+         now evaluates overall accuracy across **ALL** question modes including `EDUCATIONAL`.
+    3. Mastery Breakthrough & Pace Transition:
+       - The student logged 20 educational questions (16 correct = 80%) and 10 timed questions in 1320s (4 correct = 40%).
+       - Across all modes, total accuracy is 20 / 30 = 66.7%, satisfying the foundational threshold (>= 50%).
+       - Having established conceptual mastery, the gate now unlocks pace evaluation!
+       - In timed testing, actual pace is 1320s / 10 = 132.0s on standard 90s Math (pace ratio 1.47x -> Tier 2).
+       - Prescribes `ADD_TIMED_TESTS` with stepped target 112s, successfully graduating the student from foundational
+         remediation to timed test pacing.
+    """
+    configure_environment(insight_containers)
+
+    async def scenario() -> None:
+        engine, session_maker = create_session_maker()
+        try:
+            await ensure_directory_seeded(session_maker)
+            curriculum_id, math_catalog_id, _ = get_official_curriculum_and_subjects()
+
+            student_id = domain.UserId(uuid4())
+            now = datetime.now(UTC)
+            start_date = date(2026, 10, 1)
+            end_date = date(2026, 10, 14)
+
+            async with session_maker.begin() as session:
+                await seed_student_account_and_profile(
+                    session,
+                    student_id=student_id,
+                    curriculum_id=curriculum_id,
+                    first_name="دانیال",
+                    last_name="پیروز",
+                    phone_number=f"+98912{uuid4().int % 10000000:07d}",
+                    at=now,
+                )
+
+            repo = PostgresInsightRepository()
+            async with session_maker.begin() as session:
+                # Seed pre-existing pattern tracker
+                pattern_id = domain.PatternTrackerId(uuid4())
+                await repo.upsert_pattern(
+                    session,
+                    id=pattern_id,
+                    student_id=student_id,
+                    pattern_type=domain.PatternType.SPEED_DEFICIT,
+                    catalog_id=math_catalog_id,
+                    status=domain.PatternStatus.EMERGING,
+                    detected_at=now,
+                )
+
+                # Seed pending STRENGTHEN_FOUNDATIONAL_PRACTICE prescription from previous cycle
+                await repo.add_prescription(
+                    session,
+                    id=domain.PrescriptionId(uuid4()),
+                    student_id=student_id,
+                    pattern_id=pattern_id,
+                    report_id=None,
+                    prescription_type=domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
+                    target_minutes=90,
+                )
+
+                # Total study 125 mins (weekly 62 mins)
+                await repo.upsert_daily_telemetry(
+                    session,
+                    id=domain.DailyTelemetryId(uuid4()),
+                    student_id=student_id,
+                    date=date(2026, 10, 9),
+                    catalog_id=math_catalog_id,
+                    study_minutes=60,
+                    review_minutes=20,
+                    timed_question_minutes=22,
+                    educational_question_minutes=23,
+                    question_blocks_executed_count=2,
+                )
+
+                # Educational block: 20 attempted, 16 correct (80%)
+                await repo.upsert_block_question_result(
+                    session,
+                    block_id=uuid4(),
+                    student_id=student_id,
+                    date=date(2026, 10, 9),
+                    catalog_id=math_catalog_id,
+                    question_mode=domain.TelemetryQuestionMode.EDUCATIONAL,
+                    attempted_count=20,
+                    correct_count=16,
+                    wrong_count=4,
+                    unanswered_count=0,
+                )
+
+                # Timed block: 10 attempted, 4 correct, taking 1350s (135s/q on 90s Math -> 1.50x)
+                await repo.upsert_block_question_result(
+                    session,
+                    block_id=uuid4(),
+                    student_id=student_id,
+                    date=date(2026, 10, 9),
+                    catalog_id=math_catalog_id,
+                    question_mode=domain.TelemetryQuestionMode.TIMED,
+                    attempted_count=10,
+                    correct_count=4,
+                    wrong_count=6,
+                    unanswered_count=0,
+                )
+
+                exam_id = domain.ExamAnalysisId(uuid4())
+                await repo.record_completed_exam(
+                    session,
+                    exam_analysis_id=exam_id,
+                    student_id=student_id,
+                    exam_title="آزمون سنجش پیشرفته",
+                    exam_date=date(2026, 10, 13),
+                    subjects=[
+                        {
+                            "subject_id": str(math_catalog_id),
+                            "score_percentage": 55.0,
+                            "total_questions": 20,
+                            "correct_count": 12,
+                            "wrong_count": 6,
+                            "unanswered_count": 2,
+                            "reasons_count": {"POOR_TIME_MANAGEMENT": 3},
+                        }
+                    ],
+                )
+
+                report_id = domain.InsightReportId(uuid4())
+                await repo.add_report(
+                    session,
+                    id=report_id,
+                    student_id=student_id,
+                    period_start_date=start_date,
+                    period_end_date=end_date,
+                    status=domain.InsightReportStatus.GENERATING,
+                    report_content=make_empty_report_content(has_habit=True),
+                    has_habit_telemetry=True,
+                    exam_analysis_ids=(exam_id,),
+                )
+
+            worker_service = make_worker_service(session_maker, repo, now)
+            prepared = await worker_service.prepare_report_signals(
+                report_id, claim=False
+            )
+
+            sig = next(
+                s
+                for s in prepared.detected_signals
+                if s.pattern_type is domain.PatternType.SPEED_DEFICIT
+            )
+            # Combined accuracy: (16 + 4) / 30 = 66.7% >= 50% gate -> UNLOCKS pace evaluation!
+            assert sig.diagnostic_facts.get("pace_ratio") == 1.47
+            assert sig.diagnostic_facts.get("actual_pace_seconds") == 132.0
+            assert sig.diagnostic_facts.get("standard_pace_seconds") == 90
+            assert sig.diagnostic_facts.get("stepped_target_pace_seconds") == 112
+            assert sig.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
+            assert sig.target_minutes == 45
+            assert "ضربدر و منها" in sig.action_text
         finally:
             await engine.dispose()
 

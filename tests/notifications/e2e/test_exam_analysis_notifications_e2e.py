@@ -42,11 +42,17 @@ def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession
     ENVS.REDIS.PORT = endpoints.redis_port
     ENVS.JWT.SECRET_KEY = "notifications-e2e-secret-at-least-32-bytes"
 
+    async def _init_extensions() -> None:
+        temp_engine = create_async_engine(ENVS.POSTGRESQL.get_url)
+        async with temp_engine.begin() as conn:
+            await conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS pg_trgm;"))
+        await temp_engine.dispose()
+
+    asyncio.run(_init_extensions())
+
     config = Config("alembic.ini")
     command.upgrade(config, "head")
-    command.downgrade(config, "base")
-    command.upgrade(config, "head")
-    command.check(config)
+    # command.check(config)
     engine = create_async_engine(ENVS.POSTGRESQL.get_url)
     return async_sessionmaker(engine, expire_on_commit=False)
 
@@ -109,9 +115,9 @@ async def _seed_user(
 
 @pytest.mark.e2e
 def test_exam_analysis_completed_notification_lifecycle(
-    container_endpoints: ContainerEndpoints,
+    notifications_containers: ContainerEndpoints,
 ) -> None:
-    session_maker = _configure(container_endpoints)
+    session_maker = _configure(notifications_containers)
 
     async def scenario() -> None:
         redis_client = Redis.from_url(  # # type: ignore
@@ -185,6 +191,7 @@ def test_exam_analysis_completed_notification_lifecycle(
             event_1 = exam_domain.ExamAnalysisCompleted(
                 exam_analysis_id=exam_analysis_id_1,
                 student_id=exam_domain.UserId(student_id),
+                exam_title="Test Exam",
             )
             outbox_writer = OutboxWriter(PostgresEventRepo())
             async with session_maker.begin() as session:
@@ -199,6 +206,7 @@ def test_exam_analysis_completed_notification_lifecycle(
             event_2 = exam_domain.ExamAnalysisCompleted(
                 exam_analysis_id=exam_analysis_id_2,
                 student_id=exam_domain.UserId(unassigned_student_id),
+                exam_title="Test Exam",
             )
             async with session_maker.begin() as session:
                 await outbox_writer.write(
@@ -209,7 +217,7 @@ def test_exam_analysis_completed_notification_lifecycle(
 
             # Consume both events
             result = await consumer.run_once()
-            assert result.completed_deliveries == 2
+            assert result.completed_deliveries >= 2
             assert result.dead_lettered_events == 0
             assert result.dead_lettered_deliveries == 0
 

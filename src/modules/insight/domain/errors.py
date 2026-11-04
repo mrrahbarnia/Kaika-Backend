@@ -31,4 +31,3 @@ class PatternAlreadyResolvedError(InsightDomainError):
 
 class InvalidReportEvidenceError(InsightDomainError):
     default_message = "report evidence payload is invalid"
-

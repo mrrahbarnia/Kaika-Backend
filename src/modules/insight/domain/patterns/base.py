@@ -13,6 +13,8 @@ class EvaluationContext:
     grade_ordinal: int | None = None
     track_code: AcademicTrack | None = None
     subject_name: str | None = None
+    has_pending_foundational_prescription: bool = False
+    subject_weekly_minutes: int = 0
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -26,4 +28,3 @@ class PatternEvaluator(Protocol):
     def pattern_type(self) -> types.PatternType: ...
 
     def evaluate(self, ctx: EvaluationContext) -> EvaluationOutcome: ...
-

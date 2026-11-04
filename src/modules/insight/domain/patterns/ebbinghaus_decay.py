@@ -44,7 +44,7 @@ def evaluate_ebbinghaus_decay(
             ),
             prescription_type=types.PrescriptionType.INCREASE_REVIEW_DOSAGE,
             action_text="اختصاص یک بازه مرور ۴۸ تا ۷۲ ساعت قبل از آزمون",
-            target_block_count=1,
+            target_minutes=45,
             diagnostic_facts=cast(types.DiagnosticFacts, diag),
         )
 

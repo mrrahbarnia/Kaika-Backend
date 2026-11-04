@@ -47,17 +47,13 @@ class InsightReportModel(BaseModel):
     id: so.Mapped[domain.InsightReportId] = so.mapped_column(
         sa.Uuid(as_uuid=True), primary_key=True
     )
-    student_id: so.Mapped[domain.UserId] = so.mapped_column(
-        sa.Uuid(as_uuid=True)
-    )
+    student_id: so.Mapped[domain.UserId] = so.mapped_column(sa.Uuid(as_uuid=True))
     period_start_date: so.Mapped[dt.date] = so.mapped_column(sa.Date)
     period_end_date: so.Mapped[dt.date] = so.mapped_column(sa.Date)
     status: so.Mapped[domain.InsightReportStatus] = so.mapped_column(
         sa.Enum(domain.InsightReportStatus)
     )
-    report_content: so.Mapped[domain.ReportContentDict] = (
-        so.mapped_column(JSONB)
-    )
+    report_content: so.Mapped[domain.ReportContentDict] = so.mapped_column(JSONB)
     created_at: so.Mapped[datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
@@ -79,9 +75,7 @@ class InsightReportModel(BaseModel):
     published_at: so.Mapped[datetime | None] = so.mapped_column(
         sa.DateTime(timezone=True)
     )
-    has_habit_telemetry: so.Mapped[bool] = so.mapped_column(
-        sa.Boolean, default=False
-    )
+    has_habit_telemetry: so.Mapped[bool] = so.mapped_column(sa.Boolean, default=False)
 
 
 class InsightReportExamModel(BaseModel):
@@ -132,24 +126,18 @@ class StudentPatternModel(BaseModel):
     id: so.Mapped[domain.PatternTrackerId] = so.mapped_column(
         sa.Uuid(as_uuid=True), primary_key=True
     )
-    student_id: so.Mapped[domain.UserId] = so.mapped_column(
-        sa.Uuid(as_uuid=True)
-    )
+    student_id: so.Mapped[domain.UserId] = so.mapped_column(sa.Uuid(as_uuid=True))
     pattern_type: so.Mapped[domain.PatternType] = so.mapped_column(
         sa.Enum(domain.PatternType)
     )
-    catalog_id: so.Mapped[domain.CatalogId] = so.mapped_column(
-        sa.Uuid(as_uuid=True)
-    )
+    catalog_id: so.Mapped[domain.CatalogId] = so.mapped_column(sa.Uuid(as_uuid=True))
     status: so.Mapped[domain.PatternStatus] = so.mapped_column(
         sa.Enum(domain.PatternStatus)
     )
     first_detected_at: so.Mapped[datetime] = so.mapped_column(
         sa.DateTime(timezone=True)
     )
-    last_detected_at: so.Mapped[datetime] = so.mapped_column(
-        sa.DateTime(timezone=True)
-    )
+    last_detected_at: so.Mapped[datetime] = so.mapped_column(sa.DateTime(timezone=True))
     created_at: so.Mapped[datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
@@ -159,20 +147,18 @@ class StudentPatternModel(BaseModel):
         server_default=sa.func.now(),
         onupdate=sa.func.now(),
     )
-    occurrences_count: so.Mapped[int] = so.mapped_column(
-        sa.Integer, default=1
-    )
+    occurrences_count: so.Mapped[int] = so.mapped_column(sa.Integer, default=1)
 
 
 class StudentPrescriptionModel(BaseModel):
     __tablename__ = "insight_student_prescriptions"
     __table_args__ = (
         sa.CheckConstraint(
-            "target_block_count > 0",
+            "target_minutes > 0",
             name="ck_insight_prescriptions_target_positive",
         ),
         sa.CheckConstraint(
-            "current_completed_count >= 0",
+            "current_completed_minutes >= 0",
             name="ck_insight_prescriptions_completed_nonnegative",
         ),
         sa.Index(
@@ -185,9 +171,7 @@ class StudentPrescriptionModel(BaseModel):
     id: so.Mapped[domain.PrescriptionId] = so.mapped_column(
         sa.Uuid(as_uuid=True), primary_key=True
     )
-    student_id: so.Mapped[domain.UserId] = so.mapped_column(
-        sa.Uuid(as_uuid=True)
-    )
+    student_id: so.Mapped[domain.UserId] = so.mapped_column(sa.Uuid(as_uuid=True))
     pattern_id: so.Mapped[domain.PatternTrackerId] = so.mapped_column(
         sa.Uuid(as_uuid=True),
         sa.ForeignKey("insight_student_patterns.id", ondelete="CASCADE"),
@@ -195,7 +179,7 @@ class StudentPrescriptionModel(BaseModel):
     prescription_type: so.Mapped[domain.PrescriptionType] = so.mapped_column(
         sa.Enum(domain.PrescriptionType)
     )
-    target_block_count: so.Mapped[int] = so.mapped_column(sa.Integer)
+    target_minutes: so.Mapped[int] = so.mapped_column(sa.Integer)
     prescribed_at: so.Mapped[datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
@@ -207,9 +191,7 @@ class StudentPrescriptionModel(BaseModel):
     evaluated_at: so.Mapped[datetime | None] = so.mapped_column(
         sa.DateTime(timezone=True)
     )
-    current_completed_count: so.Mapped[int] = so.mapped_column(
-        sa.Integer, default=0
-    )
+    current_completed_minutes: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
     compliance_status: so.Mapped[domain.ComplianceStatus] = so.mapped_column(
         sa.Enum(domain.ComplianceStatus),
         default=domain.ComplianceStatus.PENDING,
@@ -240,9 +222,7 @@ class DailyTelemetryModel(BaseModel):
     id: so.Mapped[domain.DailyTelemetryId] = so.mapped_column(
         sa.Uuid(as_uuid=True), primary_key=True
     )
-    student_id: so.Mapped[domain.UserId] = so.mapped_column(
-        sa.Uuid(as_uuid=True)
-    )
+    student_id: so.Mapped[domain.UserId] = so.mapped_column(sa.Uuid(as_uuid=True))
     date: so.Mapped[dt.date] = so.mapped_column(sa.Date)
     created_at: so.Mapped[datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
@@ -256,36 +236,18 @@ class DailyTelemetryModel(BaseModel):
     catalog_id: so.Mapped[domain.CatalogId | None] = so.mapped_column(
         sa.Uuid(as_uuid=True)
     )
-    planned_minutes: so.Mapped[int] = so.mapped_column(
-        sa.Integer, default=0
-    )
-    actual_minutes: so.Mapped[int] = so.mapped_column(
-        sa.Integer, default=0
-    )
-    unplanned_minutes: so.Mapped[int] = so.mapped_column(
-        sa.Integer, default=0
-    )
-    study_minutes: so.Mapped[int] = so.mapped_column(
-        sa.Integer, default=0
-    )
-    review_minutes: so.Mapped[int] = so.mapped_column(
-        sa.Integer, default=0
-    )
-    video_minutes: so.Mapped[int] = so.mapped_column(
-        sa.Integer, default=0
-    )
-    timed_question_minutes: so.Mapped[int] = so.mapped_column(
-        sa.Integer, default=0
-    )
-    practice_question_minutes: so.Mapped[int] = so.mapped_column(
-        sa.Integer, default=0
-    )
+    planned_minutes: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
+    actual_minutes: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
+    unplanned_minutes: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
+    study_minutes: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
+    review_minutes: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
+    video_minutes: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
+    timed_question_minutes: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
+    practice_question_minutes: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
     educational_question_minutes: so.Mapped[int] = so.mapped_column(
         sa.Integer, default=0
     )
-    exam_question_minutes: so.Mapped[int] = so.mapped_column(
-        sa.Integer, default=0
-    )
+    exam_question_minutes: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
     question_blocks_executed_count: so.Mapped[int] = so.mapped_column(
         sa.Integer, default=0
     )
@@ -304,14 +266,12 @@ class BlockQuestionResultModel(BaseModel):
     block_id: so.Mapped[UUID] = so.mapped_column(
         sa.Uuid(as_uuid=True), primary_key=True
     )
-    student_id: so.Mapped[domain.UserId] = so.mapped_column(
-        sa.Uuid(as_uuid=True)
-    )
+    student_id: so.Mapped[domain.UserId] = so.mapped_column(sa.Uuid(as_uuid=True))
     date: so.Mapped[dt.date] = so.mapped_column(sa.Date)
-    catalog_id: so.Mapped[domain.CatalogId] = so.mapped_column(
-        sa.Uuid(as_uuid=True)
+    catalog_id: so.Mapped[domain.CatalogId] = so.mapped_column(sa.Uuid(as_uuid=True))
+    question_mode: so.Mapped[domain.TelemetryQuestionMode] = so.mapped_column(
+        sa.Enum(domain.TelemetryQuestionMode)
     )
-    question_mode: so.Mapped[str] = so.mapped_column(sa.String(32))
     created_at: so.Mapped[datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
@@ -321,17 +281,36 @@ class BlockQuestionResultModel(BaseModel):
         server_default=sa.func.now(),
         onupdate=sa.func.now(),
     )
-    attempted_count: so.Mapped[int] = so.mapped_column(
-        sa.Integer, default=0
+    attempted_count: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
+    correct_count: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
+    wrong_count: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
+    unanswered_count: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
+
+
+class CompletedExamProjectionModel(BaseModel):
+    __tablename__ = "insight_completed_exams"
+    __table_args__ = (
+        sa.Index(
+            "ix_insight_completed_exams_student_date",
+            "student_id",
+            sa.text("exam_date DESC"),
+            sa.text("exam_analysis_id DESC"),
+        ),
     )
-    correct_count: so.Mapped[int] = so.mapped_column(
-        sa.Integer, default=0
+
+    exam_analysis_id: so.Mapped[domain.ExamAnalysisId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), primary_key=True
     )
-    wrong_count: so.Mapped[int] = so.mapped_column(
-        sa.Integer, default=0
+    student_id: so.Mapped[domain.UserId] = so.mapped_column(sa.Uuid(as_uuid=True))
+    exam_title: so.Mapped[str] = so.mapped_column(sa.String(128))
+    exam_date: so.Mapped[dt.date] = so.mapped_column(sa.Date)
+    subjects: so.Mapped[list[domain.CompletedExamSubjectDict]] = so.mapped_column(
+        JSONB,
+        server_default=sa.text("'[]'::jsonb"),
     )
-    unanswered_count: so.Mapped[int] = so.mapped_column(
-        sa.Integer, default=0
+    created_at: so.Mapped[datetime] = so.mapped_column(
+        sa.DateTime(timezone=True),
+        server_default=sa.func.now(),
     )
 
 
@@ -349,33 +328,3 @@ class EventReceiptModel(BaseModel):
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
     )
-
-
-class CompletedExamProjectionModel(BaseModel):
-    __tablename__ = "insight_completed_exams"
-    __table_args__ = (
-        sa.Index(
-            "ix_insight_completed_exams_student_date",
-            "student_id",
-            sa.text("exam_date DESC"),
-            sa.text("exam_analysis_id DESC"),
-        ),
-    )
-
-    exam_analysis_id: so.Mapped[domain.ExamAnalysisId] = so.mapped_column(
-        sa.Uuid(as_uuid=True), primary_key=True
-    )
-    student_id: so.Mapped[domain.UserId] = so.mapped_column(
-        sa.Uuid(as_uuid=True)
-    )
-    exam_title: so.Mapped[str] = so.mapped_column(sa.String(128))
-    exam_date: so.Mapped[dt.date] = so.mapped_column(sa.Date)
-    subjects: so.Mapped[list[domain.CompletedExamSubjectDict]] = so.mapped_column(
-        JSONB,
-        server_default=sa.text("'[]'::jsonb"),
-    )
-    created_at: so.Mapped[datetime] = so.mapped_column(
-        sa.DateTime(timezone=True),
-        server_default=sa.func.now(),
-    )
-

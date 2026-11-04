@@ -896,11 +896,11 @@ def test_report_generation_deterministic_distribution_and_tie_breaking() -> None
     assert summary["questions_requiring_analysis"] == 7
 
     reasons = report["reason_distribution"]
-    assert reasons[domain.QuestionReason.SOLVING_OR_CALCULATION_ERROR.value] == 2
-    assert reasons[domain.QuestionReason.HESITATION_BETWEEN_OPTIONS.value] == 2
-    assert reasons[domain.QuestionReason.NOT_STUDIED.value] == 1
-    assert reasons[domain.QuestionReason.POOR_TIME_MANAGEMENT.value] == 1
-    assert reasons[domain.QuestionReason.STRESS_OR_ANXIETY.value] == 1
+    assert reasons[domain.QuestionReason.SOLVING_OR_CALCULATION_ERROR] == 2
+    assert reasons[domain.QuestionReason.HESITATION_BETWEEN_OPTIONS] == 2
+    assert reasons[domain.QuestionReason.NOT_STUDIED] == 1
+    assert reasons[domain.QuestionReason.POOR_TIME_MANAGEMENT] == 1
+    assert reasons[domain.QuestionReason.STRESS_OR_ANXIETY] == 1
 
     # Topic distribution:
     topics = report["topic_distribution"]

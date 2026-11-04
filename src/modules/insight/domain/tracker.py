@@ -76,12 +76,13 @@ class StudentPrescription:
     pattern_id: types.PatternTrackerId
     prescription_type: types.PrescriptionType
     target_catalog_id: types.CatalogId
-    target_block_count: int
-    current_completed_count: int
+    target_minutes: int
+    current_completed_minutes: int
     compliance_status: types.ComplianceStatus
     outcome_status: types.OutcomeStatus
     created_at: datetime
     updated_at: datetime
+    evaluated_at: datetime | None
 
     def __init__(
         self,
@@ -91,14 +92,15 @@ class StudentPrescription:
         pattern_id: types.PatternTrackerId,
         prescription_type: types.PrescriptionType,
         target_catalog_id: types.CatalogId,
-        target_block_count: int,
-        current_completed_count: int,
+        target_minutes: int,
+        current_completed_minutes: int,
         compliance_status: types.ComplianceStatus,
         outcome_status: types.OutcomeStatus,
         created_at: datetime,
         updated_at: datetime,
+        evaluated_at: datetime | None = None,
     ) -> None:
-        if target_block_count <= 0:
+        if target_minutes <= 0:
             raise errors.InvalidPrescriptionTargetError()
 
         self.id = id
@@ -106,22 +108,54 @@ class StudentPrescription:
         self.pattern_id = pattern_id
         self.prescription_type = prescription_type
         self.target_catalog_id = target_catalog_id
-        self.target_block_count = target_block_count
-        self.current_completed_count = current_completed_count
+        self.target_minutes = target_minutes
+        self.current_completed_minutes = current_completed_minutes
         self.compliance_status = compliance_status
         self.outcome_status = outcome_status
         self.created_at = created_at
         self.updated_at = updated_at
+        self.evaluated_at = evaluated_at
 
-    def increment_progress(self, at: datetime) -> None:
+    def increment_progress(self, minutes: int, at: datetime) -> None:
         if self.compliance_status is not types.ComplianceStatus.PENDING:
             return
 
-        self.current_completed_count += 1
+        self.current_completed_minutes += minutes
         self.updated_at = at
 
-        if self.current_completed_count >= self.target_block_count:
+        if self.current_completed_minutes >= self.target_minutes:
             self.compliance_status = types.ComplianceStatus.COMPLIED
+
+    def evaluate_compliance(self, at: datetime) -> None:
+        if self.compliance_status is not types.ComplianceStatus.PENDING:
+            return
+
+        self.evaluated_at = at
+        self.updated_at = at
+        if self.current_completed_minutes == 0:
+            self.compliance_status = types.ComplianceStatus.IGNORED
+        elif self.current_completed_minutes < self.target_minutes:
+            self.compliance_status = types.ComplianceStatus.PARTIALLY_COMPLIED
+        else:
+            self.compliance_status = types.ComplianceStatus.COMPLIED
+
+    def evaluate_outcome(self, *, is_improved: bool, at: datetime) -> None:
+        if self.outcome_status is not types.OutcomeStatus.PENDING:
+            return
+
+        self.outcome_status = (
+            types.OutcomeStatus.IMPROVED
+            if is_improved
+            else types.OutcomeStatus.UNRESOLVED
+        )
+        self.evaluated_at = at
+        self.updated_at = at
+
+    def cancel(self, at: datetime) -> None:
+        if self.compliance_status is types.ComplianceStatus.PENDING:
+            self.compliance_status = types.ComplianceStatus.IGNORED
+            self.evaluated_at = at
+            self.updated_at = at
 
 
 class StudentHabitLedger(AggregateRoot):
@@ -198,7 +232,7 @@ class StudentHabitLedger(AggregateRoot):
         pattern_id: types.PatternTrackerId,
         prescription_type: types.PrescriptionType,
         target_catalog_id: types.CatalogId,
-        target_block_count: int,
+        target_minutes: int,
         at: datetime,
     ) -> StudentPrescription:
         prescription = StudentPrescription(
@@ -207,8 +241,8 @@ class StudentHabitLedger(AggregateRoot):
             pattern_id=pattern_id,
             prescription_type=prescription_type,
             target_catalog_id=target_catalog_id,
-            target_block_count=target_block_count,
-            current_completed_count=0,
+            target_minutes=target_minutes,
+            current_completed_minutes=0,
             compliance_status=types.ComplianceStatus.PENDING,
             outcome_status=types.OutcomeStatus.PENDING,
             created_at=at,
@@ -222,6 +256,7 @@ class StudentHabitLedger(AggregateRoot):
         self,
         *,
         target_catalog_id: types.CatalogId,
+        minutes: int,
         at: datetime,
     ) -> bool:
         updated = False
@@ -230,10 +265,18 @@ class StudentHabitLedger(AggregateRoot):
                 p.target_catalog_id == target_catalog_id
                 and p.compliance_status is types.ComplianceStatus.PENDING
             ):
-                p.increment_progress(at)
+                p.increment_progress(minutes, at)
                 updated = True
 
         return updated
+
+    def close_expired_prescriptions(self, at: datetime) -> list[StudentPrescription]:
+        expired: list[StudentPrescription] = []
+        for p in self._prescriptions:
+            if p.compliance_status is types.ComplianceStatus.PENDING:
+                p.evaluate_compliance(at)
+                expired.append(p)
+        return expired
 
     def record_exam_analysis_nudge(
         self,

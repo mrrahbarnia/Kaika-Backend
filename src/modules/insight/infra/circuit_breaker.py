@@ -264,10 +264,6 @@ class MultiKeyCircuitBreaker:
 
     def _find_key(self, api_key: str) -> KeyCircuitState | None:
         for k in self._keys:
-            if (
-                k.api_key == api_key
-                or k.name == api_key
-                or k.raw_entry == api_key
-            ):
+            if k.api_key == api_key or k.name == api_key or k.raw_entry == api_key:
                 return k
         return None

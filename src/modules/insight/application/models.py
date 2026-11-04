@@ -117,7 +117,7 @@ class PrescriptionDetailView:
     pattern_id: domain.PatternTrackerId
     prescription_type: domain.PrescriptionType
     target_catalog_id: domain.CatalogId
-    target_block_count: int
-    current_completed_count: int
+    target_minutes: int
+    current_completed_minutes: int
     compliance_status: domain.ComplianceStatus
     outcome_status: domain.OutcomeStatus

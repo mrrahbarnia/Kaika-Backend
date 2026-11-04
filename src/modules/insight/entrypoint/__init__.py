@@ -6,4 +6,3 @@ __all__: list[str] = [
     "run_scheduler",
     "run_worker",
 ]
-

@@ -23,4 +23,3 @@ class StudentProfileNotFound(InsightApplicationError):
 
 class LLMSynthesisError(InsightApplicationError):
     default_message = "failed to synthesize report narrative"
-

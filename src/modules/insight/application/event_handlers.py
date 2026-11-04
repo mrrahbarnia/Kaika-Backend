@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from uuid6 import uuid7
 
 from src.modules.events import (
@@ -84,6 +86,7 @@ async def handle_study_block_session_completed(
                 student_id=student_id,
                 catalog_id=catalog_id,
                 prescription_type=prescription_type,
+                minutes=duration,
             )
 
 
@@ -177,3 +180,37 @@ async def handle_exam_analysis_completed(
             exam_date=exam_date,
             subjects=subjects_data,
         )
+
+        # Evaluate clinical outcomes for active/pending prescriptions on tested subjects
+        student_id = domain.UserId(event.student_id)
+        for s in subjects_data:
+            cat_id = domain.CatalogId(UUID(str(s["subject_id"])))
+            reasons = s["reasons_count"]
+
+            has_poor_time = reasons.get("POOR_TIME_MANAGEMENT", 0) > 0
+            await repo.evaluate_prescription_outcome(
+                session,
+                student_id=student_id,
+                catalog_id=cat_id,
+                prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+                is_improved=not has_poor_time,
+                at=event.occurred_at,
+            )
+            await repo.evaluate_prescription_outcome(
+                session,
+                student_id=student_id,
+                catalog_id=cat_id,
+                prescription_type=domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
+                is_improved=not has_poor_time,
+                at=event.occurred_at,
+            )
+
+            has_forgotten = reasons.get("FORGOTTEN", 0) > 0
+            await repo.evaluate_prescription_outcome(
+                session,
+                student_id=student_id,
+                catalog_id=cat_id,
+                prescription_type=domain.PrescriptionType.INCREASE_REVIEW_DOSAGE,
+                is_improved=not has_forgotten,
+                at=event.occurred_at,
+            )
