@@ -87,7 +87,11 @@ def get_standard_pace_seconds(
 
     if grade_ordinal is not None:
         for (g, t, kw), pace in SEMANTIC_CURRICULUM_PACE_MAP.items():
-            if g == grade_ordinal and (t is None or t == track_code) and kw in normalized_subj:
+            if (
+                g == grade_ordinal
+                and (t is None or t == track_code)
+                and kw in normalized_subj
+            ):
                 return pace
 
     for kw, pace in SUBJECT_KEYWORD_FALLBACK_PACE.items():
@@ -147,7 +151,9 @@ def evaluate_speed_deficit(
 
     # 2. Foundational Mastery Gate: < 50% accuracy in EDUCATIONAL blocks
     if habit_summary is not None and habit_summary.educational_attempted >= 10:
-        edu_acc = habit_summary.educational_correct / habit_summary.educational_attempted
+        edu_acc = (
+            habit_summary.educational_correct / habit_summary.educational_attempted
+        )
         if edu_acc < 0.50:
             student_acc = round(edu_acc * 100, 1)
             recommended_acc = 70.0
@@ -166,7 +172,10 @@ def evaluate_speed_deficit(
                     student_value=student_acc,
                     recommended_value=recommended_acc,
                     unit="PERCENT",
-                    labels=("درصد پاسخ درست شما در تست آموزشی", "حداقل درصد تسلط پیشنهادی"),
+                    labels=(
+                        "درصد پاسخ درست شما در تست آموزشی",
+                        "حداقل درصد تسلط پیشنهادی",
+                    ),
                     data_points=(student_acc, recommended_acc),
                 ),
                 prescription_type=types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,

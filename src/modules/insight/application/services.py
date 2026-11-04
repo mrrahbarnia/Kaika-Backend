@@ -298,20 +298,23 @@ class InsightWorkerService:
         results = await asyncio.gather(*[_process_one(rid) for rid in claimed_ids])
         return sum(1 for r in results if r)
 
-    async def synthesize_report_narrative(
+    async def prepare_report_signals(
         self,
-        command: models.SynthesizeReportNarrativeCommand,
-    ) -> None:
+        report_id: domain.InsightReportId,
+        *,
+        claim: bool = False,
+    ) -> models.PreparedReportSignals:
         now = self._clock()
 
         # --- Phase 1: Read & Claim Transaction (< 5ms) ---
         async with self._session_maker.begin() as session:
-            report = await self._repo.get_by_id(session, id=command.report_id)
+            report = await self._repo.get_by_id(session, id=report_id)
             if report is None:
                 raise errors.ReportNotFound()
 
-            report.begin_synthesizing(now)
-            await self._repo.update_report(session, report=report)
+            if claim:
+                report.begin_synthesizing(now)
+                await self._repo.update_report(session, report=report)
 
             # Hydrate telemetry snapshots for evaluation
             habits = await self._repo.get_period_telemetry(
@@ -386,7 +389,7 @@ class InsightWorkerService:
 
         # End of Phase 1 transaction - connection released back to pool!
 
-        # --- Phase 2: Async Computation & External LLM I/O (Zero DB Locks) ---
+        # --- Phase 2: Async Signal Evaluation & Section Construction ---
         catalog_snapshots = domain.hydrate_catalog_snapshots(
             (e.exam_title, e.exam_analysis_id, e.subjects) for e in exam_records
         )
@@ -411,6 +414,9 @@ class InsightWorkerService:
         pattern_occurrences: dict[tuple[domain.PatternType, domain.CatalogId], int] = {
             k: p.occurrences_count for k, p in pattern_lookup.items()
         }
+        pattern_ids: dict[
+            tuple[domain.PatternType, domain.CatalogId], domain.PatternTrackerId
+        ] = {k: p.id for k, p in pattern_lookup.items()}
 
         sections_list = domain.build_report_sections(
             curated_signals,
@@ -418,15 +424,35 @@ class InsightWorkerService:
             catalog_names=catalog_names,
         )
 
-        # Build prompt and call narrative synthesizer
-        user_prompt = prompt_builder.build_narrative_user_prompt(
+        return models.PreparedReportSignals(
+            report=report,
             student_name=student_name,
-            period_start=report.period_start_date,
-            period_end=report.period_end_date,
-            sections=tuple(sections_list),
-            has_habit_telemetry=report.has_habit_telemetry,
             exam_titles=exam_titles,
             catalog_names=catalog_names,
+            detected_signals=detected_signals,
+            curated_signals=curated_signals,
+            sections=sections_list,
+            existing_pattern_occurrences=pattern_occurrences,
+            existing_pattern_ids=pattern_ids,
+        )
+
+    async def synthesize_report_narrative(
+        self,
+        command: models.SynthesizeReportNarrativeCommand,
+    ) -> None:
+        now = self._clock()
+
+        prepared = await self.prepare_report_signals(command.report_id, claim=True)
+
+        # Build prompt and call narrative synthesizer (Zero DB connections held)
+        user_prompt = prompt_builder.build_narrative_user_prompt(
+            student_name=prepared.student_name,
+            period_start=prepared.report.period_start_date,
+            period_end=prepared.report.period_end_date,
+            sections=tuple(prepared.sections),
+            has_habit_telemetry=prepared.report.has_habit_telemetry,
+            exam_titles=prepared.exam_titles,
+            catalog_names=prepared.catalog_names,
         )
         synth_result = await self._synthesizer.synthesize(
             system_prompt=prompt_builder.SYSTEM_PROMPT,
@@ -438,10 +464,10 @@ class InsightWorkerService:
             s.section_id: s.narrative for s in synth_result.sections
         }
         structured_payload = domain.assemble_structured_report(
-            sections=sections_list,
+            sections=prepared.sections,
             general_narrative=synth_result.general_narrative,
             section_narratives=section_narratives,
-            has_habit_telemetry=report.has_habit_telemetry,
+            has_habit_telemetry=prepared.report.has_habit_telemetry,
         )
 
         # --- Phase 3: Short Atomic Write Transaction (< 5ms) ---
@@ -475,10 +501,10 @@ class InsightWorkerService:
                     is domain.ConfidenceLevel.CONFIRMED
                     else domain.PatternStatus.EMERGING
                 )
-                existing_pat = pattern_lookup.get(pattern_key)
+                existing_pat_id = prepared.existing_pattern_ids.get(pattern_key)
                 pattern_id = (
-                    existing_pat.id
-                    if existing_pat is not None
+                    existing_pat_id
+                    if existing_pat_id is not None
                     else domain.PatternTrackerId(uuid7())
                 )
                 await self._repo.upsert_pattern(

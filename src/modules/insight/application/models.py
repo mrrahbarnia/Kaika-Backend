@@ -33,6 +33,21 @@ class SynthesizeReportNarrativeCommand:
 
 
 @dataclass(frozen=True, kw_only=True)
+class PreparedReportSignals:
+    report: domain.InsightReport
+    student_name: str
+    exam_titles: tuple[str, ...]
+    catalog_names: dict[domain.CatalogId, tuple[str, str | None]]
+    detected_signals: list[domain.EvaluatedSignal]
+    curated_signals: list[domain.EvaluatedSignal]
+    sections: list[domain.InsightReportSection]
+    existing_pattern_occurrences: dict[tuple[domain.PatternType, domain.CatalogId], int]
+    existing_pattern_ids: dict[
+        tuple[domain.PatternType, domain.CatalogId], domain.PatternTrackerId
+    ]
+
+
+@dataclass(frozen=True, kw_only=True)
 class CounselorDecisionCommand:
     report_id: domain.InsightReportId
     counselor_id: domain.UserId

@@ -136,7 +136,7 @@ class HabitTelemetrySnapshot:
 
 @dataclass(frozen=True, kw_only=True)
 class QuestionModeMetricsSnapshot:
-    question_mode: str
+    question_mode: TelemetryQuestionMode
     attempted_count: int
     correct_count: int
     wrong_count: int

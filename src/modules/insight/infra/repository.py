@@ -246,7 +246,7 @@ class BlockQuestionResultRecord:
     student_id: domain.UserId
     date: dt.date
     catalog_id: domain.CatalogId
-    question_mode: str
+    question_mode: domain.TelemetryQuestionMode
     attempted_count: int
     correct_count: int
     wrong_count: int
@@ -1040,7 +1040,7 @@ class PostgresInsightRepository:
         student_id: domain.UserId,
         date: dt.date,
         catalog_id: domain.CatalogId,
-        question_mode: str,
+        question_mode: domain.TelemetryQuestionMode,
         attempted_count: int,
         correct_count: int,
         wrong_count: int,
@@ -1054,7 +1054,7 @@ class PostgresInsightRepository:
                     BlockQuestionResultModel.student_id: student_id,
                     BlockQuestionResultModel.date: date,
                     BlockQuestionResultModel.catalog_id: catalog_id,
-                    BlockQuestionResultModel.question_mode: question_mode,
+                    BlockQuestionResultModel.question_mode: question_mode.value,
                     BlockQuestionResultModel.attempted_count: attempted_count,
                     BlockQuestionResultModel.correct_count: correct_count,
                     BlockQuestionResultModel.wrong_count: wrong_count,
@@ -1066,7 +1066,7 @@ class PostgresInsightRepository:
                 set_={
                     BlockQuestionResultModel.date: date,
                     BlockQuestionResultModel.catalog_id: catalog_id,
-                    BlockQuestionResultModel.question_mode: question_mode,
+                    BlockQuestionResultModel.question_mode: question_mode.value,
                     BlockQuestionResultModel.attempted_count: attempted_count,
                     BlockQuestionResultModel.correct_count: correct_count,
                     BlockQuestionResultModel.wrong_count: wrong_count,
@@ -1113,7 +1113,7 @@ class PostgresInsightRepository:
         rows = result.tuples().all()
         return [
             domain.QuestionModeMetricsSnapshot(
-                question_mode=str(row[0]),
+                question_mode=domain.TelemetryQuestionMode(str(row[0]).lower()),
                 attempted_count=int(row[1] or 0),
                 correct_count=int(row[2] or 0),
                 wrong_count=int(row[3] or 0),
@@ -1232,7 +1232,7 @@ class PostgresInsightRepository:
         cat_reports: dict[domain.CatalogId, CatalogBlockReportStatsDict] = {}
         for row in r_res.tuples().all():
             cid = row[0]
-            mode = str(row[1]).lower()
+            mode = domain.TelemetryQuestionMode(str(row[1]).lower())
             rep_blocks = int(row[2] or 0)
             att = int(row[3] or 0)
             corr = int(row[4] or 0)
@@ -1247,10 +1247,14 @@ class PostgresInsightRepository:
                 },
             )
             stats["reported_blocks"] += rep_blocks
-            if mode == "educational":
+            if mode is domain.TelemetryQuestionMode.EDUCATIONAL:
                 stats["educational_attempted"] += att
                 stats["educational_correct"] += corr
-            elif mode in ("timed", "practice", "exam"):
+            elif mode in (
+                domain.TelemetryQuestionMode.TIMED,
+                domain.TelemetryQuestionMode.PRACTICE,
+                domain.TelemetryQuestionMode.EXAM,
+            ):
                 stats["relevant_attempted"] += att
 
         all_catalog_ids = set(telemetry_map.keys()) | set(cat_reports.keys())

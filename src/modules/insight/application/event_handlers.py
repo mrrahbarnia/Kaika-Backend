@@ -145,7 +145,7 @@ async def handle_question_report_submitted(
             student_id=domain.UserId(event.student_id),
             date=event.plan_date,
             catalog_id=domain.CatalogId(event.catalog_id),
-            question_mode=event.question_mode.value,
+            question_mode=domain.TelemetryQuestionMode(event.question_mode.value),
             attempted_count=event.actual_question_count,
             correct_count=event.correct_question_count,
             wrong_count=event.wrong_question_count,
