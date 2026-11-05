@@ -9,9 +9,11 @@ Kaika is implemented as a modular monolith with explicit bounded contexts. Prefe
 - `docs/modules/identity.md` defines the Identity bounded context and is the reference mapping of the standard business-module structure.
 - `docs/modules/study.md` defines the Study bounded context.
 - `docs/modules/gamification.md` defines the Gamification bounded context.
+- `docs/modules/insight.md` defines the Insight bounded context.
 - `docs/modules/events.md` is the authoritative specification and usage guide for the Outbox, event registry, delivery workflow, retries, replay, and worker.
 - If code and an approved module specification disagree, report the conflict instead of silently changing the rule.
 - Keep detailed business rules in module documentation rather than expanding this file with duplicate domain descriptions.
+- Whenever business logic is added, modified, or extended (especially regarding heuristic evaluation, pattern detection, telemetry metrics, prescription lifecycles, or pedagogical strategies), synchronously update `docs/insight_business_strategy.md` (in addition to `docs/modules/insight.md`) to maintain strict alignment between implementation and business strategy documentation.
 
 ### Module boundaries
 
@@ -123,6 +125,7 @@ src/modules/<module>/
 - E2E tests must use Testcontainers with the exact PostgreSQL and Redis image versions pinned in `docker-compose.yml`, apply the real Alembic chain, exercise the real HTTP application and Outbox consumer, and mock only an unavailable external delivery boundary such as an SMS provider. Docker unavailability must fail clearly rather than silently substituting mocks.
 - Test duplicate delivery/idempotency and boundary conditions for every concurrency-sensitive rule through domain or E2E coverage as appropriate.
 - Do not recreate `tests/events` unless the project owner explicitly requests Events tests.
+- Never execute live LLM API calls, evaluation scripts, or tests that consume real external AI tokens/credits without explicit prior allowance from the project owner. In automated tests and evaluations, default strictly to offline mocks, dry-runs, or unit harnesses; request explicit authorization before initiating any live call to an external AI model.
 - If implementation and `docs/modules/<module>.md` disagree, stop and report the conflict; do not silently redefine the module contract.
 
 ### PostgreSQL and persistence infrastructure

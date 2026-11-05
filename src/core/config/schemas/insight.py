@@ -1,7 +1,8 @@
 import json
 from contextlib import suppress
+from typing import Self, cast
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -10,12 +11,19 @@ class Insight(BaseSettings):
     LEASE_SECONDS: float = Field(gt=0)
     MAX_CONCURRENCY: int = Field(gt=0)
     POLL_INTERVAL_SECONDS: float = Field(gt=0)
-    DEFAULT_LLM_PROVIDER: str = Field(default="openai")
-    DEFAULT_LLM_MODEL: str = Field(default="gpt-4o-mini")
-    OPENAI_MODEL: str = Field(default="gpt-4o-mini")
-    GEMINI_MODEL: str = Field(default="gemini-1.5-flash")
-    ANTHROPIC_MODEL: str = Field(default="claude-3-5-sonnet-latest")
-    LLM_API_KEYS: list[str]
+
+    LLM_PROVIDER: str = Field(default="openai")
+    LLM_MODEL: str = Field(default="gpt-4o-mini")
+    LLM_BASE_URL: str | None = Field(default=None)
+    LLM_API_KEY: str | None = Field(default=None)
+    LLM_API_KEYS: list[str] = Field(default_factory=list)
+
+    @field_validator("LLM_BASE_URL")
+    @classmethod
+    def clean_base_url(cls, v: str | None) -> str | None:
+        if v and v.strip():
+            return v.strip()
+        return None
 
     @field_validator("LLM_API_KEYS", mode="before")
     @classmethod
@@ -26,22 +34,27 @@ class Insight(BaseSettings):
                 with suppress(json.JSONDecodeError, ValueError, TypeError):
                     data: object = json.loads(text)
                     if isinstance(data, list):
-                        json_result: list[str] = []
-                        data_items: list[object] = data
-                        for item in data_items:
-                            cleaned = str(item).strip()
-                            if cleaned:
-                                json_result.append(cleaned)
-                        return json_result
+                        items = cast(list[object], data)
+                        return [
+                            cleaned
+                            for item in items
+                            if (cleaned := str(item).strip())
+                        ]
             return [k.strip() for k in text.split(",") if k.strip()]
 
         if isinstance(v, list):
-            list_result: list[str] = []
-            v_items: list[object] = v
-            for item in v_items:
-                cleaned = str(item).strip()
-                if cleaned:
-                    list_result.append(cleaned)
-            return list_result
+            items = cast(list[object], v)
+            return [
+                cleaned
+                for item in items
+                if (cleaned := str(item).strip())
+            ]
 
         return []
+
+    @model_validator(mode="after")
+    def resolve_api_keys(self) -> Self:
+        api_key = self.LLM_API_KEY
+        if not self.LLM_API_KEYS and api_key and api_key.strip():
+            object.__setattr__(self, "LLM_API_KEYS", [api_key.strip()])
+        return self

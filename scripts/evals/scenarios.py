@@ -6,18 +6,10 @@ from src.modules.insight import domain
 from src.modules.insight.domain import types
 
 # Fixed catalog IDs for testing
-CATALOG_CHEM_KINETICS = domain.CatalogId(
-    UUID("0192e2b0-77a1-7991-8812-111111111111")
-)
-CATALOG_BIO_DIGESTION = domain.CatalogId(
-    UUID("0192e2b0-77a1-7991-8812-222222222222")
-)
-CATALOG_MATH_TRIG = domain.CatalogId(
-    UUID("0192e2b0-77a1-7991-8812-333333333333")
-)
-CATALOG_PHYS_DYNAMICS = domain.CatalogId(
-    UUID("0192e2b0-77a1-7991-8812-444444444444")
-)
+CATALOG_CHEM_KINETICS = domain.CatalogId(UUID("0192e2b0-77a1-7991-8812-111111111111"))
+CATALOG_BIO_DIGESTION = domain.CatalogId(UUID("0192e2b0-77a1-7991-8812-222222222222"))
+CATALOG_MATH_TRIG = domain.CatalogId(UUID("0192e2b0-77a1-7991-8812-333333333333"))
+CATALOG_PHYS_DYNAMICS = domain.CatalogId(UUID("0192e2b0-77a1-7991-8812-444444444444"))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -77,7 +69,7 @@ def create_scenarios() -> dict[str, EvalScenario]:
             confidence_level=types.ConfidenceLevel.CONFIRMED,
             repetition_count=2,
             action_text="اضافه کردن ۱ باکس تست زمان‌دار ۳۰ دقیقه‌ای به برنامه هفتگی در درس شیمی",
-            target_block_count=2,
+            target_minutes=60,
         ),
     )
 
@@ -114,7 +106,7 @@ def create_scenarios() -> dict[str, EvalScenario]:
             confidence_level=types.ConfidenceLevel.CONFIRMED,
             repetition_count=2,
             action_text="اختصاص یک بازه مرور فعال ۴۸ تا ۷۲ ساعت قبل از آزمون بعدی در درس زیست‌شناسی",
-            target_block_count=1,
+            target_minutes=45,
         ),
     )
 
@@ -161,7 +153,7 @@ def create_scenarios() -> dict[str, EvalScenario]:
                 recommended_value=30.0,
                 mark_impact=-15.0,
                 stability=types.PatternStability.ISOLATED,
-                triggered_exams=("سنجش جامع پاییز",),
+                triggered_exams=("سنجش ۲ مهر",),
                 clean_exams=(),
                 diagnostic_facts={
                     "unreported_blocks_count": 1,
@@ -174,7 +166,7 @@ def create_scenarios() -> dict[str, EvalScenario]:
             confidence_level=types.ConfidenceLevel.EMERGING,
             repetition_count=1,
             action_text="ثبت دقیق ساعت مطالعه با کرنومتر کایکا و اضافه کردن تست‌های زمان‌دار در مثلثات",
-            target_block_count=1,
+            target_minutes=45,
         ),
     )
 
@@ -229,7 +221,7 @@ def create_scenarios() -> dict[str, EvalScenario]:
             confidence_level=types.ConfidenceLevel.EMERGING,
             repetition_count=1,
             action_text="تثبیت الگوی حل تست فعلی در مبحث دینامیک و تعمیم آن به سایر مباحث فیزیک",
-            target_block_count=0,
+            target_minutes=0,
         ),
     )
 
@@ -290,7 +282,7 @@ def create_scenarios() -> dict[str, EvalScenario]:
             confidence_level=types.ConfidenceLevel.CONFIRMED,
             repetition_count=3,
             action_text="آغاز تست‌های زمان‌دار پلکانی (از ۵ تست ۱۰ دقیقه‌ای تا آزمون کامل)",
-            target_block_count=3,
+            target_minutes=90,
         ),
     )
 
@@ -345,7 +337,7 @@ def create_scenarios() -> dict[str, EvalScenario]:
             confidence_level=types.ConfidenceLevel.CONFIRMED,
             repetition_count=2,
             action_text="تثبیت الگوی موفق آزمون‌های ۱۲ و ۲۶ مهر و تبدیل آن به روتین پایدار با تمرین زمان‌دار",
-            target_block_count=2,
+            target_minutes=60,
         ),
     )
 
@@ -386,4 +378,3 @@ def create_scenarios() -> dict[str, EvalScenario]:
 
 
 ALL_SCENARIOS = create_scenarios()
-

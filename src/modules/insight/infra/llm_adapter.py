@@ -30,9 +30,11 @@ class PydanticAINarrativeSynthesizer:
         circuit_breaker: MultiKeyCircuitBreaker,
         provider_models: dict[str, str] | None = None,
         http_client: httpx2.AsyncClient | None = None,
+        openai_base_url: str | None = None,
     ) -> None:
         self._circuit_breaker = circuit_breaker
         self._provider_models: dict[str, str] = dict(provider_models or {})
+        self._openai_base_url = openai_base_url
         self._http_client = (
             http_client
             if http_client is not None
@@ -71,6 +73,7 @@ class PydanticAINarrativeSynthesizer:
         return OpenAIChatModel(
             model_name,
             provider=OpenAIProvider(
+                base_url=self._openai_base_url,
                 api_key=config.api_key,
                 http_client=self._http_client,
             ),

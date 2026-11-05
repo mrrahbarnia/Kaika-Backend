@@ -32,23 +32,25 @@ def build_insight_worker_service(
 
     circuit_breaker = MultiKeyCircuitBreaker(
         api_keys=keys,
-        default_provider=settings.DEFAULT_LLM_PROVIDER,
-        default_model=settings.DEFAULT_LLM_MODEL,
+        default_provider=settings.LLM_PROVIDER,
+        default_model=settings.LLM_MODEL,
         failure_threshold=3,
         cooldown_seconds=300.0,
         max_acceptable_latency_seconds=20.0,
         slow_threshold=2,
     )
     provider_models: dict[str, str] = {
-        "openai": settings.OPENAI_MODEL,
-        "gemini": settings.GEMINI_MODEL,
-        "google": settings.GEMINI_MODEL,
-        "anthropic": settings.ANTHROPIC_MODEL,
-        "claude": settings.ANTHROPIC_MODEL,
+        settings.LLM_PROVIDER: settings.LLM_MODEL,
+        "openai": settings.LLM_MODEL if settings.LLM_PROVIDER == "openai" else "gpt-4o-mini",
+        "gemini": "gemini-1.5-flash",
+        "google": "gemini-1.5-flash",
+        "anthropic": "claude-3-5-sonnet-latest",
+        "claude": "claude-3-5-sonnet-latest",
     }
     synthesizer = PydanticAINarrativeSynthesizer(
         circuit_breaker=circuit_breaker,
         provider_models=provider_models,
+        openai_base_url=settings.LLM_BASE_URL,
     )
     counselor_lookup = PostgresCounselorAssignmentLookup()
     outbox_writer = OutboxWriter(PostgresEventRepo())

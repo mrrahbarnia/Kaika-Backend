@@ -71,11 +71,14 @@ def extract_api_key(cli_key: str | None) -> str | None:
     env_key = os.environ.get("OPENAI_API_KEY")
     if env_key and env_key.strip():
         return env_key.strip()
+    if ENVS.INSIGHT.LLM_API_KEY and ENVS.INSIGHT.LLM_API_KEY.strip():
+        return ENVS.INSIGHT.LLM_API_KEY.strip()
     for k in ENVS.INSIGHT.LLM_API_KEYS:
-        if "openai" in k.lower() and "dummy" not in k.lower():
-            if ":" in k:
-                return k.split(":", 1)[1]
-            return k
+        if "dummy" in k.lower():
+            continue
+        if ":" in k:
+            return k.split(":", 1)[1].strip()
+        return k.strip()
     return None
 
 
@@ -174,9 +177,7 @@ def print_scenario_report(
         ]
         for label, r in rubrics:
             m = "✅" if r.passed else "⚠️"
-            print(
-                f"   {m} {label} ({r.score * 100:.0f}%): {r.reasoning}"
-            )
+            print(f"   {m} {label} ({r.score * 100:.0f}%): {r.reasoning}")
 
     return all_passed
 
@@ -198,8 +199,13 @@ async def main_async() -> int:
     )
     parser.add_argument(
         "--model",
-        default="gpt-4o-mini",
-        help="Synthesis model name (default: gpt-4o-mini)",
+        default=ENVS.INSIGHT.LLM_MODEL,
+        help=f"Synthesis model name (default: {ENVS.INSIGHT.LLM_MODEL})",
+    )
+    parser.add_argument(
+        "--base-url",
+        default=None,
+        help="Custom OpenAI-compatible base URL (e.g. https://openrouter.ai/api/v1 or https://api.avalai.ir/v1)",
     )
     parser.add_argument(
         "--with-judge",
@@ -230,13 +236,19 @@ async def main_async() -> int:
     synthesizer: PydanticAINarrativeSynthesizer | None = None
     if not args.dry_run and api_key:
         circuit_breaker = MultiKeyCircuitBreaker(
-            api_keys=[f"openai/{args.model}:{api_key}"],
+            api_keys=[api_key],
             default_provider="openai",
             default_model=args.model,
+        )
+        base_url = (
+            args.base_url
+            or os.environ.get("OPENAI_BASE_URL")
+            or ENVS.INSIGHT.LLM_BASE_URL
         )
         synthesizer = PydanticAINarrativeSynthesizer(
             circuit_breaker=circuit_breaker,
             provider_models={"openai": args.model},
+            openai_base_url=base_url,
         )
 
     judge: NarrativeJudge | None = None
@@ -244,9 +256,7 @@ async def main_async() -> int:
         if args.dry_run or not api_key:
             judge = MockNarrativeJudge()
         else:
-            judge = OpenAINarrativeJudge(
-                api_key=api_key, model_name=args.judge_model
-            )
+            judge = OpenAINarrativeJudge(api_key=api_key, model_name=args.judge_model)
 
     scenarios_to_run = (
         list(ALL_SCENARIOS.values())

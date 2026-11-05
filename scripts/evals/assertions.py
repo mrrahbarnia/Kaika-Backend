@@ -51,8 +51,10 @@ def verify_deterministic_assertions(
     )
 
     # 2. Persona & Student Name Check
-    all_text = payload.general_narrative + " " + " ".join(
-        f"{s.narrative} {s.action_text}" for s in payload.sections
+    all_text = (
+        payload.general_narrative
+        + " "
+        + " ".join(f"{s.narrative} {s.action_text}" for s in payload.sections)
     )
 
     name_mentioned = scenario.student_name in all_text
@@ -120,4 +122,3 @@ def verify_deterministic_assertions(
         )
 
     return results
-

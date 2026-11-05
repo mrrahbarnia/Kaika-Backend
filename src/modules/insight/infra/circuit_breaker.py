@@ -40,17 +40,22 @@ class KeyCircuitState:
     ) -> None:
         self.raw_entry = api_key
         provider = default_provider
-        model_name = default_model
+        model_name: str | None = default_model
         clean_key = api_key
 
         if ":" in api_key:
             tag, clean_key = api_key.split(":", 1)
-            if "/" in tag:
+            if "@" in tag:
+                provider_part, model_part = tag.split("@", 1)
+                provider = provider_part.strip().lower()
+                model_name = model_part.strip()
+            elif "/" in tag:
                 provider_part, model_part = tag.split("/", 1)
                 provider = provider_part.strip().lower()
                 model_name = model_part.strip()
             else:
                 provider = tag.strip().lower()
+                model_name = default_model if provider == default_provider else None
 
         self.api_key = clean_key
         self.provider = provider
