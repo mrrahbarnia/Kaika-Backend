@@ -8,6 +8,7 @@ from .speed_deficit import (
     SpeedDeficitDiagnostics,
     SpeedDeficitEvaluator,
     evaluate_speed_deficit,
+    format_prescription_target_text,
     get_standard_pace_seconds,
 )
 from .winning_formula import (
@@ -36,5 +37,6 @@ __all__ = [
     "evaluate_ebbinghaus_decay",
     "evaluate_speed_deficit",
     "evaluate_winning_formula",
+    "format_prescription_target_text",
     "get_standard_pace_seconds",
 ]

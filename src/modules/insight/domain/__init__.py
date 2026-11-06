@@ -21,6 +21,7 @@ from .patterns import (
     evaluate_ebbinghaus_decay,
     evaluate_speed_deficit,
     evaluate_winning_formula,
+    format_prescription_target_text,
     get_standard_pace_seconds,
 )
 from .report import InsightReport
@@ -186,6 +187,7 @@ __all__ = [
     "evaluate_speed_deficit",
     "evaluate_student_cadence",
     "evaluate_winning_formula",
+    "format_prescription_target_text",
     "get_standard_pace_seconds",
     "hydrate_catalog_snapshots",
     "hydrate_subject_snapshots",

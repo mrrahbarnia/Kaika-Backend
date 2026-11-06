@@ -134,6 +134,17 @@ def calculate_prescribed_target_minutes(tier: str, weekly_study_minutes: int) ->
         return max(60, int(round(clamped / 15.0) * 15))
 
 
+def format_prescription_target_text(target_minutes: int) -> str:
+    """Formats prescription dosage text indicating weekly dosage over the 14-day cycle."""
+    weekly = target_minutes / 2
+    if weekly.is_integer():
+        weekly_str = f"{int(weekly)}"
+    else:
+        weekly_str = f"{int(weekly)} الی {int(weekly) + 1}"
+
+    return f"اختصاص {weekly_str} دقیقه در هر هفته (در مجموع {target_minutes} دقیقه برای دو هفته آینده)"
+
+
 def evaluate_speed_deficit(
     subject: types.ExamSubjectSnapshot,
     habit: types.HabitTelemetrySnapshot | None = None,
@@ -205,7 +216,10 @@ def evaluate_speed_deficit(
                             data_points=(student_acc, recommended_acc),
                         ),
                         prescription_type=types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
-                        action_text=f"تمرکز بر حل تست‌های آموزشی بدون زمان جهت تثبیت مفاهیم و الگوهای حل (اختصاص {target_minutes} دقیقه در هفته)",
+                        action_text=(
+                            "تمرکز بر حل تست‌های آموزشی در واحدهای تستی بدون زمان جهت تثبیت مفاهیم و الگوهای حل "
+                            f"({format_prescription_target_text(target_minutes)})"
+                        ),
                         target_minutes=target_minutes,
                         diagnostic_facts=cast(types.DiagnosticFacts, diag_foundational),
                     )
@@ -249,7 +263,10 @@ def evaluate_speed_deficit(
                             data_points=(student_acc, recommended_acc),
                         ),
                         prescription_type=types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
-                        action_text=f"استمرار حل تست‌های آموزشی بدون زمان جهت ارتقای تسلط مفهومی (اختصاص {target_minutes} دقیقه در هفته)",
+                        action_text=(
+                            "استمرار حل تست‌های آموزشی بدون زمان در واحدهای تستی جهت ارتقای تسلط مفهومی "
+                            f"({format_prescription_target_text(target_minutes)})"
+                        ),
                         target_minutes=target_minutes,
                         diagnostic_facts=cast(types.DiagnosticFacts, diag_continue),
                     )
@@ -303,7 +320,10 @@ def evaluate_speed_deficit(
                     data_points=(actual_pace, float(standard_pace)),
                 ),
                 prescription_type=types.PrescriptionType.ADD_TIMED_TESTS,
-                action_text=f"اجرای تست‌های زمان‌دار با ریتم استاندارد ({standard_pace} ثانیه) و تمرین زمان نقصانی (اختصاص {target_minutes} دقیقه در هفته)",
+                action_text=(
+                    f"اجرای تست‌های زمان‌دار در واحدهای تستی با ریتم استاندارد ({standard_pace} ثانیه) و تمرین زمان نقصانی "
+                    f"({format_prescription_target_text(target_minutes)})"
+                ),
                 target_minutes=target_minutes,
                 diagnostic_facts=cast(types.DiagnosticFacts, diag_t1),
             )
@@ -341,7 +361,10 @@ def evaluate_speed_deficit(
                     data_points=(actual_pace, float(standard_pace)),
                 ),
                 prescription_type=types.PrescriptionType.ADD_TIMED_TESTS,
-                action_text=f"کاهش پله‌ای زمان حل تست به سمت {stepped_target} ثانیه و تمرین استراتژی ضربدر و منها (اختصاص {target_minutes} دقیقه در هفته)",
+                action_text=(
+                    f"کاهش پله‌ای زمان حل تست به سمت {stepped_target} ثانیه در واحدهای تستی و تمرین استراتژی ضربدر و منها "
+                    f"({format_prescription_target_text(target_minutes)})"
+                ),
                 target_minutes=target_minutes,
                 diagnostic_facts=cast(types.DiagnosticFacts, diag_t2),
             )
@@ -378,7 +401,10 @@ def evaluate_speed_deficit(
                     data_points=(actual_pace, float(standard_pace)),
                 ),
                 prescription_type=types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
-                action_text=f"حل مجموعه‌های تستی با زمان آزاد برای یادگیری تیپ‌بندی و افزایش سرعت محاسبات (اختصاص {target_minutes} دقیقه در هفته)",
+                action_text=(
+                    "حل مجموعه‌های تستی با زمان آزاد در واحدهای تستی برای یادگیری تیپ‌بندی و افزایش سرعت محاسبات "
+                    f"({format_prescription_target_text(target_minutes)})"
+                ),
                 target_minutes=target_minutes,
                 diagnostic_facts=cast(types.DiagnosticFacts, diag_t3),
             )
@@ -412,7 +438,10 @@ def evaluate_speed_deficit(
             data_points=(0.0, float(standard_pace)),
         ),
         prescription_type=types.PrescriptionType.ADD_TIMED_TESTS,
-        action_text=f"ثبت منظم گزارش آزمونک‌ها و اختصاص {target_minutes} دقیقه در هفته به تست‌های زمان‌دار",
+        action_text=(
+            "ثبت دقیق گزارش واحدهای تستی در برنامه و "
+            f"{format_prescription_target_text(target_minutes)} به تست‌های زمان‌دار"
+        ),
         target_minutes=target_minutes,
         diagnostic_facts=cast(types.DiagnosticFacts, diag_fallback),
     )
