@@ -42,7 +42,9 @@ from .tracker import (
     StudentHabitLedger,
     StudentPattern,
     StudentPrescription,
+    classify_prescription_compliance,
     classify_prescription_outcome,
+    is_prescription_complied,
 )
 from .types import (
     TEHRAN,
@@ -175,6 +177,7 @@ __all__ = [
     "assemble_structured_report",
     "build_report_sections",
     "classify_block_telemetry",
+    "classify_prescription_compliance",
     "classify_prescription_outcome",
     "curate_top_signals",
     "evaluate_directional_deltas",
@@ -186,6 +189,7 @@ __all__ = [
     "get_standard_pace_seconds",
     "hydrate_catalog_snapshots",
     "hydrate_subject_snapshots",
+    "is_prescription_complied",
     "normalize_exam_subjects",
     "resolve_prescription_remedy",
 ]

@@ -352,9 +352,14 @@ class InsightWorkerService:
             cutoff_at = datetime.combine(
                 report.period_start_date, time.min, tzinfo=domain.TEHRAN
             )
-            await self._repo.close_cycle_pending_prescriptions(
-                session, student_id=report.student_id, cutoff_at=cutoff_at
+            stale_prescriptions = (
+                await self._repo.get_pending_prescriptions_before(
+                    session, student_id=report.student_id, cutoff_at=cutoff_at
+                )
             )
+            for p in stale_prescriptions:
+                p.evaluate_compliance(cutoff_at)
+            await self._repo.update_prescriptions(session, stale_prescriptions)
 
             existing_patterns = await self._repo.get_patterns_for_student(
                 session, student_id=report.student_id
@@ -545,8 +550,15 @@ class InsightWorkerService:
                 )
 
                 if sec.recommendation.prescription_type is not None:
-                    await self._repo.supersede_prescriptions_for_pattern(
-                        session, pattern_id=pattern_id, at=now
+                    pending_prescriptions = (
+                        await self._repo.get_pending_prescriptions_for_pattern(
+                            session, pattern_id=pattern_id
+                        )
+                    )
+                    for pr in pending_prescriptions:
+                        pr.evaluate_compliance(now)
+                    await self._repo.update_prescriptions(
+                        session, pending_prescriptions
                     )
                     await self._repo.add_prescription(
                         session,

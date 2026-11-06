@@ -81,13 +81,15 @@ async def handle_study_block_session_completed(
         )
 
         if prescription_type is not None:
-            await repo.increment_prescription_progress(
+            prescriptions = await repo.get_pending_prescriptions_for_remedy(
                 session,
                 student_id=student_id,
                 catalog_id=catalog_id,
                 prescription_type=prescription_type,
-                minutes=duration,
             )
+            for p in prescriptions:
+                p.increment_progress(duration, event.occurred_at)
+            await repo.update_prescriptions(session, prescriptions)
 
 
 @register_handler(StudySessionCompleted)

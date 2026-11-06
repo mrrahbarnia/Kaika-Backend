@@ -86,9 +86,10 @@ Insight translates foreign identifiers from other contexts at its boundaries and
 - `target_catalog_id`: Subject identifier (`CatalogId`).
 - `prescribed_at`: UTC timestamp of prescription.
 - `compliance_status`: Execution tracking state (`ComplianceStatus`):
-  - `PENDING`: Awaiting student's subsequent study plans.
-  - `COMPLIED`: Student scheduled and completed the prescribed blocks in the observation window.
-  - `IGNORED`: Student failed to execute the prescribed blocks.
+  - `PENDING`: Awaiting student's subsequent study plans and sessions.
+  - `COMPLIED`: Student executed $\ge 90\%$ of the prescribed target minutes (`completed_minutes * 10 >= target_minutes * 9`) in the observation window.
+  - `PARTIALLY_COMPLIED`: Student engaged and logged practice toward the prescription but completed $< 90\%$ of the prescribed dosage.
+  - `IGNORED`: Student logged 0 practice minutes toward the prescription.
 - `outcome_status`: Measured impact state (`OutcomeStatus`):
   - `PENDING`: Awaiting the next exam analysis covering this subject.
   - `IMPROVED`: Next exam demonstrated measurable reduction or elimination of the error.

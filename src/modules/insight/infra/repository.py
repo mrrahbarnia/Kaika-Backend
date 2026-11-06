@@ -1,6 +1,7 @@
 import datetime as dt
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, TypedDict
 from uuid import UUID
 
@@ -271,6 +272,26 @@ class CatalogBlockReportStatsDict(TypedDict):
     relevant_correct: int
     total_attempted: int
     total_correct: int
+
+
+def _map_to_domain_prescription(
+    model: StudentPrescriptionModel,
+    catalog_id: domain.CatalogId,
+) -> domain.StudentPrescription:
+    return domain.StudentPrescription(
+        id=model.id,
+        student_id=model.student_id,
+        pattern_id=model.pattern_id,
+        prescription_type=model.prescription_type,
+        target_catalog_id=catalog_id,
+        target_minutes=model.target_minutes,
+        current_completed_minutes=model.current_completed_minutes,
+        compliance_status=model.compliance_status,
+        outcome_status=model.outcome_status,
+        created_at=model.prescribed_at,
+        updated_at=model.prescribed_at,
+        evaluated_at=model.evaluated_at,
+    )
 
 
 class PostgresInsightRepository:
@@ -815,6 +836,51 @@ class PostgresInsightRepository:
         )
         await session.execute(stmt)
 
+    async def update_prescriptions(
+        self,
+        session: AsyncSession,
+        prescriptions: Sequence[domain.StudentPrescription],
+    ) -> None:
+        for p in prescriptions:
+            stmt = (
+                sa.update(StudentPrescriptionModel)
+                .where(StudentPrescriptionModel.id == p.id)
+                .values(
+                    {
+                        StudentPrescriptionModel.current_completed_minutes: p.current_completed_minutes,
+                        StudentPrescriptionModel.compliance_status: p.compliance_status,
+                        StudentPrescriptionModel.evaluated_at: p.evaluated_at,
+                    }
+                )
+            )
+            await session.execute(stmt)
+
+    async def get_pending_prescriptions_for_remedy(
+        self,
+        session: AsyncSession,
+        *,
+        student_id: domain.UserId,
+        catalog_id: domain.CatalogId,
+        prescription_type: domain.PrescriptionType,
+    ) -> list[domain.StudentPrescription]:
+        stmt = (
+            sa.select(StudentPrescriptionModel)
+            .select_from(StudentPrescriptionModel)
+            .join(
+                StudentPatternModel,
+                StudentPatternModel.id == StudentPrescriptionModel.pattern_id,
+            )
+            .where(
+                StudentPrescriptionModel.student_id == student_id,
+                StudentPatternModel.catalog_id == catalog_id,
+                StudentPrescriptionModel.prescription_type == prescription_type,
+                StudentPrescriptionModel.compliance_status
+                == domain.ComplianceStatus.PENDING,
+            )
+        )
+        models = (await session.execute(stmt)).scalars().all()
+        return [_map_to_domain_prescription(m, catalog_id) for m in models]
+
     async def increment_prescription_progress(
         self,
         session: AsyncSession,
@@ -823,45 +889,18 @@ class PostgresInsightRepository:
         catalog_id: domain.CatalogId,
         prescription_type: domain.PrescriptionType,
         minutes: int,
+        at: datetime | None = None,
     ) -> None:
-        subquery = (
-            sa.select(StudentPatternModel.id)
-            .where(
-                StudentPatternModel.student_id == student_id,
-                StudentPatternModel.catalog_id == catalog_id,
-            )
-            .scalar_subquery()
+        occurred_at = at if at is not None else datetime.now(UTC)
+        prescriptions = await self.get_pending_prescriptions_for_remedy(
+            session,
+            student_id=student_id,
+            catalog_id=catalog_id,
+            prescription_type=prescription_type,
         )
-        stmt = (
-            sa.update(StudentPrescriptionModel)
-            .where(
-                StudentPrescriptionModel.student_id == student_id,
-                StudentPrescriptionModel.pattern_id == subquery,
-                StudentPrescriptionModel.prescription_type == prescription_type,
-                StudentPrescriptionModel.compliance_status
-                == domain.ComplianceStatus.PENDING,
-            )
-            .values(
-                {
-                    StudentPrescriptionModel.current_completed_minutes: (
-                        StudentPrescriptionModel.current_completed_minutes + minutes
-                    ),
-                    StudentPrescriptionModel.compliance_status: sa.cast(
-                        sa.case(
-                            (
-                                StudentPrescriptionModel.current_completed_minutes
-                                + minutes
-                                >= StudentPrescriptionModel.target_minutes,
-                                domain.ComplianceStatus.COMPLIED.name,
-                            ),
-                            else_=domain.ComplianceStatus.PENDING.name,
-                        ),
-                        sa.Enum(domain.ComplianceStatus),
-                    ),
-                }
-            )
-        )
-        await session.execute(stmt)
+        for p in prescriptions:
+            p.increment_progress(minutes, occurred_at)
+        await self.update_prescriptions(session, prescriptions)
 
     async def get_active_prescriptions(
         self,
@@ -871,6 +910,7 @@ class PostgresInsightRepository:
     ) -> list[StudentPrescriptionRecord]:
         stmt = (
             sa.select(StudentPrescriptionModel)
+            .select_from(StudentPrescriptionModel)
             .join(
                 StudentPatternModel,
                 StudentPrescriptionModel.pattern_id == StudentPatternModel.id,
@@ -965,6 +1005,54 @@ class PostgresInsightRepository:
             for m in models
         ]
 
+    async def get_pending_prescriptions_before(
+        self,
+        session: AsyncSession,
+        *,
+        student_id: domain.UserId,
+        cutoff_at: datetime,
+    ) -> list[domain.StudentPrescription]:
+        stmt = (
+            sa.select(StudentPrescriptionModel, StudentPatternModel.catalog_id)
+            .select_from(StudentPrescriptionModel)
+            .join(
+                StudentPatternModel,
+                StudentPatternModel.id == StudentPrescriptionModel.pattern_id,
+            )
+            .where(
+                StudentPrescriptionModel.student_id == student_id,
+                StudentPrescriptionModel.compliance_status
+                == domain.ComplianceStatus.PENDING,
+                StudentPrescriptionModel.prescribed_at < cutoff_at,
+            )
+        )
+        rows = (await session.execute(stmt)).tuples().all()
+
+        return [_map_to_domain_prescription(model, cat_id) for model, cat_id in rows]
+
+    async def get_pending_prescriptions_for_pattern(
+        self,
+        session: AsyncSession,
+        *,
+        pattern_id: domain.PatternTrackerId,
+    ) -> list[domain.StudentPrescription]:
+        stmt = (
+            sa.select(StudentPrescriptionModel, StudentPatternModel.catalog_id)
+            .select_from(StudentPrescriptionModel)
+            .join(
+                StudentPatternModel,
+                StudentPatternModel.id == StudentPrescriptionModel.pattern_id,
+            )
+            .where(
+                StudentPrescriptionModel.pattern_id == pattern_id,
+                StudentPrescriptionModel.compliance_status
+                == domain.ComplianceStatus.PENDING,
+            )
+        )
+        rows = (await session.execute(stmt)).tuples().all()
+
+        return [_map_to_domain_prescription(model, cat_id) for model, cat_id in rows]
+
     async def close_cycle_pending_prescriptions(
         self,
         session: AsyncSession,
@@ -972,36 +1060,13 @@ class PostgresInsightRepository:
         student_id: domain.UserId,
         cutoff_at: datetime,
     ) -> None:
-        stmt = (
-            sa.update(StudentPrescriptionModel)
-            .where(
-                StudentPrescriptionModel.student_id == student_id,
-                StudentPrescriptionModel.compliance_status
-                == domain.ComplianceStatus.PENDING,
-                StudentPrescriptionModel.prescribed_at < cutoff_at,
-            )
-            .values(
-                {
-                    StudentPrescriptionModel.compliance_status: sa.cast(
-                        sa.case(
-                            (
-                                StudentPrescriptionModel.current_completed_minutes == 0,
-                                domain.ComplianceStatus.IGNORED.name,
-                            ),
-                            (
-                                StudentPrescriptionModel.current_completed_minutes
-                                < StudentPrescriptionModel.target_minutes,
-                                domain.ComplianceStatus.PARTIALLY_COMPLIED.name,
-                            ),
-                            else_=domain.ComplianceStatus.COMPLIED.name,
-                        ),
-                        sa.Enum(domain.ComplianceStatus),
-                    ),
-                    StudentPrescriptionModel.evaluated_at: cutoff_at,
-                }
-            )
+        prescriptions = await self.get_pending_prescriptions_before(
+            session, student_id=student_id, cutoff_at=cutoff_at
         )
-        await session.execute(stmt)
+        for p in prescriptions:
+            p.evaluate_compliance(cutoff_at)
+
+        await self.update_prescriptions(session, prescriptions)
 
     async def supersede_prescriptions_for_pattern(
         self,
@@ -1010,35 +1075,12 @@ class PostgresInsightRepository:
         pattern_id: domain.PatternTrackerId,
         at: datetime,
     ) -> None:
-        stmt = (
-            sa.update(StudentPrescriptionModel)
-            .where(
-                StudentPrescriptionModel.pattern_id == pattern_id,
-                StudentPrescriptionModel.compliance_status
-                == domain.ComplianceStatus.PENDING,
-            )
-            .values(
-                {
-                    StudentPrescriptionModel.compliance_status: sa.cast(
-                        sa.case(
-                            (
-                                StudentPrescriptionModel.current_completed_minutes == 0,
-                                domain.ComplianceStatus.IGNORED.name,
-                            ),
-                            (
-                                StudentPrescriptionModel.current_completed_minutes
-                                < StudentPrescriptionModel.target_minutes,
-                                domain.ComplianceStatus.PARTIALLY_COMPLIED.name,
-                            ),
-                            else_=domain.ComplianceStatus.COMPLIED.name,
-                        ),
-                        sa.Enum(domain.ComplianceStatus),
-                    ),
-                    StudentPrescriptionModel.evaluated_at: at,
-                }
-            )
+        prescriptions = await self.get_pending_prescriptions_for_pattern(
+            session, pattern_id=pattern_id
         )
-        await session.execute(stmt)
+        for p in prescriptions:
+            p.evaluate_compliance(at)
+        await self.update_prescriptions(session, prescriptions)
 
     async def cancel_prescriptions_for_report(
         self,

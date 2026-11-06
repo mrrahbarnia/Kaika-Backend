@@ -123,8 +123,12 @@ class StudentPrescription:
         self.current_completed_minutes += minutes
         self.updated_at = at
 
-        if self.current_completed_minutes >= self.target_minutes:
+        if is_prescription_complied(
+            completed_minutes=self.current_completed_minutes,
+            target_minutes=self.target_minutes,
+        ):
             self.compliance_status = types.ComplianceStatus.COMPLIED
+            self.evaluated_at = at
 
     def evaluate_compliance(self, at: datetime) -> None:
         if self.compliance_status is not types.ComplianceStatus.PENDING:
@@ -132,12 +136,10 @@ class StudentPrescription:
 
         self.evaluated_at = at
         self.updated_at = at
-        if self.current_completed_minutes == 0:
-            self.compliance_status = types.ComplianceStatus.IGNORED
-        elif self.current_completed_minutes < self.target_minutes:
-            self.compliance_status = types.ComplianceStatus.PARTIALLY_COMPLIED
-        else:
-            self.compliance_status = types.ComplianceStatus.COMPLIED
+        self.compliance_status = classify_prescription_compliance(
+            completed_minutes=self.current_completed_minutes,
+            target_minutes=self.target_minutes,
+        )
 
     def evaluate_outcome(
         self,
@@ -296,6 +298,34 @@ class StudentHabitLedger(AggregateRoot):
                 occurred_at=at,
             )
         )
+
+
+def is_prescription_complied(
+    *,
+    completed_minutes: int,
+    target_minutes: int,
+) -> bool:
+    if target_minutes <= 0:
+        return True
+
+    return completed_minutes * 10 >= target_minutes * 9
+
+
+def classify_prescription_compliance(
+    *,
+    completed_minutes: int,
+    target_minutes: int,
+) -> types.ComplianceStatus:
+    if completed_minutes <= 0:
+        return types.ComplianceStatus.IGNORED
+
+    if is_prescription_complied(
+        completed_minutes=completed_minutes,
+        target_minutes=target_minutes,
+    ):
+        return types.ComplianceStatus.COMPLIED
+
+    return types.ComplianceStatus.PARTIALLY_COMPLIED
 
 
 def classify_prescription_outcome(

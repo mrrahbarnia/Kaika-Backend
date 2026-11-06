@@ -41,7 +41,7 @@ from .support import (
 def test_prescription_becomes_inactive_when_target_minutes_complied(
     insight_containers: ContainerEndpoints,
 ) -> None:
-    """Scenario 1: Prescription becomes inactive when prescribed target minutes are fully satisfied.
+    """Scenario 1: Prescription becomes inactive when therapeutic dosage threshold (90% target) is complied with.
 
     Clinical Transition Rationale:
     ------------------------------
@@ -52,11 +52,11 @@ def test_prescription_becomes_inactive_when_target_minutes_complied(
          `current_completed_minutes = 0`.
     2. Telemetry Ingestion & Incremental Progress:
        - The student logs an initial timed test study block of 40 minutes.
-       - Progress accumulates: `current_completed_minutes = 40 < 60`, remaining `PENDING`.
-       - The student executes a second timed test block of 25 minutes.
-       - Total minutes reached: 65 minutes (>= 60 minutes target threshold).
+       - Progress accumulates: `current_completed_minutes = 40 < 54` (90% therapeutic dosage), remaining `PENDING`.
+       - The student executes a second timed test block of 14 minutes.
+       - Total minutes reached: 54 minutes (>= 90% therapeutic threshold of 60 minutes target, despite 54 < 60).
     3. Inactivation Trigger & Invariants:
-       - Once `current_completed_minutes >= target_minutes`, `compliance_status` transitions
+       - Once `current_completed_minutes * 10 >= target_minutes * 9`, `compliance_status` transitions
          automatically to `ComplianceStatus.COMPLIED`.
        - The prescription is considered clinically and architecturally *inactive for execution*:
          a. It is no longer returned in `get_active_prescriptions`.
@@ -146,7 +146,7 @@ def test_prescription_becomes_inactive_when_target_minutes_complied(
                 assert rec_40.current_completed_minutes == 40
                 assert rec_40.compliance_status is domain.ComplianceStatus.PENDING
 
-            # 3. Second study block: 25 minutes (40 + 25 = 65 >= 60 -> COMPLIED)
+            # 3. Second study block: 14 minutes (40 + 14 = 54 >= 54 [90% of 60] -> COMPLIED, despite 54 < 60)
             ev2 = study_planning_domain.StudyBlockSessionCompleted(
                 session_id=study_planning_domain.SessionId(uuid4()),
                 plan_id=study_planning_domain.PlanId(uuid4()),
@@ -156,7 +156,7 @@ def test_prescription_becomes_inactive_when_target_minutes_complied(
                 catalog_id=study_planning_domain.CatalogId(math_catalog_id),
                 block_kind=study_planning_domain.BlockKind.QUESTIONS,
                 question_mode=study_planning_domain.QuestionMode.TIMED,
-                duration_minutes=25,
+                duration_minutes=14,
                 occurred_at=now + timedelta(minutes=10),
             )
             await event_handlers.handle_study_block_session_completed(ev2, context)
@@ -166,7 +166,7 @@ def test_prescription_becomes_inactive_when_target_minutes_complied(
                     session, prescription_id=prescription_id
                 )
                 assert rec_complied is not None
-                assert rec_complied.current_completed_minutes == 65
+                assert rec_complied.current_completed_minutes == 54
                 assert (
                     rec_complied.compliance_status is domain.ComplianceStatus.COMPLIED
                 )
@@ -197,7 +197,7 @@ def test_prescription_becomes_inactive_when_target_minutes_complied(
                     session, prescription_id=prescription_id
                 )
                 assert rec_final is not None
-                assert rec_final.current_completed_minutes == 65
+                assert rec_final.current_completed_minutes == 54
                 assert rec_final.compliance_status is domain.ComplianceStatus.COMPLIED
 
             await redis_client.aclose()
@@ -356,8 +356,8 @@ def test_prescription_becomes_inactive_partially_complied_on_cycle_expiration(
        - Student had prescription `ADD_TIMED_TESTS` targeting 60 minutes.
        - Student logged 25 minutes during the 14-day observation window (incomplete).
     2. Cadence Expiration & Inactivation:
-       - The observation cycle closed before reaching the 60-minute goal.
-       - Because progress was non-zero but below target (0 < 25 < 60), the prescription
+       - The observation cycle closed before reaching the 90% therapeutic threshold (54 minutes).
+       - Because progress was non-zero but below therapeutic threshold (0 < 25 < 54), the prescription
          transitions to `ComplianceStatus.PARTIALLY_COMPLIED` and `evaluated_at` is stamped.
     3. Inactivity Invariants:
        - The prior partial attempt is finalized so subsequent study sessions in the new period
