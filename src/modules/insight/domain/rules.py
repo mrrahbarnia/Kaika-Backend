@@ -106,6 +106,7 @@ def curate_top_signals(
         cat_info = catalog_names.get(sig.catalog_id) if catalog_names else None
         subject_name = cat_info[0] if cat_info else None
         weight = get_subject_konkur_weight(subject_name, grade_ordinal, track_code)
+
         return sig.mark_impact * weight
 
     bottlenecks.sort(key=bottleneck_priority, reverse=True)

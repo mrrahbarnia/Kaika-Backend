@@ -33,6 +33,7 @@ from src.modules.learning_directory.infra import (
     PostgresCurriculumLookup,
     get_bundled_directory_manifests,
 )
+from src.modules.learning_directory.infra.db_models import CatalogItemModel
 
 
 @dataclass(frozen=True)
@@ -247,3 +248,24 @@ def make_api_service(
         counselor_lookup=PostgresCounselorAssignmentLookup(),
         clock=lambda: clock,
     )
+
+
+async def seed_biology_subject(
+    session: AsyncSession,
+    *,
+    at: datetime,
+) -> domain.CatalogId:
+    biology_id = directory_domain.CatalogItemId(uuid4())
+    values: dict[Any, Any] = {
+        CatalogItemModel.id: biology_id,
+        CatalogItemModel.parent_id: None,
+        CatalogItemModel.name: "زیست‌شناسی",
+        CatalogItemModel.item_type: directory_domain.CatalogItemType.SUBJECT,
+        CatalogItemModel.is_active: True,
+        CatalogItemModel.created_at: at,
+        CatalogItemModel.updated_at: at,
+        CatalogItemModel.deleted_at: None,
+    }
+    await session.execute(sa.insert(CatalogItemModel).values(values))
+    return domain.CatalogId(biology_id)
+

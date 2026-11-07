@@ -1,0 +1,191 @@
+"""Tests for StudentPrescription lifecycle, compliance tracking, and pattern resolution."""
+
+from uuid import uuid4
+
+from src.modules.insight import domain
+
+from .support import NOW
+
+
+def test_pattern_2_strike_confirmation() -> None:
+    student_id = domain.UserId(uuid4())
+    ledger_id = domain.StudentHabitLedgerId(uuid4())
+    ledger = domain.StudentHabitLedger(id=ledger_id, student_id=student_id)
+
+    cat_id = domain.CatalogId(uuid4())
+
+    # Strike 1: EMERGING
+    p1 = ledger.register_pattern_occurrence(
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    assert p1.status is domain.PatternStatus.EMERGING
+    assert p1.occurrences_count == 1
+
+    # Strike 2: CONFIRMED
+    p2 = ledger.register_pattern_occurrence(
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    assert p2 is p1
+    assert p2.status is domain.PatternStatus.CONFIRMED
+    assert p2.occurrences_count == 2
+
+
+def test_pattern_2_clean_exam_resolution() -> None:
+    student_id = domain.UserId(uuid4())
+    ledger_id = domain.StudentHabitLedgerId(uuid4())
+    ledger = domain.StudentHabitLedger(id=ledger_id, student_id=student_id)
+
+    cat_id = domain.CatalogId(uuid4())
+
+    # Create confirmed pattern
+    p = ledger.register_pattern_occurrence(
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    p.register_occurrence(NOW)
+    assert p.occurrences_count == 2
+
+    # Clean exam 1 -> still not resolved
+    resolved = ledger.record_clean_exam(
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    assert not resolved
+    assert p.consecutive_clean_count == 1
+
+    # Clean exam 2 -> RESOLVED!
+    resolved = ledger.record_clean_exam(
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    assert resolved
+    assert p.status is domain.PatternStatus.RESOLVED
+    assert p.consecutive_clean_count == 2
+
+
+def test_prescription_compliance_progress() -> None:
+    student_id = domain.UserId(uuid4())
+    ledger_id = domain.StudentHabitLedgerId(uuid4())
+    ledger = domain.StudentHabitLedger(id=ledger_id, student_id=student_id)
+
+    cat_id = domain.CatalogId(uuid4())
+    pattern_id = domain.PatternTrackerId(uuid4())
+
+    prescription: domain.StudentPrescription = ledger.add_prescription(
+        pattern_id=pattern_id,
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        target_catalog_id=cat_id,
+        target_minutes=90,
+        at=NOW,
+    )
+
+    assert prescription.target_minutes == 90
+    assert prescription.current_completed_minutes == 0
+
+    # Step 1: 45 minutes completed
+    ledger.increment_prescription_progress(target_catalog_id=cat_id, minutes=45, at=NOW)
+    assert prescription.current_completed_minutes == 45
+
+    # Step 2: another 45 minutes -> 90 reached -> COMPLIED!
+    ledger.increment_prescription_progress(target_catalog_id=cat_id, minutes=45, at=NOW)
+    assert prescription.current_completed_minutes == 90
+    assert prescription.compliance_status is domain.ComplianceStatus.COMPLIED
+
+
+def test_prescription_lifecycle_domain_transitions() -> None:
+    student_id = domain.UserId(uuid4())
+    cat_id = domain.CatalogId(uuid4())
+    pat_id = domain.PatternTrackerId(uuid4())
+
+    # Case 1: Evaluate compliance with 0 minutes -> IGNORED
+    p1 = domain.StudentPrescription(
+        id=domain.PrescriptionId(uuid4()),
+        student_id=student_id,
+        pattern_id=pat_id,
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        target_catalog_id=cat_id,
+        target_minutes=60,
+        current_completed_minutes=0,
+        compliance_status=domain.ComplianceStatus.PENDING,
+        outcome_status=domain.OutcomeStatus.PENDING,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    p1.evaluate_compliance(NOW)
+    assert p1.compliance_status is domain.ComplianceStatus.IGNORED
+    assert p1.evaluated_at == NOW
+
+    # Case 2: Evaluate compliance with partial minutes -> PARTIALLY_COMPLIED
+    p2 = domain.StudentPrescription(
+        id=domain.PrescriptionId(uuid4()),
+        student_id=student_id,
+        pattern_id=pat_id,
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        target_catalog_id=cat_id,
+        target_minutes=60,
+        current_completed_minutes=30,
+        compliance_status=domain.ComplianceStatus.PENDING,
+        outcome_status=domain.OutcomeStatus.PENDING,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    p2.evaluate_compliance(NOW)
+    assert p2.compliance_status is domain.ComplianceStatus.PARTIALLY_COMPLIED
+    assert p2.evaluated_at == NOW
+
+    # Case 3: Outcome evaluation -> IMPROVED, PARTIALLY_IMPROVED, and UNRESOLVED
+    p2.evaluate_outcome(status=domain.OutcomeStatus.IMPROVED, at=NOW)
+    assert p2.outcome_status is domain.OutcomeStatus.IMPROVED
+
+    p1.evaluate_outcome(status=domain.OutcomeStatus.UNRESOLVED, at=NOW)
+    assert p1.outcome_status is domain.OutcomeStatus.UNRESOLVED
+
+    # Case 4: classify_prescription_outcome policy
+    assert (
+        domain.classify_prescription_outcome(
+            previous_error_count=7, current_error_count=0
+        )
+        is domain.OutcomeStatus.IMPROVED
+    )
+    assert (
+        domain.classify_prescription_outcome(
+            previous_error_count=7, current_error_count=2
+        )
+        is domain.OutcomeStatus.PARTIALLY_IMPROVED
+    )
+    assert (
+        domain.classify_prescription_outcome(
+            previous_error_count=7, current_error_count=7
+        )
+        is domain.OutcomeStatus.UNRESOLVED
+    )
+    assert (
+        domain.classify_prescription_outcome(
+            previous_error_count=None, current_error_count=3
+        )
+        is domain.OutcomeStatus.UNRESOLVED
+    )
+
+    # Case 4: Cancel -> IGNORED
+    p3 = domain.StudentPrescription(
+        id=domain.PrescriptionId(uuid4()),
+        student_id=student_id,
+        pattern_id=pat_id,
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        target_catalog_id=cat_id,
+        target_minutes=60,
+        current_completed_minutes=0,
+        compliance_status=domain.ComplianceStatus.PENDING,
+        outcome_status=domain.OutcomeStatus.PENDING,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    p3.cancel(NOW)
+    assert p3.compliance_status is domain.ComplianceStatus.IGNORED
