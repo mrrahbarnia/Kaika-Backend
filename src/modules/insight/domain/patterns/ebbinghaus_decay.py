@@ -1,4 +1,5 @@
 import datetime as dt
+from collections.abc import Sequence
 from typing import TypedDict, cast
 
 from .. import types
@@ -60,6 +61,7 @@ def evaluate_ebbinghaus_decay(
     habit: types.HabitTelemetrySnapshot | None = None,
     *,
     subject_name: str | None = None,
+    pending_prescriptions: Sequence[types.PrescriptionType] = (),
     weekly_study_minutes: int = 0,
     weekly_variance_detected: bool = False,
     variance_note: str | None = None,
@@ -139,6 +141,7 @@ def evaluate_ebbinghaus_decay(
             ),
             data_points=(student_val, recommended_val),
         )
+        prescription_type = types.PrescriptionType.INCREASE_REVIEW_DOSAGE
 
     # Clinical Scenario B: Premature review / temporal decay (pre_exam_ratio < 0.25)
     elif (pre_exam_ratio is None) or (pre_exam_ratio < 0.25):
@@ -161,6 +164,7 @@ def evaluate_ebbinghaus_decay(
             ),
             data_points=(student_pct, recommended_pct),
         )
+        prescription_type = types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
 
     # Clinical Scenario C: Passive review illusion (high review & timely, but forgotten errors dominant)
     else:
@@ -180,6 +184,7 @@ def evaluate_ebbinghaus_decay(
             labels=("دقایق مرور ثبت‌شده شما", "حداقل زمان مرور مورد نیاز"),
             data_points=(student_val, recommended_val),
         )
+        prescription_type = types.PrescriptionType.INCREASE_REVIEW_DOSAGE
 
     # Pure, honest count of questions lost on the exam
     mark_impact = float(forgotten_errors)
@@ -202,7 +207,7 @@ def evaluate_ebbinghaus_decay(
         mark_impact=mark_impact,
         headline=headline,
         chart=chart,
-        prescription_type=types.PrescriptionType.INCREASE_REVIEW_DOSAGE,
+        prescription_type=prescription_type,
         action_text=action_text,
         target_minutes=prescribed_target_minutes,
         diagnostic_facts=cast(types.DiagnosticFacts, diag),
@@ -220,11 +225,11 @@ class EbbinghausDecayEvaluator:
             subject=ctx.snapshot,
             habit=ctx.habit,
             subject_name=ctx.subject_name,
+            pending_prescriptions=ctx.pending_prescriptions,
             weekly_study_minutes=ctx.subject_weekly_minutes,
             weekly_variance_detected=ctx.weekly_variance_detected,
             variance_note=ctx.variance_note,
         )
-        return EvaluationOutcome(signal=sig, is_clean=forgotten == 0)
         return EvaluationOutcome(signal=sig, is_clean=forgotten == 0)
 
 

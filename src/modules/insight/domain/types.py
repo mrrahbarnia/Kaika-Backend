@@ -47,6 +47,7 @@ class PrescriptionType(StrEnum):
     ADD_TIMED_TESTS = auto()
     INCREASE_REVIEW_DOSAGE = auto()
     STRENGTHEN_FOUNDATIONAL_PRACTICE = auto()
+    ANCHOR_PRE_EXAM_REVIEW = auto()
 
 
 class ComplianceStatus(StrEnum):

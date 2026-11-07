@@ -45,16 +45,27 @@ class StudentPattern:
         self.resolved_at = resolved_at
 
     def register_occurrence(self, at: datetime) -> None:
-        if self.status is types.PatternStatus.RESOLVED:
-            raise errors.PatternAlreadyResolvedError()
-
         self.occurrences_count += 1
         self.consecutive_clean_count = 0
         self.last_detected_at = at
 
-        # 2-strike escalation
-        if self.status is types.PatternStatus.EMERGING and self.occurrences_count >= 2:
+        if self.status is types.PatternStatus.RESOLVED:
             self.status = types.PatternStatus.CONFIRMED
+            self.resolved_at = None
+        elif self.status is types.PatternStatus.EMERGING and self.occurrences_count >= 2:
+            self.status = types.PatternStatus.CONFIRMED
+
+    def reactivate(
+        self,
+        at: datetime,
+        *,
+        status: types.PatternStatus = types.PatternStatus.CONFIRMED,
+    ) -> None:
+        self.occurrences_count += 1
+        self.consecutive_clean_count = 0
+        self.last_detected_at = at
+        self.status = status
+        self.resolved_at = None
 
     def record_clean_exam(self, at: datetime) -> bool:
         if self.status is types.PatternStatus.RESOLVED:
@@ -196,7 +207,7 @@ class StudentHabitLedger(AggregateRoot):
     ) -> StudentPattern:
         key = (pattern_type, catalog_id)
         existing = self._patterns.get(key)
-        if existing is not None and existing.status is not types.PatternStatus.RESOLVED:
+        if existing is not None:
             existing.register_occurrence(at)
             return existing
 

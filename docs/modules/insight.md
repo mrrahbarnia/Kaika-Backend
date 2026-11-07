@@ -67,8 +67,9 @@ Insight translates foreign identifiers from other contexts at its boundaries and
 - `status`: Lifecycle state of the pattern (`PatternStatus`):
   - `EMERGING`: Detected once in recent history.
   - `CONFIRMED`: Detected multiple times across the student's lifetime exam history.
-  - `RESOLVED`: Cured by the student; not detected in recent exams following compliance.
+  - `RESOLVED`: Cured by the student; not detected in recent exams following compliance (2 consecutive clean exams).
   - `DISMISSED`: Dismissed by counselor intervention.
+  - *Relapse Reactivation:* If a previously `RESOLVED` pattern is re-detected in a subsequent exam, the master tracker preserves its stable identity (`PatternTrackerId`), reactivates to `CONFIRMED`, increments cumulative lifetime `occurrences_count`, and resets `resolved_at` to `None`.
 - `occurrences_count`: Total lifetime detections of this pattern for this subject.
 - `first_detected_at`: UTC timestamp of the first occurrence.
 - `last_detected_at`: UTC timestamp of the most recent occurrence.
@@ -83,6 +84,8 @@ Insight translates foreign identifiers from other contexts at its boundaries and
 - `prescription_type`: Actionable remedy (`PrescriptionType`):
   - `ADD_TIMED_TESTS`: Add timed test-solving blocks.
   - `INCREASE_REVIEW_DOSAGE`: Increase pre-exam review volume/frequency.
+  - `STRENGTHEN_FOUNDATIONAL_PRACTICE`: Consolidate conceptual understanding through untimed practice blocks.
+  - `ANCHOR_PRE_EXAM_REVIEW`: Shift review study units to the 48–72 hour window immediately preceding the exam.
 - `target_catalog_id`: Subject identifier (`CatalogId`).
 - `prescribed_at`: UTC timestamp of prescription.
 - `compliance_status`: Execution tracking state (`ComplianceStatus`):
@@ -156,11 +159,11 @@ The engine evaluates telemetry through deterministic heuristics curated from exp
   - *Case B (Premature Review / Temporal Decay - `prior_7d_review_minutes >= standard_dosage` but `pre_exam_ratio < 0.25`):*
     - *Diagnosis:* Reviews were conducted too far in advance, allowing neural pathways to decay before exam day.
     - *Headline:* «فاصله زمانی زیاد آخرین مرور تا روز آزمون و محو الگوها»
-    - *Prescription:* Shift review study units to the 48–72 hour window prior to the exam.
+    - *Prescription:* `ANCHOR_PRE_EXAM_REVIEW` — Shift review study units to the 48–72 hour window prior to the exam (`انتقال واحدهای مطالعاتی مرور به ۴۸ تا ۷۲ ساعت قبل از آزمون`). Compliance is verified when pre-exam review minutes are registered within the 72h window preceding an exam analysis.
   - *Case C (Passive Review Illusion - `prior_7d_review_minutes >= standard_dosage` and `pre_exam_ratio >= 0.25`):*
     - *Diagnosis:* Adequate and timely review logged, yet forgotten errors persist. Indicates passive re-reading and illusion of competence rather than cognitive retrieval.
     - *Headline:* «نیاز به تغییر روش مرور از روخوانی به بازیابی فعال»
-    - *Prescription:* Transition from passive re-reading to active retrieval practice (self-testing, covering notes).
+    - *Prescription:* `INCREASE_REVIEW_DOSAGE` — Transition from passive re-reading to active retrieval practice (self-testing, covering notes). Mechanical dosage tracking continues under review volume while qualitative coaching guides technique shift, with clinical validation evaluated via next-exam `OutcomeStatus`.
 - **Raw Display Impact vs. Curation Weighting:**
   - `mark_impact` in `EvaluatedSignal` is set strictly to raw question loss (`float(forgotten_errors)` for Ebbinghaus Decay and `float(time_management_errors)` for Speed Deficit), ensuring transparent unweighted numbers on `EvidenceCard`.
   - In `curate_top_signals`, Grade 12 candidates are prioritized using official Konkur weights (`GRADE_12_KONKUR_WEIGHTS`) based on `track_code` (e.g. Biology 12, Chemistry 9, Math 7 for Experimental Track), while Grades 10 and 11 use uniform 1.0 weights.

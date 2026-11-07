@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, TypedDict
 from uuid import UUID
 
@@ -901,6 +901,26 @@ class PostgresInsightRepository:
             p.increment_progress(minutes, occurred_at)
         await self.update_prescriptions(session, prescriptions)
 
+    async def get_pre_exam_review_minutes(
+        self,
+        session: AsyncSession,
+        *,
+        student_id: domain.UserId,
+        catalog_id: domain.CatalogId,
+        exam_date: date,
+        window_days: int = 3,
+    ) -> int:
+        start_date = exam_date - timedelta(days=window_days)
+        stmt = sa.select(
+            sa.func.coalesce(sa.func.sum(DailyTelemetryModel.review_minutes), 0)
+        ).where(
+            DailyTelemetryModel.student_id == student_id,
+            DailyTelemetryModel.catalog_id == catalog_id,
+            DailyTelemetryModel.date >= start_date,
+            DailyTelemetryModel.date <= exam_date,
+        )
+        return int(await session.scalar(stmt) or 0)
+
     async def get_active_prescriptions(
         self,
         session: AsyncSession,
@@ -1150,9 +1170,7 @@ class PostgresInsightRepository:
             .where(*conditions)
             .values(
                 {
-                    StudentPrescriptionModel.outcome_status: sa.cast(
-                        outcome_status.name, sa.Enum(domain.OutcomeStatus)
-                    ),
+                    StudentPrescriptionModel.outcome_status: outcome_status,
                     StudentPrescriptionModel.evaluated_at: at,
                 }
             )
@@ -1334,19 +1352,16 @@ class PostgresInsightRepository:
             + DailyTelemetryModel.exam_question_minutes
         ).label("total_study_minutes")
 
-        daily_stmt = (
-            sa.select(
-                DailyTelemetryModel.catalog_id,
-                DailyTelemetryModel.date,
-                DailyTelemetryModel.review_minutes,
-                total_daily_study_expr,
-            ).where(
-                DailyTelemetryModel.student_id == student_id,
-                DailyTelemetryModel.date >= start_date,
-                DailyTelemetryModel.date <= end_date,
-                (DailyTelemetryModel.review_minutes > 0)
-                | (total_daily_study_expr > 0),
-            )
+        daily_stmt = sa.select(
+            DailyTelemetryModel.catalog_id,
+            DailyTelemetryModel.date,
+            DailyTelemetryModel.review_minutes,
+            total_daily_study_expr,
+        ).where(
+            DailyTelemetryModel.student_id == student_id,
+            DailyTelemetryModel.date >= start_date,
+            DailyTelemetryModel.date <= end_date,
+            (DailyTelemetryModel.review_minutes > 0) | (total_daily_study_expr > 0),
         )
         daily_result = await session.execute(daily_stmt)
         daily_rows = daily_result.tuples().all()

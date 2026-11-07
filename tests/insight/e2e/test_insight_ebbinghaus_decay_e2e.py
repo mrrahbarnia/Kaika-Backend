@@ -302,7 +302,7 @@ def test_ebbinghaus_decay_premature_review_temporal_decay(
 
     Prescription Recommendation Rationale:
     --------------------------------------
-    1. Prescribed Remedy: `PrescriptionType.INCREASE_REVIEW_DOSAGE`.
+    1. Prescribed Remedy: `PrescriptionType.ANCHOR_PRE_EXAM_REVIEW`.
     2. Target: 60 minutes (`target_minutes = 60`).
     3. Action Text (Computational Discipline):
        "انتقال واحدهای مطالعاتی مرور به ۴۸ تا ۷۲ ساعت قبل از آزمون و بازخوانی فرمول‌ها (اختصاص 30 دقیقه در هر هفته (در مجموع 60 دقیقه برای دو هفته آینده))"
@@ -422,7 +422,7 @@ def test_ebbinghaus_decay_premature_review_temporal_decay(
             )
             assert sig.category is domain.InsightCategory.BOTTLENECK
             assert (
-                sig.prescription_type is domain.PrescriptionType.INCREASE_REVIEW_DOSAGE
+                sig.prescription_type is domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
             )
             assert (
                 sig.headline == "فاصله زمانی زیاد آخرین مرور تا روز آزمون و محو الگوها"

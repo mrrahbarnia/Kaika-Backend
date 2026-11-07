@@ -242,3 +242,30 @@ async def handle_exam_analysis_completed(
                 outcome_status=review_outcome,
                 at=event.occurred_at,
             )
+            await repo.evaluate_prescription_outcome(
+                session,
+                student_id=student_id,
+                catalog_id=cat_id,
+                prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
+                outcome_status=review_outcome,
+                at=event.occurred_at,
+            )
+
+            # Credit pre-exam review minutes toward ANCHOR_PRE_EXAM_REVIEW prescriptions
+            pre_exam_rev_mins = await repo.get_pre_exam_review_minutes(
+                session,
+                student_id=student_id,
+                catalog_id=cat_id,
+                exam_date=exam_date,
+                window_days=3,
+            )
+            if pre_exam_rev_mins > 0:
+                await repo.increment_prescription_progress(
+                    session,
+                    student_id=student_id,
+                    catalog_id=cat_id,
+                    prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
+                    minutes=pre_exam_rev_mins,
+                    at=event.occurred_at,
+                )
+

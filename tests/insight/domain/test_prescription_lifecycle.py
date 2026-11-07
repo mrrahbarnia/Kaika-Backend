@@ -70,6 +70,64 @@ def test_pattern_2_clean_exam_resolution() -> None:
     assert p.consecutive_clean_count == 2
 
 
+def test_pattern_resolved_relapse_reactivation() -> None:
+    student_id = domain.UserId(uuid4())
+    ledger_id = domain.StudentHabitLedgerId(uuid4())
+    ledger = domain.StudentHabitLedger(id=ledger_id, student_id=student_id)
+
+    cat_id = domain.CatalogId(uuid4())
+
+    # Create pattern and escalate to CONFIRMED
+    p = ledger.register_pattern_occurrence(
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    p.register_occurrence(NOW)
+    assert p.occurrences_count == 2
+
+    # Two clean exams resolve it
+    ledger.record_clean_exam(
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    ledger.record_clean_exam(
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    assert p.status is domain.PatternStatus.RESOLVED
+    assert p.resolved_at is not None
+
+    # Relapse: Pattern is re-detected later!
+    relapsed_p = ledger.register_pattern_occurrence(
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    assert relapsed_p is p  # Same stable master tracker identity preserved
+    assert relapsed_p.id == p.id
+    status_after_relapse: domain.PatternStatus = relapsed_p.status
+    assert status_after_relapse is domain.PatternStatus.CONFIRMED
+    assert relapsed_p.occurrences_count == 3
+    assert relapsed_p.consecutive_clean_count == 0
+    assert relapsed_p.resolved_at is None
+
+    # Explicit reactivate method verification
+    relapsed_p.record_clean_exam(NOW)
+    relapsed_p.record_clean_exam(NOW)
+    status_after_clean: domain.PatternStatus = relapsed_p.status
+    assert status_after_clean is domain.PatternStatus.RESOLVED
+
+    relapsed_p.reactivate(NOW)
+    status_after_reactivate: domain.PatternStatus = relapsed_p.status
+    assert status_after_reactivate is domain.PatternStatus.CONFIRMED
+    assert relapsed_p.occurrences_count == 4
+    assert relapsed_p.resolved_at is None
+
+
+
 def test_prescription_compliance_progress() -> None:
     student_id = domain.UserId(uuid4())
     ledger_id = domain.StudentHabitLedgerId(uuid4())
