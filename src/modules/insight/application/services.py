@@ -319,6 +319,12 @@ class InsightWorkerService:
                 report.begin_synthesizing(now)
                 await self._repo.update_report(session, report=report)
 
+            # Hydrate completed exams to get their dates and titles for contextual narratives
+            exam_records = await self._repo.get_completed_exams_by_ids(
+                session, exam_ids=report.exam_analysis_ids
+            )
+            exam_titles = tuple(e.exam_title for e in exam_records if e.exam_title)
+
             # Hydrate telemetry snapshots for evaluation
             habits = await self._repo.get_period_telemetry(
                 session,
@@ -334,12 +340,6 @@ class InsightWorkerService:
                 end_date=report.period_end_date,
             )
 
-            # Hydrate completed exams to get their titles for contextual narratives
-            exam_records = await self._repo.get_completed_exams_by_ids(
-                session, exam_ids=report.exam_analysis_ids
-            )
-            exam_titles = tuple(e.exam_title for e in exam_records if e.exam_title)
-
             student_profile = await self._student_lookup.get_active_student_profile(
                 session, user_id=report.student_id
             )
@@ -352,13 +352,12 @@ class InsightWorkerService:
             cutoff_at = datetime.combine(
                 report.period_start_date, time.min, tzinfo=domain.TEHRAN
             )
-            stale_prescriptions = (
-                await self._repo.get_pending_prescriptions_before(
-                    session, student_id=report.student_id, cutoff_at=cutoff_at
-                )
+            stale_prescriptions = await self._repo.get_pending_prescriptions_before(
+                session, student_id=report.student_id, cutoff_at=cutoff_at
             )
             for p in stale_prescriptions:
                 p.evaluate_compliance(cutoff_at)
+
             await self._repo.update_prescriptions(session, stale_prescriptions)
 
             existing_patterns = await self._repo.get_patterns_for_student(
@@ -422,7 +421,8 @@ class InsightWorkerService:
 
         # --- Phase 2: Async Signal Evaluation & Section Construction ---
         catalog_snapshots = domain.hydrate_catalog_snapshots(
-            (e.exam_title, e.exam_analysis_id, e.subjects) for e in exam_records
+            (e.exam_title, e.exam_analysis_id, e.subjects, e.exam_date)
+            for e in exam_records
         )
 
         detected_signals = domain.evaluate_signals(
@@ -437,7 +437,12 @@ class InsightWorkerService:
 
         # Curate top signals: Balanced Duo (max 2 superpowers + max 2 bottlenecks)
         curated_signals = domain.curate_top_signals(
-            detected_signals, max_superpowers=2, max_bottlenecks=2
+            detected_signals,
+            max_superpowers=2,
+            max_bottlenecks=2,
+            grade_ordinal=grade_ordinal,
+            track_code=track_code,
+            catalog_names=catalog_names,
         )
 
         pattern_lookup: dict[

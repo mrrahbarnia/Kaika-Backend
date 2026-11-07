@@ -1,5 +1,7 @@
+import datetime as dt
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from typing import Any
 from uuid import UUID
 
 from . import types
@@ -40,16 +42,73 @@ def evaluate_directional_deltas(
     )
 
 
+GRADE_12_KONKUR_WEIGHTS: dict[tuple[AcademicTrack | None, str], float] = {
+    # Experimental Sciences (تجربی)
+    ("experimental_sciences", "زیست"): 12.0,
+    ("experimental_sciences", "شیمی"): 9.0,
+    ("experimental_sciences", "فیزیک"): 7.0,
+    ("experimental_sciences", "ریاضی"): 7.0,
+    ("experimental_sciences", "زمین"): 1.0,
+    # Mathematics (ریاضی)
+    ("mathematics", "حسابان"): 12.0,
+    ("mathematics", "ریاضی"): 12.0,
+    ("mathematics", "هندسه"): 12.0,
+    ("mathematics", "گسسته"): 12.0,
+    ("mathematics", "فیزیک"): 9.0,
+    ("mathematics", "شیمی"): 7.0,
+    # Humanities (انسانی)
+    ("humanities", "ادبیات"): 8.0,
+    ("humanities", "فنون"): 8.0,
+    ("humanities", "ریاضی"): 6.0,
+    ("humanities", "عربی"): 5.0,
+    ("humanities", "جامعه"): 5.0,
+    ("humanities", "فلسفه"): 5.0,
+    ("humanities", "منطق"): 5.0,
+    ("humanities", "تاریخ"): 5.0,
+    ("humanities", "جغرافیا"): 5.0,
+    ("humanities", "اقتصاد"): 2.0,
+    ("humanities", "روان"): 2.0,
+}
+
+
+def get_subject_konkur_weight(
+    subject_name: str | None,
+    grade_ordinal: int | None,
+    track_code: AcademicTrack | None,
+) -> float:
+    """Returns Konkur coefficient for Grade 12 students; returns 1.0 for Grades 10 and 11."""
+    if grade_ordinal != 12 or not subject_name:
+        return 1.0
+
+    normalized = subject_name.strip().lower()
+    for (t, kw), weight in GRADE_12_KONKUR_WEIGHTS.items():
+        if (t is None or t == track_code) and kw in normalized:
+            return weight
+
+    return 1.0
+
+
 def curate_top_signals(
     signals: list[EvaluatedSignal],
     max_superpowers: int = 2,
     max_bottlenecks: int = 2,
+    *,
+    grade_ordinal: int | None = None,
+    track_code: AcademicTrack | None = None,
+    catalog_names: Mapping[types.CatalogId, tuple[str, str | None]] | None = None,
 ) -> list[EvaluatedSignal]:
     superpowers = [s for s in signals if s.category is types.InsightCategory.SUPERPOWER]
     bottlenecks = [s for s in signals if s.category is types.InsightCategory.BOTTLENECK]
 
     superpowers.sort(key=lambda s: s.mark_impact, reverse=True)
-    bottlenecks.sort(key=lambda s: s.mark_impact, reverse=True)
+
+    def bottleneck_priority(sig: EvaluatedSignal) -> float:
+        cat_info = catalog_names.get(sig.catalog_id) if catalog_names else None
+        subject_name = cat_info[0] if cat_info else None
+        weight = get_subject_konkur_weight(subject_name, grade_ordinal, track_code)
+        return sig.mark_impact * weight
+
+    bottlenecks.sort(key=bottleneck_priority, reverse=True)
 
     curated = superpowers[:max_superpowers] + bottlenecks[:max_bottlenecks]
     return curated
@@ -57,13 +116,20 @@ def curate_top_signals(
 
 def hydrate_catalog_snapshots(
     exam_records: Iterable[
-        tuple[str, types.ExamAnalysisId, Iterable[types.CompletedExamSubjectDict]]
+        tuple[
+            str,
+            types.ExamAnalysisId,
+            Iterable[types.CompletedExamSubjectDict],
+            dt.date,
+        ]
     ],
 ) -> dict[types.CatalogId, list[types.ExamSubjectSnapshot]]:
     """Hydrates all exam subject snapshots grouped by catalog item preserving exam attribution."""
     snapshots: dict[types.CatalogId, list[types.ExamSubjectSnapshot]] = {}
 
-    for exam_title, exam_id, subjects in exam_records:
+    for record in exam_records:
+        exam_title, exam_id, subjects, exam_date = record
+
         for s_dict in subjects:
             try:
                 catalog_id = types.CatalogId(UUID(str(s_dict["subject_id"])))
@@ -81,6 +147,7 @@ def hydrate_catalog_snapshots(
                 reasons_count=s_dict["reasons_count"],
                 exam_analysis_id=exam_id,
                 exam_title=exam_title,
+                exam_date=exam_date,
             )
             snapshots.setdefault(catalog_id, []).append(snap)
 
@@ -92,6 +159,7 @@ def hydrate_subject_snapshots(
     *,
     exam_analysis_id: types.ExamAnalysisId,
     exam_title: str,
+    exam_date: dt.date,
 ) -> dict[types.CatalogId, types.ExamSubjectSnapshot]:
     snapshots: dict[types.CatalogId, types.ExamSubjectSnapshot] = {}
 
@@ -116,9 +184,57 @@ def hydrate_subject_snapshots(
             reasons_count=s_dict["reasons_count"],
             exam_analysis_id=exam_analysis_id,
             exam_title=exam_title,
+            exam_date=exam_date,
         )
 
     return snapshots
+
+
+def calculate_representative_weekly_study_volume(
+    daily_study_minutes: Mapping[dt.date, int],
+    total_study_minutes: int = 0,
+) -> tuple[int, bool, str | None]:
+    """
+    Calculates representative weekly study volume across the 14-day cycle.
+
+    If daily telemetry is available, checks for meaningful variance between Week 1 (first 7 days)
+    and Week 2 (second 7 days). If one week has less than 50% of the study volume of the other
+    (or difference > 120 minutes), the normal/higher week is used as the baseline capacity,
+    and a note is produced for counselor empathy grounding.
+    """
+    if not daily_study_minutes:
+        return max(0, total_study_minutes // 2), False, None
+
+    sorted_dates = sorted(daily_study_minutes.keys())
+    first_date = sorted_dates[0]
+    midpoint_date = first_date + dt.timedelta(days=7)
+
+    week1_mins = sum(
+        mins for d, mins in daily_study_minutes.items() if d < midpoint_date
+    )
+    week2_mins = sum(
+        mins for d, mins in daily_study_minutes.items() if d >= midpoint_date
+    )
+
+    if (week1_mins <= 0) and (week2_mins <= 0):
+        return 0, False, None
+
+    max_week = max(week1_mins, week2_mins)
+    min_week = min(week1_mins, week2_mins)
+    diff = max_week - min_week
+
+    # Meaningful difference: min week is less than 50% of max week, or difference > 120 minutes
+    if (min_week < 0.5 * max_week) or diff > 120:
+        weaker_label = "اول" if week1_mins < week2_mins else "دوم"
+        active_label = "دوم" if week1_mins < week2_mins else "اول"
+        note = (
+            f"افت مطالعه در هفته {weaker_label} لحاظ شد و دوز برنامه بر مبنای توان هفتگی فعال شما "
+            f"(هفته {active_label}) تنظیم گردید."
+        )
+        return max_week, True, note
+
+    # Balanced weeks: standard arithmetic mean
+    return (week1_mins + week2_mins) // 2, False, None
 
 
 def evaluate_pattern_timeline(
@@ -130,8 +246,10 @@ def evaluate_pattern_timeline(
     grade_ordinal: int | None,
     track_code: AcademicTrack | None,
     subject_name: str | None,
-    has_pending_foundational_prescription: bool = False,
+    pending_prescriptions: Sequence[types.PrescriptionType] = (),
     subject_weekly_minutes: int = 0,
+    weekly_variance_detected: bool = False,
+    variance_note: str | None = None,
 ) -> EvaluatedSignal | None:
     """Evaluates a specific pattern against a chronological timeline of exam snapshots for a subject/topic.
 
@@ -156,8 +274,10 @@ def evaluate_pattern_timeline(
             grade_ordinal=grade_ordinal,
             track_code=track_code,
             subject_name=subject_name,
-            has_pending_foundational_prescription=has_pending_foundational_prescription,
+            pending_prescriptions=pending_prescriptions,
             subject_weekly_minutes=subject_weekly_minutes,
+            weekly_variance_detected=weekly_variance_detected,
+            variance_note=variance_note,
         )
         outcome = evaluator.evaluate(ctx)
         exam_label = snap.exam_title or "آزمون"
@@ -212,7 +332,8 @@ def evaluate_signals(
         Mapping[types.CatalogId, Sequence[types.PrescriptionType]] | None
     ) = None,
 ) -> list[EvaluatedSignal]:
-    """Evaluates learning behavior patterns across curriculum catalogs by correlating
+    """
+    Evaluates learning behavior patterns across curriculum catalogs by correlating
     study telemetry habits with exam performance snapshots.
 
     For each catalog item (subject/topic):
@@ -269,14 +390,18 @@ def evaluate_signals(
             if h is not None
             else 0
         )
-        subject_weekly_minutes = max(0, total_study_mins // 2)
+        daily_study: Mapping[dt.date, int] | dict[Any, Any] = (
+            h.daily_study_minutes if h is not None else {}
+        )
+        subject_weekly_minutes, variance_detected, variance_note = (
+            calculate_representative_weekly_study_volume(daily_study, total_study_mins)
+        )
 
-        has_foundational = False
-        if pending_prescriptions_by_catalog is not None:
-            prescs = pending_prescriptions_by_catalog.get(cat_id, ())
-            has_foundational = (
-                types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE in prescs
-            )
+        cat_pending_prescriptions = (
+            pending_prescriptions_by_catalog.get(cat_id, ())
+            if pending_prescriptions_by_catalog is not None
+            else ()
+        )
 
         # Run each registered pattern evaluator over the multi-exam timeline for this catalog
         for evaluator in ALL_PATTERNS:
@@ -288,8 +413,10 @@ def evaluate_signals(
                 grade_ordinal=grade_ordinal,
                 track_code=track_code,
                 subject_name=subject_name,
-                has_pending_foundational_prescription=has_foundational,
+                pending_prescriptions=cat_pending_prescriptions,
                 subject_weekly_minutes=subject_weekly_minutes,
+                weekly_variance_detected=variance_detected,
+                variance_note=variance_note,
             )
             if sig is not None:
                 detected_signals.append(sig)

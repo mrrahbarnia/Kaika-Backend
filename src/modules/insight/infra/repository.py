@@ -1,7 +1,6 @@
-import datetime as dt
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, TypedDict
 from uuid import UUID
 
@@ -169,8 +168,8 @@ def deserialize_report_content(
 class InsightReportRecord:
     id: domain.InsightReportId
     student_id: domain.UserId
-    period_start_date: dt.date
-    period_end_date: dt.date
+    period_start_date: date
+    period_end_date: date
     status: domain.InsightReportStatus
     report_content: domain.ReportContentDict
     has_habit_telemetry: bool
@@ -187,8 +186,8 @@ class InsightReportRecord:
 class InsightReportSummaryRecord:
     id: domain.InsightReportId
     student_id: domain.UserId
-    period_start_date: dt.date
-    period_end_date: dt.date
+    period_start_date: date
+    period_end_date: date
     status: domain.InsightReportStatus
     has_habit_telemetry: bool
     published_at: datetime | None
@@ -226,7 +225,7 @@ class StudentPrescriptionRecord:
 class DailyTelemetryRecord:
     id: domain.DailyTelemetryId
     student_id: domain.UserId
-    date: dt.date
+    date: date
     catalog_id: domain.CatalogId | None
     planned_minutes: int
     actual_minutes: int
@@ -245,7 +244,7 @@ class DailyTelemetryRecord:
 class BlockQuestionResultRecord:
     block_id: UUID
     student_id: domain.UserId
-    date: dt.date
+    date: date
     catalog_id: domain.CatalogId
     question_mode: domain.TelemetryQuestionMode
     attempted_count: int
@@ -259,7 +258,7 @@ class CompletedExamRecord:
     exam_analysis_id: domain.ExamAnalysisId
     student_id: domain.UserId
     exam_title: str
-    exam_date: dt.date
+    exam_date: date
     subjects: list[domain.CompletedExamSubjectDict]
     created_at: datetime
 
@@ -327,8 +326,8 @@ class PostgresInsightRepository:
         *,
         id: domain.InsightReportId,
         student_id: domain.UserId,
-        period_start_date: dt.date,
-        period_end_date: dt.date,
+        period_start_date: date,
+        period_end_date: date,
         status: domain.InsightReportStatus,
         report_content: domain.ReportContentDict,
         has_habit_telemetry: bool,
@@ -510,8 +509,8 @@ class PostgresInsightRepository:
         session: AsyncSession,
         *,
         student_id: domain.UserId,
-        period_start_date: dt.date,
-        period_end_date: dt.date,
+        period_start_date: date,
+        period_end_date: date,
     ) -> InsightReportRecord | None:
         stmt = sa.select(InsightReportModel).where(
             InsightReportModel.student_id == student_id,
@@ -556,7 +555,7 @@ class PostgresInsightRepository:
         *,
         student_id: domain.UserId,
         limit: int = 20,
-        before_date: dt.date | None = None,
+        before_date: date | None = None,
         before_id: domain.InsightReportId | None = None,
     ) -> list[InsightReportSummaryRecord]:
         query = (
@@ -608,7 +607,7 @@ class PostgresInsightRepository:
         status: domain.InsightReportStatus | None = None,
         unread_only: bool = False,
         limit: int = 30,
-        before_date: dt.date | None = None,
+        before_date: date | None = None,
         before_id: domain.InsightReportId | None = None,
     ) -> list[InsightReportSummaryRecord]:
         if not student_ids:
@@ -1198,7 +1197,7 @@ class PostgresInsightRepository:
         *,
         id: domain.DailyTelemetryId,
         student_id: domain.UserId,
-        date: dt.date,
+        date: date,
         catalog_id: domain.CatalogId | None,
         planned_minutes: int = 0,
         actual_minutes: int = 0,
@@ -1283,8 +1282,8 @@ class PostgresInsightRepository:
         session: AsyncSession,
         *,
         student_id: domain.UserId,
-        start_date: dt.date,
-        end_date: dt.date,
+        start_date: date,
+        end_date: date,
     ) -> list[domain.HabitTelemetrySnapshot]:
         stmt = (
             sa.select(
@@ -1324,6 +1323,41 @@ class PostgresInsightRepository:
         )
         result = await session.execute(stmt)
         rows = result.tuples().all()
+
+        total_daily_study_expr = (
+            DailyTelemetryModel.study_minutes
+            + DailyTelemetryModel.review_minutes
+            + DailyTelemetryModel.video_minutes
+            + DailyTelemetryModel.timed_question_minutes
+            + DailyTelemetryModel.practice_question_minutes
+            + DailyTelemetryModel.educational_question_minutes
+            + DailyTelemetryModel.exam_question_minutes
+        ).label("total_study_minutes")
+
+        daily_stmt = (
+            sa.select(
+                DailyTelemetryModel.catalog_id,
+                DailyTelemetryModel.date,
+                DailyTelemetryModel.review_minutes,
+                total_daily_study_expr,
+            ).where(
+                DailyTelemetryModel.student_id == student_id,
+                DailyTelemetryModel.date >= start_date,
+                DailyTelemetryModel.date <= end_date,
+                (DailyTelemetryModel.review_minutes > 0)
+                | (total_daily_study_expr > 0),
+            )
+        )
+        daily_result = await session.execute(daily_stmt)
+        daily_rows = daily_result.tuples().all()
+        daily_reviews_by_catalog: dict[domain.CatalogId | None, dict[date, int]] = {}
+        daily_study_by_catalog: dict[domain.CatalogId | None, dict[date, int]] = {}
+        for cat_id, d, rev_mins, total_study in daily_rows:
+            if rev_mins > 0:
+                daily_reviews_by_catalog.setdefault(cat_id, {})[d] = int(rev_mins)
+            if total_study > 0:
+                daily_study_by_catalog.setdefault(cat_id, {})[d] = int(total_study)
+
         return [
             domain.HabitTelemetrySnapshot(
                 catalog_id=row[0],
@@ -1338,6 +1372,8 @@ class PostgresInsightRepository:
                 educational_question_minutes=int(row[9] or 0),
                 exam_question_minutes=int(row[10] or 0),
                 question_blocks_executed_count=int(row[11] or 0),
+                daily_review_minutes=daily_reviews_by_catalog.get(row[0], {}),
+                daily_study_minutes=daily_study_by_catalog.get(row[0], {}),
             )
             for row in rows
         ]
@@ -1348,7 +1384,7 @@ class PostgresInsightRepository:
         *,
         block_id: UUID,
         student_id: domain.UserId,
-        date: dt.date,
+        date: date,
         catalog_id: domain.CatalogId,
         question_mode: domain.TelemetryQuestionMode,
         attempted_count: int,
@@ -1391,8 +1427,8 @@ class PostgresInsightRepository:
         session: AsyncSession,
         *,
         student_id: domain.UserId,
-        start_date: dt.date,
-        end_date: dt.date,
+        start_date: date,
+        end_date: date,
         catalog_id: domain.CatalogId | None = None,
     ) -> list[domain.QuestionModeMetricsSnapshot]:
         stmt = (
@@ -1437,8 +1473,8 @@ class PostgresInsightRepository:
         session: AsyncSession,
         *,
         student_id: domain.UserId,
-        start_date: dt.date,
-        end_date: dt.date,
+        start_date: date,
+        end_date: date,
     ) -> int:
         stmt = sa.select(sa.func.count(BlockQuestionResultModel.block_id)).where(
             BlockQuestionResultModel.student_id == student_id,
@@ -1453,8 +1489,8 @@ class PostgresInsightRepository:
         session: AsyncSession,
         *,
         student_id: domain.UserId,
-        start_date: dt.date,
-        end_date: dt.date,
+        start_date: date,
+        end_date: date,
     ) -> dict[domain.CatalogId, domain.QuestionBlockTelemetrySummary]:
         """
         -- Query 1: Daily Telemetry Aggregation
@@ -1609,8 +1645,8 @@ class PostgresInsightRepository:
         self,
         session: AsyncSession,
         *,
-        start_date: dt.date,
-        end_date: dt.date,
+        start_date: date,
+        end_date: date,
         after_student_id: domain.UserId | None = None,
         limit: int = 100,
     ) -> list[domain.UserId]:
@@ -1671,8 +1707,8 @@ class PostgresInsightRepository:
         session: AsyncSession,
         *,
         student_ids: list[domain.UserId],
-        start_date: dt.date,
-        end_date: dt.date,
+        start_date: date,
+        end_date: date,
     ) -> dict[domain.UserId, bool]:
         if not student_ids:
             empty_map: dict[domain.UserId, bool] = {}
@@ -1705,8 +1741,8 @@ class PostgresInsightRepository:
         session: AsyncSession,
         *,
         student_ids: list[domain.UserId],
-        start_date: dt.date,
-        end_date: dt.date,
+        start_date: date,
+        end_date: date,
     ) -> dict[domain.UserId, list[domain.HabitTelemetrySnapshot]]:
         if not student_ids:
             return {}
@@ -1783,7 +1819,7 @@ class PostgresInsightRepository:
         exam_analysis_id: domain.ExamAnalysisId,
         student_id: domain.UserId,
         exam_title: str,
-        exam_date: dt.date,
+        exam_date: date,
         subjects: list[domain.CompletedExamSubjectDict] | None = None,
     ) -> None:
         values_dict: dict[Any, Any] = {
@@ -1812,8 +1848,8 @@ class PostgresInsightRepository:
         session: AsyncSession,
         *,
         student_ids: list[domain.UserId],
-        start_date: dt.date,
-        end_date: dt.date,
+        start_date: date,
+        end_date: date,
     ) -> dict[domain.UserId, list[CompletedExamRecord]]:
         if not student_ids:
             empty_map: dict[domain.UserId, list[CompletedExamRecord]] = {}

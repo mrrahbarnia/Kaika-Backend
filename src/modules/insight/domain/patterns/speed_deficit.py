@@ -1,4 +1,5 @@
-from typing import TypedDict, cast
+from collections.abc import Sequence
+from typing import Literal, TypedDict, cast
 
 from .. import types
 from ..types import AcademicTrack
@@ -112,26 +113,33 @@ class SpeedDeficitDiagnostics(TypedDict):
     foundational_accuracy: float | None
 
 
-def calculate_prescribed_target_minutes(tier: str, weekly_study_minutes: int) -> int:
-    """Calculates prescribed target minutes proportionally based on the student's
+type SpeedDeficitTier = Literal["foundational", "tier_1", "tier_2", "tier_3"]
 
+
+def calculate_prescribed_target_minutes(
+    tier: SpeedDeficitTier, weekly_study_minutes: int
+) -> int:
+    """Calculates prescribed target minutes proportionally based on the student's
     weekly study time in this subject, rounded to 15-minute increments.
     """
     if tier == "tier_1":
         # Tier 1: ~20% of weekly subject time, bounded [30, 90], default 45
         raw = 0.20 * weekly_study_minutes if weekly_study_minutes > 0 else 45.0
         clamped = max(30, min(90, round(raw)))
+
         return max(30, int(round(clamped / 15.0) * 15))
-    elif tier == "tier_2":
+    if tier == "tier_2":
         # Tier 2: ~30% of weekly subject time, bounded [45, 120], default 60
         raw = 0.30 * weekly_study_minutes if weekly_study_minutes > 0 else 60.0
         clamped = max(45, min(120, round(raw)))
+
         return max(45, int(round(clamped / 15.0) * 15))
-    else:
-        # Tier 3 & Foundational Gate: ~35% of weekly subject time, bounded [60, 150], default 90
-        raw = 0.35 * weekly_study_minutes if weekly_study_minutes > 0 else 90.0
-        clamped = max(60, min(150, round(raw)))
-        return max(60, int(round(clamped / 15.0) * 15))
+
+    # Tier 3 & Foundational Gate: ~35% of weekly subject time, bounded [60, 150], default 90
+    raw = 0.35 * weekly_study_minutes if weekly_study_minutes > 0 else 90.0
+    clamped = max(60, min(150, round(raw)))
+
+    return max(60, int(round(clamped / 15.0) * 15))
 
 
 def format_prescription_target_text(target_minutes: int) -> str:
@@ -147,18 +155,21 @@ def format_prescription_target_text(target_minutes: int) -> str:
 
 def evaluate_speed_deficit(
     subject: types.ExamSubjectSnapshot,
-    habit: types.HabitTelemetrySnapshot | None = None,
     *,
     habit_summary: types.QuestionBlockTelemetrySummary | None = None,
     grade_ordinal: int | None = None,
     track_code: AcademicTrack | None = None,
     subject_name: str | None = None,
-    has_pending_foundational_prescription: bool = False,
+    pending_prescriptions: Sequence[types.PrescriptionType] = (),
     subject_weekly_minutes: int = 0,
 ) -> types.EvaluatedSignal | None:
     time_management_errors = subject.reasons_count.get("POOR_TIME_MANAGEMENT", 0)
     if time_management_errors <= 0:
         return None
+
+    is_foundational_active = (
+        types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE in pending_prescriptions
+    )
 
     mark_impact = round(float(time_management_errors * subject.subject_weight), 2)
 
@@ -176,7 +187,7 @@ def evaluate_speed_deficit(
 
     # 1. Foundational Mastery Gate (< 50% accuracy)
     if habit_summary is not None:
-        if not has_pending_foundational_prescription:
+        if not is_foundational_active:
             # First-time: evaluate active testing accuracy (TIMED, EXAM, PRACTICE)
             if habit_summary.relevant_attempted >= 10:
                 active_acc = (
@@ -456,12 +467,11 @@ class SpeedDeficitEvaluator:
         time_errors = ctx.snapshot.reasons_count.get("POOR_TIME_MANAGEMENT", 0)
         sig = evaluate_speed_deficit(
             ctx.snapshot,
-            ctx.habit,
             habit_summary=ctx.habit_summary,
             grade_ordinal=ctx.grade_ordinal,
             track_code=ctx.track_code,
             subject_name=ctx.subject_name,
-            has_pending_foundational_prescription=ctx.has_pending_foundational_prescription,
+            pending_prescriptions=ctx.pending_prescriptions,
             subject_weekly_minutes=ctx.subject_weekly_minutes,
         )
         return EvaluationOutcome(signal=sig, is_clean=time_errors == 0)

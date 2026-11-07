@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -13,8 +14,10 @@ class EvaluationContext:
     grade_ordinal: int | None = None
     track_code: AcademicTrack | None = None
     subject_name: str | None = None
-    has_pending_foundational_prescription: bool = False
+    pending_prescriptions: Sequence[types.PrescriptionType] = ()
     subject_weekly_minutes: int = 0
+    weekly_variance_detected: bool = False
+    variance_note: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

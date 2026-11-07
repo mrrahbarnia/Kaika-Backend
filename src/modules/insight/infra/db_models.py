@@ -1,5 +1,4 @@
 import datetime as dt
-from datetime import datetime
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -54,11 +53,11 @@ class InsightReportModel(BaseModel):
         sa.Enum(domain.InsightReportStatus)
     )
     report_content: so.Mapped[domain.ReportContentDict] = so.mapped_column(JSONB)
-    created_at: so.Mapped[datetime] = so.mapped_column(
+    created_at: so.Mapped[dt.datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
     )
-    updated_at: so.Mapped[datetime] = so.mapped_column(
+    updated_at: so.Mapped[dt.datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
         onupdate=sa.func.now(),
@@ -66,13 +65,13 @@ class InsightReportModel(BaseModel):
     reviewed_by_user_id: so.Mapped[domain.UserId | None] = so.mapped_column(
         sa.Uuid(as_uuid=True)
     )
-    counselor_reviewed_at: so.Mapped[datetime | None] = so.mapped_column(
+    counselor_reviewed_at: so.Mapped[dt.datetime | None] = so.mapped_column(
         sa.DateTime(timezone=True)
     )
-    counselor_read_at: so.Mapped[datetime | None] = so.mapped_column(
+    counselor_read_at: so.Mapped[dt.datetime | None] = so.mapped_column(
         sa.DateTime(timezone=True)
     )
-    published_at: so.Mapped[datetime | None] = so.mapped_column(
+    published_at: so.Mapped[dt.datetime | None] = so.mapped_column(
         sa.DateTime(timezone=True)
     )
     has_habit_telemetry: so.Mapped[bool] = so.mapped_column(sa.Boolean, default=False)
@@ -97,7 +96,7 @@ class InsightReportExamModel(BaseModel):
         sa.ForeignKey("insight_completed_exams.exam_analysis_id", ondelete="RESTRICT"),
         primary_key=True,
     )
-    created_at: so.Mapped[datetime] = so.mapped_column(
+    created_at: so.Mapped[dt.datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
     )
@@ -134,15 +133,17 @@ class StudentPatternModel(BaseModel):
     status: so.Mapped[domain.PatternStatus] = so.mapped_column(
         sa.Enum(domain.PatternStatus)
     )
-    first_detected_at: so.Mapped[datetime] = so.mapped_column(
+    first_detected_at: so.Mapped[dt.datetime] = so.mapped_column(
         sa.DateTime(timezone=True)
     )
-    last_detected_at: so.Mapped[datetime] = so.mapped_column(sa.DateTime(timezone=True))
-    created_at: so.Mapped[datetime] = so.mapped_column(
+    last_detected_at: so.Mapped[dt.datetime] = so.mapped_column(
+        sa.DateTime(timezone=True)
+    )
+    created_at: so.Mapped[dt.datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
     )
-    updated_at: so.Mapped[datetime] = so.mapped_column(
+    updated_at: so.Mapped[dt.datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
         onupdate=sa.func.now(),
@@ -180,7 +181,7 @@ class StudentPrescriptionModel(BaseModel):
         sa.Enum(domain.PrescriptionType)
     )
     target_minutes: so.Mapped[int] = so.mapped_column(sa.Integer)
-    prescribed_at: so.Mapped[datetime] = so.mapped_column(
+    prescribed_at: so.Mapped[dt.datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
     )
@@ -188,7 +189,7 @@ class StudentPrescriptionModel(BaseModel):
         sa.Uuid(as_uuid=True),
         sa.ForeignKey("insight_reports.id", ondelete="SET NULL"),
     )
-    evaluated_at: so.Mapped[datetime | None] = so.mapped_column(
+    evaluated_at: so.Mapped[dt.datetime | None] = so.mapped_column(
         sa.DateTime(timezone=True)
     )
     current_completed_minutes: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
@@ -224,11 +225,11 @@ class DailyTelemetryModel(BaseModel):
     )
     student_id: so.Mapped[domain.UserId] = so.mapped_column(sa.Uuid(as_uuid=True))
     date: so.Mapped[dt.date] = so.mapped_column(sa.Date)
-    created_at: so.Mapped[datetime] = so.mapped_column(
+    created_at: so.Mapped[dt.datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
     )
-    updated_at: so.Mapped[datetime] = so.mapped_column(
+    updated_at: so.Mapped[dt.datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
         onupdate=sa.func.now(),
@@ -272,11 +273,11 @@ class BlockQuestionResultModel(BaseModel):
     question_mode: so.Mapped[domain.TelemetryQuestionMode] = so.mapped_column(
         sa.Enum(domain.TelemetryQuestionMode)
     )
-    created_at: so.Mapped[datetime] = so.mapped_column(
+    created_at: so.Mapped[dt.datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
     )
-    updated_at: so.Mapped[datetime] = so.mapped_column(
+    updated_at: so.Mapped[dt.datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
         onupdate=sa.func.now(),
@@ -308,7 +309,7 @@ class CompletedExamProjectionModel(BaseModel):
         JSONB,
         server_default=sa.text("'[]'::jsonb"),
     )
-    created_at: so.Mapped[datetime] = so.mapped_column(
+    created_at: so.Mapped[dt.datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
     )
@@ -324,7 +325,7 @@ class EventReceiptModel(BaseModel):
 
     event_id: so.Mapped[UUID] = so.mapped_column(sa.Uuid(as_uuid=True))
     handler_name: so.Mapped[str] = so.mapped_column(sa.String(128))
-    processed_at: so.Mapped[datetime] = so.mapped_column(
+    processed_at: so.Mapped[dt.datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
     )

@@ -142,14 +142,32 @@ The engine evaluates telemetry through deterministic heuristics curated from exp
     - *Prescription:* Practice multi-pass exam strategy and question skipping techniques.
 
 ### Rule 2: Ebbinghaus Forgetting Decay (`EBBINGHAUS_DECAY`)
-- **Exam Trigger:** Questions in Subject $X$ marked with `QuestionReason.FORGOTTEN` rank among the top dominant reasons for errors in that subject.
-- **Habit Telemetry Audit:** Over the 5 days immediately preceding the exam, the engine measures `review_minutes` for Subject $X$:
-  - *Case A (Zero Review):* `review_minutes == 0` for Subject $X$.
-    - *Diagnosis:* Complete absence of pre-exam memory consolidation.
-    - *Prescription:* Schedule dedicated `REVIEW` blocks 48–72 hours prior to future exams (`INCREASE_REVIEW_DOSAGE`).
-  - *Case B (Under-Dosed Review):* `review_minutes > 0`, but review volume was low relative to the breadth of the tested syllabus or took place too far in advance.
-    - *Diagnosis:* Under-dosed review pass; initial learning decayed before test day.
-    - *Prescription:* Increase review block duration and ensure proximity to exam day.
+- **Exam Trigger:** Questions in Subject $X$ marked with `QuestionReason.FORGOTTEN` are $\ge 2$ and rank among the top 2 dominant mistake causes in that subject.
+- **Adaptive Dosage & Study Capacity:** Standard review dosage is calculated as $18\%$ of representative weekly study time in that subject, clamped to $[30, 90]$ minutes in 15-minute increments (default 45 minutes if study time is 0). The 2-week prescribed target is $2 \times \text{standard\_dosage}$.
+  - *Two-Week Capacity Variance Handling:* Rather than a naive `total // 2`, weekly capacity is derived via `calculate_representative_weekly_study_volume`. If a student suffered an acute slump in one week ($< 50\%$ of the other and difference $> 120$ min), the normal/active week is selected as capacity baseline, and a compassionate `variance_note` is added to diagnostic facts for counselor narrative grounding.
+- **Temporal Proximity & 7-Day Pre-Exam Review Horizon:**
+  To ensure dimensional alignment with 1-week standard dosage and prevent post-exam review leakage across multi-exam timelines:
+  - *7-Day Review Horizon (`prior_7d_review_minutes`):* Evaluates review minutes within the 7 days leading to each exam (`[snap.exam_date - 7 days, snap.exam_date]`) against the 1-week `standard_dosage`.
+  - *72-Hour Pre-Exam Window (`pre_exam_72h_minutes`):* Measures review minutes within the 72 hours immediately preceding each specific exam (`[snap.exam_date - 3 days, snap.exam_date]`) using daily telemetry buckets (`daily_review_minutes`).
+  - *Case A (Severe Review Deficit - `prior_7d_review_minutes < standard_dosage`):*
+    - *Diagnosis:* Insufficient review dosage during the pre-exam week leading to poor retention.
+    - *Headline:* «افت ماندگاری مطالب به دلیل مرور ناکافی پیش از آزمون»
+    - *Prescription:* Increase review study units (`واحدهای مطالعاتی مرور`) in the weekly schedule.
+  - *Case B (Premature Review / Temporal Decay - `prior_7d_review_minutes >= standard_dosage` but `pre_exam_ratio < 0.25`):*
+    - *Diagnosis:* Reviews were conducted too far in advance, allowing neural pathways to decay before exam day.
+    - *Headline:* «فاصله زمانی زیاد آخرین مرور تا روز آزمون و محو الگوها»
+    - *Prescription:* Shift review study units to the 48–72 hour window prior to the exam.
+  - *Case C (Passive Review Illusion - `prior_7d_review_minutes >= standard_dosage` and `pre_exam_ratio >= 0.25`):*
+    - *Diagnosis:* Adequate and timely review logged, yet forgotten errors persist. Indicates passive re-reading and illusion of competence rather than cognitive retrieval.
+    - *Headline:* «نیاز به تغییر روش مرور از روخوانی به بازیابی فعال»
+    - *Prescription:* Transition from passive re-reading to active retrieval practice (self-testing, covering notes).
+- **Raw Display Impact vs. Curation Weighting:**
+  - `mark_impact` in `EvaluatedSignal` is set strictly to raw question loss (`float(forgotten_errors)`), ensuring transparent unweighted numbers on `EvidenceCard`.
+  - In `curate_top_signals`, Grade 12 candidates are prioritized using official Konkur weights (`GRADE_12_KONKUR_WEIGHTS`) based on `track_code` (e.g. Biology 12, Chemistry 9, Math 7 for Experimental Track), while Grades 10 and 11 use uniform 1.0 weights.
+- **Discipline-Specific Pedagogical Techniques:**
+  - *Computational Subjects (ریاضی، حسابان، هندسه، گسسته، فیزیک):* Focus on re-solving starred questions, formula retrieval sheets, and solving key archetype problems without looking at answer keys.
+  - *Memorizing/Conceptual Subjects (زیست، شیمی، ادبیات، معارف، عربی، دروس انسانی):* Focus on active recall, covering test questions and retrieving answers, and self-explanation of concepts without consulting summaries.
+- **Action Text Phrasing:** Explicitly states weekly dosage and 2-week cycle total: `(اختصاص X دقیقه در هر هفته (در مجموع Y دقیقه برای دو هفته آینده))`.
 
 ### Rule 3: The Winning Formula (`WINNING_FORMULA` - Personalized Superpower)
 

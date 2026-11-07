@@ -1,3 +1,4 @@
+import datetime as dt
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum, auto
@@ -133,6 +134,13 @@ class HabitTelemetrySnapshot:
     educational_question_minutes: int = 0
     exam_question_minutes: int = 0
     question_blocks_executed_count: int = 0
+    pre_exam_review_minutes: int = 0
+    daily_review_minutes: Mapping[dt.date, int] = field(
+        default_factory=dict[dt.date, int]
+    )
+    daily_study_minutes: Mapping[dt.date, int] = field(
+        default_factory=dict[dt.date, int]
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -189,6 +197,7 @@ class ExamSubjectSnapshot:
     reasons_count: ReasonsCountDict
     exam_analysis_id: ExamAnalysisId
     exam_title: str
+    exam_date: dt.date
     subject_weight: float = 1.0
 
 
