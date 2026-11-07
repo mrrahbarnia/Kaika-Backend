@@ -163,7 +163,7 @@ def test_evaluate_speed_deficit_triggered() -> None:
     assert signal is not None
     assert signal.category is domain.InsightCategory.BOTTLENECK
     assert signal.pattern_type is domain.PatternType.SPEED_DEFICIT
-    assert signal.mark_impact == 6.0
+    assert signal.mark_impact == 3.0
     assert signal.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
     assert signal.target_minutes == 45
 

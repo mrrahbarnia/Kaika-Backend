@@ -162,7 +162,7 @@ The engine evaluates telemetry through deterministic heuristics curated from exp
     - *Headline:* «نیاز به تغییر روش مرور از روخوانی به بازیابی فعال»
     - *Prescription:* Transition from passive re-reading to active retrieval practice (self-testing, covering notes).
 - **Raw Display Impact vs. Curation Weighting:**
-  - `mark_impact` in `EvaluatedSignal` is set strictly to raw question loss (`float(forgotten_errors)`), ensuring transparent unweighted numbers on `EvidenceCard`.
+  - `mark_impact` in `EvaluatedSignal` is set strictly to raw question loss (`float(forgotten_errors)` for Ebbinghaus Decay and `float(time_management_errors)` for Speed Deficit), ensuring transparent unweighted numbers on `EvidenceCard`.
   - In `curate_top_signals`, Grade 12 candidates are prioritized using official Konkur weights (`GRADE_12_KONKUR_WEIGHTS`) based on `track_code` (e.g. Biology 12, Chemistry 9, Math 7 for Experimental Track), while Grades 10 and 11 use uniform 1.0 weights.
 - **Discipline-Specific Pedagogical Techniques:**
   - *Computational Subjects (ریاضی، حسابان، هندسه، گسسته، فیزیک):* Focus on re-solving starred questions, formula retrieval sheets, and solving key archetype problems without looking at answer keys.

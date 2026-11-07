@@ -171,7 +171,7 @@ def evaluate_speed_deficit(
         types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE in pending_prescriptions
     )
 
-    mark_impact = round(float(time_management_errors * subject.subject_weight), 2)
+    mark_impact = float(time_management_errors)
 
     unreported_blocks = 0
     if habit_summary is not None:
