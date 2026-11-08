@@ -867,38 +867,45 @@ class PostgresInsightRepository:
         *,
         student_id: domain.UserId,
     ) -> domain.StudentHabitLedger:
-        pattern_stmt = sa.select(StudentPatternModel).where(
-            StudentPatternModel.student_id == student_id
+        stmt = (
+            sa.select(StudentPatternModel, sa.Nullable(StudentPrescriptionModel))
+            .select_from(StudentPatternModel)
+            .outerjoin(
+                StudentPrescriptionModel,
+                sa.and_(
+                    StudentPrescriptionModel.pattern_id == StudentPatternModel.id,
+                    StudentPrescriptionModel.student_id == student_id,
+                    sa.or_(
+                        StudentPrescriptionModel.compliance_status
+                        == domain.ComplianceStatus.PENDING,
+                        StudentPrescriptionModel.outcome_status
+                        == domain.OutcomeStatus.PENDING,
+                    ),
+                ),
+            )
+            .where(StudentPatternModel.student_id == student_id)
         )
-        pattern_models = (await session.execute(pattern_stmt)).scalars().all()
+        result = await session.execute(stmt)
+        rows = result.tuples().all()
+
         patterns_dict: dict[
             tuple[domain.PatternType, domain.CatalogId], domain.StudentPattern
         ] = {}
-        for pm in pattern_models:
-            p = _map_to_domain_pattern(pm)
-            patterns_dict[(p.pattern_type, p.catalog_id)] = p
+        prescriptions_list: list[domain.StudentPrescription] = []
+        seen_prescription_ids: set[domain.PrescriptionId] = set()
 
-        presc_stmt = (
-            sa.select(StudentPrescriptionModel, StudentPatternModel.catalog_id)
-            .select_from(StudentPrescriptionModel)
-            .join(
-                StudentPatternModel,
-                StudentPatternModel.id == StudentPrescriptionModel.pattern_id,
-            )
-            .where(
-                StudentPrescriptionModel.student_id == student_id,
-                sa.or_(
-                    StudentPrescriptionModel.compliance_status
-                    == domain.ComplianceStatus.PENDING,
-                    StudentPrescriptionModel.outcome_status
-                    == domain.OutcomeStatus.PENDING,
-                ),
-            )
-        )
-        presc_rows = (await session.execute(presc_stmt)).tuples().all()
-        prescriptions_list = [
-            _map_to_domain_prescription(model, cat_id) for model, cat_id in presc_rows
-        ]
+        for pattern_model, presc_model in rows:
+            pat_key = (pattern_model.pattern_type, pattern_model.catalog_id)
+            if pat_key not in patterns_dict:
+                patterns_dict[pat_key] = _map_to_domain_pattern(pattern_model)
+
+            if (presc_model is not None) and (
+                presc_model.id not in seen_prescription_ids
+            ):
+                seen_prescription_ids.add(presc_model.id)
+                prescriptions_list.append(
+                    _map_to_domain_prescription(presc_model, pattern_model.catalog_id)
+                )
 
         return domain.StudentHabitLedger(
             id=domain.StudentHabitLedgerId(uuid7()),
