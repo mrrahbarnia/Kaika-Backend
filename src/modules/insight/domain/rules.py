@@ -535,6 +535,7 @@ def resolve_prescription_remedy(
     if block_kind is types.TelemetryBlockKind.QUESTIONS:
         if question_mode is types.TelemetryQuestionMode.TIMED:
             return types.PrescriptionType.ADD_TIMED_TESTS
+
         if (
             question_mode is types.TelemetryQuestionMode.EDUCATIONAL
             or question_mode is types.TelemetryQuestionMode.PRACTICE
