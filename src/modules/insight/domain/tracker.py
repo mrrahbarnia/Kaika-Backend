@@ -1,10 +1,10 @@
-from datetime import date, datetime
+from datetime import datetime
 
 from uuid6 import uuid7
 
 from src.shared.const import AggregateRoot
 
-from . import errors, events, types
+from . import errors, types
 
 
 class StudentPattern:
@@ -52,20 +52,10 @@ class StudentPattern:
         if self.status is types.PatternStatus.RESOLVED:
             self.status = types.PatternStatus.CONFIRMED
             self.resolved_at = None
-        elif self.status is types.PatternStatus.EMERGING and self.occurrences_count >= 2:
+        elif (
+            self.status is types.PatternStatus.EMERGING and self.occurrences_count >= 2
+        ):
             self.status = types.PatternStatus.CONFIRMED
-
-    def reactivate(
-        self,
-        at: datetime,
-        *,
-        status: types.PatternStatus = types.PatternStatus.CONFIRMED,
-    ) -> None:
-        self.occurrences_count += 1
-        self.consecutive_clean_count = 0
-        self.last_detected_at = at
-        self.status = status
-        self.resolved_at = None
 
     def record_clean_exam(self, at: datetime) -> bool:
         if self.status is types.PatternStatus.RESOLVED:
@@ -80,11 +70,19 @@ class StudentPattern:
 
         return False
 
+    def reset_clean_count(self) -> bool:
+        if self.consecutive_clean_count > 0:
+            self.consecutive_clean_count = 0
+            return True
+
+        return False
+
 
 class StudentPrescription:
     id: types.PrescriptionId
     student_id: types.UserId
     pattern_id: types.PatternTrackerId
+    report_id: types.InsightReportId
     prescription_type: types.PrescriptionType
     target_catalog_id: types.CatalogId
     target_minutes: int
@@ -101,6 +99,7 @@ class StudentPrescription:
         id: types.PrescriptionId,
         student_id: types.UserId,
         pattern_id: types.PatternTrackerId,
+        report_id: types.InsightReportId,
         prescription_type: types.PrescriptionType,
         target_catalog_id: types.CatalogId,
         target_minutes: int,
@@ -117,6 +116,7 @@ class StudentPrescription:
         self.id = id
         self.student_id = student_id
         self.pattern_id = pattern_id
+        self.report_id = report_id
         self.prescription_type = prescription_type
         self.target_catalog_id = target_catalog_id
         self.target_minutes = target_minutes
@@ -240,19 +240,35 @@ class StudentHabitLedger(AggregateRoot):
 
         return False
 
+    def reset_clean_count(
+        self,
+        *,
+        pattern_type: types.PatternType,
+        catalog_id: types.CatalogId,
+    ) -> bool:
+        key = (pattern_type, catalog_id)
+        existing = self._patterns.get(key)
+        if existing is not None:
+            return existing.reset_clean_count()
+
+        return False
+
     def add_prescription(
         self,
         *,
         pattern_id: types.PatternTrackerId,
+        report_id: types.InsightReportId,
         prescription_type: types.PrescriptionType,
         target_catalog_id: types.CatalogId,
         target_minutes: int,
         at: datetime,
+        id: types.PrescriptionId | None = None,
     ) -> StudentPrescription:
         prescription = StudentPrescription(
-            id=types.PrescriptionId(uuid7()),
+            id=id if id is not None else types.PrescriptionId(uuid7()),
             student_id=self.student_id,
             pattern_id=pattern_id,
+            report_id=report_id,
             prescription_type=prescription_type,
             target_catalog_id=target_catalog_id,
             target_minutes=target_minutes,
@@ -270,6 +286,7 @@ class StudentHabitLedger(AggregateRoot):
         self,
         *,
         target_catalog_id: types.CatalogId,
+        prescription_type: types.PrescriptionType,
         minutes: int,
         at: datetime,
     ) -> bool:
@@ -277,6 +294,7 @@ class StudentHabitLedger(AggregateRoot):
         for p in self._prescriptions:
             if (
                 p.target_catalog_id == target_catalog_id
+                and p.prescription_type == prescription_type
                 and p.compliance_status is types.ComplianceStatus.PENDING
             ):
                 p.increment_progress(minutes, at)
@@ -284,31 +302,55 @@ class StudentHabitLedger(AggregateRoot):
 
         return updated
 
-    def close_expired_prescriptions(self, at: datetime) -> list[StudentPrescription]:
-        expired: list[StudentPrescription] = []
-        for p in self._prescriptions:
-            if p.compliance_status is types.ComplianceStatus.PENDING:
-                p.evaluate_compliance(at)
-                expired.append(p)
-        return expired
-
-    def record_exam_analysis_nudge(
+    def evaluate_prescription_outcome(
         self,
         *,
-        period_start_date: date,
-        period_end_date: date,
-        study_minutes: int,
+        target_catalog_id: types.CatalogId,
+        prescription_type: types.PrescriptionType,
+        outcome_status: types.OutcomeStatus,
         at: datetime,
-    ) -> None:
-        self._record(
-            events.StudentExamAnalysisNudgeRequested(
-                student_id=self.student_id,
-                period_start_date=period_start_date,
-                period_end_date=period_end_date,
-                study_minutes=study_minutes,
-                occurred_at=at,
-            )
-        )
+    ) -> bool:
+        updated = False
+        for p in self._prescriptions:
+            if (
+                p.target_catalog_id == target_catalog_id
+                and p.prescription_type == prescription_type
+                and p.outcome_status is types.OutcomeStatus.PENDING
+            ):
+                p.evaluate_outcome(status=outcome_status, at=at)
+                updated = True
+
+        return updated
+
+    def close_expired_prescriptions_before(
+        self,
+        cutoff_at: datetime,
+    ) -> list[StudentPrescription]:
+        expired: list[StudentPrescription] = []
+        for p in self._prescriptions:
+            if (
+                p.compliance_status is types.ComplianceStatus.PENDING
+                and p.created_at < cutoff_at
+            ):
+                p.evaluate_compliance(cutoff_at)
+                expired.append(p)
+
+        return expired
+
+    def supersede_pending_prescriptions_for_pattern(
+        self,
+        pattern_id: types.PatternTrackerId,
+        at: datetime,
+    ) -> list[StudentPrescription]:
+        superseded: list[StudentPrescription] = []
+        for p in self._prescriptions:
+            if (
+                p.pattern_id == pattern_id
+                and p.compliance_status is types.ComplianceStatus.PENDING
+            ):
+                p.evaluate_compliance(at)
+                superseded.append(p)
+        return superseded
 
 
 def is_prescription_complied(

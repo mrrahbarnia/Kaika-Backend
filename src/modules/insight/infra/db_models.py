@@ -139,6 +139,9 @@ class StudentPatternModel(BaseModel):
     last_detected_at: so.Mapped[dt.datetime] = so.mapped_column(
         sa.DateTime(timezone=True)
     )
+    resolved_at: so.Mapped[dt.datetime | None] = so.mapped_column(
+        sa.DateTime(timezone=True)
+    )
     created_at: so.Mapped[dt.datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
@@ -149,6 +152,7 @@ class StudentPatternModel(BaseModel):
         onupdate=sa.func.now(),
     )
     occurrences_count: so.Mapped[int] = so.mapped_column(sa.Integer, default=1)
+    consecutive_clean_count: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
 
 
 class StudentPrescriptionModel(BaseModel):
@@ -185,9 +189,9 @@ class StudentPrescriptionModel(BaseModel):
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
     )
-    report_id: so.Mapped[domain.InsightReportId | None] = so.mapped_column(
+    report_id: so.Mapped[domain.InsightReportId] = so.mapped_column(
         sa.Uuid(as_uuid=True),
-        sa.ForeignKey("insight_reports.id", ondelete="SET NULL"),
+        sa.ForeignKey("insight_reports.id", ondelete="CASCADE"),
     )
     evaluated_at: so.Mapped[dt.datetime | None] = so.mapped_column(
         sa.DateTime(timezone=True)

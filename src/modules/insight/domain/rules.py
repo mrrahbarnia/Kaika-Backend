@@ -1,6 +1,6 @@
 import datetime as dt
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
@@ -11,36 +11,6 @@ from .patterns import (
     PatternEvaluator,
 )
 from .types import AcademicTrack, EvaluatedSignal
-
-
-@dataclass(frozen=True, kw_only=True)
-class DirectionalDelta:
-    accuracy_delta: float
-    error_delta: int
-    mark_impact: float
-
-
-def evaluate_directional_deltas(
-    current_exam: types.ExamSubjectSnapshot,
-    previous_exam: types.ExamSubjectSnapshot | None,
-) -> DirectionalDelta:
-    if previous_exam is None:
-        return DirectionalDelta(
-            accuracy_delta=0.0,
-            error_delta=0,
-            mark_impact=float(current_exam.wrong_count * current_exam.subject_weight),
-        )
-
-    accuracy_delta = round(current_exam.accuracy_rate - previous_exam.accuracy_rate, 4)
-    error_delta = current_exam.wrong_count - previous_exam.wrong_count
-    mark_impact = round(abs(error_delta) * current_exam.subject_weight, 2)
-
-    return DirectionalDelta(
-        accuracy_delta=accuracy_delta,
-        error_delta=error_delta,
-        mark_impact=mark_impact,
-    )
-
 
 GRADE_12_KONKUR_WEIGHTS: dict[tuple[AcademicTrack | None, str], float] = {
     # Experimental Sciences (تجربی)
@@ -151,42 +121,6 @@ def hydrate_catalog_snapshots(
                 exam_date=exam_date,
             )
             snapshots.setdefault(catalog_id, []).append(snap)
-
-    return snapshots
-
-
-def hydrate_subject_snapshots(
-    subjects: Iterable[types.CompletedExamSubjectDict],
-    *,
-    exam_analysis_id: types.ExamAnalysisId,
-    exam_title: str,
-    exam_date: dt.date,
-) -> dict[types.CatalogId, types.ExamSubjectSnapshot]:
-    snapshots: dict[types.CatalogId, types.ExamSubjectSnapshot] = {}
-
-    for s_dict in subjects:
-        try:
-            catalog_id = types.CatalogId(UUID(str(s_dict["subject_id"])))
-        except (ValueError, TypeError):
-            continue
-
-        if catalog_id in snapshots:
-            continue
-
-        accuracy_rate = round(float(s_dict["score_percentage"]) / 100.0, 4)
-
-        snapshots[catalog_id] = types.ExamSubjectSnapshot(
-            catalog_id=catalog_id,
-            total_questions=int(s_dict["total_questions"]),
-            correct_count=int(s_dict["correct_count"]),
-            wrong_count=int(s_dict["wrong_count"]),
-            unanswered_count=int(s_dict["unanswered_count"]),
-            accuracy_rate=accuracy_rate,
-            reasons_count=s_dict["reasons_count"],
-            exam_analysis_id=exam_analysis_id,
-            exam_title=exam_title,
-            exam_date=exam_date,
-        )
 
     return snapshots
 

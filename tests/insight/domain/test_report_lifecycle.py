@@ -221,22 +221,3 @@ def test_report_immutability_guards() -> None:
 
     with pytest.raises(domain.ReportImmutableError):
         report.auto_release_sla(at=NOW)
-
-
-def test_record_exam_analysis_nudge() -> None:
-    student_id = domain.UserId(uuid4())
-    ledger_id = domain.StudentHabitLedgerId(uuid4())
-    ledger = domain.StudentHabitLedger(id=ledger_id, student_id=student_id)
-
-    ledger.record_exam_analysis_nudge(
-        period_start_date=START_DATE,
-        period_end_date=END_DATE,
-        study_minutes=450,
-        at=NOW,
-    )
-
-    events = ledger.collect_events()
-    assert len(events) == 1
-    assert isinstance(events[0], domain.StudentExamAnalysisNudgeRequested)
-    assert events[0].student_id == student_id
-    assert events[0].study_minutes == 450

@@ -30,18 +30,15 @@ from .patterns import (
 )
 from .report import InsightReport
 from .rules import (
-    DirectionalDelta,
     assemble_structured_report,
     build_report_sections,
     calculate_representative_weekly_study_volume,
     classify_block_telemetry,
     curate_top_signals,
-    evaluate_directional_deltas,
     evaluate_signals,
     evaluate_student_cadence,
     get_subject_konkur_weight,
     hydrate_catalog_snapshots,
-    hydrate_subject_snapshots,
     normalize_exam_subjects,
     resolve_prescription_remedy,
 )
@@ -125,7 +122,6 @@ __all__ = [
     "DiagnosticFacts",
     "DiagnosticFactsDict",
     "DiagnosticValue",
-    "DirectionalDelta",
     "EmptyExamAnalysisListError",
     "EvaluatedSignal",
     "EvaluationContext",
@@ -191,7 +187,6 @@ __all__ = [
     "classify_prescription_compliance",
     "classify_prescription_outcome",
     "curate_top_signals",
-    "evaluate_directional_deltas",
     "evaluate_ebbinghaus_decay",
     "evaluate_signals",
     "evaluate_speed_deficit",
@@ -201,7 +196,6 @@ __all__ = [
     "get_standard_pace_seconds",
     "get_subject_konkur_weight",
     "hydrate_catalog_snapshots",
-    "hydrate_subject_snapshots",
     "is_computational_subject",
     "is_prescription_complied",
     "normalize_exam_subjects",

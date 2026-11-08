@@ -70,6 +70,44 @@ def test_pattern_2_clean_exam_resolution() -> None:
     assert p.consecutive_clean_count == 2
 
 
+def test_pattern_clean_exam_streak_reset() -> None:
+    student_id = domain.UserId(uuid4())
+    ledger_id = domain.StudentHabitLedgerId(uuid4())
+    ledger = domain.StudentHabitLedger(id=ledger_id, student_id=student_id)
+    cat_id = domain.CatalogId(uuid4())
+
+    p = ledger.register_pattern_occurrence(
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    # Clean exam 1
+    ledger.record_clean_exam(
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    assert p.consecutive_clean_count == 1
+
+    # Intervening exam with errors resets clean streak
+    reset = ledger.reset_clean_count(
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+    )
+    assert reset is True
+    assert p.consecutive_clean_count == 0
+    assert p.status is not domain.PatternStatus.RESOLVED
+
+    # Calling reset again when 0 returns False (no change)
+    assert (
+        ledger.reset_clean_count(
+            pattern_type=domain.PatternType.SPEED_DEFICIT,
+            catalog_id=cat_id,
+        )
+        is False
+    )
+
+
 def test_pattern_resolved_relapse_reactivation() -> None:
     student_id = domain.UserId(uuid4())
     ledger_id = domain.StudentHabitLedgerId(uuid4())
@@ -114,13 +152,13 @@ def test_pattern_resolved_relapse_reactivation() -> None:
     assert relapsed_p.consecutive_clean_count == 0
     assert relapsed_p.resolved_at is None
 
-    # Explicit reactivate method verification
+    # Relapse reactivation verification via register_occurrence
     relapsed_p.record_clean_exam(NOW)
     relapsed_p.record_clean_exam(NOW)
     status_after_clean: domain.PatternStatus = relapsed_p.status
     assert status_after_clean is domain.PatternStatus.RESOLVED
 
-    relapsed_p.reactivate(NOW)
+    relapsed_p.register_occurrence(NOW)
     status_after_reactivate: domain.PatternStatus = relapsed_p.status
     assert status_after_reactivate is domain.PatternStatus.CONFIRMED
     assert relapsed_p.occurrences_count == 4
@@ -135,9 +173,11 @@ def test_prescription_compliance_progress() -> None:
 
     cat_id = domain.CatalogId(uuid4())
     pattern_id = domain.PatternTrackerId(uuid4())
+    report_id = domain.InsightReportId(uuid4())
 
     prescription: domain.StudentPrescription = ledger.add_prescription(
         pattern_id=pattern_id,
+        report_id=report_id,
         prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
         target_catalog_id=cat_id,
         target_minutes=90,
@@ -148,11 +188,21 @@ def test_prescription_compliance_progress() -> None:
     assert prescription.current_completed_minutes == 0
 
     # Step 1: 45 minutes completed
-    ledger.increment_prescription_progress(target_catalog_id=cat_id, minutes=45, at=NOW)
+    ledger.increment_prescription_progress(
+        target_catalog_id=cat_id,
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        minutes=45,
+        at=NOW,
+    )
     assert prescription.current_completed_minutes == 45
 
     # Step 2: another 45 minutes -> 90 reached -> COMPLIED!
-    ledger.increment_prescription_progress(target_catalog_id=cat_id, minutes=45, at=NOW)
+    ledger.increment_prescription_progress(
+        target_catalog_id=cat_id,
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        minutes=45,
+        at=NOW,
+    )
     assert prescription.current_completed_minutes == 90
     assert prescription.compliance_status is domain.ComplianceStatus.COMPLIED
 
@@ -161,12 +211,14 @@ def test_prescription_lifecycle_domain_transitions() -> None:
     student_id = domain.UserId(uuid4())
     cat_id = domain.CatalogId(uuid4())
     pat_id = domain.PatternTrackerId(uuid4())
+    report_id = domain.InsightReportId(uuid4())
 
     # Case 1: Evaluate compliance with 0 minutes -> IGNORED
     p1 = domain.StudentPrescription(
         id=domain.PrescriptionId(uuid4()),
         student_id=student_id,
         pattern_id=pat_id,
+        report_id=report_id,
         prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
         target_catalog_id=cat_id,
         target_minutes=60,
@@ -185,6 +237,7 @@ def test_prescription_lifecycle_domain_transitions() -> None:
         id=domain.PrescriptionId(uuid4()),
         student_id=student_id,
         pattern_id=pat_id,
+        report_id=report_id,
         prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
         target_catalog_id=cat_id,
         target_minutes=60,
@@ -236,6 +289,7 @@ def test_prescription_lifecycle_domain_transitions() -> None:
         id=domain.PrescriptionId(uuid4()),
         student_id=student_id,
         pattern_id=pat_id,
+        report_id=report_id,
         prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
         target_catalog_id=cat_id,
         target_minutes=60,

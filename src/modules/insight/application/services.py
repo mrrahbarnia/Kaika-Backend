@@ -17,10 +17,7 @@ from src.modules.learning_directory.application import (
 )
 
 from .. import domain
-from ..infra import (
-    PostgresInsightRepository,
-    StudentPatternRecord,
-)
+from ..infra import PostgresInsightRepository
 from . import errors, interfaces, models, prompt_builder
 
 logger = logging.getLogger(__name__)
@@ -348,36 +345,35 @@ class InsightWorkerService:
 
             student_name: str = student_profile.first_name
 
+            # Hydrate habit ledger for pattern history and prescriptions
+            ledger = await self._repo.get_habit_ledger(
+                session, student_id=report.student_id
+            )
+
             # Finalize older prescriptions from prior cycles whose observation window has closed
             cutoff_at = datetime.combine(
                 report.period_start_date, time.min, tzinfo=domain.TEHRAN
             )
-            stale_prescriptions = await self._repo.get_pending_prescriptions_before(
-                session, student_id=report.student_id, cutoff_at=cutoff_at
-            )
-            for p in stale_prescriptions:
-                p.evaluate_compliance(cutoff_at)
+            stale_prescriptions = ledger.close_expired_prescriptions_before(cutoff_at)
+            if stale_prescriptions:
+                await self._repo.save_habit_ledger(session, ledger=ledger)
 
-            await self._repo.update_prescriptions(session, stale_prescriptions)
-
-            existing_patterns = await self._repo.get_patterns_for_student(
-                session, student_id=report.student_id
-            )
-            active_prescriptions = await self._repo.get_active_prescriptions(
-                session, student_id=report.student_id
-            )
-            pat_to_catalog: dict[domain.PatternTrackerId, domain.CatalogId] = {
-                p.id: p.catalog_id for p in existing_patterns
-            }
             pending_prescriptions_by_catalog: dict[
                 domain.CatalogId, list[domain.PrescriptionType]
             ] = {}
-            for pr in active_prescriptions:
-                p_cat_id = pat_to_catalog.get(pr.pattern_id)
-                if p_cat_id is not None:
-                    pending_prescriptions_by_catalog.setdefault(p_cat_id, []).append(
-                        pr.prescription_type
+            for pr in ledger.prescriptions:
+                if pr.compliance_status is domain.ComplianceStatus.PENDING:
+                    pat = next(
+                        (p for p in ledger.patterns.values() if p.id == pr.pattern_id),
+                        None,
                     )
+                    if (
+                        pat is not None
+                        and pat.status is not domain.PatternStatus.RESOLVED
+                    ):
+                        pending_prescriptions_by_catalog.setdefault(
+                            pr.target_catalog_id, []
+                        ).append(pr.prescription_type)
 
             # Hydrate catalog item details for contextual headlines and LLM grounding
             catalog_names: dict[domain.CatalogId, tuple[str, str | None]] = {}
@@ -445,15 +441,12 @@ class InsightWorkerService:
             catalog_names=catalog_names,
         )
 
-        pattern_lookup: dict[
-            tuple[domain.PatternType, domain.CatalogId], StudentPatternRecord
-        ] = {(p.pattern_type, p.catalog_id): p for p in existing_patterns}
         pattern_occurrences: dict[tuple[domain.PatternType, domain.CatalogId], int] = {
-            k: p.occurrences_count for k, p in pattern_lookup.items()
+            k: p.occurrences_count for k, p in ledger.patterns.items()
         }
         pattern_ids: dict[
             tuple[domain.PatternType, domain.CatalogId], domain.PatternTrackerId
-        ] = {k: p.id for k, p in pattern_lookup.items()}
+        ] = {k: p.id for k, p in ledger.patterns.items()}
 
         sections_list = domain.build_report_sections(
             curated_signals,
@@ -529,51 +522,34 @@ class InsightWorkerService:
 
             await self._repo.update_report(session, report=re_report)
 
-            # Persist pattern occurrences and prescriptions
+            # Persist pattern occurrences and prescriptions via StudentHabitLedger
+            ledger = await self._repo.get_habit_ledger(
+                session, student_id=re_report.student_id
+            )
             for sec in structured_payload.sections:
-                pattern_key = (sec.pattern_type, sec.catalog_id)
-                pat_status = (
-                    domain.PatternStatus.CONFIRMED
-                    if sec.recommendation.confidence_level
-                    is domain.ConfidenceLevel.CONFIRMED
-                    else domain.PatternStatus.EMERGING
-                )
-                existing_pat_id = prepared.existing_pattern_ids.get(pattern_key)
-                pattern_id = (
-                    existing_pat_id
-                    if existing_pat_id is not None
-                    else domain.PatternTrackerId(uuid7())
-                )
-                await self._repo.upsert_pattern(
-                    session,
-                    id=pattern_id,
-                    student_id=re_report.student_id,
+                pat = ledger.register_pattern_occurrence(
                     pattern_type=sec.pattern_type,
                     catalog_id=sec.catalog_id,
-                    status=pat_status,
-                    detected_at=now,
+                    at=now,
                 )
+                if (
+                    sec.recommendation.confidence_level
+                    is domain.ConfidenceLevel.CONFIRMED
+                ):
+                    pat.status = domain.PatternStatus.CONFIRMED
 
                 if sec.recommendation.prescription_type is not None:
-                    pending_prescriptions = (
-                        await self._repo.get_pending_prescriptions_for_pattern(
-                            session, pattern_id=pattern_id
-                        )
-                    )
-                    for pr in pending_prescriptions:
-                        pr.evaluate_compliance(now)
-                    await self._repo.update_prescriptions(
-                        session, pending_prescriptions
-                    )
-                    await self._repo.add_prescription(
-                        session,
-                        id=domain.PrescriptionId(uuid7()),
-                        student_id=re_report.student_id,
-                        pattern_id=pattern_id,
-                        report_id=re_report.id,
+                    ledger.supersede_pending_prescriptions_for_pattern(pat.id, at=now)
+                    ledger.add_prescription(
+                        pattern_id=pat.id,
                         prescription_type=sec.recommendation.prescription_type,
+                        target_catalog_id=sec.catalog_id,
                         target_minutes=sec.recommendation.target_minutes,
+                        at=now,
+                        report_id=re_report.id,
                     )
+
+            await self._repo.save_habit_ledger(session, ledger=ledger)
 
             events = re_report.collect_events()
             if events:

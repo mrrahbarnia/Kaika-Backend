@@ -88,6 +88,18 @@ def test_prescription_becomes_inactive_when_target_minutes_complied(
                 )
 
                 repo = PostgresInsightRepository()
+                report_id = domain.InsightReportId(uuid4())
+                await repo.add_report(
+                    session,
+                    id=report_id,
+                    student_id=student_id,
+                    period_start_date=now.date() - timedelta(days=14),
+                    period_end_date=now.date(),
+                    status=domain.InsightReportStatus.PUBLISHED,
+                    report_content=make_empty_report_content(has_habit=False),
+                    has_habit_telemetry=False,
+                    exam_analysis_ids=(),
+                )
                 await repo.upsert_pattern(
                     session,
                     id=pattern_id,
@@ -102,7 +114,7 @@ def test_prescription_becomes_inactive_when_target_minutes_complied(
                     id=prescription_id,
                     student_id=student_id,
                     pattern_id=pattern_id,
-                    report_id=None,
+                    report_id=report_id,
                     prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
                     target_minutes=60,
                 )
@@ -256,6 +268,18 @@ def test_prescription_becomes_inactive_ignored_on_cycle_expiration_zero_study(
                 )
 
                 repo = PostgresInsightRepository()
+                report_1_id = domain.InsightReportId(uuid4())
+                await repo.add_report(
+                    session,
+                    id=report_1_id,
+                    student_id=student_id,
+                    period_start_date=old_prescribed_at.date() - timedelta(days=14),
+                    period_end_date=old_prescribed_at.date(),
+                    status=domain.InsightReportStatus.PUBLISHED,
+                    report_content=make_empty_report_content(has_habit=False),
+                    has_habit_telemetry=False,
+                    exam_analysis_ids=(),
+                )
                 await repo.upsert_pattern(
                     session,
                     id=pattern_id,
@@ -270,7 +294,7 @@ def test_prescription_becomes_inactive_ignored_on_cycle_expiration_zero_study(
                     id=prescription_id,
                     student_id=student_id,
                     pattern_id=pattern_id,
-                    report_id=None,
+                    report_id=report_1_id,
                     prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
                     target_minutes=60,
                 )
@@ -390,6 +414,18 @@ def test_prescription_becomes_inactive_partially_complied_on_cycle_expiration(
                 )
 
                 repo = PostgresInsightRepository()
+                report_1_id = domain.InsightReportId(uuid4())
+                await repo.add_report(
+                    session,
+                    id=report_1_id,
+                    student_id=student_id,
+                    period_start_date=old_prescribed_at.date() - timedelta(days=14),
+                    period_end_date=old_prescribed_at.date(),
+                    status=domain.InsightReportStatus.PUBLISHED,
+                    report_content=make_empty_report_content(has_habit=False),
+                    has_habit_telemetry=False,
+                    exam_analysis_ids=(),
+                )
                 await repo.upsert_pattern(
                     session,
                     id=pattern_id,
@@ -404,7 +440,7 @@ def test_prescription_becomes_inactive_partially_complied_on_cycle_expiration(
                     id=prescription_id,
                     student_id=student_id,
                     pattern_id=pattern_id,
-                    report_id=None,
+                    report_id=report_1_id,
                     prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
                     target_minutes=60,
                 )
@@ -529,6 +565,18 @@ def test_prescription_becomes_inactive_superseded_by_new_cycle_prescription(
                 )
 
                 repo = PostgresInsightRepository()
+                report_a_id = domain.InsightReportId(uuid4())
+                await repo.add_report(
+                    session,
+                    id=report_a_id,
+                    student_id=student_id,
+                    period_start_date=now.date() - timedelta(days=14),
+                    period_end_date=now.date(),
+                    status=domain.InsightReportStatus.PUBLISHED,
+                    report_content=make_empty_report_content(has_habit=False),
+                    has_habit_telemetry=False,
+                    exam_analysis_ids=(),
+                )
                 await repo.upsert_pattern(
                     session,
                     id=pattern_id,
@@ -544,7 +592,7 @@ def test_prescription_becomes_inactive_superseded_by_new_cycle_prescription(
                     id=presc_a_id,
                     student_id=student_id,
                     pattern_id=pattern_id,
-                    report_id=None,
+                    report_id=report_a_id,
                     prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
                     target_minutes=30,
                 )
@@ -558,7 +606,19 @@ def test_prescription_becomes_inactive_superseded_by_new_cycle_prescription(
 
             # Cycle 2 runs: supersedes prescription A and registers prescription B
             supersede_time = now + timedelta(days=14)
+            report_b_id = domain.InsightReportId(uuid4())
             async with session_maker.begin() as session:
+                await repo.add_report(
+                    session,
+                    id=report_b_id,
+                    student_id=student_id,
+                    period_start_date=now.date(),
+                    period_end_date=now.date() + timedelta(days=14),
+                    status=domain.InsightReportStatus.PUBLISHED,
+                    report_content=make_empty_report_content(has_habit=False),
+                    has_habit_telemetry=False,
+                    exam_analysis_ids=(),
+                )
                 await repo.supersede_prescriptions_for_pattern(
                     session, pattern_id=pattern_id, at=supersede_time
                 )
@@ -567,7 +627,7 @@ def test_prescription_becomes_inactive_superseded_by_new_cycle_prescription(
                     id=presc_b_id,
                     student_id=student_id,
                     pattern_id=pattern_id,
-                    report_id=None,
+                    report_id=report_b_id,
                     prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
                     target_minutes=45,
                 )
@@ -647,6 +707,18 @@ def test_prescription_becomes_inactive_when_parent_pattern_resolved(
                 )
 
                 repo = PostgresInsightRepository()
+                report_id = domain.InsightReportId(uuid4())
+                await repo.add_report(
+                    session,
+                    id=report_id,
+                    student_id=student_id,
+                    period_start_date=now.date() - timedelta(days=14),
+                    period_end_date=now.date(),
+                    status=domain.InsightReportStatus.PUBLISHED,
+                    report_content=make_empty_report_content(has_habit=False),
+                    has_habit_telemetry=False,
+                    exam_analysis_ids=(),
+                )
                 await repo.upsert_pattern(
                     session,
                     id=pattern_id,
@@ -661,7 +733,7 @@ def test_prescription_becomes_inactive_when_parent_pattern_resolved(
                     id=prescription_id,
                     student_id=student_id,
                     pattern_id=pattern_id,
-                    report_id=None,
+                    report_id=report_id,
                     prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
                     target_minutes=45,
                 )
@@ -945,7 +1017,19 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
                     ],
                 )
 
-                # 2. Seed patterns and prescriptions
+                # 2. Seed report, patterns and prescriptions
+                report_id = domain.InsightReportId(uuid4())
+                await repo.add_report(
+                    session,
+                    id=report_id,
+                    student_id=student_id,
+                    period_start_date=now.date() - timedelta(days=14),
+                    period_end_date=now.date(),
+                    status=domain.InsightReportStatus.PUBLISHED,
+                    report_content=make_empty_report_content(has_habit=False),
+                    has_habit_telemetry=False,
+                    exam_analysis_ids=(),
+                )
                 for pat_id, presc_id, cat_id in [
                     (math_pat_id, math_presc_id, math_catalog_id),
                     (chem_pat_id, chem_presc_id, chem_catalog_id),
@@ -965,7 +1049,7 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
                         id=presc_id,
                         student_id=student_id,
                         pattern_id=pat_id,
-                        report_id=None,
+                        report_id=report_id,
                         prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
                         target_minutes=60,
                     )

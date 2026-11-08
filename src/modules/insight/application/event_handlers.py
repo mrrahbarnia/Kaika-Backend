@@ -81,15 +81,14 @@ async def handle_study_block_session_completed(
         )
 
         if prescription_type is not None:
-            prescriptions = await repo.get_pending_prescriptions_for_remedy(
-                session,
-                student_id=student_id,
-                catalog_id=catalog_id,
+            ledger = await repo.get_habit_ledger(session, student_id=student_id)
+            if ledger.increment_prescription_progress(
+                target_catalog_id=catalog_id,
+                minutes=duration,
+                at=event.occurred_at,
                 prescription_type=prescription_type,
-            )
-            for p in prescriptions:
-                p.increment_progress(duration, event.occurred_at)
-            await repo.update_prescriptions(session, prescriptions)
+            ):
+                await repo.save_habit_ledger(session, ledger=ledger)
 
 
 @register_handler(StudySessionCompleted)
@@ -187,6 +186,9 @@ async def handle_exam_analysis_completed(
         student_id = domain.UserId(event.student_id)
         current_exam_id = domain.ExamAnalysisId(event.exam_analysis_id)
 
+        ledger = await repo.get_habit_ledger(session, student_id=student_id)
+        ledger_updated = False
+
         for s in subjects_data:
             cat_id = domain.CatalogId(UUID(str(s["subject_id"])))
             reasons = s["reasons_count"]
@@ -204,22 +206,42 @@ async def handle_exam_analysis_completed(
                 current_error_count=current_poor_time,
             )
 
-            await repo.evaluate_prescription_outcome(
-                session,
-                student_id=student_id,
-                catalog_id=cat_id,
+            if ledger.evaluate_prescription_outcome(
+                target_catalog_id=cat_id,
                 prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
                 outcome_status=time_outcome,
                 at=event.occurred_at,
-            )
-            await repo.evaluate_prescription_outcome(
-                session,
-                student_id=student_id,
-                catalog_id=cat_id,
+            ):
+                ledger_updated = True
+
+            if ledger.evaluate_prescription_outcome(
+                target_catalog_id=cat_id,
                 prescription_type=domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
                 outcome_status=time_outcome,
                 at=event.occurred_at,
-            )
+            ):
+                ledger_updated = True
+
+            if current_poor_time == 0:
+                speed_pattern = ledger.patterns.get(
+                    (domain.PatternType.SPEED_DEFICIT, cat_id)
+                )
+                if (
+                    speed_pattern is not None
+                    and speed_pattern.status is not domain.PatternStatus.RESOLVED
+                ):
+                    ledger.record_clean_exam(
+                        pattern_type=domain.PatternType.SPEED_DEFICIT,
+                        catalog_id=cat_id,
+                        at=event.occurred_at,
+                    )
+                    ledger_updated = True
+            else:
+                if ledger.reset_clean_count(
+                    pattern_type=domain.PatternType.SPEED_DEFICIT,
+                    catalog_id=cat_id,
+                ):
+                    ledger_updated = True
 
             current_forgotten = int(reasons.get("FORGOTTEN", 0))
             prev_forgotten = await repo.get_previous_exam_subject_reason_count(
@@ -234,22 +256,42 @@ async def handle_exam_analysis_completed(
                 current_error_count=current_forgotten,
             )
 
-            await repo.evaluate_prescription_outcome(
-                session,
-                student_id=student_id,
-                catalog_id=cat_id,
+            if ledger.evaluate_prescription_outcome(
+                target_catalog_id=cat_id,
                 prescription_type=domain.PrescriptionType.INCREASE_REVIEW_DOSAGE,
                 outcome_status=review_outcome,
                 at=event.occurred_at,
-            )
-            await repo.evaluate_prescription_outcome(
-                session,
-                student_id=student_id,
-                catalog_id=cat_id,
+            ):
+                ledger_updated = True
+
+            if ledger.evaluate_prescription_outcome(
+                target_catalog_id=cat_id,
                 prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
                 outcome_status=review_outcome,
                 at=event.occurred_at,
-            )
+            ):
+                ledger_updated = True
+
+            if current_forgotten == 0:
+                ebbinghaus_pattern = ledger.patterns.get(
+                    (domain.PatternType.EBBINGHAUS_DECAY, cat_id)
+                )
+                if (
+                    ebbinghaus_pattern is not None
+                    and ebbinghaus_pattern.status is not domain.PatternStatus.RESOLVED
+                ):
+                    ledger.record_clean_exam(
+                        pattern_type=domain.PatternType.EBBINGHAUS_DECAY,
+                        catalog_id=cat_id,
+                        at=event.occurred_at,
+                    )
+                    ledger_updated = True
+            else:
+                if ledger.reset_clean_count(
+                    pattern_type=domain.PatternType.EBBINGHAUS_DECAY,
+                    catalog_id=cat_id,
+                ):
+                    ledger_updated = True
 
             # Credit pre-exam review minutes toward ANCHOR_PRE_EXAM_REVIEW prescriptions
             pre_exam_rev_mins = await repo.get_pre_exam_review_minutes(
@@ -259,13 +301,17 @@ async def handle_exam_analysis_completed(
                 exam_date=exam_date,
                 window_days=3,
             )
-            if pre_exam_rev_mins > 0:
-                await repo.increment_prescription_progress(
-                    session,
-                    student_id=student_id,
-                    catalog_id=cat_id,
+            if (
+                pre_exam_rev_mins > 0
+                and ledger.increment_prescription_progress(
+                    target_catalog_id=cat_id,
                     prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
                     minutes=pre_exam_rev_mins,
                     at=event.occurred_at,
                 )
+            ):
+                ledger_updated = True
+
+        if ledger_updated:
+            await repo.save_habit_ledger(session, ledger=ledger)
 

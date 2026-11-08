@@ -144,10 +144,10 @@ class InsightQueryService:
                     catalog_id=r.catalog_id,
                     status=r.status,
                     occurrences_count=r.occurrences_count,
-                    consecutive_clean_count=0,
+                    consecutive_clean_count=r.consecutive_clean_count,
                     first_detected_at=r.first_detected_at,
                     last_detected_at=r.last_detected_at,
-                    resolved_at=None,
+                    resolved_at=r.resolved_at,
                 )
                 for r in records
             ]

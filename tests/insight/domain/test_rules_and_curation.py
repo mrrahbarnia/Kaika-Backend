@@ -1,34 +1,9 @@
-"""Tests for domain rules, directional deltas, two-week variance, and curation policies."""
+"""Tests for domain rules, two-week variance, and curation policies."""
 
 from datetime import date
 from uuid import uuid4
 
 from src.modules.insight import domain
-
-from .support import make_subject_snapshot
-
-
-def test_directional_deltas_without_previous_exam() -> None:
-    current = make_subject_snapshot(wrong_count=4, subject_weight=2.0)
-    delta = domain.evaluate_directional_deltas(current, None)
-
-    assert delta.accuracy_delta == 0.0
-    assert delta.error_delta == 0
-    assert delta.mark_impact == 8.0
-
-
-def test_directional_deltas_with_previous_exam() -> None:
-    current = make_subject_snapshot(
-        accuracy_rate=0.80, wrong_count=2, subject_weight=1.5
-    )
-    previous = make_subject_snapshot(
-        accuracy_rate=0.60, wrong_count=6, subject_weight=1.5
-    )
-    delta = domain.evaluate_directional_deltas(current, previous)
-
-    assert delta.accuracy_delta == 0.20
-    assert delta.error_delta == -4
-    assert delta.mark_impact == 6.0
 
 
 def test_curate_top_signals_limits_to_balanced_duo() -> None:

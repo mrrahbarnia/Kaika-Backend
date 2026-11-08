@@ -1058,6 +1058,19 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
 
             repo = PostgresInsightRepository()
             async with session_maker.begin() as session:
+                prev_report_id = domain.InsightReportId(uuid4())
+                await repo.add_report(
+                    session,
+                    id=prev_report_id,
+                    student_id=student_id,
+                    period_start_date=date(2026, 9, 25),
+                    period_end_date=date(2026, 10, 8),
+                    status=domain.InsightReportStatus.PUBLISHED,
+                    report_content=make_empty_report_content(has_habit=False),
+                    has_habit_telemetry=False,
+                    exam_analysis_ids=(),
+                )
+
                 # Seed pre-existing pattern tracker
                 pattern_id = domain.PatternTrackerId(uuid4())
                 await repo.upsert_pattern(
@@ -1076,7 +1089,7 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
                     id=domain.PrescriptionId(uuid4()),
                     student_id=student_id,
                     pattern_id=pattern_id,
-                    report_id=None,
+                    report_id=prev_report_id,
                     prescription_type=domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
                     target_minutes=90,
                 )

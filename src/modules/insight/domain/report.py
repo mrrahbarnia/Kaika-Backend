@@ -169,11 +169,6 @@ class InsightReport(AggregateRoot):
                 )
             )
 
-    def mark_counselor_read(self, at: datetime) -> None:
-        if self.counselor_read_at is None:
-            self.counselor_read_at = at
-            self.updated_at = at
-
     def approve(self, *, counselor_id: types.UserId, at: datetime) -> None:
         self._check_mutable()
         if self.status is not types.InsightReportStatus.PENDING_COUNSELOR_REVIEW:

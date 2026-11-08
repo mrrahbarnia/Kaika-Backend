@@ -55,7 +55,16 @@ Insight translates foreign identifiers from other contexts at its boundaries and
 - `published_at`: UTC timestamp when the report became visible to the student (`None` if rejected or pending).
 - `created_at` / `updated_at`: UTC tracking timestamps.
 
-### Aggregate Root: `StudentPatternTracker`
+### Aggregate Root: `StudentHabitLedger`
+
+`StudentHabitLedger` is the unified aggregate root maintaining a student's behavioral patterns and active/pending prescriptions. All state mutations, progress increments, compliance evaluations, and outcome transitions are mediated directly through this root:
+
+- `id`: Unique domain identifier (`StudentHabitLedgerId`).
+- `student_id`: Owning student user identifier (`UserId`).
+- `patterns`: Mapping of `(PatternType, CatalogId)` to `StudentPattern`.
+- `prescriptions`: Collection of active and pending `StudentPrescription` entities.
+
+#### Child Entity: `StudentPattern`
 
 - `id`: Unique domain identifier (`PatternTrackerId`).
 - `student_id`: Owning student user identifier (`UserId`).
@@ -75,12 +84,12 @@ Insight translates foreign identifiers from other contexts at its boundaries and
 - `last_detected_at`: UTC timestamp of the most recent occurrence.
 - `last_exam_analysis_id`: Most recent `ExamAnalysisId` where this pattern was confirmed.
 
-### Entity: `StudentPrescription`
+#### Child Entity: `StudentPrescription`
 
 - `id`: Unique domain identifier (`PrescriptionId`).
 - `student_id`: Owning student user identifier (`UserId`).
 - `pattern_id`: Parent pattern identifier (`PatternTrackerId`).
-- `insight_report_id`: Source report identifier (`InsightReportId`).
+- `report_id`: Source report identifier (`InsightReportId`).
 - `prescription_type`: Actionable remedy (`PrescriptionType`):
   - `ADD_TIMED_TESTS`: Add timed test-solving blocks.
   - `INCREASE_REVIEW_DOSAGE`: Increase pre-exam review volume/frequency.
