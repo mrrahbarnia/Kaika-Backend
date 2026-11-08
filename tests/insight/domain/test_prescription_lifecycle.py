@@ -301,3 +301,119 @@ def test_prescription_lifecycle_domain_transitions() -> None:
     )
     p3.cancel(NOW)
     assert p3.compliance_status is domain.ComplianceStatus.IGNORED
+
+
+def test_resolve_prescription_remedy_mappings() -> None:
+    # 1. Timed questions -> ADD_TIMED_TESTS
+    assert (
+        domain.resolve_prescription_remedy(
+            block_kind=domain.TelemetryBlockKind.QUESTIONS,
+            question_mode=domain.TelemetryQuestionMode.TIMED,
+        )
+        is domain.PrescriptionType.ADD_TIMED_TESTS
+    )
+
+    # 2. Educational questions -> STRENGTHEN_FOUNDATIONAL_PRACTICE
+    assert (
+        domain.resolve_prescription_remedy(
+            block_kind=domain.TelemetryBlockKind.QUESTIONS,
+            question_mode=domain.TelemetryQuestionMode.EDUCATIONAL,
+        )
+        is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
+    )
+
+    # 3. Practice questions -> STRENGTHEN_FOUNDATIONAL_PRACTICE
+    assert (
+        domain.resolve_prescription_remedy(
+            block_kind=domain.TelemetryBlockKind.QUESTIONS,
+            question_mode=domain.TelemetryQuestionMode.PRACTICE,
+        )
+        is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
+    )
+
+    # 4. Exam questions -> None
+    assert (
+        domain.resolve_prescription_remedy(
+            block_kind=domain.TelemetryBlockKind.QUESTIONS,
+            question_mode=domain.TelemetryQuestionMode.EXAM,
+        )
+        is None
+    )
+
+    # 5. Questions with no mode -> None
+    assert (
+        domain.resolve_prescription_remedy(
+            block_kind=domain.TelemetryBlockKind.QUESTIONS,
+            question_mode=None,
+        )
+        is None
+    )
+
+    # 6. Review -> INCREASE_REVIEW_DOSAGE
+    assert (
+        domain.resolve_prescription_remedy(
+            block_kind=domain.TelemetryBlockKind.REVIEW,
+            question_mode=None,
+        )
+        is domain.PrescriptionType.INCREASE_REVIEW_DOSAGE
+    )
+
+    # 7. Study / Video -> None
+    assert (
+        domain.resolve_prescription_remedy(
+            block_kind=domain.TelemetryBlockKind.STUDY,
+            question_mode=None,
+        )
+        is None
+    )
+    assert (
+        domain.resolve_prescription_remedy(
+            block_kind=domain.TelemetryBlockKind.VIDEO,
+            question_mode=None,
+        )
+        is None
+    )
+
+
+def test_strengthen_foundational_practice_compliance_progress() -> None:
+    student_id = domain.UserId(uuid4())
+    ledger_id = domain.StudentHabitLedgerId(uuid4())
+    ledger = domain.StudentHabitLedger(id=ledger_id, student_id=student_id)
+    cat_id = domain.CatalogId(uuid4())
+    pat_id = domain.PatternTrackerId(uuid4())
+    report_id = domain.InsightReportId(uuid4())
+
+    prescription: domain.StudentPrescription = ledger.add_prescription(
+        pattern_id=pat_id,
+        report_id=report_id,
+        prescription_type=domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
+        target_catalog_id=cat_id,
+        target_minutes=90,
+        at=NOW,
+    )
+
+    # Resolving educational block credits STRENGTHEN_FOUNDATIONAL_PRACTICE
+    remedy = domain.resolve_prescription_remedy(
+        block_kind=domain.TelemetryBlockKind.QUESTIONS,
+        question_mode=domain.TelemetryQuestionMode.EDUCATIONAL,
+    )
+    assert remedy is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
+
+    # Step 1: 50 minutes completed
+    ledger.increment_prescription_progress(
+        target_catalog_id=cat_id,
+        prescription_type=remedy,
+        minutes=50,
+        at=NOW,
+    )
+    assert prescription.current_completed_minutes == 50
+
+    # Step 2: another 35 minutes -> 85 minutes (>= 81 mins [90% of 90]) -> COMPLIED!
+    ledger.increment_prescription_progress(
+        target_catalog_id=cat_id,
+        prescription_type=remedy,
+        minutes=35,
+        at=NOW,
+    )
+    assert prescription.current_completed_minutes == 85
+    assert prescription.compliance_status is domain.ComplianceStatus.COMPLIED

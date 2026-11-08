@@ -532,11 +532,14 @@ def resolve_prescription_remedy(
     block_kind: types.TelemetryBlockKind,
     question_mode: types.TelemetryQuestionMode | None,
 ) -> types.PrescriptionType | None:
-    if (
-        block_kind is types.TelemetryBlockKind.QUESTIONS
-        and question_mode is types.TelemetryQuestionMode.TIMED
-    ):
-        return types.PrescriptionType.ADD_TIMED_TESTS
+    if block_kind is types.TelemetryBlockKind.QUESTIONS:
+        if question_mode is types.TelemetryQuestionMode.TIMED:
+            return types.PrescriptionType.ADD_TIMED_TESTS
+        if (
+            question_mode is types.TelemetryQuestionMode.EDUCATIONAL
+            or question_mode is types.TelemetryQuestionMode.PRACTICE
+        ):
+            return types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
 
     if block_kind is types.TelemetryBlockKind.REVIEW:
         return types.PrescriptionType.INCREASE_REVIEW_DOSAGE
