@@ -350,11 +350,15 @@ class InsightWorkerService:
                 session, student_id=report.student_id
             )
 
-            # Finalize older prescriptions from prior cycles whose observation window has closed
+            # Finalize older prescriptions from prior cycles whose observation window has closed.
+            # Event-anchored prescriptions (ANCHOR_PRE_EXAM_REVIEW) have an extended ~30-day horizon (2 cycles)
+            # handled directly within the domain ledger.
             cutoff_at = datetime.combine(
                 report.period_start_date, time.min, tzinfo=domain.TEHRAN
             )
-            stale_prescriptions = ledger.close_expired_prescriptions_before(cutoff_at)
+            stale_prescriptions = ledger.close_expired_prescriptions_before(
+                cutoff_at=cutoff_at,
+            )
             if stale_prescriptions:
                 await self._repo.save_habit_ledger(session, ledger=ledger)
 

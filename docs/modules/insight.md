@@ -168,7 +168,7 @@ The engine evaluates telemetry through deterministic heuristics curated from exp
   - *Case B (Premature Review / Temporal Decay - `prior_7d_review_minutes >= standard_dosage` but `pre_exam_ratio < 0.25`):*
     - *Diagnosis:* Reviews were conducted too far in advance, allowing neural pathways to decay before exam day.
     - *Headline:* «فاصله زمانی زیاد آخرین مرور تا روز آزمون و محو الگوها»
-    - *Prescription:* `ANCHOR_PRE_EXAM_REVIEW` — Shift review study units to the 48–72 hour window prior to the exam (`انتقال واحدهای مطالعاتی مرور به ۴۸ تا ۷۲ ساعت قبل از آزمون`). Compliance is verified when pre-exam review minutes are registered within the 72h window preceding an exam analysis.
+    - *Prescription:* `ANCHOR_PRE_EXAM_REVIEW` — Shift review study units to the 48–72 hour window prior to the exam (`انتقال واحدهای مطالعاتی مرور به ۴۸ تا ۷۲ ساعت قبل از آزمون`). Compliance is verified when pre-exam review minutes are registered within the 72h window preceding an exam analysis. To accommodate national test calendar gaps and midterm pauses, its observation horizon is extended to ~30 days (2 cycles) before retiring as expired.
   - *Case C (Passive Review Illusion - `prior_7d_review_minutes >= standard_dosage` and `pre_exam_ratio >= 0.25`):*
     - *Diagnosis:* Adequate and timely review logged, yet forgotten errors persist. Indicates passive re-reading and illusion of competence rather than cognitive retrieval.
     - *Headline:* «نیاز به تغییر روش مرور از روخوانی به بازیابی فعال»

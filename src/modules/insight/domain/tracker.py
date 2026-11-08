@@ -1,10 +1,14 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from uuid6 import uuid7
 
 from src.shared.const import AggregateRoot
 
 from . import errors, types
+
+# Event-anchored prescriptions (ANCHOR_PRE_EXAM_REVIEW) have an extended horizon (2 cycles / ~30 days)
+# to accommodate national mock exam calendar gaps and midterm pauses
+ANCHOR_PRE_EXAM_REVIEW_EXTRA_HORIZON = timedelta(days=14)
 
 
 class StudentPattern:
@@ -327,12 +331,21 @@ class StudentHabitLedger(AggregateRoot):
         cutoff_at: datetime,
     ) -> list[StudentPrescription]:
         expired: list[StudentPrescription] = []
+        anchor_cutoff = cutoff_at - ANCHOR_PRE_EXAM_REVIEW_EXTRA_HORIZON
         for p in self._prescriptions:
-            if (
-                p.compliance_status is types.ComplianceStatus.PENDING
-                and p.created_at < cutoff_at
-            ):
-                p.evaluate_compliance(cutoff_at)
+            if p.compliance_status is not types.ComplianceStatus.PENDING:
+                continue
+
+            # Event-anchored prescriptions (ANCHOR_PRE_EXAM_REVIEW) have an extended ~30-day horizon (2 cycles)
+            # to accommodate national mock exam calendar gaps and midterm pauses
+            effective_cutoff = (
+                anchor_cutoff
+                if p.prescription_type is types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
+                else cutoff_at
+            )
+
+            if p.created_at < effective_cutoff:
+                p.evaluate_compliance(effective_cutoff)
                 expired.append(p)
 
         return expired

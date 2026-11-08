@@ -1,5 +1,6 @@
 """Tests for StudentPrescription lifecycle, compliance tracking, and pattern resolution."""
 
+from datetime import timedelta
 from uuid import uuid4
 
 from src.modules.insight import domain
@@ -417,3 +418,61 @@ def test_strengthen_foundational_practice_compliance_progress() -> None:
     )
     assert prescription.current_completed_minutes == 85
     assert prescription.compliance_status is domain.ComplianceStatus.COMPLIED
+
+
+def test_close_expired_prescriptions_extended_horizon_for_anchor_pre_exam_review() -> None:
+    student_id = domain.UserId(uuid4())
+    ledger_id = domain.StudentHabitLedgerId(uuid4())
+    ledger = domain.StudentHabitLedger(id=ledger_id, student_id=student_id)
+    cat_id = domain.CatalogId(uuid4())
+    pat_id = domain.PatternTrackerId(uuid4())
+    report_id = domain.InsightReportId(uuid4())
+
+    created_at = NOW - timedelta(days=16)
+
+    # Standard prescription issued 16 days ago
+    p_timed: domain.StudentPrescription = ledger.add_prescription(
+        pattern_id=pat_id,
+        report_id=report_id,
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        target_catalog_id=cat_id,
+        target_minutes=60,
+        at=created_at,
+    )
+
+    # Event-anchored prescription issued 16 days ago
+    p_anchor: domain.StudentPrescription = ledger.add_prescription(
+        pattern_id=pat_id,
+        report_id=report_id,
+        prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
+        target_catalog_id=cat_id,
+        target_minutes=60,
+        at=created_at,
+    )
+
+    # Cycle 2 closes (14-day cutoff)
+    cutoff_at = NOW - timedelta(days=2)
+
+    expired = ledger.close_expired_prescriptions_before(
+        cutoff_at=cutoff_at,
+    )
+
+    # Standard prescription expires at 14-day cutoff
+    assert p_timed in expired
+    assert p_timed.compliance_status is domain.ComplianceStatus.IGNORED
+
+    # ANCHOR_PRE_EXAM_REVIEW survives the 14-day cutoff and remains PENDING
+    assert p_anchor not in expired
+    status_pending: domain.ComplianceStatus = p_anchor.compliance_status
+    assert status_pending is domain.ComplianceStatus.PENDING
+
+    # Cycle 3 closes (past the 30-day / 2-cycle horizon)
+    final_cutoff = NOW + timedelta(days=15)
+    expired_final = ledger.close_expired_prescriptions_before(
+        cutoff_at=final_cutoff,
+    )
+
+    # Now past 30 days without an exam -> expires to IGNORED
+    assert p_anchor in expired_final
+    status_ignored: domain.ComplianceStatus = p_anchor.compliance_status
+    assert status_ignored is domain.ComplianceStatus.IGNORED

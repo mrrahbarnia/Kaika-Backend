@@ -897,8 +897,7 @@ class PostgresInsightRepository:
         )
         presc_rows = (await session.execute(presc_stmt)).tuples().all()
         prescriptions_list = [
-            _map_to_domain_prescription(model, cat_id)
-            for model, cat_id in presc_rows
+            _map_to_domain_prescription(model, cat_id) for model, cat_id in presc_rows
         ]
 
         return domain.StudentHabitLedger(
