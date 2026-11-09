@@ -1,7 +1,8 @@
 """Tests for domain rules, two-week variance, and curation policies."""
 
+from dataclasses import dataclass
 from datetime import date
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from src.modules.insight import domain
 
@@ -113,10 +114,14 @@ def test_curate_primary_bottlenecks_discipline_tie_breakers() -> None:
     assert len(curated) == 2
     # Bio has 5 errors, Math has 4 errors -> Bio sorted first
     assert curated[0].catalog_id == cat_bio
-    assert curated[0].pattern_type is domain.PatternType.EBBINGHAUS_DECAY  # Descriptive winner
+    assert (
+        curated[0].pattern_type is domain.PatternType.EBBINGHAUS_DECAY
+    )  # Descriptive winner
 
     assert curated[1].catalog_id == cat_math
-    assert curated[1].pattern_type is domain.PatternType.SPEED_DEFICIT  # Computational winner
+    assert (
+        curated[1].pattern_type is domain.PatternType.SPEED_DEFICIT
+    )  # Computational winner
 
 
 def test_curate_primary_bottlenecks_active_pattern_stickiness() -> None:
@@ -332,3 +337,237 @@ def test_get_subject_konkur_weight() -> None:
         domain.get_subject_konkur_weight("زمین‌شناسی", 11, "experimental_sciences")
         == 1.0
     )
+
+
+@dataclass(frozen=True)
+class DummyExamSubjectInput:
+    subject_id: UUID | str
+    score_percentage: float
+    total_questions: int
+    correct_count: int
+    wrong_count: int
+    unanswered_count: int
+    reasons_count: dict[str, int]
+
+
+def test_evaluate_student_cadence_tri_state_segmentation() -> None:
+    # Segment 1: Active with completed exams (>= 1) -> GENERATE_REPORT
+    assert (
+        domain.evaluate_student_cadence(
+            exam_analysis_count=1,
+            has_habit_telemetry=True,
+        )
+        is domain.StudentCadenceAction.GENERATE_REPORT
+    )
+    assert (
+        domain.evaluate_student_cadence(
+            exam_analysis_count=2,
+            has_habit_telemetry=False,
+        )
+        is domain.StudentCadenceAction.GENERATE_REPORT
+    )
+
+    # Segment 2: Active without exam (0 exams, but has habit telemetry) -> SEND_NUDGE
+    assert (
+        domain.evaluate_student_cadence(
+            exam_analysis_count=0,
+            has_habit_telemetry=True,
+        )
+        is domain.StudentCadenceAction.SEND_NUDGE
+    )
+
+    # Segment 3: Inactive (0 exams, no habit telemetry) -> SKIP_INACTIVE
+    assert (
+        domain.evaluate_student_cadence(
+            exam_analysis_count=0,
+            has_habit_telemetry=False,
+        )
+        is domain.StudentCadenceAction.SKIP_INACTIVE
+    )
+
+
+def test_classify_block_telemetry_breakdowns() -> None:
+    # 1. Study block
+    b_study = domain.classify_block_telemetry(
+        block_kind=domain.TelemetryBlockKind.STUDY,
+        question_mode=None,
+        duration_minutes=45,
+    )
+    assert b_study.study_minutes == 45
+    assert b_study.review_minutes == 0
+    assert b_study.question_blocks_executed_count == 0
+
+    # 2. Review block
+    b_rev = domain.classify_block_telemetry(
+        block_kind=domain.TelemetryBlockKind.REVIEW,
+        question_mode=None,
+        duration_minutes=30,
+    )
+    assert b_rev.review_minutes == 30
+    assert b_rev.study_minutes == 0
+
+    # 3. Video block
+    b_vid = domain.classify_block_telemetry(
+        block_kind=domain.TelemetryBlockKind.VIDEO,
+        question_mode=None,
+        duration_minutes=60,
+    )
+    assert b_vid.video_minutes == 60
+
+    # 4. Questions with TIMED mode
+    b_timed = domain.classify_block_telemetry(
+        block_kind=domain.TelemetryBlockKind.QUESTIONS,
+        question_mode=domain.TelemetryQuestionMode.TIMED,
+        duration_minutes=40,
+    )
+    assert b_timed.timed_question_minutes == 40
+    assert b_timed.question_blocks_executed_count == 1
+
+    # 5. Questions with PRACTICE mode
+    b_practice = domain.classify_block_telemetry(
+        block_kind=domain.TelemetryBlockKind.QUESTIONS,
+        question_mode=domain.TelemetryQuestionMode.PRACTICE,
+        duration_minutes=50,
+    )
+    assert b_practice.practice_question_minutes == 50
+    assert b_practice.question_blocks_executed_count == 1
+
+    # 6. Questions with EDUCATIONAL mode
+    b_edu = domain.classify_block_telemetry(
+        block_kind=domain.TelemetryBlockKind.QUESTIONS,
+        question_mode=domain.TelemetryQuestionMode.EDUCATIONAL,
+        duration_minutes=35,
+    )
+    assert b_edu.educational_question_minutes == 35
+    assert b_edu.question_blocks_executed_count == 1
+
+    # 7. Questions with EXAM mode
+    b_exam = domain.classify_block_telemetry(
+        block_kind=domain.TelemetryBlockKind.QUESTIONS,
+        question_mode=domain.TelemetryQuestionMode.EXAM,
+        duration_minutes=80,
+    )
+    assert b_exam.exam_question_minutes == 80
+    assert b_exam.question_blocks_executed_count == 1
+
+
+def test_normalize_exam_subjects_mapping() -> None:
+    sub_id = uuid4()
+    raw_reasons: dict[str, int] = {
+        "poor_time_management": 4,
+        "FORGOTTEN": 3,
+        "INVALID_UNKNOWN_REASON": 10,
+    }
+    input_item = DummyExamSubjectInput(
+        subject_id=sub_id,
+        score_percentage=65.5,
+        total_questions=20,
+        correct_count=13,
+        wrong_count=5,
+        unanswered_count=2,
+        reasons_count=raw_reasons,
+    )
+
+    normalized: list[domain.CompletedExamSubjectDict] = domain.normalize_exam_subjects(
+        [input_item]
+    )
+    assert len(normalized) == 1
+    item = normalized[0]
+    assert item["subject_id"] == str(sub_id)
+    assert item["score_percentage"] == 65.5
+    assert item["reasons_count"].get("POOR_TIME_MANAGEMENT") == 4
+    assert item["reasons_count"].get("FORGOTTEN") == 3
+    assert "INVALID_UNKNOWN_REASON" not in item["reasons_count"]
+
+
+def test_build_report_sections_and_assemble_structured_report() -> None:
+    cat_id = domain.CatalogId(uuid4())
+    dummy_chart = domain.ChartPayload(
+        chart_type=domain.ChartType.RATIO_COMPARISON,
+        student_value=15.0,
+        recommended_value=30.0,
+        unit="MINUTES",
+    )
+    sig = domain.EvaluatedSignal(
+        category=domain.InsightCategory.BOTTLENECK,
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+        mark_impact=5.0,
+        headline="کسری سرعت",
+        chart=dummy_chart,
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        action_text="تست زمان‌دار اضافه کنید",
+        diagnostic_facts={"pace_ratio": 1.4},
+        stability=domain.PatternStability.PERSISTENT,
+        triggered_exams=("آزمون ۱", "آزمون ۲"),
+        clean_exams=(),
+        target_minutes=60,
+    )
+
+    # 1. Emerging pattern (0 existing occurrences)
+    pattern_occ_zero: dict[tuple[domain.PatternType, domain.CatalogId], int] = {
+        (domain.PatternType.SPEED_DEFICIT, cat_id): 0
+    }
+    catalog_names_with_topic: dict[domain.CatalogId, tuple[str, str | None]] = {
+        cat_id: ("ریاضی", "مشتق")
+    }
+
+    sections_emerging = domain.build_report_sections(
+        [sig],
+        pattern_occurrences=pattern_occ_zero,
+        catalog_names=catalog_names_with_topic,
+    )
+    assert len(sections_emerging) == 1
+    sec1 = sections_emerging[0]
+    assert sec1.recommendation.confidence_level is domain.ConfidenceLevel.EMERGING
+    assert sec1.recommendation.repetition_count == 1
+    assert "در درس ریاضی (مبحث مشتق)" in sec1.headline
+    assert sec1.recommendation.target_minutes == 60
+
+    # 2. Confirmed pattern (2 existing occurrences)
+    pattern_occ_two: dict[tuple[domain.PatternType, domain.CatalogId], int] = {
+        (domain.PatternType.SPEED_DEFICIT, cat_id): 2
+    }
+    catalog_names_subject_only: dict[domain.CatalogId, tuple[str, str | None]] = {
+        cat_id: ("زیست‌شناسی", None)
+    }
+    sig_bio = domain.EvaluatedSignal(
+        category=domain.InsightCategory.BOTTLENECK,
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+        mark_impact=3.0,
+        headline="کسری سرعت",
+        chart=dummy_chart,
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        action_text="تست زمان‌دار",
+        diagnostic_facts={},
+        target_minutes=45,
+    )
+    sections_confirmed = domain.build_report_sections(
+        [sig_bio],
+        pattern_occurrences=pattern_occ_two,
+        catalog_names=catalog_names_subject_only,
+    )
+    assert len(sections_confirmed) == 1
+    sec2 = sections_confirmed[0]
+    assert sec2.recommendation.confidence_level is domain.ConfidenceLevel.CONFIRMED
+    assert sec2.recommendation.repetition_count == 3
+    assert "در درس زیست‌شناسی" in sec2.headline
+    assert "(مبحث" not in sec2.headline
+
+    # 3. Assemble structured report
+    section_narratives: dict[str, str] = {
+        sec1.section_id: "روایت تحلیل مبحث مشتق برای دانش‌آموز."
+    }
+    assembled = domain.assemble_structured_report(
+        sections=[sec1],
+        general_narrative="روایت کلی عملکرد دوهفته‌ای",
+        section_narratives=section_narratives,
+        has_habit_telemetry=True,
+    )
+    assert assembled.general_narrative == "روایت کلی عملکرد دوهفته‌ای"
+    assert assembled.summary.total_bottlenecks == 1
+    assert assembled.summary.total_superpowers == 0
+    assert assembled.summary.has_habit_telemetry is True
+    assert len(assembled.sections) == 1
+    assert assembled.sections[0].narrative == "روایت تحلیل مبحث مشتق برای دانش‌آموز."

@@ -363,6 +363,7 @@ class StudentHabitLedger(AggregateRoot):
             ):
                 p.evaluate_compliance(at)
                 superseded.append(p)
+
         return superseded
 
 

@@ -436,7 +436,7 @@ def build_report_sections(
     signals: Sequence[EvaluatedSignal],
     *,
     pattern_occurrences: Mapping[tuple[types.PatternType, types.CatalogId], int],
-    catalog_names: Mapping[types.CatalogId, tuple[str, str | None]] | None = None,
+    catalog_names: Mapping[types.CatalogId, tuple[str, str | None]],
 ) -> list[types.InsightReportSection]:
     sections: list[types.InsightReportSection] = []
     for idx, sig in enumerate(signals):
@@ -474,7 +474,7 @@ def build_report_sections(
             target_minutes=sig.target_minutes,
         )
 
-        cat_info = catalog_names.get(sig.catalog_id) if catalog_names else None
+        cat_info = catalog_names.get(sig.catalog_id)
         if cat_info is not None:
             subject_name, topic_name = cat_info
             if topic_name and topic_name != subject_name:

@@ -3,6 +3,8 @@
 from datetime import timedelta
 from uuid import uuid4
 
+import pytest
+
 from src.modules.insight import domain
 
 from .support import NOW
@@ -164,7 +166,6 @@ def test_pattern_resolved_relapse_reactivation() -> None:
     assert status_after_reactivate is domain.PatternStatus.CONFIRMED
     assert relapsed_p.occurrences_count == 4
     assert relapsed_p.resolved_at is None
-
 
 
 def test_prescription_compliance_progress() -> None:
@@ -420,7 +421,9 @@ def test_strengthen_foundational_practice_compliance_progress() -> None:
     assert prescription.compliance_status is domain.ComplianceStatus.COMPLIED
 
 
-def test_close_expired_prescriptions_extended_horizon_for_anchor_pre_exam_review() -> None:
+def test_close_expired_prescriptions_extended_horizon_for_anchor_pre_exam_review() -> (
+    None
+):
     student_id = domain.UserId(uuid4())
     ledger_id = domain.StudentHabitLedgerId(uuid4())
     ledger = domain.StudentHabitLedger(id=ledger_id, student_id=student_id)
@@ -476,3 +479,157 @@ def test_close_expired_prescriptions_extended_horizon_for_anchor_pre_exam_review
     assert p_anchor in expired_final
     status_ignored: domain.ComplianceStatus = p_anchor.compliance_status
     assert status_ignored is domain.ComplianceStatus.IGNORED
+
+
+def test_therapeutic_dosage_90_percent_boundary_conditions() -> None:
+    # Target = 60 minutes
+    # 53 min: 53 * 10 = 530 < 540 -> not complied (88.3%)
+    assert not domain.is_prescription_complied(completed_minutes=53, target_minutes=60)
+    assert (
+        domain.classify_prescription_compliance(completed_minutes=53, target_minutes=60)
+        is domain.ComplianceStatus.PARTIALLY_COMPLIED
+    )
+
+    # 54 min: 54 * 10 = 540 >= 540 -> exactly 90.0% -> complied
+    assert domain.is_prescription_complied(completed_minutes=54, target_minutes=60)
+    assert (
+        domain.classify_prescription_compliance(completed_minutes=54, target_minutes=60)
+        is domain.ComplianceStatus.COMPLIED
+    )
+
+    # Target = 45 minutes
+    # 40 min: 400 < 405 -> PARTIALLY_COMPLIED (88.9%)
+    assert not domain.is_prescription_complied(completed_minutes=40, target_minutes=45)
+    assert (
+        domain.classify_prescription_compliance(completed_minutes=40, target_minutes=45)
+        is domain.ComplianceStatus.PARTIALLY_COMPLIED
+    )
+
+    # 41 min: 410 >= 405 -> COMPLIED (91.1%)
+    assert domain.is_prescription_complied(completed_minutes=41, target_minutes=45)
+    assert (
+        domain.classify_prescription_compliance(completed_minutes=41, target_minutes=45)
+        is domain.ComplianceStatus.COMPLIED
+    )
+
+    # 0 min: IGNORED
+    assert (
+        domain.classify_prescription_compliance(completed_minutes=0, target_minutes=60)
+        is domain.ComplianceStatus.IGNORED
+    )
+
+
+def test_prescription_target_minutes_validation() -> None:
+    student_id = domain.UserId(uuid4())
+    cat_id = domain.CatalogId(uuid4())
+    pat_id = domain.PatternTrackerId(uuid4())
+    report_id = domain.InsightReportId(uuid4())
+
+    with pytest.raises(domain.InvalidPrescriptionTargetError):
+        domain.StudentPrescription(
+            id=domain.PrescriptionId(uuid4()),
+            student_id=student_id,
+            pattern_id=pat_id,
+            report_id=report_id,
+            prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+            target_catalog_id=cat_id,
+            target_minutes=0,
+            current_completed_minutes=0,
+            compliance_status=domain.ComplianceStatus.PENDING,
+            outcome_status=domain.OutcomeStatus.PENDING,
+            created_at=NOW,
+            updated_at=NOW,
+        )
+
+    with pytest.raises(domain.InvalidPrescriptionTargetError):
+        domain.StudentPrescription(
+            id=domain.PrescriptionId(uuid4()),
+            student_id=student_id,
+            pattern_id=pat_id,
+            report_id=report_id,
+            prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+            target_catalog_id=cat_id,
+            target_minutes=-15,
+            current_completed_minutes=0,
+            compliance_status=domain.ComplianceStatus.PENDING,
+            outcome_status=domain.OutcomeStatus.PENDING,
+            created_at=NOW,
+            updated_at=NOW,
+        )
+
+
+def test_supersede_pending_prescriptions_for_pattern() -> None:
+    student_id = domain.UserId(uuid4())
+    ledger_id = domain.StudentHabitLedgerId(uuid4())
+    ledger = domain.StudentHabitLedger(id=ledger_id, student_id=student_id)
+    cat_id = domain.CatalogId(uuid4())
+    pat_id = domain.PatternTrackerId(uuid4())
+    report_id = domain.InsightReportId(uuid4())
+
+    # Add active prescription 1 with partial progress (30 / 60 min)
+    p1 = ledger.add_prescription(
+        pattern_id=pat_id,
+        report_id=report_id,
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        target_catalog_id=cat_id,
+        target_minutes=60,
+        at=NOW,
+    )
+    p1.increment_progress(30, NOW)
+
+    # Add another prescription for a DIFFERENT pattern
+    diff_pat_id = domain.PatternTrackerId(uuid4())
+    p2 = ledger.add_prescription(
+        pattern_id=diff_pat_id,
+        report_id=report_id,
+        prescription_type=domain.PrescriptionType.INCREASE_REVIEW_DOSAGE,
+        target_catalog_id=cat_id,
+        target_minutes=60,
+        at=NOW,
+    )
+
+    # Supersede pending prescriptions for pat_id
+    superseded = ledger.supersede_pending_prescriptions_for_pattern(pat_id, at=NOW)
+    assert superseded == [p1]
+    assert p1.compliance_status is domain.ComplianceStatus.PARTIALLY_COMPLIED
+    assert p1.evaluated_at == NOW
+
+    # p2 was for a different pattern, so it remains PENDING
+    assert p2.compliance_status is domain.ComplianceStatus.PENDING
+
+
+def test_prescription_progress_lock_once_complied_or_ignored() -> None:
+    student_id = domain.UserId(uuid4())
+    cat_id = domain.CatalogId(uuid4())
+    pat_id = domain.PatternTrackerId(uuid4())
+    report_id = domain.InsightReportId(uuid4())
+
+    prescription = domain.StudentPrescription(
+        id=domain.PrescriptionId(uuid4()),
+        student_id=student_id,
+        pattern_id=pat_id,
+        report_id=report_id,
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        target_catalog_id=cat_id,
+        target_minutes=60,
+        current_completed_minutes=0,
+        compliance_status=domain.ComplianceStatus.PENDING,
+        outcome_status=domain.OutcomeStatus.PENDING,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+
+    # Reach 54 minutes -> COMPLIED
+    prescription.increment_progress(54, NOW)
+    assert prescription.compliance_status is domain.ComplianceStatus.COMPLIED
+
+    # Subsequent progress calls must be ignored (lock)
+    prescription.increment_progress(30, NOW)
+    assert prescription.current_completed_minutes == 54
+
+    # Outcome evaluation lock: once outcome is set, cannot be overwritten
+    prescription.evaluate_outcome(status=domain.OutcomeStatus.IMPROVED, at=NOW)
+    assert prescription.outcome_status is domain.OutcomeStatus.IMPROVED
+
+    prescription.evaluate_outcome(status=domain.OutcomeStatus.UNRESOLVED, at=NOW)
+    assert prescription.outcome_status is domain.OutcomeStatus.IMPROVED

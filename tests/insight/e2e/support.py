@@ -1,6 +1,8 @@
 """Shared helpers and database fixtures for Insight E2E tests."""
 
 import asyncio
+import json
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
@@ -184,20 +186,61 @@ async def seed_student_account_and_profile(
     await session.execute(sa.insert(ProfileModel).values(profile_values))
 
 
+class MockNarrativeSynthesizer:
+    """Offline mock narrative synthesizer that generates structured report narratives without LLM calls."""
+
+    async def synthesize(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+    ) -> application.SynthesizedReportPayload:
+        sections: list[application.SynthesizedSectionNarrative] = []
+        with suppress(Exception):
+            data: dict[str, Any] = json.loads(user_prompt)
+            for s in data.get("sections", []):
+                sec_id = str(s.get("section_id", ""))
+                sections.append(
+                    application.SynthesizedSectionNarrative(
+                        section_id=sec_id,
+                        narrative=f"روایت تشخیصی موک برای {sec_id}",
+                        action_text="اقدام تجویزی موک",
+                    )
+                )
+        return application.SynthesizedReportPayload(
+            general_narrative="روایت کلی عملکرد دوهفته‌ای موک",
+            sections=sections,
+        )
+
+
 def make_worker_service(
     session_maker: async_sessionmaker[AsyncSession],
     repo: PostgresInsightRepository,
     clock: datetime,
+    synthesizer: application.NarrativeSynthesizer | None = None,
 ) -> application.InsightWorkerService:
     return application.InsightWorkerService(
         repo=repo,
         session_maker=session_maker,
         outbox_writer=OutboxWriter(PostgresEventRepo()),
         counselor_lookup=PostgresCounselorAssignmentLookup(),
-        synthesizer=cast(Any, None),
+        synthesizer=synthesizer if synthesizer is not None else cast(Any, None),
         student_lookup=PostgresActiveStudentProfileLookup(),
         catalog_lookup=PostgresCatalogItemLookup(),
         curriculum_lookup=PostgresCurriculumLookup(),
+        clock=lambda: clock,
+    )
+
+
+def make_scheduler_service(
+    session_maker: async_sessionmaker[AsyncSession],
+    repo: PostgresInsightRepository,
+    clock: datetime,
+) -> application.InsightSchedulerService:
+    return application.InsightSchedulerService(
+        repo=repo,
+        session_maker=session_maker,
+        outbox_writer=OutboxWriter(PostgresEventRepo()),
         clock=lambda: clock,
     )
 
@@ -268,4 +311,3 @@ async def seed_biology_subject(
     }
     await session.execute(sa.insert(CatalogItemModel).values(values))
     return domain.CatalogId(biology_id)
-
