@@ -186,6 +186,9 @@ The engine evaluates telemetry through deterministic heuristics curated from exp
 
 ### Rule 3: The Winning Formula (`WINNING_FORMULA` - Personalized Superpower)
 
+> [!NOTE]
+> **وضعیت فعلی (Status):** الگوی سوپرپاورها (`WINNING_FORMULA`) در فاز کنونی به صورت موقت در پایپ‌لاین ارزیابی غیرفعال (Dormant/Disabled) شده است تا تمرکز ارزیابی و نسخه‌ها منحصراً بر گلوگاه‌های یادگیری (`SPEED_DEFICIT` و `EBBINGHAUS_DECAY`) معطوف باشد. کدهای ارزیابی و پرامپت‌ها در لایه‌های مختلف کامنت شده‌اند، اما تعاریف Enum دیتابیس برای حفظ سازگاری دست‌نخورده باقی مانده‌اند.
+
 Rather than enforcing an arbitrary global accuracy standard (such as 75%), the engine evaluates success through **Ipsative (self-referenced) benchmarks**:
 
 - **Personalized Exam Triggers (Any of the following):**

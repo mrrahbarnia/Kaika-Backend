@@ -5,7 +5,7 @@ from .examples import (
     EMPTY_REPORT_EXAMPLE,
     PATTERN_EXAMPLES,
     SPEED_DEFICIT_EXAMPLE,
-    WINNING_FORMULA_EXAMPLE,
+    # WINNING_FORMULA_EXAMPLE,  # Superpowers temporarily disabled
 )
 from .system import SYSTEM_PROMPT
 
@@ -15,5 +15,5 @@ __all__ = [
     "PATTERN_EXAMPLES",
     "SPEED_DEFICIT_EXAMPLE",
     "SYSTEM_PROMPT",
-    "WINNING_FORMULA_EXAMPLE",
+    # "WINNING_FORMULA_EXAMPLE",  # Superpowers temporarily disabled
 ]

@@ -23,7 +23,7 @@ from .patterns import (
     calculate_prescribed_target_minutes,
     evaluate_ebbinghaus_decay,
     evaluate_speed_deficit,
-    evaluate_winning_formula,
+    # evaluate_winning_formula,  # Superpowers temporarily disabled
     format_prescription_target_text,
     get_standard_pace_seconds,
     is_computational_subject,
@@ -195,7 +195,7 @@ __all__ = [
     "evaluate_signals",
     "evaluate_speed_deficit",
     "evaluate_student_cadence",
-    "evaluate_winning_formula",
+    # "evaluate_winning_formula",  # Superpowers temporarily disabled
     "format_prescription_target_text",
     "get_bottleneck_discipline_weight",
     "get_signal_error_frequency",

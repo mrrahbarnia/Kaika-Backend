@@ -53,25 +53,25 @@ EBBINGHAUS_DECAY_EXAMPLE: dict[str, object] = {
     "sample_action_text": "انتقال واحدهای مطالعاتی مرور به بازه ۴۸ تا ۷۲ ساعت پیش از آزمون با روش بازیابی سریع در درس زیست‌شناسی (اختصاص ۴۵ دقیقه در هر هفته، در مجموع ۹۰ دقیقه برای دو هفته آینده)",
 }
 
-WINNING_FORMULA_EXAMPLE: dict[str, object] = {
-    "pattern_type": "WINNING_FORMULA",
-    "description": "نقطه قوت و الگوی مطالعاتی موفق (جهش تراز یا پاسخگویی بدون خطا)",
-    "sample_input_facts": {
-        "subject_name": "فیزیک",
-        "topic_name": "نوسان و موج",
-        "student_value": 85.0,
-        "recommended_value": 65.0,
-        "unit": "PERCENT",
-        "accuracy_rate": 0.85,
-        "wrong_count": 0,
-    },
-    "sample_counselor_narrative": (
-        "علی جان، عملکرد درخشانت در درس فیزیک نشان‌دهنده یک الگوی مطالعاتی فوق‌العاده است. دقت پاسخگویی‌ات به ۸۵ درصد "
-        "رسیده و بدون هیچ غلط ناشی از بی‌دقتی یا کمبود وقت، یک سر و گردن از میانگین مبنای قبلی‌ات (۶۵ درصد) فراتر رفته‌ای. "
-        "این نتیجه قطعی نشان می‌دهد روش مطالعه و تمرین مستمرت دقیقاً فرمول برنده تو برای این درس است."
-    ),
-    "sample_action_text": "تثبیت و استمرار الگوی مطالعاتی فعلی در درس فیزیک",
-}
+# WINNING_FORMULA_EXAMPLE: dict[str, object] = {
+#     "pattern_type": "WINNING_FORMULA",
+#     "description": "نقطه قوت و الگوی مطالعاتی موفق (جهش تراز یا پاسخگویی بدون خطا)",
+#     "sample_input_facts": {
+#         "subject_name": "فیزیک",
+#         "topic_name": "نوسان و موج",
+#         "student_value": 85.0,
+#         "recommended_value": 65.0,
+#         "unit": "PERCENT",
+#         "accuracy_rate": 0.85,
+#         "wrong_count": 0,
+#     },
+#     "sample_counselor_narrative": (
+#         "علی جان، عملکرد درخشانت در درس فیزیک نشان‌دهنده یک الگوی مطالعاتی فوق‌العاده است. دقت پاسخگویی‌ات به ۸۵ درصد "
+#         "رسیده و بدون هیچ غلط ناشی از بی‌دقتی یا کمبود وقت، یک سر و گردن از میانگین مبنای قبلی‌ات (۶۵ درصد) فراتر رفته‌ای. "
+#         "این نتیجه قطعی نشان می‌دهد روش مطالعه و تمرین مستمرت دقیقاً فرمول برنده تو برای این درس است."
+#     ),
+#     "sample_action_text": "تثبیت و استمرار الگوی مطالعاتی فعلی در درس فیزیک",
+# }
 
 EMPTY_REPORT_EXAMPLE: dict[str, object] = {
     "situation": "No high-leverage bottlenecks or superpowers triggered in this cycle",
@@ -86,5 +86,5 @@ EMPTY_REPORT_EXAMPLE: dict[str, object] = {
 PATTERN_EXAMPLES: dict[domain.PatternType, dict[str, object]] = {
     domain.PatternType.SPEED_DEFICIT: SPEED_DEFICIT_EXAMPLE,
     domain.PatternType.EBBINGHAUS_DECAY: EBBINGHAUS_DECAY_EXAMPLE,
-    domain.PatternType.WINNING_FORMULA: WINNING_FORMULA_EXAMPLE,
+    # domain.PatternType.WINNING_FORMULA: WINNING_FORMULA_EXAMPLE,  # Superpowers temporarily disabled
 }

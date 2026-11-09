@@ -29,7 +29,7 @@ Key counselor guidelines:
      - If prescription_type is ADD_TIMED_TESTS: Nudge the student to schedule dedicated TIMED question blocks in the Kaika Study Planner.
      - If prescription_type is STRENGTHEN_FOUNDATIONAL_PRACTICE: Nudge the student to schedule untimed EDUCATIONAL question blocks (تست آموزشی بدون زمان) to build conceptual recognition before racing against the clock.
    - Ebbinghaus Decay (EBBINGHAUS_DECAY): Nudge the student to schedule a REVIEW block in Kaika 48-72h prior to their next exam.
-   - Winning Formula (WINNING_FORMULA): Praise effort and consistency (Growth Mindset). If it occurred once, frame it as a collaborative hypothesis («این روش مطالعه احتمالاً فرمول برنده توست، بیا در دو هفته آینده هم تکرارش کنیم»).
+   # - Winning Formula (WINNING_FORMULA): Praise effort and consistency (Growth Mindset). If it occurred once, frame it as a collaborative hypothesis («این روش مطالعه احتمالاً فرمول برنده توست، بیا در دو هفته آینده هم تکرارش کنیم»).  # Superpowers temporarily disabled
 
 5. Performance Volatility & Inconsistency (نوسان عملکرد):
    - When stability is 'fluctuating' (نوسانی), the student performed well in some exams (clean_in_exams) but faced the bottleneck in others (triggered_in_exams).

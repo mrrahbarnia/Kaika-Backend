@@ -20,16 +20,17 @@ from .speed_deficit import (
     format_prescription_target_text,
     get_standard_pace_seconds,
 )
-from .winning_formula import (
-    WinningFormulaDiagnostics,
-    WinningFormulaEvaluator,
-    evaluate_winning_formula,
-)
+
+# from .winning_formula import (
+#     WinningFormulaDiagnostics,
+#     WinningFormulaEvaluator,
+#     evaluate_winning_formula,
+# )
 
 ALL_PATTERNS: tuple[PatternEvaluator, ...] = (
     SpeedDeficitEvaluator(),
     EbbinghausDecayEvaluator(),
-    WinningFormulaEvaluator(),
+    # WinningFormulaEvaluator(),  # Superpowers temporarily disabled
 )
 
 __all__ = [
@@ -43,13 +44,13 @@ __all__ = [
     "SpeedDeficitDiagnostics",
     "SpeedDeficitEvaluator",
     "SpeedDeficitTier",
-    "WinningFormulaDiagnostics",
-    "WinningFormulaEvaluator",
+    # "WinningFormulaDiagnostics",
+    # "WinningFormulaEvaluator",
     "calculate_prescribed_review_target",
     "calculate_prescribed_target_minutes",
     "evaluate_ebbinghaus_decay",
     "evaluate_speed_deficit",
-    "evaluate_winning_formula",
+    # "evaluate_winning_formula",
     "format_prescription_target_text",
     "get_standard_pace_seconds",
     "is_computational_subject",
