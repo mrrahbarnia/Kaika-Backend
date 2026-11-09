@@ -199,7 +199,7 @@ Rather than enforcing an arbitrary global accuracy standard (such as 75%), the e
   - The engine audits the student's prior 14-day telemetry to uncover the behavioral reason behind the win (e.g., Did `POOR_TIME_MANAGEMENT` vanish because the student completed 3 `TIMED` question blocks? Did `FORGOTTEN` drop because a pre-exam `REVIEW` block was completed?).
 - **Collaborative Hypothesis & Tone (Scientific Humility):**
   - *Single Detection (Level 1):* The engine explicitly avoids overconfident, arrogant claims (e.g., avoiding *"this is your secret formula"* or *"the reason is completely obvious"*). Instead, it frames the insight as a **collaborative hypothesis**:
-    > *«علی جان، درصد تو در ریاضی رشد چشمگیری داشت. بررسی عاداتت نشان می‌دهد اضافه کردن ۲ باکس تست زمان‌دار احتمالاً محرک اصلی این جهش بوده است. نظرت چیست در دو هفته آینده هم این روش را تکرار کنیم تا با هم از اثربخشی آن مطمئن شویم؟»*
+    > *«علی جان، درصد تو در ریاضی رشد چشمگیری داشت. بررسی عاداتت نشان می‌دهد اضافه کردن ۲ واحد تست زمان‌دار احتمالاً محرک اصلی این جهش بوده است. نظرت چیست در دو هفته آینده هم این روش را تکرار کنیم تا با هم از اثربخشی آن مطمئن شویم؟»*
   - *Multi-Exam Confirmation (Level 2+):* Language escalates confidence once the positive habit-to-outcome link has been proven repeatedly across multiple tests.
 
 ### Anti-Anxiety & High-Leverage Focus Principle
