@@ -5,6 +5,29 @@ from typing import Protocol
 from .. import types
 from ..types import AcademicTrack
 
+COMPUTATIONAL_KEYWORDS: tuple[str, ...] = (
+    "ریاضی",
+    "فیزیک",
+    "هندسه",
+    "حسابان",
+    "گسسته",
+    "آمار",
+    "جبر",
+    "math",
+    "physics",
+    "geometry",
+    "calculus",
+)
+
+
+def is_computational_subject(subject_name: str | None) -> bool:
+    """Classifies whether the subject is computational/problem-solving based on keyword matching."""
+    if not subject_name:
+        return False
+
+    normalized = subject_name.strip().lower()
+    return any(kw in normalized for kw in COMPUTATIONAL_KEYWORDS)
+
 
 @dataclass(frozen=True, kw_only=True)
 class EvaluationContext:
@@ -31,3 +54,13 @@ class PatternEvaluator(Protocol):
     def pattern_type(self) -> types.PatternType: ...
 
     def evaluate(self, ctx: EvaluationContext) -> EvaluationOutcome: ...
+
+
+__all__ = [
+    "COMPUTATIONAL_KEYWORDS",
+    "EvaluationContext",
+    "EvaluationOutcome",
+    "PatternEvaluator",
+    "is_computational_subject",
+]
+

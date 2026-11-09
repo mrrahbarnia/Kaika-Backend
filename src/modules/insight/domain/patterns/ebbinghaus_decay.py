@@ -3,29 +3,8 @@ from collections.abc import Sequence
 from typing import TypedDict, cast
 
 from .. import types
-from .base import EvaluationContext, EvaluationOutcome
+from .base import EvaluationContext, EvaluationOutcome, is_computational_subject
 from .speed_deficit import format_prescription_target_text
-
-COMPUTATIONAL_KEYWORDS: tuple[str, ...] = (
-    "ریاضی",
-    "حسابان",
-    "هندسه",
-    "گسسته",
-    "فیزیک",
-    "math",
-    "physics",
-    "geometry",
-    "calculus",
-)
-
-
-def is_computational_subject(subject_name: str | None) -> bool:
-    """Classifies whether the subject is computational/problem-solving based on keyword matching."""
-    if not subject_name:
-        return False
-
-    normalized = subject_name.strip().lower()
-    return any(kw in normalized for kw in COMPUTATIONAL_KEYWORDS)
 
 
 def calculate_prescribed_review_target(weekly_study_minutes: int) -> int:

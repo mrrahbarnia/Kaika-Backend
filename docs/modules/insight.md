@@ -173,9 +173,12 @@ The engine evaluates telemetry through deterministic heuristics curated from exp
     - *Diagnosis:* Adequate and timely review logged, yet forgotten errors persist. Indicates passive re-reading and illusion of competence rather than cognitive retrieval.
     - *Headline:* «نیاز به تغییر روش مرور از روخوانی به بازیابی فعال»
     - *Prescription:* `INCREASE_REVIEW_DOSAGE` — Transition from passive re-reading to active retrieval practice (self-testing, covering notes). Mechanical dosage tracking continues under review volume while qualitative coaching guides technique shift, with clinical validation evaluated via next-exam `OutcomeStatus`.
-- **Raw Display Impact vs. Curation Weighting:**
-  - `mark_impact` in `EvaluatedSignal` is set strictly to raw question loss (`float(forgotten_errors)` for Ebbinghaus Decay and `float(time_management_errors)` for Speed Deficit), ensuring transparent unweighted numbers on `EvidenceCard`.
-  - In `curate_top_signals`, Grade 12 candidates are prioritized using official Konkur weights (`GRADE_12_KONKUR_WEIGHTS`) based on `track_code` (e.g. Biology 12, Chemistry 9, Math 7 for Experimental Track), while Grades 10 and 11 use uniform 1.0 weights.
+- **Primary Bottlenecks Curation (`curate_primary_bottlenecks_per_catalog`):**
+  - Resolves at most one primary bottleneck per catalog/subject.
+  - Prioritizes active pattern stickiness: if the student already has an active unresolved pattern for that catalog and it re-triggers, it remains selected to sustain clinical continuity.
+  - If no active pattern exists or it did not re-trigger, the signal with the highest raw question error count (`forgotten_errors` vs `time_management_errors`) is chosen.
+  - Ties are broken via discipline-specific nature: computational subjects prioritize `SPEED_DEFICIT` (weight 2.0 vs 1.0), whereas descriptive/reading subjects prioritize `EBBINGHAUS_DECAY` (weight 2.0 vs 1.0).
+  - Selected bottlenecks across all subjects are sorted descending by error frequency.
 - **Discipline-Specific Pedagogical Techniques:**
   - *Computational Subjects (ریاضی، حسابان، هندسه، گسسته، فیزیک):* Focus on re-solving starred questions, formula retrieval sheets, and solving key archetype problems without looking at answer keys.
   - *Memorizing/Conceptual Subjects (زیست، شیمی، ادبیات، معارف، عربی، دروس انسانی):* Focus on active recall, covering test questions and retrieving answers, and self-explanation of concepts without consulting summaries.

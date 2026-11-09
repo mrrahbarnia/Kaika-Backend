@@ -268,6 +268,7 @@ class BlockQuestionResultModel(BaseModel):
         ),
     )
 
+    # TODO - This have to be BlockID type.
     block_id: so.Mapped[UUID] = so.mapped_column(
         sa.Uuid(as_uuid=True), primary_key=True
     )

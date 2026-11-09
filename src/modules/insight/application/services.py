@@ -435,14 +435,16 @@ class InsightWorkerService:
             pending_prescriptions_by_catalog=pending_prescriptions_by_catalog,
         )
 
-        # Curate top signals: Balanced Duo (max 2 superpowers + max 2 bottlenecks)
-        curated_signals = domain.curate_top_signals(
+        # Curate primary bottlenecks: exactly one bottleneck per catalog
+        active_patterns_by_catalog: dict[domain.CatalogId, domain.PatternType] = {
+            p.catalog_id: p.pattern_type
+            for p in ledger.patterns.values()
+            if p.status is not domain.PatternStatus.RESOLVED
+        }
+        curated_signals = domain.curate_primary_bottlenecks_per_catalog(
             detected_signals,
-            max_superpowers=2,
-            max_bottlenecks=2,
-            grade_ordinal=grade_ordinal,
-            track_code=track_code,
             catalog_names=catalog_names,
+            active_patterns_by_catalog=active_patterns_by_catalog,
         )
 
         pattern_occurrences: dict[tuple[domain.PatternType, domain.CatalogId], int] = {

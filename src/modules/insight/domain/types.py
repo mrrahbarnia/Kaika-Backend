@@ -111,14 +111,14 @@ class StudentCadenceAction(StrEnum):
 
 @dataclass(frozen=True, kw_only=True)
 class BlockTelemetryBreakdown:
-    study_minutes: int = 0
-    review_minutes: int = 0
-    video_minutes: int = 0
-    timed_question_minutes: int = 0
-    practice_question_minutes: int = 0
-    educational_question_minutes: int = 0
-    exam_question_minutes: int = 0
-    question_blocks_executed_count: int = 0
+    study_minutes: int
+    review_minutes: int
+    video_minutes: int
+    timed_question_minutes: int
+    practice_question_minutes: int
+    educational_question_minutes: int
+    exam_question_minutes: int
+    question_blocks_executed_count: int
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -226,9 +226,35 @@ class QuestionBlockTelemetrySummary:
     total_correct: int = 0
 
 
+type DiagnosticKey = Literal[
+    # Speed Deficit diagnostics
+    "time_management_errors",
+    "unreported_blocks_count",
+    "pace_ratio",
+    "standard_pace_seconds",
+    "actual_pace_seconds",
+    "pace_delta_seconds",
+    "stepped_target_pace_seconds",
+    "prescribed_target_minutes",
+    "foundational_accuracy",
+    # Ebbinghaus Decay diagnostics
+    "prior_7d_review_minutes",
+    "pre_exam_review_minutes",
+    "pre_exam_review_ratio",
+    "standard_review_dosage",
+    "forgotten_errors",
+    "discipline",
+    "weekly_variance_detected",
+    "variance_note",
+    # Winning Formula diagnostics
+    "accuracy_rate",
+    "is_breakthrough",
+    "is_zero_error_mastery",
+]
+
 type DiagnosticValue = int | float | str | bool | None
-type DiagnosticFacts = Mapping[str, DiagnosticValue]
-type DiagnosticFactsDict = dict[str, DiagnosticValue]
+type DiagnosticFacts = Mapping[DiagnosticKey, DiagnosticValue]
+type DiagnosticFactsDict = dict[DiagnosticKey, DiagnosticValue]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -245,7 +271,20 @@ class EvaluatedSignal:
     stability: PatternStability = PatternStability.ISOLATED
     triggered_exams: tuple[str, ...] = ()
     clean_exams: tuple[str, ...] = ()
-    diagnostic_facts: DiagnosticFacts = field(default_factory=dict[str, Any])
+    diagnostic_facts: DiagnosticFacts = field(default_factory=dict[DiagnosticKey, Any])
+
+    @property
+    def error_frequency(self) -> int:
+        """Returns the count of questions lost to the underlying mistake cause."""
+        time_err = self.diagnostic_facts.get("time_management_errors")
+        if isinstance(time_err, int):
+            return time_err
+
+        forgotten_err = self.diagnostic_facts.get("forgotten_errors")
+        if isinstance(forgotten_err, int):
+            return forgotten_err
+
+        return round(self.mark_impact)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -256,7 +295,7 @@ class EvidenceMetrics:
     stability: PatternStability
     triggered_exams: tuple[str, ...]
     clean_exams: tuple[str, ...]
-    diagnostic_facts: DiagnosticFacts = field(default_factory=dict[str, Any])
+    diagnostic_facts: DiagnosticFacts = field(default_factory=dict[DiagnosticKey, Any])
 
 
 @dataclass(frozen=True, kw_only=True)

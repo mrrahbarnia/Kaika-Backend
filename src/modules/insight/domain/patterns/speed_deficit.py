@@ -103,6 +103,7 @@ def get_standard_pace_seconds(
 
 
 class SpeedDeficitDiagnostics(TypedDict):
+    time_management_errors: int
     unreported_blocks_count: int
     pace_ratio: float | None
     standard_pace_seconds: int
@@ -200,6 +201,7 @@ def evaluate_speed_deficit(
                         "foundational", subject_weekly_minutes
                     )
                     diag_foundational: SpeedDeficitDiagnostics = {
+                        "time_management_errors": time_management_errors,
                         "unreported_blocks_count": unreported_blocks,
                         "pace_ratio": None,
                         "standard_pace_seconds": standard_pace,
@@ -247,6 +249,7 @@ def evaluate_speed_deficit(
                         "foundational", subject_weekly_minutes
                     )
                     diag_continue: SpeedDeficitDiagnostics = {
+                        "time_management_errors": time_management_errors,
                         "unreported_blocks_count": unreported_blocks,
                         "pace_ratio": None,
                         "standard_pace_seconds": standard_pace,
@@ -304,6 +307,7 @@ def evaluate_speed_deficit(
                 "tier_1", subject_weekly_minutes
             )
             diag_t1: SpeedDeficitDiagnostics = {
+                "time_management_errors": time_management_errors,
                 "unreported_blocks_count": unreported_blocks,
                 "pace_ratio": pace_ratio,
                 "standard_pace_seconds": standard_pace,
@@ -345,6 +349,7 @@ def evaluate_speed_deficit(
                 "tier_2", subject_weekly_minutes
             )
             diag_t2: SpeedDeficitDiagnostics = {
+                "time_management_errors": time_management_errors,
                 "unreported_blocks_count": unreported_blocks,
                 "pace_ratio": pace_ratio,
                 "standard_pace_seconds": standard_pace,
@@ -385,6 +390,7 @@ def evaluate_speed_deficit(
                 "tier_3", subject_weekly_minutes
             )
             diag_t3: SpeedDeficitDiagnostics = {
+                "time_management_errors": time_management_errors,
                 "unreported_blocks_count": unreported_blocks,
                 "pace_ratio": pace_ratio,
                 "standard_pace_seconds": standard_pace,
@@ -425,6 +431,7 @@ def evaluate_speed_deficit(
         "tier_1", subject_weekly_minutes
     )
     diag_fallback: SpeedDeficitDiagnostics = {
+        "time_management_errors": time_management_errors,
         "unreported_blocks_count": unreported_blocks,
         "pace_ratio": None,
         "standard_pace_seconds": standard_pace,

@@ -1175,15 +1175,16 @@ class PostgresInsightRepository:
             )
             .limit(1)
         )
-        result = await session.execute(stmt)
-        exam = result.scalar_one_or_none()
+        exam = await session.scalar(stmt)
         if exam is None:
             return None
+
         for s in exam.subjects:
             if str(s.get("subject_id")) == str(catalog_id):
                 reasons: domain.ReasonsCountDict = s.get("reasons_count") or {}
                 val = reasons.get(reason)
                 return val if val is not None else 0
+
         return None
 
     async def upsert_daily_telemetry(

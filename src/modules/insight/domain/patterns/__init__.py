@@ -1,10 +1,15 @@
-from .base import EvaluationContext, EvaluationOutcome, PatternEvaluator
+from .base import (
+    COMPUTATIONAL_KEYWORDS,
+    EvaluationContext,
+    EvaluationOutcome,
+    PatternEvaluator,
+    is_computational_subject,
+)
 from .ebbinghaus_decay import (
     EbbinghausDecayDiagnostics,
     EbbinghausDecayEvaluator,
     calculate_prescribed_review_target,
     evaluate_ebbinghaus_decay,
-    is_computational_subject,
 )
 from .speed_deficit import (
     SpeedDeficitDiagnostics,
@@ -29,6 +34,7 @@ ALL_PATTERNS: tuple[PatternEvaluator, ...] = (
 
 __all__ = [
     "ALL_PATTERNS",
+    "COMPUTATIONAL_KEYWORDS",
     "EbbinghausDecayDiagnostics",
     "EbbinghausDecayEvaluator",
     "EvaluationContext",

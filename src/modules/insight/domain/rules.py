@@ -9,6 +9,7 @@ from .patterns import (
     ALL_PATTERNS,
     EvaluationContext,
     PatternEvaluator,
+    is_computational_subject,
 )
 from .types import AcademicTrack, EvaluatedSignal
 
@@ -58,30 +59,102 @@ def get_subject_konkur_weight(
     return 1.0
 
 
-def curate_top_signals(
-    signals: list[EvaluatedSignal],
-    max_superpowers: int = 2,
-    max_bottlenecks: int = 2,
+def get_signal_error_frequency(sig: EvaluatedSignal) -> int:
+    """Extracts the underlying error question frequency from an evaluated signal's diagnostics."""
+    return sig.error_frequency
+
+
+COMPUTATIONAL_BOTTLENECK_WEIGHTS: Mapping[types.PatternType, float] = {
+    types.PatternType.SPEED_DEFICIT: 2.0,
+    types.PatternType.EBBINGHAUS_DECAY: 1.0,
+}
+
+DESCRIPTIVE_BOTTLENECK_WEIGHTS: Mapping[types.PatternType, float] = {
+    types.PatternType.EBBINGHAUS_DECAY: 2.0,
+    types.PatternType.SPEED_DEFICIT: 1.0,
+}
+
+
+def get_bottleneck_discipline_weight(
+    pattern_type: types.PatternType,
+    subject_name: str | None,
+) -> float:
+    """Returns the priority weight for a bottleneck pattern based on subject discipline nature.
+
+    In computational subjects (Math, Physics, etc.), test pace and speed deficit have higher priority.
+    In descriptive/reading subjects (Biology, Chemistry, Humanities, etc.), Ebbinghaus retention has higher priority.
+    """
+    if is_computational_subject(subject_name):
+        return COMPUTATIONAL_BOTTLENECK_WEIGHTS.get(pattern_type, 1.0)
+
+    return DESCRIPTIVE_BOTTLENECK_WEIGHTS.get(pattern_type, 1.0)
+
+
+def curate_primary_bottlenecks_per_catalog(
+    signals: Sequence[EvaluatedSignal],
     *,
-    grade_ordinal: int | None = None,
-    track_code: AcademicTrack | None = None,
-    catalog_names: Mapping[types.CatalogId, tuple[str, str | None]] | None = None,
+    catalog_names: Mapping[types.CatalogId, tuple[str, str | None]],
+    active_patterns_by_catalog: Mapping[types.CatalogId, types.PatternType],
 ) -> list[EvaluatedSignal]:
-    superpowers = [s for s in signals if s.category is types.InsightCategory.SUPERPOWER]
+    """Curates at most one primary bottleneck per catalog/subject.
+
+    For each catalog:
+    1. Active stickiness: If the student already has an active unresolved pattern for this catalog
+       and that same pattern re-triggered in this exam, stick to it.
+    2. Error frequency dominance: Compare candidate bottleneck signals by question error count;
+       the signal with strictly highest error frequency wins.
+    3. Discipline tie-breaker: If frequencies are tied, resolve based on subject nature
+       (computational prioritizes SPEED_DEFICIT; descriptive prioritizes EBBINGHAUS_DECAY).
+       If still tied, deterministically pick the first encountered.
+
+    The curated primary bottlenecks across all subjects are returned sorted descending
+    by error frequency.
+    """
     bottlenecks = [s for s in signals if s.category is types.InsightCategory.BOTTLENECK]
+    if not bottlenecks:
+        return []
 
-    superpowers.sort(key=lambda s: s.mark_impact, reverse=True)
+    # Group candidate bottlenecks by catalog_id
+    by_catalog: dict[types.CatalogId, list[EvaluatedSignal]] = {}
+    for sig in bottlenecks:
+        by_catalog.setdefault(sig.catalog_id, []).append(sig)
 
-    def bottleneck_priority(sig: EvaluatedSignal) -> float:
-        cat_info = catalog_names.get(sig.catalog_id) if catalog_names else None
+    curated: list[EvaluatedSignal] = []
+
+    for cat_id, candidates in by_catalog.items():
+        if len(candidates) == 1:
+            curated.append(candidates[0])
+            continue
+
+        # Step 1: Active Pattern Stickiness
+        active_type = active_patterns_by_catalog.get(cat_id)
+        if active_type is not None:
+            active_match = next(
+                (c for c in candidates if c.pattern_type is active_type),
+                None,
+            )
+            if active_match is not None:
+                curated.append(active_match)
+                continue
+
+        # Step 2: Compare by error frequency & Step 3: Discipline tie-breaker
+        cat_info = catalog_names.get(cat_id)
         subject_name = cat_info[0] if cat_info else None
-        weight = get_subject_konkur_weight(subject_name, grade_ordinal, track_code)
 
-        return sig.mark_impact * weight
+        def candidate_sort_key(
+            s: EvaluatedSignal, _subj: str | None = subject_name
+        ) -> tuple[int, float]:
+            freq = get_signal_error_frequency(s)
+            weight = get_bottleneck_discipline_weight(s.pattern_type, _subj)
 
-    bottlenecks.sort(key=bottleneck_priority, reverse=True)
+            return (freq, weight)
 
-    curated = superpowers[:max_superpowers] + bottlenecks[:max_bottlenecks]
+        best_candidate = max(candidates, key=candidate_sort_key)
+        curated.append(best_candidate)
+
+    # Sort all curated bottlenecks across catalogs descending by error frequency
+    curated.sort(key=get_signal_error_frequency, reverse=True)
+
     return curated
 
 
