@@ -88,6 +88,14 @@ def test_speed_deficit_low_educational_accuracy_overrules_timed_tests() -> None:
     assert signal.target_minutes == 90
     assert signal.chart.student_value == 30.0
     assert signal.chart.recommended_value == 50.0
+    assert (
+        signal.headline
+        == "نیاز به تقویت یادگیری مفهومی و تست آموزشی یا تمرینی قبل از تست زمان‌دار"
+    )
+    assert (
+        "تمرکز بر حل تست‌های آموزشی یا تمرینی بدون در نظر گرفتن زمان جهت تثبیت مفاهیم و الگوهای حل"
+        in signal.action_text
+    )
 
 
 def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
@@ -118,7 +126,11 @@ def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
     assert sig_t1.diagnostic_facts.get("pace_delta_seconds") == 10.0
     assert sig_t1.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
     assert sig_t1.target_minutes == 45
-    assert "زمان نقصانی" in sig_t1.action_text
+    assert sig_t1.headline == "بهبود سرعت تست‌زنی با زمان نقصانی"
+    assert (
+        "اجرای تست‌های زمان‌دار در واحدهای تستی بر اساس زمان استاندارد (60 ثانیه) و تمرین زمان نقصانی"
+        in sig_t1.action_text
+    )
 
     # Case Tier 2: 20 questions in 1800s -> 90s/q (90/60 = 1.50x -> Tier 2)
     tier2_summary = domain.QuestionBlockTelemetrySummary(
@@ -144,7 +156,11 @@ def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
     assert sig_t2.diagnostic_facts.get("stepped_target_pace_seconds") == 75
     assert sig_t2.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
     assert sig_t2.target_minutes == 60
-    assert "ضربدر و منها" in sig_t2.action_text
+    assert sig_t2.headline == "بهبود پله‌ای سرعت تست‌زنی و مدیریت زمان"
+    assert (
+        "کاهش پله‌ای زمان حل تست به سمت 75 ثانیه در واحدهای تستی و تمرین استراتژی ضربدر و منها"
+        in sig_t2.action_text
+    )
 
     # Case Tier 3: 20 questions in 2400s -> 120s/q (120/60 = 2.0x -> Tier 3)
     tier3_summary = domain.QuestionBlockTelemetrySummary(
@@ -172,7 +188,11 @@ def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
         is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
     )
     assert sig_t3.target_minutes == 90
-    assert "زمان آزاد" in sig_t3.action_text
+    assert sig_t3.headline == "چالش جدی در سرعت حل و نیاز به تسلط بر الگوهای تست"
+    assert (
+        "حل مجموعه‌های تستی با زمان آزاد در واحدهای تستی برای یادگیری تیپ‌بندی و افزایش سرعت محاسبات"
+        in sig_t3.action_text
+    )
 
 
 def test_speed_deficit_foundational_mastery_progression_with_previous_prescription() -> (
@@ -182,25 +202,25 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
         reasons_count={"POOR_TIME_MANAGEMENT": 3}, subject_weight=1.0
     )
     # Student had pending STRENGTHEN_FOUNDATIONAL_PRACTICE.
-    # Educational: 20 attempted, 16 correct (80%).
-    # Timed/Practice: 10 attempted, 4 correct (40%).
-    # Total attempted = 30, total correct = 20 -> Overall accuracy = 20/30 = 66.7% >= 50%
-    # Relevant timing: 10 questions in 800s -> 80s/q on 60s Biology (pace ratio 1.33x -> Tier 2)
+    # Educational: 20 attempted, 18 correct (90%).
+    # Timed/Practice: 20 attempted, 8 correct (40%).
+    # Total attempted = 40, total correct = 26 -> Overall accuracy = 26/40 = 65.0% >= 50%
+    # Relevant timing: 20 questions in 1600s -> 80s/q on 60s Biology (pace ratio 1.33x -> Tier 2)
     summary = domain.QuestionBlockTelemetrySummary(
         catalog_id=subject.catalog_id,
         total_executed_blocks=3,
         reported_blocks_count=3,
         educational_attempted=20,
-        educational_correct=16,
-        relevant_attempted=10,
-        relevant_correct=4,
-        relevant_seconds=800,
-        total_attempted=30,
-        total_correct=20,
+        educational_correct=18,
+        relevant_attempted=20,
+        relevant_correct=8,
+        relevant_seconds=1600,
+        total_attempted=40,
+        total_correct=26,
     )
 
     # 1. When pending_prescriptions contains STRENGTHEN_FOUNDATIONAL_PRACTICE,
-    # combined 66.7% passes foundational gate!
+    # combined 65.0% passes foundational gate!
     # Evaluates pace: 80s/60s = 1.33x -> Tier 2 ADD_TIMED_TESTS!
     sig_passed = domain.evaluate_speed_deficit(
         subject,
@@ -220,11 +240,11 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
         catalog_id=subject.catalog_id,
         total_executed_blocks=3,
         reported_blocks_count=3,
-        educational_attempted=20,
-        educational_correct=8,
-        relevant_attempted=10,
-        relevant_correct=2,
-        relevant_seconds=800,
+        educational_attempted=10,
+        educational_correct=6,
+        relevant_attempted=20,
+        relevant_correct=4,
+        relevant_seconds=1600,
         total_attempted=30,
         total_correct=10,
     )

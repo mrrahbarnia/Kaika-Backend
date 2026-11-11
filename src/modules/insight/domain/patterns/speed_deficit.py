@@ -189,8 +189,9 @@ def evaluate_speed_deficit(
     # 1. Foundational Mastery Gate (< 50% accuracy)
     if habit_summary is not None:
         if not is_foundational_active:
+            # TODO - All test block types must count.
             # First-time: evaluate active testing accuracy (TIMED, EXAM, PRACTICE)
-            if habit_summary.relevant_attempted >= 10:
+            if habit_summary.relevant_attempted >= 20:
                 active_acc = (
                     habit_summary.relevant_correct / habit_summary.relevant_attempted
                 )
@@ -216,7 +217,7 @@ def evaluate_speed_deficit(
                         pattern_type=types.PatternType.SPEED_DEFICIT,
                         catalog_id=subject.catalog_id,
                         mark_impact=mark_impact,
-                        headline="نیاز به تقویت یادگیری مفهومی و تست آموزشی قبل از آزمون زمان‌دار",
+                        headline="نیاز به تقویت یادگیری مفهومی و تست آموزشی یا تمرینی قبل از تست زمان‌دار",
                         chart=types.ChartPayload(
                             chart_type=types.ChartType.RATIO_COMPARISON,
                             student_value=student_acc,
@@ -230,7 +231,7 @@ def evaluate_speed_deficit(
                         ),
                         prescription_type=types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
                         action_text=(
-                            "تمرکز بر حل تست‌های آموزشی در واحدهای تستی بدون زمان جهت تثبیت مفاهیم و الگوهای حل "
+                            "تمرکز بر حل تست‌های آموزشی یا تمرینی بدون در نظر گرفتن زمان جهت تثبیت مفاهیم و الگوهای حل "
                             f"({format_prescription_target_text(target_minutes)})"
                         ),
                         target_minutes=target_minutes,
@@ -293,7 +294,7 @@ def evaluate_speed_deficit(
         habit_summary.relevant_seconds if habit_summary is not None else 0
     )
 
-    if relevant_attempted >= 10 and relevant_seconds > 0:
+    if relevant_attempted >= 20 and relevant_seconds > 0:
         actual_pace = round(relevant_seconds / relevant_attempted, 1)
         pace_ratio = round(actual_pace / standard_pace, 2)
         pace_delta = round(actual_pace - standard_pace, 1)
@@ -322,7 +323,7 @@ def evaluate_speed_deficit(
                 pattern_type=types.PatternType.SPEED_DEFICIT,
                 catalog_id=subject.catalog_id,
                 mark_impact=mark_impact,
-                headline="تنظیم ریتم و سرعت تست‌زنی با زمان نقصانی",
+                headline="بهبود سرعت تست‌زنی با زمان نقصانی",
                 chart=types.ChartPayload(
                     chart_type=types.ChartType.RATIO_COMPARISON,
                     student_value=actual_pace,
@@ -336,7 +337,7 @@ def evaluate_speed_deficit(
                 ),
                 prescription_type=types.PrescriptionType.ADD_TIMED_TESTS,
                 action_text=(
-                    f"اجرای تست‌های زمان‌دار در واحدهای تستی با ریتم استاندارد ({standard_pace} ثانیه) و تمرین زمان نقصانی "
+                    f"اجرای تست‌های زمان‌دار در واحدهای تستی بر اساس زمان استاندارد ({standard_pace} ثانیه) و تمرین زمان نقصانی "
                     f"({format_prescription_target_text(target_minutes)})"
                 ),
                 target_minutes=target_minutes,
@@ -418,6 +419,7 @@ def evaluate_speed_deficit(
                     data_points=(actual_pace, float(standard_pace)),
                 ),
                 prescription_type=types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
+                # TODO - Action text depends on the type of subject(coputaional or cognitive)
                 action_text=(
                     "حل مجموعه‌های تستی با زمان آزاد در واحدهای تستی برای یادگیری تیپ‌بندی و افزایش سرعت محاسبات "
                     f"({format_prescription_target_text(target_minutes)})"
@@ -426,7 +428,7 @@ def evaluate_speed_deficit(
                 diagnostic_facts=cast(types.DiagnosticFacts, diag_t3),
             )
 
-    # 3. Default Fallback (Insufficient reports or < 10 attempted questions)
+    # 3. Default Fallback (Insufficient reports or < 20 attempted questions)
     target_minutes = calculate_prescribed_target_minutes(
         "tier_1", subject_weekly_minutes
     )

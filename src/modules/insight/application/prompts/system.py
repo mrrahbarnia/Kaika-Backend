@@ -60,7 +60,7 @@ Key counselor guidelines:
    D. Unreported Question Units (ثبت گزارش واحدهای تستی):
       - If unreported_blocks_count > 0 in behavioral_facts, warmly and constructively urge the student to log their question counts and results in Kaika (e.g. «متوجه شدیم برای {unreported_blocks_count} واحد تستی شما گزارش ثبت نشده است؛ ثبت دقیق این گزارش‌ها کمک می‌کند ثانیه بر تست شما با دقت کنکوری تحلیل شود»).
 
-   E. Cold-Start / Fallback (No question telemetry or < 10 questions reported):
+   E. Cold-Start / Fallback (No question telemetry or < 20 questions reported):
       - When actual_pace_seconds is absent (or 0), explain that while exam time-management errors were detected, logging their question units («واحدهای تستی») in Kaika will enable precise seconds-per-test tracking. Prescribe the allocated target_minutes for timed practice.
 
 6. Ebbinghaus Decay Clinical Protocols (الگوی فراموشی ابینگهاوس - EBBINGHAUS_DECAY):

@@ -5,11 +5,110 @@ from collections.abc import Mapping
 from datetime import date
 
 from .. import domain
-from .prompts import EMPTY_REPORT_EXAMPLE, PATTERN_EXAMPLES, SYSTEM_PROMPT
+from .prompts import (
+    EBBINGHAUS_DECAY_EXAMPLES,
+    EMPTY_REPORT_EXAMPLE,
+    SPEED_DEFICIT_EXAMPLES,
+    SYSTEM_PROMPT,
+    EbbinghausDecaySubScenario,
+    SpeedDeficitSubScenario,
+)
 
 __all__ = [
     "SYSTEM_PROMPT",
 ]
+
+
+def _as_float(value: domain.DiagnosticValue) -> float | None:
+    """Safely narrows a diagnostic scalar value to float, excluding booleans."""
+    if isinstance(value, bool):
+        return None
+
+    if isinstance(value, (int, float)):
+        return float(value)
+
+    return None
+
+
+def _classify_speed_deficit_sub_scenario(
+    section: domain.InsightReportSection,
+) -> SpeedDeficitSubScenario:
+    """Maps a Speed Deficit section to its exact clinical sub-scenario."""
+    facts = section.evidence.metrics.diagnostic_facts
+    foundational_accuracy = _as_float(facts.get("foundational_accuracy"))
+    pace_ratio = _as_float(facts.get("pace_ratio"))
+
+    if foundational_accuracy is not None or (
+        pace_ratio is None
+        and section.recommendation.prescription_type
+        is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
+    ):
+        return SpeedDeficitSubScenario.FOUNDATIONAL
+
+    if pace_ratio is None:
+        return SpeedDeficitSubScenario.FALLBACK
+
+    if pace_ratio <= 1.30:
+        return SpeedDeficitSubScenario.TIER_1
+
+    if pace_ratio <= 1.70:
+        return SpeedDeficitSubScenario.TIER_2
+
+    return SpeedDeficitSubScenario.TIER_3
+
+
+def _classify_ebbinghaus_decay_sub_scenario(
+    section: domain.InsightReportSection,
+) -> EbbinghausDecaySubScenario:
+    """Maps an Ebbinghaus Decay section to its exact clinical sub-scenario."""
+    if (
+        section.recommendation.prescription_type
+        is domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
+    ):
+        return EbbinghausDecaySubScenario.SCENARIO_B_PREMATURE
+
+    facts = section.evidence.metrics.diagnostic_facts
+    prior_7d = _as_float(facts.get("prior_7d_review_minutes"))
+    standard_dosage = _as_float(facts.get("standard_review_dosage"))
+    pre_exam_ratio = _as_float(facts.get("pre_exam_review_ratio"))
+
+    if prior_7d is not None and standard_dosage is not None:
+        if prior_7d < standard_dosage:
+            return EbbinghausDecaySubScenario.SCENARIO_A_DEFICIT
+
+        if pre_exam_ratio is not None and pre_exam_ratio < 0.25:
+            return EbbinghausDecaySubScenario.SCENARIO_B_PREMATURE
+
+        return EbbinghausDecaySubScenario.SCENARIO_C_PASSIVE
+
+    if (
+        section.evidence.metrics.student_value
+        < section.evidence.metrics.recommended_value
+    ):
+        return EbbinghausDecaySubScenario.SCENARIO_A_DEFICIT
+
+    return EbbinghausDecaySubScenario.SCENARIO_C_PASSIVE
+
+
+def _select_example_for_section(
+    section: domain.InsightReportSection,
+) -> tuple[str, dict[str, object]] | None:
+    """Returns a stable sub-scenario key and matching example payload for a section."""
+    if section.pattern_type is domain.PatternType.SPEED_DEFICIT:
+        sub_speed = _classify_speed_deficit_sub_scenario(section)
+        return (
+            f"{domain.PatternType.SPEED_DEFICIT.value}:{sub_speed.value}",
+            SPEED_DEFICIT_EXAMPLES[sub_speed],
+        )
+
+    if section.pattern_type is domain.PatternType.EBBINGHAUS_DECAY:
+        sub_decay = _classify_ebbinghaus_decay_sub_scenario(section)
+        return (
+            f"{domain.PatternType.EBBINGHAUS_DECAY.value}:{sub_decay.value}",
+            EBBINGHAUS_DECAY_EXAMPLES[sub_decay],
+        )
+
+    return None
 
 
 def build_narrative_user_prompt(
@@ -23,12 +122,17 @@ def build_narrative_user_prompt(
     catalog_names: (Mapping[domain.CatalogId, tuple[str, str | None]] | None) = None,
 ) -> str:
     """Builds structured JSON user prompt payload for LLM narrative synthesis."""
-    active_patterns = {s.pattern_type for s in sections}
     targeted_examples: list[dict[str, object]] = []
-    for p in active_patterns:
-        ex = PATTERN_EXAMPLES.get(p)
-        if ex is not None:
-            targeted_examples.append(ex)
+    seen_example_keys: set[str] = set()
+    for section in sections:
+        matched = _select_example_for_section(section)
+        if matched is None:
+            continue
+
+        example_key, example_payload = matched
+        if example_key not in seen_example_keys:
+            seen_example_keys.add(example_key)
+            targeted_examples.append(example_payload)
 
     if not sections:
         targeted_examples.append(EMPTY_REPORT_EXAMPLE)

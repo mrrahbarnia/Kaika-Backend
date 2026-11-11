@@ -40,8 +40,8 @@ def test_speed_deficit_fallback_claim_lifecycle(
          `PatternStability.PERSISTENT` (clean_exams=()).
     3. Study Telemetry Evidence:
        - The student logged 80 minutes of Mathematics study (60 min general study + 20 min review)
-         and completed only 1 brief question set with 5 attempted questions (< 10 questions minimum threshold).
-       - Because question volume is below the empirical pace calculation threshold (< 10 questions),
+         and completed only 1 brief question set with 5 attempted questions (< 20 questions minimum threshold).
+       - Because question volume is below the empirical pace calculation threshold (< 20 questions),
          the engine falls back to baseline pacing recommendations with pace_ratio = None.
        - The student requires structured timed exposure to overcome exam time pressure.
 
@@ -101,7 +101,7 @@ def test_speed_deficit_fallback_claim_lifecycle(
                     question_blocks_executed_count=2,
                 )
 
-                # Less than 10 questions attempted (5 questions) -> triggers fallback path
+                # Less than 20 questions attempted (5 questions) -> triggers fallback path
                 await repo.upsert_block_question_result(
                     session,
                     block_id=uuid4(),
@@ -205,6 +205,10 @@ def test_speed_deficit_fallback_claim_lifecycle(
             assert speed_sig.diagnostic_facts.get("pace_ratio") is None
             assert speed_sig.diagnostic_facts.get("standard_pace_seconds") == 90
             assert speed_sig.diagnostic_facts.get("prescribed_target_minutes") == 30
+            assert speed_sig.headline == "کمبود تست‌های زمان‌دار و کنترل زمان"
+            assert (
+                "ثبت دقیق گزارش واحدهای تستی در برنامه" in speed_sig.action_text
+            )
 
             assert len(prepared_preview.sections) >= 1
             speed_section = next(
@@ -278,7 +282,7 @@ def test_speed_deficit_foundational_mastery_gate(
     --------------------------------------
     1. Prescribed Remedy: `PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE`.
     2. Target: 60 minutes (`target_minutes = 60`), dynamically allocated from weekly study volume.
-    3. Action Text: Focus on untimed educational tests to consolidate conceptual mastery.
+    3. Action Text: Focus on untimed educational or practice tests to consolidate conceptual mastery.
     4. Chart: Ratio comparison comparing the student's 30% active practice mastery against the 50% threshold.
     """
     configure_environment(insight_containers)
@@ -386,7 +390,14 @@ def test_speed_deficit_foundational_mastery_gate(
             assert sig.chart.student_value == 30.0
             assert sig.chart.recommended_value == 50.0
             assert sig.chart.unit == "PERCENT"
-            assert "مفهومی" in sig.headline
+            assert (
+                sig.headline
+                == "نیاز به تقویت یادگیری مفهومی و تست آموزشی یا تمرینی قبل از تست زمان‌دار"
+            )
+            assert (
+                "تمرکز بر حل تست‌های آموزشی یا تمرینی بدون در نظر گرفتن زمان جهت تثبیت مفاهیم و الگوهای حل"
+                in sig.action_text
+            )
             assert sig.diagnostic_facts.get("foundational_accuracy") == 30.0
             assert sig.diagnostic_facts.get("prescribed_target_minutes") == 60
 
@@ -429,8 +440,8 @@ def test_speed_deficit_tier1_minor_pace_deficit(
     --------------------------------------
     1. Prescribed Remedy: `PrescriptionType.ADD_TIMED_TESTS`.
     2. Target: 30 minutes (`target_minutes = 30`), personalized from student's study volume.
-    3. Action Text: Includes practicing the standard 90s rhythm and "زمان نقصانی" (time deduction technique).
-    4. Headline: "تنظیم ریتم و سرعت تست‌زنی با زمان نقصانی".
+    3. Action Text: Includes practicing with the standard 90s time budget ("بر اساس زمان استاندارد (90 ثانیه)") and "زمان نقصانی" (time deduction technique).
+    4. Headline: "بهبود سرعت تست‌زنی با زمان نقصانی".
     """
     configure_environment(insight_containers)
 
@@ -536,8 +547,11 @@ def test_speed_deficit_tier1_minor_pace_deficit(
             assert sig.diagnostic_facts.get("stepped_target_pace_seconds") is None
             assert sig.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
             assert sig.target_minutes == 30
-            assert "زمان نقصانی" in sig.action_text
-            assert "زمان نقصانی" in sig.headline
+            assert sig.headline == "بهبود سرعت تست‌زنی با زمان نقصانی"
+            assert (
+                "اجرای تست‌های زمان‌دار در واحدهای تستی بر اساس زمان استاندارد (90 ثانیه) و تمرین زمان نقصانی"
+                in sig.action_text
+            )
 
             section = next(
                 s
@@ -686,8 +700,11 @@ def test_speed_deficit_tier2_moderate_pace_deficit(
             assert sig.diagnostic_facts.get("stepped_target_pace_seconds") == 112
             assert sig.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
             assert sig.target_minutes == 45
-            assert "112" in sig.action_text
-            assert "ضربدر و منها" in sig.action_text
+            assert sig.headline == "بهبود پله‌ای سرعت تست‌زنی و مدیریت زمان"
+            assert (
+                "کاهش پله‌ای زمان حل تست به سمت 112 ثانیه در واحدهای تستی و تمرین استراتژی ضربدر و منها"
+                in sig.action_text
+            )
 
             section = next(
                 s
@@ -840,8 +857,11 @@ def test_speed_deficit_tier3_severe_pace_deficit(
                 is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
             )
             assert sig.target_minutes == 60
-            assert "تیپ‌بندی" in sig.action_text
-            assert "الگوهای تست" in sig.headline
+            assert sig.headline == "چالش جدی در سرعت حل و نیاز به تسلط بر الگوهای تست"
+            assert (
+                "حل مجموعه‌های تستی با زمان آزاد در واحدهای تستی برای یادگیری تیپ‌بندی و افزایش سرعت محاسبات"
+                in sig.action_text
+            )
 
             section = next(
                 s
@@ -1025,10 +1045,10 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
        - Because an active `STRENGTHEN_FOUNDATIONAL_PRACTICE` prescription is pending, the evaluation engine
          now evaluates overall accuracy across **ALL** question modes including `EDUCATIONAL`.
     3. Mastery Breakthrough & Pace Transition:
-       - The student logged 20 educational questions (16 correct = 80%) and 10 timed questions in 1320s (4 correct = 40%).
-       - Across all modes, total accuracy is 20 / 30 = 66.7%, satisfying the foundational threshold (>= 50%).
+       - The student logged 20 educational questions (16 correct = 80%) and 20 timed questions in 2640s (8 correct = 40%).
+       - Across all modes, total accuracy is 24 / 40 = 60.0%, satisfying the foundational threshold (>= 50%).
        - Having established conceptual mastery, the gate now unlocks pace evaluation!
-       - In timed testing, actual pace is 1320s / 10 = 132.0s on standard 90s Math (pace ratio 1.47x -> Tier 2).
+       - In timed testing, actual pace is 2640s / 20 = 132.0s on standard 90s Math (pace ratio 1.47x -> Tier 2).
        - Prescribes `ADD_TIMED_TESTS` with stepped target 112s, successfully graduating the student from foundational
          remediation to timed test pacing.
     """
@@ -1101,9 +1121,9 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
                     student_id=student_id,
                     date=date(2026, 10, 9),
                     catalog_id=math_catalog_id,
-                    study_minutes=60,
+                    study_minutes=38,
                     review_minutes=20,
-                    timed_question_minutes=22,
+                    timed_question_minutes=44,
                     educational_question_minutes=23,
                     question_blocks_executed_count=2,
                 )
@@ -1122,7 +1142,7 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
                     unanswered_count=0,
                 )
 
-                # Timed block: 10 attempted, 4 correct, taking 1350s (135s/q on 90s Math -> 1.50x)
+                # Timed block: 20 attempted, 8 correct, taking 2640s (132s/q on 90s Math -> 1.47x)
                 await repo.upsert_block_question_result(
                     session,
                     block_id=uuid4(),
@@ -1130,9 +1150,9 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
                     date=date(2026, 10, 9),
                     catalog_id=math_catalog_id,
                     question_mode=domain.TelemetryQuestionMode.TIMED,
-                    attempted_count=10,
-                    correct_count=4,
-                    wrong_count=6,
+                    attempted_count=20,
+                    correct_count=8,
+                    wrong_count=12,
                     unanswered_count=0,
                 )
 
@@ -1179,14 +1199,18 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
                 for s in prepared.detected_signals
                 if s.pattern_type is domain.PatternType.SPEED_DEFICIT
             )
-            # Combined accuracy: (16 + 4) / 30 = 66.7% >= 50% gate -> UNLOCKS pace evaluation!
+            # Combined accuracy: (16 + 8) / 40 = 60.0% >= 50% gate -> UNLOCKS pace evaluation!
             assert sig.diagnostic_facts.get("pace_ratio") == 1.47
             assert sig.diagnostic_facts.get("actual_pace_seconds") == 132.0
             assert sig.diagnostic_facts.get("standard_pace_seconds") == 90
             assert sig.diagnostic_facts.get("stepped_target_pace_seconds") == 112
             assert sig.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
             assert sig.target_minutes == 45
-            assert "ضربدر و منها" in sig.action_text
+            assert sig.headline == "بهبود پله‌ای سرعت تست‌زنی و مدیریت زمان"
+            assert (
+                "کاهش پله‌ای زمان حل تست به سمت 112 ثانیه در واحدهای تستی و تمرین استراتژی ضربدر و منها"
+                in sig.action_text
+            )
         finally:
             await engine.dispose()
 
