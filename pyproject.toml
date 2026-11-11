@@ -36,6 +36,7 @@ pythonpath = ["."]
 markers = [
     "domain: pure domain tests without external services",
     "e2e: end-to-end tests requiring Docker and Testcontainers",
+    "eval: live LLM evaluation tests producing qualitative review documentation",
 ]
 
 [tool.mypy]

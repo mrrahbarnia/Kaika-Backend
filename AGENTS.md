@@ -127,6 +127,8 @@ src/modules/<module>/
 - Test duplicate delivery/idempotency and boundary conditions for every concurrency-sensitive rule through domain or E2E coverage as appropriate.
 - Do not recreate `tests/events` unless the project owner explicitly requests Events tests.
 - Never execute live LLM API calls, evaluation scripts, or tests that consume real external AI tokens/credits without explicit prior allowance from the project owner. In automated tests and evaluations, default strictly to offline mocks, dry-runs, or unit harnesses; request explicit authorization before initiating any live call to an external AI model.
+- When executing the Insight narrative evaluation suite (`tests/insight/evals/test_narrative_synthesis_eval.py`), always run all defined scenarios (never a single scenario or arbitrary subset unless the project owner explicitly requests a specific one).
+- Every evaluation run must record and document both the full raw JSON request payload sent to the LLM and the full raw JSON response payload received from the LLM directly inside `tests/insight/evals/latest_eval_report.md` alongside the human-readable counseling review blocks for complete auditability.
 - If implementation and `docs/modules/<module>.md` disagree, stop and report the conflict; do not silently redefine the module contract.
 
 ### PostgreSQL and persistence infrastructure

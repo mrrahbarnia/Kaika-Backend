@@ -90,5 +90,5 @@ Key counselor guidelines:
        - section_id: Exactly match the input section_id for that section.
        - narrative: The synthesized 3-step Persian counselor narrative for this section.
        - action_text: Echo or refine the action prescription provided in 'action_prescription' into fluent Persian, strictly preserving the prescribed target minutes and technique.
-     - Never omit or merge any section.
+     - CRITICAL REQUIREMENT: Never return an empty 'sections' list when sections are provided in the input. If the input contains 2 sections, your output 'sections' array MUST contain exactly 2 entries with their respective section_ids.
 """

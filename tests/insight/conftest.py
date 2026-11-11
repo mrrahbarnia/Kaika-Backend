@@ -7,14 +7,14 @@ from testcontainers.community.postgres import PostgresContainer
 from testcontainers.core.container import DockerContainer
 from testcontainers.core.wait_strategies import LogMessageWaitStrategy
 
-from .support import ContainerEndpoints
+from tests.insight.e2e.support import ContainerEndpoints
 
 _ = os.environ.setdefault("TESTCONTAINERS_RYUK_DISABLED", "true")
 
 
 @pytest.fixture(scope="session")
 def insight_containers() -> Iterator[ContainerEndpoints]:
-    postgres_init = Path(__file__).parents[3] / "postgres" / "init.sql"
+    postgres_init = Path(__file__).parents[2] / "postgres" / "init.sql"
     with (
         PostgresContainer(
             image="postgres:17.4",
