@@ -1042,14 +1042,15 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
          receiving an active `STRENGTHEN_FOUNDATIONAL_PRACTICE` prescription.
     2. Progressive Evaluation Rule:
        - On this new exam cycle, the student still logs `POOR_TIME_MANAGEMENT` errors on Mathematics.
-       - Because an active `STRENGTHEN_FOUNDATIONAL_PRACTICE` prescription is pending, the evaluation engine
-         now evaluates overall accuracy across **ALL** question modes including `EDUCATIONAL`.
+       - Both the Foundational Mastery Gate (>= 20 questions) and pace calculation count ALL question modes
+         including `EDUCATIONAL`.
     3. Mastery Breakthrough & Pace Transition:
-       - The student logged 20 educational questions (16 correct = 80%) and 20 timed questions in 2640s (8 correct = 40%).
+       - The student logged 20 educational questions in 1380s (16 correct = 80%) and 20 timed questions in 2640s (8 correct = 40%).
        - Across all modes, total accuracy is 24 / 40 = 60.0%, satisfying the foundational threshold (>= 50%).
        - Having established conceptual mastery, the gate now unlocks pace evaluation!
-       - In timed testing, actual pace is 2640s / 20 = 132.0s on standard 90s Math (pace ratio 1.47x -> Tier 2).
-       - Prescribes `ADD_TIMED_TESTS` with stepped target 112s, successfully graduating the student from foundational
+       - Across all 40 questions in 4020s (67 minutes), actual pace is 4020s / 40 = 100.5s on standard 90s Math
+         (pace ratio 1.12x -> Tier 1).
+       - Prescribes `ADD_TIMED_TESTS` (target 30 minutes), successfully graduating the student from foundational
          remediation to timed test pacing.
     """
     configure_environment(insight_containers)
@@ -1200,15 +1201,16 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
                 if s.pattern_type is domain.PatternType.SPEED_DEFICIT
             )
             # Combined accuracy: (16 + 8) / 40 = 60.0% >= 50% gate -> UNLOCKS pace evaluation!
-            assert sig.diagnostic_facts.get("pace_ratio") == 1.47
-            assert sig.diagnostic_facts.get("actual_pace_seconds") == 132.0
+            # Combined pace across all 40 questions in 4020s (44m timed + 23m educational): 100.5s / 90s = 1.12x -> Tier 1!
+            assert sig.diagnostic_facts.get("pace_ratio") == 1.12
+            assert sig.diagnostic_facts.get("actual_pace_seconds") == 100.5
             assert sig.diagnostic_facts.get("standard_pace_seconds") == 90
-            assert sig.diagnostic_facts.get("stepped_target_pace_seconds") == 112
+            assert sig.diagnostic_facts.get("stepped_target_pace_seconds") is None
             assert sig.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
-            assert sig.target_minutes == 45
-            assert sig.headline == "بهبود پله‌ای سرعت تست‌زنی و مدیریت زمان"
+            assert sig.target_minutes == 30
+            assert sig.headline == "بهبود سرعت تست‌زنی با زمان نقصانی"
             assert (
-                "کاهش پله‌ای زمان حل تست به سمت 112 ثانیه در واحدهای تستی و تمرین استراتژی ضربدر و منها"
+                "اجرای تست‌های زمان‌دار در واحدهای تستی بر اساس زمان استاندارد (90 ثانیه) و تمرین زمان نقصانی"
                 in sig.action_text
             )
         finally:

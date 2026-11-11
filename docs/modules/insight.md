@@ -141,17 +141,14 @@ The engine evaluates telemetry through deterministic heuristics curated from exp
 3. **Adaptive Prescription Scaling:** Because test day proved the symptom occurred, whatever prior preparation took place was objectively insufficient. The engine delivers a scaled, context-aware prescription tailored to the observed dosage.
 
 ### Rule 1: Poor Time Management Bottleneck (`SPEED_DEFICIT`)
-- **Exam Trigger:** For Subject $X$, `QuestionReason.POOR_TIME_MANAGEMENT` ranks among the top dominant reasons for lost points (wrong or unanswered questions).
-- **Habit Telemetry Audit:** Over the 14 days preceding the exam, the engine measures time and percentage of study spent in `BlockKind.QUESTIONS` with `QuestionMode.TIMED` for Subject $X$:
-  - *Case A (Zero Practice - 0%):* No timed test-solving was logged.
-    - *Diagnosis:* Complete absence of speed and pacing drills under clock pressure.
-    - *Prescription:* Introduce dedicated timed question blocks into the weekly plan (`ADD_TIMED_TESTS`).
-  - *Case B (Under-Dosed Practice - e.g. 1% to 25%):* Student completed some timed tests, but the dosage was insufficient to build automaticity under exam stress.
-    - *Diagnosis:* Speed conditioning deficit. The current practice volume was not enough for the syllabus difficulty.
-    - *Prescription:* Scale up timed question block volume (e.g. target 30%+ of subject study time).
-  - *Case C (Substantial Practice - > 30%):* Student logged substantial timed practice yet still suffered from poor time management.
-    - *Diagnosis:* Exam triage/strategy failure rather than raw solving speed (e.g. getting stuck on tough questions instead of skipping).
-    - *Prescription:* Practice multi-pass exam strategy and question skipping techniques.
+- **Exam Trigger:** For Subject $X$, `reasons_count["POOR_TIME_MANAGEMENT"] > 0` (`mark_impact = float(time_management_errors)`).
+- **Foundational Mastery Gate (< 50% Overall Accuracy Across All Question Modes):** Regardless of whether a `STRENGTHEN_FOUNDATIONAL_PRACTICE` prescription is already pending, if `habit_summary` has $\ge 20$ attempted questions across **all** question modes (`EDUCATIONAL`, `PRACTICE`, `TIMED`, `EXAM`) and overall accuracy (`total_correct / total_attempted`) is $< 50\%$, the engine suppresses timed drills and prescribes `STRENGTHEN_FOUNDATIONAL_PRACTICE` (35% of weekly subject study minutes, clamped to $[60, 150]$ in 15-minute increments, default 90 minutes). When `STRENGTHEN_FOUNDATIONAL_PRACTICE` is already pending, continuation wording (`استمرار...`) is used for headline and action text.
+- **Granular Pace Evaluation (All Question Modes):** If the student passes the foundational gate and has $\ge 20$ attempted questions with $> 0$ total seconds across all question modes (`EDUCATIONAL`, `PRACTICE`, `TIMED`, `EXAM`), actual pace (`relevant_seconds / relevant_attempted`) is compared against the curriculum-aware Konkur benchmark (`standard_pace_seconds`, default 80s):
+  - *`pace_ratio <= 1.0`:* Adequate pace; no speed deficit signal is emitted.
+  - *Tier 1 (`1.0 < pace_ratio <= 1.30`):* Minor pace deficit. Prescribes `ADD_TIMED_TESTS` using standard pace and deficit-time technique (20% weekly study, clamped to $[30, 90]$, default 45 minutes).
+  - *Tier 2 (`1.30 < pace_ratio <= 1.70`):* Moderate pace deficit. Prescribes `ADD_TIMED_TESTS` with stepped pace target `round(standard_pace * 1.25)` and cross-and-minus triage (30% weekly study, clamped to $[45, 120]$, default 60 minutes).
+  - *Tier 3 (`pace_ratio > 1.70`):* Severe pace deficit. Prescribes `STRENGTHEN_FOUNDATIONAL_PRACTICE` with discipline-tailored open-time practice (35% weekly study, clamped to $[60, 150]$, default 90 minutes): computational subjects target solution archetypes and calculation fluency (`تیپ‌بندی و افزایش سرعت محاسبات`), while memorizing/conceptual subjects target statement analysis, test traps, and smoother option selection (`تحلیل نکات، دام‌های تستی و روان‌سازی انتخاب گزینه`).
+- **Fallback (Insufficient Question Telemetry):** When $< 20$ attempted questions or zero question seconds are logged, prescribes `ADD_TIMED_TESTS` (Tier 1 dosage) and surfaces `unreported_blocks_count` when executed blocks lack question result reports.
 
 ### Rule 2: Ebbinghaus Forgetting Decay (`EBBINGHAUS_DECAY`)
 - **Exam Trigger:** Questions in Subject $X$ marked with `QuestionReason.FORGOTTEN` are $\ge 2$ and rank among the top 2 dominant mistake causes in that subject.

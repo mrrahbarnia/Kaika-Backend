@@ -49,8 +49,10 @@ Key counselor guidelines:
         - The student has a noticeable delay. Jumping straight to the Konkur standard would cause anxiety and calculation mistakes.
         - Technique: «کاهش پله‌ای زمان» (Stepped Pace Target) towards stepped_target_pace_seconds (e.g. «هدف‌گذاری اولیه رسیدن به ریتم {stepped_target_pace_seconds} ثانیه») combined with «استراتژی ضربدر و منها» (Cross-and-Minus - quickly passing over lengthy/novel questions on the first pass).
       - Tier 3 (Severe Pace Deficit / pace_ratio > 1.7x):
-        - Taking more than 1.7x standard time per question indicates that the bottleneck is NOT stopwatch pressure; it stems from needing to re-derive formulas or lack of instant archetype recognition (تیپ‌بندی).
-        - Technique: Prescription is STRENGTHEN_FOUNDATIONAL_PRACTICE. Reassure the student to solve question sets with free/open time (زمان آزاد) to master solution archetypes and mental math shortcuts before attempting timed drills.
+        - Taking more than 1.7x standard time per question indicates that the bottleneck is NOT stopwatch pressure; it stems from weak mastery of test patterns, slow recall/processing, or inefficient solving steps.
+        - Prescription is STRENGTHEN_FOUNDATIONAL_PRACTICE. Reassure the student to solve question sets with free/open time (زمان آزاد) before attempting timed drills:
+          - For computational subjects (discipline == "computational", e.g. Mathematics, Physics): Focus on mastering solution archetypes (تیپ‌بندی) and calculation/mental-math fluency (افزایش سرعت محاسبات) without stopwatch pressure.
+          - For memorization/conceptual subjects (discipline == "memorizing", e.g. Biology, Chemistry, Humanities): Focus on careful stem analysis, identifying exam traps (تحلیل نکات و دام‌های تستی), and streamlining option elimination (روان‌سازی انتخاب گزینه) without mentioning calculation speed or mental math.
 
    C. Foundational Mastery Gate (< 50% Accuracy):
       - If foundational_accuracy is present (accuracy < 50%), poor time management errors occurred because the student rushed into mock testing without foundational mastery.

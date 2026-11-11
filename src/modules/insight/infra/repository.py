@@ -1494,6 +1494,7 @@ class PostgresInsightRepository:
                 insight_daily_telemetry.timed_question_minutes
                 + insight_daily_telemetry.practice_question_minutes
                 + insight_daily_telemetry.exam_question_minutes
+                + insight_daily_telemetry.educational_question_minutes
             ) AS relevant_minutes
         FROM insight_daily_telemetry
         WHERE insight_daily_telemetry.student_id = :student_id
@@ -1527,6 +1528,7 @@ class PostgresInsightRepository:
                     DailyTelemetryModel.timed_question_minutes
                     + DailyTelemetryModel.practice_question_minutes
                     + DailyTelemetryModel.exam_question_minutes
+                    + DailyTelemetryModel.educational_question_minutes
                 ).label("relevant_minutes"),
             )
             .where(
@@ -1594,7 +1596,8 @@ class PostgresInsightRepository:
             if mode is domain.TelemetryQuestionMode.EDUCATIONAL:
                 stats["educational_attempted"] += att
                 stats["educational_correct"] += corr
-            elif mode in (
+            if mode in (
+                domain.TelemetryQuestionMode.EDUCATIONAL,
                 domain.TelemetryQuestionMode.TIMED,
                 domain.TelemetryQuestionMode.PRACTICE,
                 domain.TelemetryQuestionMode.EXAM,

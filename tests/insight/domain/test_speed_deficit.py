@@ -162,7 +162,7 @@ def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
         in sig_t2.action_text
     )
 
-    # Case Tier 3: 20 questions in 2400s -> 120s/q (120/60 = 2.0x -> Tier 3)
+    # Case Tier 3 (Memorizing/Descriptive): Biology -> 20 questions in 2400s -> 120s/q (120/60 = 2.0x -> Tier 3)
     tier3_summary = domain.QuestionBlockTelemetrySummary(
         catalog_id=subject.catalog_id,
         total_executed_blocks=2,
@@ -183,6 +183,7 @@ def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
     assert sig_t3 is not None
     assert sig_t3.diagnostic_facts.get("pace_ratio") == 2.0
     assert sig_t3.diagnostic_facts.get("pace_delta_seconds") == 60.0
+    assert sig_t3.diagnostic_facts.get("discipline") == "memorizing"
     assert (
         sig_t3.prescription_type
         is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
@@ -190,8 +191,38 @@ def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
     assert sig_t3.target_minutes == 90
     assert sig_t3.headline == "چالش جدی در سرعت حل و نیاز به تسلط بر الگوهای تست"
     assert (
-        "حل مجموعه‌های تستی با زمان آزاد در واحدهای تستی برای یادگیری تیپ‌بندی و افزایش سرعت محاسبات"
+        "حل مجموعه‌های تستی با زمان آزاد در واحدهای تستی برای تسلط بر تحلیل نکات، دام‌های تستی و روان‌سازی انتخاب گزینه"
         in sig_t3.action_text
+    )
+
+    # Case Tier 3 (Computational): Physics (80s standard) -> 20 questions in 3200s -> 160s/q (2.0x -> Tier 3)
+    tier3_comp_summary = domain.QuestionBlockTelemetrySummary(
+        catalog_id=subject.catalog_id,
+        total_executed_blocks=2,
+        reported_blocks_count=2,
+        educational_attempted=0,
+        educational_correct=0,
+        relevant_attempted=20,
+        relevant_correct=16,
+        relevant_seconds=3200,
+        total_attempted=20,
+        total_correct=16,
+    )
+    sig_t3_comp = domain.evaluate_speed_deficit(
+        subject,
+        habit_summary=tier3_comp_summary,
+        subject_name="فیزیک",
+    )
+    assert sig_t3_comp is not None
+    assert sig_t3_comp.diagnostic_facts.get("pace_ratio") == 2.0
+    assert sig_t3_comp.diagnostic_facts.get("discipline") == "computational"
+    assert (
+        sig_t3_comp.prescription_type
+        is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
+    )
+    assert (
+        "حل مجموعه‌های تستی با زمان آزاد در واحدهای تستی برای یادگیری تیپ‌بندی و افزایش سرعت محاسبات"
+        in sig_t3_comp.action_text
     )
 
 
@@ -262,6 +293,14 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
         is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
     )
     assert sig_continued.chart.student_value == 33.3
+    assert (
+        sig_continued.headline == "استمرار نیاز به تقویت یادگیری مفهومی و حل تست آموزشی"
+    )
+    assert sig_continued.chart.labels[0] == "درصد پاسخ درست کل در تست‌های این درس"
+    assert (
+        sig_continued.headline == "استمرار نیاز به تقویت یادگیری مفهومی و حل تست آموزشی"
+    )
+    assert sig_continued.chart.labels[0] == "درصد پاسخ درست کل در تست‌های این درس"
 
     # 3. Verify end-to-end evaluation via evaluate_signals
     signals_e2e = domain.evaluate_signals(
@@ -280,3 +319,69 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
     ]
     assert len(speed_sigs) == 1
     assert speed_sigs[0].prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
+
+
+def test_speed_deficit_foundational_gate_counts_all_modes_and_requires_20_questions() -> (
+    None
+):
+    subject = make_subject_snapshot(
+        reasons_count={"POOR_TIME_MANAGEMENT": 4}, subject_weight=1.0
+    )
+
+    # First-time detection (no pending prescriptions) must count EDUCATIONAL alongside TIMED/PRACTICE/EXAM:
+    # 12 educational (3 correct) + 10 timed (5 correct) -> 22 total attempted, 8 correct (36.4% < 50%)
+    first_time_all_modes = domain.QuestionBlockTelemetrySummary(
+        catalog_id=subject.catalog_id,
+        total_executed_blocks=2,
+        reported_blocks_count=2,
+        educational_attempted=12,
+        educational_correct=3,
+        relevant_attempted=22,
+        relevant_correct=8,
+        relevant_seconds=1800,
+        total_attempted=22,
+        total_correct=8,
+    )
+    sig_first = domain.evaluate_speed_deficit(
+        subject,
+        habit_summary=first_time_all_modes,
+        subject_name="زیست‌شناسی",
+    )
+    assert sig_first is not None
+    assert (
+        sig_first.prescription_type
+        is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
+    )
+    assert sig_first.chart.student_value == 36.4
+    assert sig_first.chart.labels[0] == "درصد پاسخ درست کل در تست‌های این درس"
+    assert (
+        sig_first.headline
+        == "نیاز به تقویت یادگیری مفهومی و تست آموزشی یا تمرینی قبل از تست زمان‌دار"
+    )
+
+    # Uniform 20-question threshold applies even when STRENGTHEN_FOUNDATIONAL_PRACTICE is already pending:
+    # 15 total attempted (< 20) with 33.3% accuracy does NOT trigger foundational gate -> falls through to fallback
+    below_threshold_active = domain.QuestionBlockTelemetrySummary(
+        catalog_id=subject.catalog_id,
+        total_executed_blocks=2,
+        reported_blocks_count=2,
+        educational_attempted=10,
+        educational_correct=3,
+        relevant_attempted=15,
+        relevant_correct=5,
+        relevant_seconds=1200,
+        total_attempted=15,
+        total_correct=5,
+    )
+    sig_below = domain.evaluate_speed_deficit(
+        subject,
+        habit_summary=below_threshold_active,
+        subject_name="زیست‌شناسی",
+        pending_prescriptions=[
+            domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
+        ],
+    )
+    assert sig_below is not None
+    assert sig_below.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
+    assert sig_below.diagnostic_facts.get("foundational_accuracy") is None
+    assert sig_below.diagnostic_facts.get("pace_ratio") is None
