@@ -122,7 +122,7 @@ class CounselorRelationQueryService:
         async with self._session_maker() as session:
             resolved_curriculum_ids = (
                 await self._curriculum_lookup.curriculum_ids_for_active_grades(
-                    session, grade_ids
+                    grade_ids
                 )
                 if grade_ids
                 else None

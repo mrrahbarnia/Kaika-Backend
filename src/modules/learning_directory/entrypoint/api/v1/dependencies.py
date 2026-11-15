@@ -8,13 +8,13 @@ from src.shared.entrypoint.dependencies import get_session_maker
 from ....application import (
     CatalogItemLookup,
     CurriculumLookup,
+    CurriculumLookupService,
     DirectoryReferenceLookup,
     LearningDirectoryQueryService,
 )
 from ....infra import (
     LearningDirectoryRepository,
     PostgresCatalogItemLookup,
-    PostgresCurriculumLookup,
     PostgresDirectoryReferenceLookup,
     get_bundled_directory_manifests,
 )
@@ -29,7 +29,7 @@ def get_catalog_item_lookup() -> CatalogItemLookup:
 
 
 def get_curriculum_lookup() -> CurriculumLookup:
-    return PostgresCurriculumLookup()
+    return CurriculumLookupService()
 
 
 def get_directory_reference_lookup() -> DirectoryReferenceLookup:

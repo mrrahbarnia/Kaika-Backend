@@ -26,14 +26,15 @@ class StudySession(AggregateRoot):
         user_id: types.UserId,
         started_at: datetime,
         mode: StudySessionMode,
-        planned_duration_minutes: int | None = None,
         catalog_id: types.CatalogId | None = None,
         plan_block_id: types.PlanBlockId | None = None,
+        planned_duration_minutes: int | None = None,
     ) -> None:
         super().__init__()
 
         self._validate_timestamp(started_at)
         self._validate_timing(mode, planned_duration_minutes)
+        self._validate_source(catalog_id, plan_block_id)
 
         self.session_id = session_id
         self.room_id = room_id
@@ -77,6 +78,7 @@ class StudySession(AggregateRoot):
     ) -> "StudySession":
         cls._validate_timestamp(started_at)
         cls._validate_timing(mode, planned_duration_minutes)
+        cls._validate_source(catalog_id, plan_block_id)
 
         if completed_at is not None:
             cls._validate_timestamp(completed_at)
@@ -204,6 +206,15 @@ class StudySession(AggregateRoot):
         offset = value.utcoffset()
         if offset is None or offset.total_seconds() != 0:
             raise ValueError("study timestamps must be timezone-aware UTC")
+
+    @staticmethod
+    def _validate_source(
+        catalog_id: types.CatalogId | None, plan_block_id: types.PlanBlockId | None
+    ) -> None:
+        if (catalog_id is None and plan_block_id is None) or (
+            catalog_id is not None and plan_block_id is not None
+        ):
+            raise ValueError("exactly one of catalog_id or plan_block_id is required")
 
     @staticmethod
     def _validate_timing(

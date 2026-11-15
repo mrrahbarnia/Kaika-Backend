@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -53,44 +54,49 @@ def resource_item(
 
 
 def academic_manifest() -> domain.AcademicStructureManifest:
-    stages: tuple[domain.EducationStageManifestItem, ...] = tuple(
+    stage_code: domain.EducationStageCode = domain.EducationStageCode.UPPER_SECONDARY
+    stages: tuple[domain.EducationStageManifestItem, ...] = (
         domain.EducationStageManifestItem(
             stage_id=domain.EducationStageId(uuid4()),
-            code=code,
-            name=code.value,
-            position=position,
-        )
-        for position, code in enumerate(domain.EducationStageCode)
+            code=stage_code,
+            name=stage_code.value,
+            position=0,
+        ),
     )
     grades: tuple[domain.GradeManifestItem, ...] = tuple(
         domain.GradeManifestItem(
             grade_id=domain.GradeId(uuid4()),
-            stage_id=stages[0 if ordinal <= 6 else 1 if ordinal <= 9 else 2].stage_id,
+            stage_id=stages[0].stage_id,
             code=f"grade_{ordinal}",
             name=f"grade {ordinal}",
             ordinal=ordinal,
-            position=ordinal - 1,
+            position=ordinal - 10,
         )
-        for ordinal in range(1, 13)
+        for ordinal in (10, 11, 12)
+    )
+    track_codes: tuple[domain.AcademicTrackCode, ...] = (
+        domain.AcademicTrackCode.MATHEMATICS,
+        domain.AcademicTrackCode.EXPERIMENTAL_SCIENCES,
+        domain.AcademicTrackCode.HUMANITIES,
     )
     tracks: tuple[domain.AcademicTrackManifestItem, ...] = tuple(
         domain.AcademicTrackManifestItem(
             track_id=domain.AcademicTrackId(uuid4()),
-            code=code,
-            name=code.value,
+            code=track_code,
+            name=track_code.value,
             position=position,
         )
-        for position, code in enumerate(domain.AcademicTrackCode)
+        for position, track_code in enumerate(track_codes)
     )
     curricula: tuple[domain.CurriculumManifestItem, ...] = tuple(
         domain.CurriculumManifestItem(
             curriculum_id=domain.CurriculumId(uuid4()),
             grade_id=grade.grade_id,
-            track_id=track.track_id if track is not None else None,
+            track_id=track.track_id,
             catalog_ids=(),
         )
         for grade in grades
-        for track in (tracks if grade.ordinal >= 10 else (None,))
+        for track in tracks
     )
     return domain.AcademicStructureManifest(
         revision=1,
@@ -106,41 +112,41 @@ def test_catalog_manifest_accepts_an_arbitrary_depth_tree() -> None:
     course = catalog_item(
         "course", parent_id=root.item_id, item_type=domain.CatalogItemType.COURSE
     )
-    section = catalog_item(
-        "section", parent_id=course.item_id, item_type=domain.CatalogItemType.SECTION
+    chapter = catalog_item(
+        "chapter", parent_id=course.item_id, item_type=domain.CatalogItemType.CHAPTER
     )
-    leaf = catalog_item(
-        "leaf", parent_id=section.item_id, item_type=domain.CatalogItemType.SUBTOPIC
+    section = catalog_item(
+        "section", parent_id=chapter.item_id, item_type=domain.CatalogItemType.SECTION
     )
 
-    assert domain.validate_catalog_manifest((root, course, section, leaf)) == (
+    assert domain.validate_catalog_manifest((root, course, chapter, section)) == (
         root,
         course,
+        chapter,
         section,
-        leaf,
     )
 
 
 def test_catalog_manifest_accepts_math_and_biology_curriculum_hierarchies() -> None:
-    # Math: SUBJECT -> COURSE -> SECTION -> SUBTOPIC
+    # Math: SUBJECT -> COURSE -> CHAPTER -> SECTION
     math_root = catalog_item("ریاضی", item_type=domain.CatalogItemType.SUBJECT)
     math_course = catalog_item(
         "ریاضی یازدهم",
         parent_id=math_root.item_id,
         item_type=domain.CatalogItemType.COURSE,
     )
-    math_section = catalog_item(
+    math_chapter = catalog_item(
         "مشتق",
         parent_id=math_course.item_id,
+        item_type=domain.CatalogItemType.CHAPTER,
+    )
+    math_section = catalog_item(
+        "تعریف مشتق",
+        parent_id=math_chapter.item_id,
         item_type=domain.CatalogItemType.SECTION,
     )
-    math_subtopic = catalog_item(
-        "تعریف مشتق",
-        parent_id=math_section.item_id,
-        item_type=domain.CatalogItemType.SUBTOPIC,
-    )
 
-    # Biology: SUBJECT -> COURSE -> CHAPTER -> DISCOURSE -> SUBTOPIC
+    # Biology: SUBJECT -> COURSE -> CHAPTER -> SECTION
     bio_root = catalog_item("زیست‌شناسی", item_type=domain.CatalogItemType.SUBJECT)
     bio_course = catalog_item(
         "زیست دهم",
@@ -152,49 +158,21 @@ def test_catalog_manifest_accepts_math_and_biology_curriculum_hierarchies() -> N
         parent_id=bio_course.item_id,
         item_type=domain.CatalogItemType.CHAPTER,
     )
-    bio_discourse = catalog_item(
-        "گفتار ۱",
-        parent_id=bio_chapter.item_id,
-        item_type=domain.CatalogItemType.DISCOURSE,
-    )
-    bio_subtopic = catalog_item(
+    bio_section = catalog_item(
         "یاخته‌های عصبی",
-        parent_id=bio_discourse.item_id,
-        item_type=domain.CatalogItemType.SUBTOPIC,
-    )
-
-    # Direct: SUBJECT -> CHAPTER -> DISCOURSE -> SUBTOPIC
-    direct_root = catalog_item("علوم", item_type=domain.CatalogItemType.SUBJECT)
-    direct_chapter = catalog_item(
-        "فصل اول",
-        parent_id=direct_root.item_id,
-        item_type=domain.CatalogItemType.CHAPTER,
-    )
-    direct_discourse = catalog_item(
-        "گفتار اول",
-        parent_id=direct_chapter.item_id,
-        item_type=domain.CatalogItemType.DISCOURSE,
-    )
-    direct_subtopic = catalog_item(
-        "زیرمبحث اول",
-        parent_id=direct_discourse.item_id,
-        item_type=domain.CatalogItemType.SUBTOPIC,
+        parent_id=bio_chapter.item_id,
+        item_type=domain.CatalogItemType.SECTION,
     )
 
     items = (
         math_root,
         math_course,
+        math_chapter,
         math_section,
-        math_subtopic,
         bio_root,
         bio_course,
         bio_chapter,
-        bio_discourse,
-        bio_subtopic,
-        direct_root,
-        direct_chapter,
-        direct_discourse,
-        direct_subtopic,
+        bio_section,
     )
     assert domain.validate_catalog_manifest(items) == items
 
@@ -216,8 +194,6 @@ def test_catalog_manifest_rejects_subject_with_parent() -> None:
         domain.CatalogItemType.COURSE,
         domain.CatalogItemType.CHAPTER,
         domain.CatalogItemType.SECTION,
-        domain.CatalogItemType.DISCOURSE,
-        domain.CatalogItemType.SUBTOPIC,
     ],
 )
 def test_catalog_manifest_rejects_non_subject_without_parent(
@@ -231,15 +207,12 @@ def test_catalog_manifest_rejects_non_subject_without_parent(
 @pytest.mark.parametrize(
     ("parent_type", "child_type"),
     [
-        (domain.CatalogItemType.SUBJECT, domain.CatalogItemType.DISCOURSE),
-        (domain.CatalogItemType.SUBJECT, domain.CatalogItemType.SUBTOPIC),
-        (domain.CatalogItemType.COURSE, domain.CatalogItemType.DISCOURSE),
+        (domain.CatalogItemType.SUBJECT, domain.CatalogItemType.CHAPTER),
+        (domain.CatalogItemType.SUBJECT, domain.CatalogItemType.SECTION),
+        (domain.CatalogItemType.COURSE, domain.CatalogItemType.SECTION),
         (domain.CatalogItemType.CHAPTER, domain.CatalogItemType.COURSE),
         (domain.CatalogItemType.SECTION, domain.CatalogItemType.COURSE),
-        (domain.CatalogItemType.DISCOURSE, domain.CatalogItemType.COURSE),
-        (domain.CatalogItemType.DISCOURSE, domain.CatalogItemType.SECTION),
-        (domain.CatalogItemType.SUBTOPIC, domain.CatalogItemType.COURSE),
-        (domain.CatalogItemType.SUBTOPIC, domain.CatalogItemType.CHAPTER),
+        (domain.CatalogItemType.SECTION, domain.CatalogItemType.CHAPTER),
     ],
 )
 def test_catalog_manifest_rejects_invalid_parent_type_transitions(
@@ -250,9 +223,7 @@ def test_catalog_manifest_rejects_invalid_parent_type_transitions(
     items: tuple[domain.CatalogManifestItem, ...]
     if parent_type is domain.CatalogItemType.SUBJECT:
         parent = root
-        child = catalog_item(
-            "child", parent_id=parent.item_id, item_type=child_type
-        )
+        child = catalog_item("child", parent_id=parent.item_id, item_type=child_type)
         items = (root, child)
     else:
         chain: list[domain.CatalogManifestItem] = [root]
@@ -262,44 +233,30 @@ def test_catalog_manifest_rejects_invalid_parent_type_transitions(
         chain.append(course)
         if parent_type is domain.CatalogItemType.COURSE:
             parent = course
-        elif parent_type in (
-            domain.CatalogItemType.CHAPTER,
-            domain.CatalogItemType.DISCOURSE,
-        ):
+        elif parent_type is domain.CatalogItemType.CHAPTER:
             chapter = catalog_item(
-                "chapter", parent_id=course.item_id, item_type=domain.CatalogItemType.CHAPTER
+                "chapter",
+                parent_id=course.item_id,
+                item_type=domain.CatalogItemType.CHAPTER,
             )
             chain.append(chapter)
-            if parent_type is domain.CatalogItemType.CHAPTER:
-                parent = chapter
-            else:
-                discourse = catalog_item(
-                    "discourse",
-                    parent_id=chapter.item_id,
-                    item_type=domain.CatalogItemType.DISCOURSE,
-                )
-                chain.append(discourse)
-                parent = discourse
-        elif parent_type is domain.CatalogItemType.SECTION:
+            parent = chapter
+        else:
+            chapter = catalog_item(
+                "chapter",
+                parent_id=course.item_id,
+                item_type=domain.CatalogItemType.CHAPTER,
+            )
+            chain.append(chapter)
             section = catalog_item(
-                "section", parent_id=course.item_id, item_type=domain.CatalogItemType.SECTION
+                "section",
+                parent_id=chapter.item_id,
+                item_type=domain.CatalogItemType.SECTION,
             )
             chain.append(section)
             parent = section
-        else:
-            section = catalog_item(
-                "section", parent_id=course.item_id, item_type=domain.CatalogItemType.SECTION
-            )
-            chain.append(section)
-            subtopic = catalog_item(
-                "subtopic", parent_id=section.item_id, item_type=domain.CatalogItemType.SUBTOPIC
-            )
-            chain.append(subtopic)
-            parent = subtopic
 
-        child = catalog_item(
-            "child", parent_id=parent.item_id, item_type=child_type
-        )
+        child = catalog_item("child", parent_id=parent.item_id, item_type=child_type)
         items = (*chain, child)
 
     with pytest.raises(domain.InvalidCatalogManifest, match="cannot have a parent"):
@@ -369,44 +326,16 @@ def test_instructor_manifest_accepts_multiple_catalog_items() -> None:
     ) == (instructor,)
 
 
-def test_academic_manifest_contains_eighteen_valid_curricula() -> None:
+def test_academic_manifest_contains_nine_valid_curricula() -> None:
     manifest = academic_manifest()
     manifest = domain.validate_academic_structure_manifest(
         manifest,
         catalog_items=(),
     )
-    assert len(manifest.stages) == 3
-    assert len(manifest.grades) == 12
+    assert len(manifest.stages) == 1
+    assert len(manifest.grades) == 3
     assert len(manifest.tracks) == 3
-    assert len(manifest.curricula) == 18
-
-
-def test_curriculum_catalog_relevance_includes_ancestors_and_descendants() -> None:
-    subject = catalog_item("subject", item_type=domain.CatalogItemType.SUBJECT)
-    course = catalog_item(
-        "course", parent_id=subject.item_id, item_type=domain.CatalogItemType.COURSE
-    )
-    section = catalog_item(
-        "section", parent_id=course.item_id, item_type=domain.CatalogItemType.SECTION
-    )
-    subtopic = catalog_item(
-        "subtopic",
-        parent_id=section.item_id,
-        item_type=domain.CatalogItemType.SUBTOPIC,
-    )
-    nodes = tuple(
-        domain.CurriculumCatalogNode(
-            item_id=item.item_id,
-            parent_id=item.parent_id,
-        )
-        for item in (subject, course, section, subtopic)
-    )
-
-    assert domain.resolve_curriculum_catalog_ids(
-        nodes, frozenset({course.item_id})
-    ) == frozenset(
-        {subject.item_id, course.item_id, section.item_id, subtopic.item_id}
-    )
+    assert len(manifest.curricula) == 9
 
 
 def test_academic_manifest_rejects_duplicate_curriculum_combination() -> None:
@@ -420,18 +349,14 @@ def test_academic_manifest_rejects_duplicate_curriculum_combination() -> None:
         curricula=(*valid.curricula, duplicate),
     )
     with pytest.raises(domain.InvalidCurriculumManifest, match="combinations"):
-        domain.validate_academic_structure_manifest(
-            manifest, catalog_items=()
-        )
+        domain.validate_academic_structure_manifest(manifest, catalog_items=())
 
 
 def test_upper_secondary_curriculum_requires_track() -> None:
     valid = academic_manifest()
     upper_grade = next(grade for grade in valid.grades if grade.ordinal == 10)
     curriculum = next(
-        item
-        for item in valid.curricula
-        if item.grade_id == upper_grade.grade_id
+        item for item in valid.curricula if item.grade_id == upper_grade.grade_id
     )
     invalid = replace(curriculum, track_id=None)
     manifest = replace(
@@ -439,31 +364,20 @@ def test_upper_secondary_curriculum_requires_track() -> None:
         curricula=(invalid,),
     )
     with pytest.raises(domain.InvalidCurriculumManifest, match="require"):
-        domain.validate_academic_structure_manifest(
-            manifest, catalog_items=()
-        )
+        domain.validate_academic_structure_manifest(manifest, catalog_items=())
 
 
-def test_non_upper_secondary_curriculum_rejects_track() -> None:
+def test_invalid_grade_ordinal_rejected() -> None:
     valid = academic_manifest()
-    lower_grade = next(grade for grade in valid.grades if grade.ordinal == 8)
-    curriculum = next(
-        item
-        for item in valid.curricula
-        if item.grade_id == lower_grade.grade_id
-    )
-    invalid = replace(
-        curriculum,
-        track_id=valid.tracks[0].track_id,
-    )
+    invalid_grade = replace(valid.grades[0], ordinal=9)
     manifest = replace(
         valid,
-        curricula=(invalid,),
+        grades=(invalid_grade, valid.grades[1], valid.grades[2]),
     )
-    with pytest.raises(domain.InvalidCurriculumManifest, match="require"):
-        domain.validate_academic_structure_manifest(
-            manifest, catalog_items=()
-        )
+    with pytest.raises(
+        domain.InvalidCurriculumManifest, match="grade stage boundaries are invalid"
+    ):
+        domain.validate_academic_structure_manifest(manifest, catalog_items=())
 
 
 def test_curriculum_catalog_reference_must_exist() -> None:
@@ -474,9 +388,7 @@ def test_curriculum_catalog_reference_must_exist() -> None:
     )
     manifest = replace(valid, curricula=(curriculum,))
     with pytest.raises(domain.InvalidCurriculumManifest, match="catalog item"):
-        domain.validate_academic_structure_manifest(
-            manifest, catalog_items=()
-        )
+        domain.validate_academic_structure_manifest(manifest, catalog_items=())
 
 
 def test_instructor_manifest_rejects_invalid_ids_and_assignments() -> None:
@@ -532,44 +444,213 @@ def test_resource_manifest_rejects_duplicate_ids() -> None:
         )
 
 
-# @pytest.mark.parametrize(
-#     ("revision", "event_type"),
-#     [
-#         (domain.CatalogRevision(version=4), domain.CatalogItemsReconciled),
-#         (domain.InstructorRevision(version=4), domain.InstructorsReconciled),
-#         (domain.ResourceRevision(version=4), domain.ResourcesReconciled),
-#     ],
-# )
-# def test_dataset_revisions_increment_independently_and_record_facts(
-#     revision: domain.CatalogRevision
-#     | domain.InstructorRevision
-#     | domain.ResourceRevision,
-#     event_type: type[
-#         domain.CatalogItemsReconciled
-#         | domain.InstructorsReconciled
-#         | domain.ResourcesReconciled
-#     ],
-# ) -> None:
-#     assert not revision.record_reconciliation(
-#         inserted_count=0,
-#         updated_count=0,
-#         restored_count=0,
-#         deleted_count=0,
-#         at=NOW,
-#     )
-#     assert revision.version == 4
-#     assert revision.events == []
-#
-#     assert revision.record_reconciliation(
-#         inserted_count=2,
-#         updated_count=1,
-#         restored_count=0,
-#         deleted_count=3,
-#         at=NOW,
-#     )
-#     assert revision.version == 5
-#     event = revision.events[0]
-#     assert isinstance(event, event_type)
-#     assert event.version == 5
-#     assert event.inserted_count == 2
-#     assert event.deleted_count == 3
+@pytest.mark.parametrize(
+    "revision_factory",
+    [
+        lambda: domain.CatalogRevision(version=4),
+        lambda: domain.InstructorRevision(version=4),
+        lambda: domain.ResourceRevision(version=4),
+        lambda: domain.AcademicStructureRevision(version=4),
+    ],
+)
+def test_dataset_revisions_increment_independently_on_reconciliation(
+    revision_factory: Callable[
+        [],
+        domain.CatalogRevision
+        | domain.InstructorRevision
+        | domain.ResourceRevision
+        | domain.AcademicStructureRevision,
+    ],
+) -> None:
+    revision = revision_factory()
+    assert not revision.record_reconciliation(
+        inserted_count=0,
+        updated_count=0,
+        restored_count=0,
+        deleted_count=0,
+        at=NOW,
+    )
+    assert revision.version == 4
+
+    assert revision.record_reconciliation(
+        inserted_count=2,
+        updated_count=1,
+        restored_count=0,
+        deleted_count=3,
+        at=NOW,
+    )
+    assert revision.version == 5
+
+    with pytest.raises(ValueError, match="negative"):
+        revision.record_reconciliation(
+            inserted_count=-1,
+            updated_count=0,
+            restored_count=0,
+            deleted_count=0,
+            at=NOW,
+        )
+
+    with pytest.raises(ValueError, match="UTC"):
+        revision.record_reconciliation(
+            inserted_count=1,
+            updated_count=0,
+            restored_count=0,
+            deleted_count=0,
+            at=NOW.replace(tzinfo=None),
+        )
+
+
+def test_catalog_hierarchy_validation_policies() -> None:
+    course_id = domain.CatalogItemId(uuid4())
+    chapter_id = domain.CatalogItemId(uuid4())
+    section_id = domain.CatalogItemId(uuid4())
+    other_course_id = domain.CatalogItemId(uuid4())
+
+    nodes: dict[domain.CatalogItemId, domain.CatalogItemNode] = {
+        course_id: domain.CatalogItemNode(
+            item_id=course_id,
+            parent_id=None,
+            item_type=domain.CatalogItemType.COURSE,
+        ),
+        chapter_id: domain.CatalogItemNode(
+            item_id=chapter_id,
+            parent_id=course_id,
+            item_type=domain.CatalogItemType.CHAPTER,
+        ),
+        section_id: domain.CatalogItemNode(
+            item_id=section_id,
+            parent_id=chapter_id,
+            item_type=domain.CatalogItemType.SECTION,
+        ),
+        other_course_id: domain.CatalogItemNode(
+            item_id=other_course_id,
+            parent_id=None,
+            item_type=domain.CatalogItemType.COURSE,
+        ),
+    }
+    allowed_ids = frozenset({course_id, chapter_id, section_id})
+
+    # is_valid_section_leaf
+    assert domain.is_valid_section_leaf(
+        nodes, section_id=section_id, allowed_ids=allowed_ids
+    )
+    assert not domain.is_valid_section_leaf(
+        nodes, section_id=chapter_id, allowed_ids=allowed_ids
+    )
+    assert not domain.is_valid_section_leaf(
+        nodes, section_id=course_id, allowed_ids=allowed_ids
+    )
+    assert not domain.is_valid_section_leaf(
+        nodes, section_id=section_id, allowed_ids=frozenset({section_id, chapter_id})
+    )
+
+    # is_valid_course
+    assert domain.is_valid_course(nodes, course_id=course_id, allowed_ids=allowed_ids)
+    assert not domain.is_valid_course(
+        nodes, course_id=chapter_id, allowed_ids=allowed_ids
+    )
+    assert not domain.is_valid_course(
+        nodes, course_id=other_course_id, allowed_ids=allowed_ids
+    )
+
+    # is_valid_question_topic
+    assert domain.is_valid_question_topic(
+        nodes, course_id=course_id, topic_id=section_id, allowed_ids=allowed_ids
+    )
+    assert not domain.is_valid_question_topic(
+        nodes, course_id=other_course_id, topic_id=section_id, allowed_ids=allowed_ids
+    )
+    assert not domain.is_valid_question_topic(
+        nodes, course_id=course_id, topic_id=chapter_id, allowed_ids=allowed_ids
+    )
+
+
+def test_static_academic_structure_registry() -> None:
+    stages = domain.CANONICAL_STAGES
+    assert len(stages) == 1
+    assert stages[0].code is domain.EducationStageCode.UPPER_SECONDARY
+    grades = domain.CANONICAL_GRADES
+    assert len(grades) == 3
+    assert tuple(g.ordinal for g in grades) == (10, 11, 12)
+    tracks = domain.CANONICAL_TRACKS
+    assert len(tracks) == 3
+    assert tuple(t.code for t in tracks) == (
+        domain.AcademicTrackCode.MATHEMATICS,
+        domain.AcademicTrackCode.EXPERIMENTAL_SCIENCES,
+        domain.AcademicTrackCode.HUMANITIES,
+    )
+    assert len(domain.CANONICAL_CURRICULA) == 9
+
+
+def test_is_valid_curriculum_id() -> None:
+    for curriculum in domain.CANONICAL_CURRICULA:
+        assert domain.is_valid_curriculum_id(curriculum.curriculum_id)
+    assert not domain.is_valid_curriculum_id(uuid4())
+
+
+def test_get_selectable_curriculum_ids() -> None:
+    # Grade 10 returns only itself
+    c10_math = domain.CANONICAL_CURRICULA[0]  # CURRICULUM_10_MATH
+    assert domain.get_selectable_curriculum_ids(c10_math.curriculum_id) == frozenset(
+        {c10_math.curriculum_id}
+    )
+
+    # Grade 11 returns only itself
+    c11_exp = domain.CANONICAL_CURRICULA[4]  # CURRICULUM_11_EXP
+    assert domain.get_selectable_curriculum_ids(c11_exp.curriculum_id) == frozenset(
+        {c11_exp.curriculum_id}
+    )
+
+    # Grade 12 returns 10, 11, 12 of its own track
+    c12_math = domain.CANONICAL_CURRICULA[6]  # CURRICULUM_12_MATH
+    selectable_12_math = domain.get_selectable_curriculum_ids(c12_math.curriculum_id)
+    assert selectable_12_math == frozenset(
+        {
+            domain.CANONICAL_CURRICULA[0].curriculum_id,  # 10 Math
+            domain.CANONICAL_CURRICULA[3].curriculum_id,  # 11 Math
+            domain.CANONICAL_CURRICULA[6].curriculum_id,  # 12 Math
+        }
+    )
+
+    # Unknown curriculum returns empty
+    assert domain.get_selectable_curriculum_ids(uuid4()) == frozenset()
+
+
+def test_get_academic_context() -> None:
+    c10_math = domain.CANONICAL_CURRICULA[0]
+    ctx10 = domain.get_academic_context(c10_math.curriculum_id)
+    assert ctx10 is not None
+    assert ctx10 == (10, "mathematics")
+
+    c11_exp = domain.CANONICAL_CURRICULA[4]
+    ctx11 = domain.get_academic_context(c11_exp.curriculum_id)
+    assert ctx11 is not None
+    assert ctx11 == (11, "experimental_sciences")
+
+    c12_hum = domain.CANONICAL_CURRICULA[8]
+    ctx12 = domain.get_academic_context(c12_hum.curriculum_id)
+    assert ctx12 is not None
+    assert ctx12 == (12, "humanities")
+
+    assert domain.get_academic_context(uuid4()) is None
+
+
+def test_get_curriculum_ids_for_grades() -> None:
+    g10 = domain.CANONICAL_GRADES[0]
+    g11 = domain.CANONICAL_GRADES[1]
+    g12 = domain.CANONICAL_GRADES[2]
+
+    res = domain.get_curriculum_ids_for_grades(frozenset({g10.grade_id, g11.grade_id}))
+    assert res is not None
+    assert len(res) == 6
+
+    res_all = domain.get_curriculum_ids_for_grades(
+        frozenset({g10.grade_id, g11.grade_id, g12.grade_id})
+    )
+    assert res_all is not None
+    assert len(res_all) == 9
+
+    assert domain.get_curriculum_ids_for_grades(frozenset()) == frozenset()
+    assert domain.get_curriculum_ids_for_grades(frozenset({uuid4()})) is None
+
+

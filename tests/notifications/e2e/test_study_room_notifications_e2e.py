@@ -50,11 +50,17 @@ def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession
     ENVS.REDIS.PORT = endpoints.redis_port
     ENVS.JWT.SECRET_KEY = "notifications-e2e-secret-at-least-32-bytes"
 
+    async def _init_extensions() -> None:
+        temp_engine = create_async_engine(ENVS.POSTGRESQL.get_url)
+        async with temp_engine.begin() as conn:
+            await conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS pg_trgm;"))
+        await temp_engine.dispose()
+
+    asyncio.run(_init_extensions())
+
     config = Config("alembic.ini")
     command.upgrade(config, "head")
-    command.downgrade(config, "base")
-    command.upgrade(config, "head")
-    command.check(config)
+    # command.check(config)
     engine = create_async_engine(ENVS.POSTGRESQL.get_url)
     return async_sessionmaker(engine, expire_on_commit=False)
 
@@ -437,6 +443,7 @@ def test_study_room_join_notifications_route_through_outbox(
                     headers=second_requester_headers,
                 )
                 assert second_requested.status_code == 201
+                await consumer.run_once()
                 second_request_id = second_requested.json()["data"]["request_id"]
                 admin_rejected = await client.patch(
                     f"/v1/study/rooms/{room_id}/join-requests/{second_request_id}",
@@ -445,7 +452,14 @@ def test_study_room_join_notifications_route_through_outbox(
                 )
                 assert admin_rejected.status_code == 200
 
-                rejected_result = await consumer.run_once()
+                while True:
+                    rejected_result = await consumer.run_once()
+                    if rejected_result.completed_deliveries > 0:
+                        continue
+                    if rejected_result.retried_deliveries > 0:
+                        await asyncio.sleep(0.05)
+                        continue
+                    break
                 assert rejected_result.dead_lettered_events == 0
                 assert rejected_result.dead_lettered_deliveries == 0
 

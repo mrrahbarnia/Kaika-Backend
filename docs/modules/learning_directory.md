@@ -30,33 +30,36 @@ the complete desired manifest.
 
 ## Academic Structure and Curricula
 
-- Education stages are `ELEMENTARY` (ابتدایی), `LOWER_SECONDARY` (متوسطه اول),
-  and `UPPER_SECONDARY` (متوسطه دوم). Grades one through twelve belong to stages
-  1–6, 7–9, and 10–12 respectively.
+- In this Upper-Secondary MVP version, the sole education stage is `UPPER_SECONDARY` (متوسطه دوم). Grades 10, 11, and 12 belong to this stage.
 - Academic tracks are `MATHEMATICS` (ریاضی), `EXPERIMENTAL_SCIENCES` (تجربی), and
-  `HUMANITIES` (انسانی). Grades 1–9 prohibit a track. Grades 10–12 require exactly
-  one of the three tracks.
-- A curriculum is the selectable academic combination of one grade and its
-  permitted track. The default manifest therefore contains 18 curricula: nine
-  untracked grades and nine upper-secondary grade/track combinations.
+  `HUMANITIES` (انسانی). Every upper-secondary grade requires exactly one of the three tracks.
+- A curriculum is the selectable academic combination of one grade and its track. The manifest contains 9 upper-secondary grade/track combinations (3 grades $\times$ 3 tracks).
+- **Static In-Memory Architecture**:
+  - The academic structure (1 stage, 3 grades, 3 tracks, and 9 curricula) is held as an in-memory canonical domain registry in code (`AcademicStructureRegistry`).
+  - Validation, context retrieval, and selectable curriculum resolution operate in memory ($O(1)$) without querying SQL database tables.
+  - The dynamic association between curricula and catalog items (`learning_directory_curriculum_catalog_items`) remains persisted in PostgreSQL and is reconciled via the manifest sync process.
+- **Grade 12 Retrospective Study Rule (Konkur Invariant)**:
+  - Grades 10 and 11 students can only select curriculum items belonging strictly to their assigned grade and track.
+  - Grade 12 students are permitted to select curriculum items across Grades 10, 11, and 12 within their assigned track.
 - IDs and machine-readable codes are stable and unique. References, ordering,
   stage membership, curriculum combinations, and the stage/track rule are
   validated before reconciliation. A deterministic manifest revision is shipped
   with the backend and may be copied into frontend bundles for drift detection;
   backend validation remains authoritative.
-- A curriculum may directly associate with selected catalog nodes. Its relevant
+- A curriculum directly associates with selected course-level catalog nodes. Its relevant
   active catalog set is the direct nodes plus their active descendants and active
   ancestors. Including ancestors preserves a complete hierarchy and permits
-  callers to resolve a selected topic to its containing subject.
-- An absent curriculum is soft-retired and excluded from new assignment. Its
-  definition and last catalog associations remain resolvable for existing holders.
-  Returning IDs restore the same structural identity. Stage, grade, and track rows
-  also carry lifecycle metadata, while the supported manifests currently require
-  all three stages, all twelve grades, and all three tracks.
+  callers to resolve a selected section to its containing chapter and course.
 
 ## Catalog Items
 
 - Catalog item IDs are stable UUIDv7 values and unique in the manifest.
+- The catalog enforces a strict 3-tier operational hierarchy:
+  - `SUBJECT` (موضوع, e.g. ریاضی, فیزیک) - root grouping (no parent).
+  - `COURSE` (درس / کتاب درسی, e.g. حسابان ۲, ریاضی یازدهم) - parent is `SUBJECT`.
+  - `CHAPTER` (فصل, e.g. مثلثات, حد بی‌نهایت) - parent is `COURSE`.
+  - `SECTION` (بخش / گفتار, e.g. روابط مثلثاتی, حد در بی‌نهایت) - parent is `CHAPTER`.
+- Operational selection across Study, Study Planning, and Exam Analysis requires selecting down to the leaf `SECTION` level.
 - Each item has an optional parent ID and a non-empty name of at most 255 characters.
 - Every parent occurs in the same manifest and the hierarchy is acyclic.
 - Parent relationships are immutable after first persistence; names may change.
@@ -102,27 +105,26 @@ Outbox rows in the same transaction.
 ## Public Application Contract
 
 Learning Directory exposes an application-owned `CatalogItemLookup` that reports
-whether one item or a bulk set is active. Approved consumers translate UUIDs into
+active catalog IDs and details in bulk. Approved consumers translate UUIDs into
 their own domain identifiers, persist no cross-context foreign keys, and never
 import directory domain objects, repositories, or ORM mappings.
 
 It also exposes an application-owned `CurriculumLookup` for explicitly approved,
 transaction-scoped calls. The contract determines whether a curriculum is currently
-selectable, whether a retained curriculum definition exists, and which active
-catalog IDs or item records are relevant, optionally restricted by catalog type.
-Identity uses selectability during registration and curriculum changes. Study
-Planning and Exam Analysis combine this lookup with Identity's
-`StudentCurriculumLookup`; neither consumer reads Learning Directory or Identity
-tables directly.
+selectable, validates hierarchical course/section/topic nodes, and retrieves academic
+context (`grade_ordinal`, `track_code`). Identity uses selectability during registration
+and curriculum changes. Study Planning and Exam Analysis combine this lookup with
+Identity's `StudentCurriculumLookup`; neither consumer reads Learning Directory or
+Identity tables directly.
 
 CounselorRelations may use the lookup's bulk grade operation for its assigned-student
 filter. Every requested grade must be active; an invalid set is rejected as a whole.
 The result includes every retained curriculum associated with those grades, including
 soft-retired curricula that may still be held by existing students.
 
-Study may call the single-item operation when starting a categorized session. Study
-Planning may call the bulk operation when validating all study blocks in a complete
-daily plan. Any active catalog node is valid.
+Study Planning calls `validate_section_leaves` in batch when planning sessions,
+enforcing leaf-level section selections within the student's allowed curriculum tree.
+Exam Analysis calls `validate_course_topics` for batch course and topic analysis validation.
 
 Learning Directory also exposes a narrow application-owned reference lookup for
 bulk active resource IDs and bulk active instructor IDs. Study Planning uses at

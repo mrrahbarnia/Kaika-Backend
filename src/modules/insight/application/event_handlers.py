@@ -81,7 +81,6 @@ async def handle_study_block_session_completed(
         )
 
         if prescription_type is not None:
-            # TODO - Don't you think we need to lock rows because multiple sessions can be completed at the same time? Otherwise, we may have race conditions and lost updates.
             ledger = await repo.get_habit_ledger(session, student_id=student_id)
             if ledger.increment_prescription_progress(
                 target_catalog_id=catalog_id,
@@ -187,7 +186,6 @@ async def handle_exam_analysis_completed(
         student_id = domain.UserId(event.student_id)
         current_exam_id = domain.ExamAnalysisId(event.exam_analysis_id)
 
-        # TODO - Don't you think we need to lock rows because multiple sessions can be completed at the same time? Otherwise, we may have race conditions and lost updates.
         ledger = await repo.get_habit_ledger(session, student_id=student_id)
         ledger_updated = False
 

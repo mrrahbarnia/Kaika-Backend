@@ -43,6 +43,14 @@ def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession
     ENVS.REDIS.PORT = endpoints.redis_port
     ENVS.JWT.SECRET_KEY = "ranking-e2e-secret-at-least-32-bytes"
 
+    async def _init_extensions() -> None:
+        temp_engine = create_async_engine(ENVS.POSTGRESQL.get_url)
+        async with temp_engine.begin() as conn:
+            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm;"))
+        await temp_engine.dispose()
+
+    asyncio.run(_init_extensions())
+
     command.upgrade(Config("alembic.ini"), "head")
     engine = create_async_engine(ENVS.POSTGRESQL.get_url)
     return async_sessionmaker(engine, expire_on_commit=False)

@@ -475,6 +475,7 @@ def test_timer_session_deadline_staleness_and_completion_cap() -> None:
         user_id=uid(),
         started_at=NOW,
         mode=domain.StudySessionMode.TIMER,
+        catalog_id=domain.CatalogId(uuid4()),
         planned_duration_minutes=25,
     )
 
@@ -508,6 +509,7 @@ def test_open_session_becomes_terminal_stale_at_discovery_time() -> None:
         user_id=uid(),
         started_at=NOW,
         mode=domain.StudySessionMode.OPEN_ENDED,
+        catalog_id=domain.CatalogId(uuid4()),
     )
     discovered_at = NOW + timedelta(hours=5)
 
@@ -617,7 +619,113 @@ def test_study_timestamps_must_be_utc() -> None:
             user_id=uid(),
             started_at=NOW.replace(tzinfo=None),
             mode=domain.StudySessionMode.OPEN_ENDED,
+            catalog_id=domain.CatalogId(uuid4()),
         )
+
+
+def test_study_session_source_validation() -> None:
+    catalog_id = domain.CatalogId(uuid4())
+    plan_block_id = domain.PlanBlockId(uuid4())
+
+    with pytest.raises(
+        ValueError, match="exactly one of catalog_id or plan_block_id is required"
+    ):
+        domain.StudySession(
+            session_id=domain.SessionId(uuid4()),
+            room_id=rid(),
+            user_id=uid(),
+            started_at=NOW,
+            mode=domain.StudySessionMode.OPEN_ENDED,
+            catalog_id=None,
+            plan_block_id=None,
+        )
+
+    with pytest.raises(
+        ValueError, match="exactly one of catalog_id or plan_block_id is required"
+    ):
+        domain.StudySession(
+            session_id=domain.SessionId(uuid4()),
+            room_id=rid(),
+            user_id=uid(),
+            started_at=NOW,
+            mode=domain.StudySessionMode.OPEN_ENDED,
+            catalog_id=catalog_id,
+            plan_block_id=plan_block_id,
+        )
+
+    direct_session = domain.StudySession(
+        session_id=domain.SessionId(uuid4()),
+        room_id=rid(),
+        user_id=uid(),
+        started_at=NOW,
+        mode=domain.StudySessionMode.OPEN_ENDED,
+        catalog_id=catalog_id,
+        plan_block_id=None,
+    )
+    assert direct_session.catalog_id == catalog_id
+    assert direct_session.plan_block_id is None
+
+    planned_session = domain.StudySession(
+        session_id=domain.SessionId(uuid4()),
+        room_id=rid(),
+        user_id=uid(),
+        started_at=NOW,
+        mode=domain.StudySessionMode.OPEN_ENDED,
+        catalog_id=None,
+        plan_block_id=plan_block_id,
+    )
+    assert planned_session.catalog_id is None
+    assert planned_session.plan_block_id == plan_block_id
+
+    with pytest.raises(
+        ValueError, match="exactly one of catalog_id or plan_block_id is required"
+    ):
+        domain.StudySession.rehydrate(
+            session_id=domain.SessionId(uuid4()),
+            room_id=rid(),
+            user_id=uid(),
+            started_at=NOW,
+            mode=domain.StudySessionMode.OPEN_ENDED,
+            planned_duration_minutes=None,
+            status=domain.StudySessionStatus.ACTIVE,
+            completed_at=None,
+            staled_at=None,
+            catalog_id=None,
+            plan_block_id=None,
+        )
+
+    with pytest.raises(
+        ValueError, match="exactly one of catalog_id or plan_block_id is required"
+    ):
+        domain.StudySession.rehydrate(
+            session_id=domain.SessionId(uuid4()),
+            room_id=rid(),
+            user_id=uid(),
+            started_at=NOW,
+            mode=domain.StudySessionMode.OPEN_ENDED,
+            planned_duration_minutes=None,
+            status=domain.StudySessionStatus.ACTIVE,
+            completed_at=None,
+            staled_at=None,
+            catalog_id=catalog_id,
+            plan_block_id=plan_block_id,
+        )
+
+    rehydrated_planned = domain.StudySession.rehydrate(
+        session_id=domain.SessionId(uuid4()),
+        room_id=rid(),
+        user_id=uid(),
+        started_at=NOW,
+        mode=domain.StudySessionMode.OPEN_ENDED,
+        planned_duration_minutes=None,
+        status=domain.StudySessionStatus.ACTIVE,
+        completed_at=None,
+        staled_at=None,
+        catalog_id=None,
+        plan_block_id=plan_block_id,
+    )
+    assert rehydrated_planned.catalog_id is None
+    assert rehydrated_planned.plan_block_id == plan_block_id
 
 
 def test_room_actions_cannot_precede_creation_or_request() -> None:

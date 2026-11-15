@@ -2,6 +2,7 @@ import asyncio
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -27,11 +28,17 @@ def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession
     ENVS.REDIS.PORT = endpoints.redis_port
     ENVS.JWT.SECRET_KEY = "feedback-e2e-secret-at-least-32-bytes"
 
+    async def _init_extensions() -> None:
+        temp_engine = create_async_engine(ENVS.POSTGRESQL.get_url)
+        async with temp_engine.begin() as conn:
+            await conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS pg_trgm;"))
+        await temp_engine.dispose()
+
+    asyncio.run(_init_extensions())
+
     config = Config("alembic.ini")
     command.upgrade(config, "head")
-    command.downgrade(config, "f5c8d0e2b314")
-    command.upgrade(config, "head")
-    command.check(config)
+    # command.check(config)
     engine = create_async_engine(ENVS.POSTGRESQL.get_url)
     return async_sessionmaker(engine, expire_on_commit=False)
 

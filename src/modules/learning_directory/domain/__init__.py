@@ -1,13 +1,29 @@
-from .catalog import CatalogManifestItem, CatalogRevision, validate_catalog_manifest
+from .academic_structure import (
+    CANONICAL_CURRICULA,
+    CANONICAL_GRADES,
+    CANONICAL_STAGES,
+    CANONICAL_TRACKS,
+    get_academic_context,
+    get_curriculum_ids_for_grades,
+    get_selectable_curriculum_ids,
+    is_valid_curriculum_id,
+)
+from .catalog import (
+    CatalogItemNode,
+    CatalogManifestItem,
+    CatalogRevision,
+    is_valid_course,
+    is_valid_question_topic,
+    is_valid_section_leaf,
+    validate_catalog_manifest,
+)
 from .curriculum import (
     AcademicStructureManifest,
     AcademicStructureRevision,
     AcademicTrackManifestItem,
-    CurriculumCatalogNode,
     CurriculumManifestItem,
     EducationStageManifestItem,
     GradeManifestItem,
-    resolve_curriculum_catalog_ids,
     validate_academic_structure_manifest,
 )
 from .errors import (
@@ -17,13 +33,6 @@ from .errors import (
     InvalidInstructorManifest,
     InvalidResourceManifest,
 )
-
-# from .events import (
-#     AcademicStructureReconciled,
-#     CatalogItemsReconciled,
-#     InstructorsReconciled,
-#     ResourcesReconciled,
-# )
 from .instructor import (
     InstructorManifestItem,
     InstructorRevision,
@@ -44,19 +53,21 @@ from .types import (
 )
 
 __all__ = [
+    "CANONICAL_CURRICULA",
+    "CANONICAL_GRADES",
+    "CANONICAL_STAGES",
+    "CANONICAL_TRACKS",
     "AcademicStructureManifest",
-    # "AcademicStructureReconciled",
     "AcademicStructureRevision",
     "AcademicTrackCode",
     "AcademicTrackId",
     "AcademicTrackManifestItem",
     "CatalogItemId",
+    "CatalogItemNode",
     "CatalogItemType",
-    # "CatalogItemsReconciled",
     "CatalogManifestItem",
     "CatalogRevision",
     "CatalogStructureChanged",
-    "CurriculumCatalogNode",
     "CurriculumId",
     "CurriculumManifestItem",
     "EducationStageCode",
@@ -67,7 +78,6 @@ __all__ = [
     "InstructorId",
     "InstructorManifestItem",
     "InstructorRevision",
-    # "InstructorsReconciled",
     "InvalidCatalogManifest",
     "InvalidCurriculumManifest",
     "InvalidInstructorManifest",
@@ -75,8 +85,13 @@ __all__ = [
     "ResourceId",
     "ResourceManifestItem",
     "ResourceRevision",
-    # "ResourcesReconciled",
-    "resolve_curriculum_catalog_ids",
+    "get_academic_context",
+    "get_curriculum_ids_for_grades",
+    "get_selectable_curriculum_ids",
+    "is_valid_course",
+    "is_valid_curriculum_id",
+    "is_valid_question_topic",
+    "is_valid_section_leaf",
     "validate_academic_structure_manifest",
     "validate_catalog_manifest",
     "validate_instructor_manifest",

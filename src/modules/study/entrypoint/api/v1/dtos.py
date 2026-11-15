@@ -84,13 +84,18 @@ class StartSessionIn(BaseModel):
 
     @model_validator(mode="after")
     def validate_source(self) -> Self:
+        if (self.catalog_id is None) and (self.plan_block_id is None):
+            raise ValueError("either catalog_id or plan_block_id is required")
+
         if (self.catalog_id is not None) and (self.plan_block_id is not None):
             raise ValueError("catalog_id and plan_block_id are mutually exclusive")
+
         if (
             self.mode is domain.StudySessionMode.TIMER
             and self.planned_duration_minutes is None
         ):
             raise ValueError("timer mode requires planned_duration_minutes")
+
         if (
             self.mode is domain.StudySessionMode.OPEN_ENDED
             and self.planned_duration_minutes is not None

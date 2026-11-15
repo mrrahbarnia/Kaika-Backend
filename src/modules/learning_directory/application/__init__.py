@@ -21,7 +21,10 @@ from .models import (
     ResourceView,
 )
 from .queries import LearningDirectoryQueryService
-from .services import LearningDirectoryBootstrapService
+from .services import (
+    CurriculumLookupService,
+    LearningDirectoryBootstrapService,
+)
 
 __all__ = [
     "AcademicContextRecord",
@@ -33,6 +36,7 @@ __all__ = [
     "CatalogItemView",
     "CurriculumCatalogReadResult",
     "CurriculumLookup",
+    "CurriculumLookupService",
     "CurriculumOptionView",
     "DatasetReadResult",
     "DatasetReconciliationResult",

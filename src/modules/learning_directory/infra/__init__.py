@@ -1,3 +1,6 @@
+from ..application.services import (
+    CurriculumLookupService,
+)
 from .manifest_loader import (
     DirectoryManifests,
     ManifestLoadError,
@@ -6,16 +9,15 @@ from .manifest_loader import (
 from .repository import (
     LearningDirectoryRepository,
     PostgresCatalogItemLookup,
-    PostgresCurriculumLookup,
     PostgresDirectoryReferenceLookup,
 )
 
 __all__ = [
+    "CurriculumLookupService",
     "DirectoryManifests",
     "LearningDirectoryRepository",
     "ManifestLoadError",
     "PostgresCatalogItemLookup",
-    "PostgresCurriculumLookup",
     "PostgresDirectoryReferenceLookup",
     "get_bundled_directory_manifests",
 ]

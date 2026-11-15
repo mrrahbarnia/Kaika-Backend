@@ -16,7 +16,7 @@ from src.core.setup import application as app
 from src.modules.counselor_relations import application as relations_application
 from src.modules.counselor_relations import domain as relations_domain
 from src.modules.counselor_relations.infra import CounselorRelationRepository
-from src.modules.events import EventConsumer, OutboxWriter, RetryPolicy
+from src.modules.events import EventConsumer, RetryPolicy
 from src.modules.events.application import DEFAULT_REGISTRY
 from src.modules.events.entrypoint.worker import load_handler_modules
 from src.modules.events.infrastructure import PostgresEventRepo
@@ -149,7 +149,6 @@ def test_identity_lookup_and_counselor_relation_workflows(
         directory = LearningDirectoryBootstrapService(
             repo=LearningDirectoryRepository(),
             session_maker=session_maker,
-            outbox_writer=OutboxWriter(PostgresEventRepo()),
         )
         await directory.seed_required_data()
         await directory.reconcile(

@@ -17,26 +17,8 @@ class CatalogManifestItem:
 ALLOWED_PARENT_TYPES: dict[types.CatalogItemType, frozenset[types.CatalogItemType]] = {
     types.CatalogItemType.SUBJECT: frozenset(),
     types.CatalogItemType.COURSE: frozenset({types.CatalogItemType.SUBJECT}),
-    types.CatalogItemType.CHAPTER: frozenset(
-        {
-            types.CatalogItemType.SUBJECT,
-            types.CatalogItemType.COURSE,
-        }
-    ),
-    types.CatalogItemType.SECTION: frozenset(
-        {
-            types.CatalogItemType.CHAPTER,
-            types.CatalogItemType.COURSE,
-        }
-    ),
-    types.CatalogItemType.DISCOURSE: frozenset({types.CatalogItemType.CHAPTER}),
-    types.CatalogItemType.SUBTOPIC: frozenset(
-        {
-            types.CatalogItemType.SECTION,
-            types.CatalogItemType.DISCOURSE,
-            types.CatalogItemType.CHAPTER,
-        }
-    ),
+    types.CatalogItemType.CHAPTER: frozenset({types.CatalogItemType.COURSE}),
+    types.CatalogItemType.SECTION: frozenset({types.CatalogItemType.CHAPTER}),
 }
 
 
@@ -106,6 +88,92 @@ def validate_catalog_manifest(
     return items
 
 
+@dataclass(frozen=True, kw_only=True)
+class CatalogItemNode:
+    item_id: types.CatalogItemId
+    parent_id: types.CatalogItemId | None
+    item_type: types.CatalogItemType
+
+
+def is_valid_section_leaf(
+    nodes_by_id: dict[types.CatalogItemId, CatalogItemNode],
+    *,
+    section_id: types.CatalogItemId,
+    allowed_ids: frozenset[types.CatalogItemId],
+) -> bool:
+    section = nodes_by_id.get(section_id)
+    if (
+        section is None
+        or section.item_id not in allowed_ids
+        or section.item_type is not types.CatalogItemType.SECTION
+        or section.parent_id is None
+    ):
+        return False
+
+    chapter = nodes_by_id.get(section.parent_id)
+    if (
+        chapter is None
+        or chapter.item_id not in allowed_ids
+        or chapter.item_type is not types.CatalogItemType.CHAPTER
+        or chapter.parent_id is None
+    ):
+        return False
+
+    course = nodes_by_id.get(chapter.parent_id)
+    return (
+        course is not None
+        and course.item_id in allowed_ids
+        and course.item_type is types.CatalogItemType.COURSE
+    )
+
+
+def is_valid_course(
+    nodes_by_id: dict[types.CatalogItemId, CatalogItemNode],
+    *,
+    course_id: types.CatalogItemId,
+    allowed_ids: frozenset[types.CatalogItemId],
+) -> bool:
+    course = nodes_by_id.get(course_id)
+    return (
+        course is not None
+        and course.item_id in allowed_ids
+        and course.item_type is types.CatalogItemType.COURSE
+    )
+
+
+def is_valid_question_topic(
+    nodes_by_id: dict[types.CatalogItemId, CatalogItemNode],
+    *,
+    course_id: types.CatalogItemId,
+    topic_id: types.CatalogItemId,
+    allowed_ids: frozenset[types.CatalogItemId],
+) -> bool:
+    topic = nodes_by_id.get(topic_id)
+    if (
+        topic is None
+        or topic.item_id not in allowed_ids
+        or topic.item_type is not types.CatalogItemType.SECTION
+        or topic.parent_id is None
+    ):
+        return False
+
+    chapter = nodes_by_id.get(topic.parent_id)
+    if (
+        chapter is None
+        or chapter.item_id not in allowed_ids
+        or chapter.item_type is not types.CatalogItemType.CHAPTER
+        or chapter.parent_id != course_id
+    ):
+        return False
+
+    course = nodes_by_id.get(course_id)
+    return (
+        course is not None
+        and course.item_id in allowed_ids
+        and course.item_type is types.CatalogItemType.COURSE
+    )
+
+
 class CatalogRevision(AggregateRoot):
     def __init__(self, *, version: int) -> None:
         super().__init__()
@@ -135,15 +203,4 @@ class CatalogRevision(AggregateRoot):
             raise ValueError("catalog timestamps must be timezone-aware UTC")
 
         self.version += 1
-        # self._record(
-        #     events.CatalogItemsReconciled(
-        #         version=self.version,
-        #         inserted_count=inserted_count,
-        #         updated_count=updated_count,
-        #         restored_count=restored_count,
-        #         deleted_count=deleted_count,
-        #         occurred_at=at,
-        #     )
-        # )
-
         return True

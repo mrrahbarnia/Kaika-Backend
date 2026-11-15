@@ -14,7 +14,7 @@ from uuid6 import uuid7
 from alembic import command
 from src.core.config import ENVS
 from src.core.setup import application as app
-from src.modules.events import EventConsumer, OutboxWriter, RetryPolicy
+from src.modules.events import EventConsumer, RetryPolicy
 from src.modules.events.application import DEFAULT_REGISTRY
 from src.modules.events.entrypoint.worker import load_handler_modules
 from src.modules.events.infrastructure import PostgresEventRepo
@@ -27,7 +27,6 @@ from src.modules.learning_directory.infra import (
     LearningDirectoryRepository,
     get_bundled_directory_manifests,
 )
-from src.modules.learning_directory.infra.db_models import CurriculumModel
 from src.shared.entrypoint.dependencies import get_redis_client, get_session_maker
 
 from .support import ContainerEndpoints
@@ -79,7 +78,6 @@ def test_study_api_history_membership_sessions_and_outbox(
         directory_bootstrap = LearningDirectoryBootstrapService(
             repo=LearningDirectoryRepository(),
             session_maker=session_maker,
-            outbox_writer=OutboxWriter(PostgresEventRepo()),
         )
         await directory_bootstrap.seed_required_data()
         await directory_bootstrap.reconcile(
@@ -109,10 +107,7 @@ def test_study_api_history_membership_sessions_and_outbox(
             "Authorization": f"Bearer {_token(admin_id, identity_domain.PlatformRole.ADMIN)}"
         }
         async with session_maker.begin() as session:
-            curriculum_id = await session.scalar(
-                sa.select(CurriculumModel.id).limit(1)
-            )
-            assert curriculum_id is not None
+            curriculum_id = DIRECTORY_MANIFESTS.academic.curricula[0].curriculum_id
             now = datetime.now(UTC)
             await session.execute(
                 sa.insert(AccountModel).values(
@@ -383,13 +378,29 @@ def test_study_api_history_membership_sessions_and_outbox(
                     f"/v1/study/rooms/{room_id}/sessions",
                     json={
                         "mode": "timer",
-                        "planned_duration_minutes": (
-                            ENVS.STUDY.MAX_TIMER_MINUTES + 1
-                        ),
+                        "planned_duration_minutes": (ENVS.STUDY.MAX_TIMER_MINUTES + 1),
                     },
                     headers=owner_headers,
                 )
                 assert invalid_timer.status_code == 422
+
+                missing_source = await client.post(
+                    f"/v1/study/rooms/{room_id}/sessions",
+                    json={"mode": "open_ended"},
+                    headers=owner_headers,
+                )
+                assert missing_source.status_code == 422
+
+                conflicting_source = await client.post(
+                    f"/v1/study/rooms/{room_id}/sessions",
+                    json={
+                        "mode": "open_ended",
+                        "catalog_id": str(uuid7()),
+                        "plan_block_id": str(uuid7()),
+                    },
+                    headers=owner_headers,
+                )
+                assert conflicting_source.status_code == 422
 
                 invalid_catalog = await client.post(
                     f"/v1/study/rooms/{room_id}/sessions",
@@ -401,21 +412,28 @@ def test_study_api_history_membership_sessions_and_outbox(
                 )
                 assert invalid_catalog.status_code == 404
 
+                selected_catalog_id = DIRECTORY_MANIFESTS.catalog[3].item_id
+
                 counselor_start = await client.post(
                     f"/v1/study/rooms/{room_id}/sessions",
-                    json={"mode": "open_ended"},
+                    json={
+                        "mode": "open_ended",
+                        "catalog_id": str(selected_catalog_id),
+                    },
                     headers=counselor_headers,
                 )
                 assert counselor_start.status_code == 403
 
                 admin_start = await client.post(
                     f"/v1/study/rooms/{room_id}/sessions",
-                    json={"mode": "open_ended"},
+                    json={
+                        "mode": "open_ended",
+                        "catalog_id": str(selected_catalog_id),
+                    },
                     headers=admin_headers,
                 )
                 assert admin_start.status_code == 403
 
-                selected_catalog_id = DIRECTORY_MANIFESTS.catalog[0].item_id
                 start = await client.post(
                     f"/v1/study/rooms/{room_id}/sessions",
                     json={
@@ -446,9 +464,10 @@ def test_study_api_history_membership_sessions_and_outbox(
                 )
                 assert active_session.status_code == 200
                 assert active_session.json()["data"]["mode"] == "open_ended"
-                assert active_session.json()["data"]["stale_at"] == started_data[
-                    "stale_at"
-                ]
+                assert (
+                    active_session.json()["data"]["stale_at"]
+                    == started_data["stale_at"]
+                )
                 assert active_session.json()["data"]["catalog_id"] == str(
                     selected_catalog_id
                 )
@@ -484,7 +503,10 @@ def test_study_api_history_membership_sessions_and_outbox(
 
                 second_start = await client.post(
                     f"/v1/study/rooms/{room_id}/sessions",
-                    json={"mode": "open_ended"},
+                    json={
+                        "mode": "open_ended",
+                        "catalog_id": str(selected_catalog_id),
+                    },
                     headers=owner_headers,
                 )
                 assert second_start.status_code == 409
@@ -534,7 +556,10 @@ def test_study_api_history_membership_sessions_and_outbox(
 
                 expiring = await client.post(
                     f"/v1/study/rooms/{room_id}/sessions",
-                    json={"mode": "open_ended"},
+                    json={
+                        "mode": "open_ended",
+                        "catalog_id": str(selected_catalog_id),
+                    },
                     headers=owner_headers,
                 )
                 assert expiring.status_code == 201
@@ -558,7 +583,11 @@ def test_study_api_history_membership_sessions_and_outbox(
                 assert overdue_summary.json()["data"]["active_members"] == 0
                 timer = await client.post(
                     f"/v1/study/rooms/{room_id}/sessions",
-                    json={"mode": "timer", "planned_duration_minutes": 25},
+                    json={
+                        "mode": "timer",
+                        "planned_duration_minutes": 25,
+                        "catalog_id": str(selected_catalog_id),
+                    },
                     headers=owner_headers,
                 )
                 assert timer.status_code == 201, timer.text
@@ -566,14 +595,18 @@ def test_study_api_history_membership_sessions_and_outbox(
                 assert timer.json()["data"]["mode"] == "timer"
                 async with session_maker() as session:
                     expired_row = (
-                        await session.execute(
-                            text(
-                                "SELECT status, staled_at FROM study_sessions_v2 "
-                                "WHERE id = :id"
-                            ),
-                            {"id": UUID(expiring_id)},
+                        (
+                            await session.execute(
+                                text(
+                                    "SELECT status, staled_at FROM study_sessions_v2 "
+                                    "WHERE id = :id"
+                                ),
+                                {"id": UUID(expiring_id)},
+                            )
                         )
-                    ).tuples().one()
+                        .tuples()
+                        .one()
+                    )
                     assert expired_row[0] == "STALE"
                     assert expired_row[1] is not None
 
@@ -592,18 +625,25 @@ def test_study_api_history_membership_sessions_and_outbox(
                 assert timer_completion.status_code == 200
                 async with session_maker() as session:
                     timer_times = (
-                        await session.execute(
-                            text(
-                                "SELECT started_at, completed_at FROM study_sessions_v2 "
-                                "WHERE id = :id"
-                            ),
-                            {"id": UUID(timer_id)},
+                        (
+                            await session.execute(
+                                text(
+                                    "SELECT started_at, completed_at FROM study_sessions_v2 "
+                                    "WHERE id = :id"
+                                ),
+                                {"id": UUID(timer_id)},
+                            )
                         )
-                    ).tuples().one()
+                        .tuples()
+                        .one()
+                    )
                     assert timer_times[1] - timer_times[0] == timedelta(minutes=25)
                 recovery_session = await client.post(
                     f"/v1/study/rooms/{room_id}/sessions",
-                    json={"mode": "open_ended"},
+                    json={
+                        "mode": "open_ended",
+                        "catalog_id": str(selected_catalog_id),
+                    },
                     headers=owner_headers,
                 )
                 assert recovery_session.status_code == 201, recovery_session.text
@@ -631,12 +671,15 @@ def test_study_api_history_membership_sessions_and_outbox(
                 )
                 assert stale_completion.status_code == 409
                 async with session_maker() as session:
-                    assert await session.scalar(
-                        text(
-                            "SELECT count(*) FROM outbox_events "
-                            "WHERE event_type LIKE '%StudySessionStal%'"
+                    assert (
+                        await session.scalar(
+                            text(
+                                "SELECT count(*) FROM outbox_events "
+                                "WHERE event_type LIKE '%StudySessionStal%'"
+                            )
                         )
-                    ) == 0
+                        == 0
+                    )
                 stale_reflection = await client.post(
                     f"/v1/study/sessions/{expiring_id}/reflection",
                     json={
@@ -765,7 +808,10 @@ def test_study_api_history_membership_sessions_and_outbox(
 
                 next_start = await client.post(
                     f"/v1/study/rooms/{room_id}/sessions",
-                    json={"mode": "open_ended"},
+                    json={
+                        "mode": "open_ended",
+                        "catalog_id": str(selected_catalog_id),
+                    },
                     headers=owner_headers,
                 )
                 assert next_start.status_code == 201
@@ -892,7 +938,7 @@ def test_study_api_history_membership_sessions_and_outbox(
                 history = (
                     await session.execute(
                         text(
-                    "SELECT revision, name, image, description, capacity "
+                            "SELECT revision, name, image, description, capacity "
                             "FROM study_room_configuration_history "
                             "WHERE room_id = :room_id ORDER BY revision"
                         ),
@@ -1250,12 +1296,13 @@ def test_study_room_search_sort_projections_and_cursors(
                 },
             ]
         )
+        seed_catalog_id = DIRECTORY_MANIFESTS.catalog[3].item_id
         session_rows: list[dict[str, object]] = [
             {
                 "id": uuid7(),
                 "room_id": alpha_id,
                 "user_id": viewer_id,
-                "catalog_id": None,
+                "catalog_id": seed_catalog_id,
                 "plan_block_id": None,
                 "started_at": now - timedelta(minutes=20),
                 "status": "ACTIVE",
@@ -1265,7 +1312,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 "id": uuid7(),
                 "room_id": alpha_id,
                 "user_id": removed_member_id,
-                "catalog_id": None,
+                "catalog_id": seed_catalog_id,
                 "plan_block_id": None,
                 "started_at": now - timedelta(minutes=15),
                 "status": "ACTIVE",
@@ -1275,7 +1322,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 "id": uuid7(),
                 "room_id": beta_id,
                 "user_id": beta_member_one_id,
-                "catalog_id": None,
+                "catalog_id": seed_catalog_id,
                 "plan_block_id": None,
                 "started_at": now - timedelta(minutes=10),
                 "status": "ACTIVE",
@@ -1285,7 +1332,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 "id": uuid7(),
                 "room_id": beta_id,
                 "user_id": beta_member_two_id,
-                "catalog_id": None,
+                "catalog_id": seed_catalog_id,
                 "plan_block_id": None,
                 "started_at": now - timedelta(minutes=5),
                 "status": "ACTIVE",
@@ -1404,7 +1451,10 @@ def test_study_room_search_sort_projections_and_cursors(
                 ]
                 assert newest_items[0]["image"] == "beta-image"
                 assert set(newest_items[0]) == {
-                    "room_id", "name", "image", "join_policy"
+                    "room_id",
+                    "name",
+                    "image",
+                    "join_policy",
                 }
                 assert all("caller_status" not in item for item in newest_items)
 
@@ -1429,9 +1479,10 @@ def test_study_room_search_sort_projections_and_cursors(
                         params={"text": "BetaCode"},
                         headers=member_headers,
                     )
-                    assert member_discovery.json()["data"]["items"][0][
-                        "caller_status"
-                    ] == "member"
+                    assert (
+                        member_discovery.json()["data"]["items"][0]["caller_status"]
+                        == "member"
+                    )
 
                 viewer_discovery = await client.get(
                     "/v1/study/rooms", headers=viewer_headers
@@ -1494,8 +1545,7 @@ def test_study_room_search_sort_projections_and_cursors(
                 )
                 assert alpha_member_detail.status_code == 200
                 assert (
-                    "has_pending_join_request"
-                    not in alpha_member_detail.json()["data"]
+                    "has_pending_join_request" not in alpha_member_detail.json()["data"]
                 )
 
                 members = await client.get(
@@ -1594,21 +1644,16 @@ def test_study_room_search_sort_projections_and_cursors(
                 )
                 assert invalid_optional_token.status_code == 401
 
-                mine = await client.get(
-                    "/v1/study/rooms/mine", headers=viewer_headers
-                )
+                mine = await client.get("/v1/study/rooms/mine", headers=viewer_headers)
                 assert mine.json()["data"]["total_count"] == 3
-                mine_ids = {
-                    item["room_id"] for item in mine.json()["data"]["items"]
-                }
+                mine_ids = {item["room_id"] for item in mine.json()["data"]["items"]}
                 assert mine_ids == {
                     str(alpha_id),
                     str(hidden_id),
                     str(archived_id),
                 }
                 assert all(
-                    "caller_status" not in item
-                    for item in mine.json()["data"]["items"]
+                    "caller_status" not in item for item in mine.json()["data"]["items"]
                 )
                 mine_visibility = {
                     item["room_id"]: item["visibility"]
@@ -1625,8 +1670,7 @@ def test_study_room_search_sort_projections_and_cursors(
                     headers=viewer_headers,
                 )
                 assert [
-                    item["room_id"]
-                    for item in mine_name_search.json()["data"]["items"]
+                    item["room_id"] for item in mine_name_search.json()["data"]["items"]
                 ] == [str(archived_id)]
                 assert mine_name_search.json()["data"]["total_count"] == 1
 
@@ -1738,15 +1782,12 @@ def test_study_room_search_sort_projections_and_cursors(
                     in schemas["RoomDetailViewOut"]["properties"]
                 )
                 assert "total_count" in schemas["RoomPageOut"]["properties"]
-                assert (
-                    "visibility"
-                    in schemas["MyNewestRoomSummaryOut"]["properties"]
-                )
+                assert "visibility" in schemas["MyNewestRoomSummaryOut"]["properties"]
                 assert "/v1/study/sessions" not in schema["paths"]
                 assert "/v1/study/rooms/{room_id}/admissions" not in schema["paths"]
-                join_operation = schema["paths"][
-                    "/v1/study/rooms/{room_id}/join"
-                ]["post"]
+                join_operation = schema["paths"]["/v1/study/rooms/{room_id}/join"][
+                    "post"
+                ]
                 assert set(join_operation["responses"]) == {
                     "201",
                     "401",
@@ -1760,9 +1801,9 @@ def test_study_room_search_sort_projections_and_cursors(
                     "/v1/study/rooms/{room_id}/sessions/active"
                 ]["get"]
                 assert set(summary_operation["responses"]) == {"200", "404", "422"}
-                start_operation = schema["paths"][
-                    "/v1/study/rooms/{room_id}/sessions"
-                ]["post"]
+                start_operation = schema["paths"]["/v1/study/rooms/{room_id}/sessions"][
+                    "post"
+                ]
                 assert set(start_operation["responses"]) == {
                     "201",
                     "401",
@@ -1780,9 +1821,7 @@ def test_study_room_search_sort_projections_and_cursors(
                     "stale_at",
                 }
                 assert "mode" in schemas["StartSessionIn"]["required"]
-                recovery_operation = schema["paths"][
-                    "/v1/study/sessions/active"
-                ]["get"]
+                recovery_operation = schema["paths"]["/v1/study/sessions/active"]["get"]
                 assert set(recovery_operation["responses"]) == {
                     "200",
                     "401",
@@ -1797,9 +1836,7 @@ def test_study_room_search_sort_projections_and_cursors(
                     assert {"text", "sort", "cursor", "limit"} <= parameter_names
                     expected_responses: set[str] = {"200", "400", "401", "422"}
                     assert set(operation["responses"]) == expected_responses
-                names_operation = schema["paths"][
-                    "/v1/study/rooms/names/query"
-                ]["post"]
+                names_operation = schema["paths"]["/v1/study/rooms/names/query"]["post"]
                 assert set(names_operation["responses"]) == {
                     "200",
                     "401",
@@ -1829,7 +1866,9 @@ def test_study_room_search_sort_projections_and_cursors(
                 )
                 assert "/v1/study/students/{student_id}/statistics" in schema["paths"]
                 assert {"200", "400", "401", "404", "422"} <= set(
-                    schema["paths"]["/v1/study/students/{student_id}/statistics"]["get"]["responses"]
+                    schema["paths"]["/v1/study/students/{student_id}/statistics"][
+                        "get"
+                    ]["responses"]
                 )
         finally:
             app.dependency_overrides.clear()

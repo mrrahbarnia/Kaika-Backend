@@ -8,13 +8,17 @@ from src.modules.counselor_relations.application import CounselorAssignmentLooku
 from src.modules.counselor_relations.infra import PostgresCounselorAssignmentLookup
 from src.modules.events import OutboxWriter
 from src.modules.events.infrastructure import PostgresEventRepo
-from src.modules.identity.application import ActiveStudentProfileLookup
+from src.modules.identity.application import (
+    ActiveStudentProfileLookup,
+    StudentCurriculumLookup,
+)
 from src.modules.identity.entrypoint.api.v1.dependencies import (
     get_active_student_profile_lookup,
+    get_student_curriculum_lookup,
 )
-from src.modules.learning_directory.application import CatalogItemLookup
+from src.modules.learning_directory.application import CurriculumLookup
 from src.modules.learning_directory.entrypoint.api.v1.dependencies import (
-    get_catalog_item_lookup,
+    get_curriculum_lookup,
 )
 from src.modules.study_planning.application import PlannedStudyBlockLookup
 from src.modules.study_planning.entrypoint.api.v1.dependencies import (
@@ -76,17 +80,21 @@ def get_session_service(
     room_repo: Annotated[StudyRoomRepo, Depends(get_room_repo)],
     session_repo: Annotated[StudySessionRepo, Depends(get_session_repo)],
     reflection_repo: Annotated[StudyReflectionRepo, Depends(get_reflection_repo)],
-    catalog_lookup: Annotated[CatalogItemLookup, Depends(get_catalog_item_lookup)],
     planned_block_lookup: Annotated[
         PlannedStudyBlockLookup, Depends(get_planned_study_block_lookup)
+    ],
+    curriculum_lookup: Annotated[CurriculumLookup, Depends(get_curriculum_lookup)],
+    student_curriculum_lookup: Annotated[
+        StudentCurriculumLookup, Depends(get_student_curriculum_lookup)
     ],
 ) -> SessionService:
     return SessionService(
         room_repo=room_repo,
         session_repo=session_repo,
         reflection_repo=reflection_repo,
-        catalog_lookup=catalog_lookup,
         planned_block_lookup=planned_block_lookup,
+        curriculum_lookup=curriculum_lookup,
+        student_curriculum_lookup=student_curriculum_lookup,
         session_maker=session_maker,
         outbox_writer=OutboxWriter(PostgresEventRepo()),
         max_open_session_minutes=ENVS.STUDY.MAX_OPEN_SESSION_MINUTES,

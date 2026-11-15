@@ -9,8 +9,8 @@ from src.modules.events import OutboxWriter
 from src.modules.events.infrastructure import PostgresEventRepo
 from src.modules.identity.infra import PostgresActiveStudentProfileLookup
 from src.modules.learning_directory.infra import (
+    CurriculumLookupService,
     PostgresCatalogItemLookup,
-    PostgresCurriculumLookup,
 )
 from src.shared.infra import SESSION_MAKER
 
@@ -62,7 +62,7 @@ def build_insight_worker_service(
         synthesizer=synthesizer,
         student_lookup=PostgresActiveStudentProfileLookup(),
         catalog_lookup=PostgresCatalogItemLookup(),
-        curriculum_lookup=PostgresCurriculumLookup(),
+        curriculum_lookup=CurriculumLookupService(),
     )
 
 

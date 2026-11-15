@@ -8,7 +8,6 @@ from .errors import (
     PeriodWindowNotFound,
     SubjectResultNotFound,
 )
-from .interfaces import ExamAnalysisReader
 from .models import (
     ActorContext,
     CompleteExamAnalysisCommand,
@@ -60,7 +59,6 @@ __all__ = [
     "ExamAnalysisNotFound",
     "ExamAnalysisQueryService",
     "ExamAnalysisReadFilter",
-    "ExamAnalysisReader",
     "ExamAnalysisReportNotFound",
     "ExamAnalysisReportView",
     "ExamAnalysisService",

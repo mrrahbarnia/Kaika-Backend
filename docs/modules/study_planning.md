@@ -79,11 +79,13 @@ resource/instructor lookup using the caller's transaction. It stores external UU
 without cross-context foreign keys and never queries another context's tables.
 
 For every daily study plan (whether student self-plan or counselor-created/replaced
-student plan), every learning block catalog ID must be active and relevant to the
-target student's current curriculum. A replacement validates the entire submitted plan
-against the student's current curriculum. Owner-only favorite templates are
-curriculum-neutral and require only active catalog references. Existing plans remain
-readable after a curriculum change and are neither rewritten nor deleted.
+student plan), every learning block catalog ID must be an active `SECTION` leaf
+relevant to the target student's selectable curricula (respecting the Grade 12
+retrospective study rule, which permits Grade 12 students to select across Grades 10,
+11, and 12 within their assigned track). A replacement validates the entire submitted
+plan against the student's selectable curricula. Owner-only favorite templates require
+only active `SECTION` catalog references. Existing plans remain readable after a
+curriculum change and are neither rewritten nor deleted.
 
 Study Planning exposes the application-owned `PlannedStudyBlockLookup`. Study uses
 it with the session transaction to resolve an owned `STUDY`, `REVIEW`, `VIDEO`, or

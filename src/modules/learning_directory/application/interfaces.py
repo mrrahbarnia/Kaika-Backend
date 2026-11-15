@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal, Protocol
 from uuid import UUID
@@ -22,14 +23,6 @@ class CatalogItemDetails:
 
 
 class CatalogItemLookup(Protocol):
-    async def is_active(
-        self,
-        session: AsyncSession,
-        item_id: UUID,
-        *,
-        expected_type: str | None = None,
-    ) -> bool: ...
-
     async def active_ids(
         self,
         session: AsyncSession,
@@ -56,25 +49,38 @@ class DirectoryReferenceLookup(Protocol):
 
 
 class CurriculumLookup(Protocol):
-    async def is_selectable(
-        self, session: AsyncSession, curriculum_id: UUID
-    ) -> bool: ...
-
-    async def exists(self, session: AsyncSession, curriculum_id: UUID) -> bool: ...
+    async def is_selectable(self, curriculum_id: UUID) -> bool: ...
 
     async def curriculum_ids_for_active_grades(
-        self, session: AsyncSession, grade_ids: frozenset[UUID]
+        self, grade_ids: frozenset[UUID]
     ) -> frozenset[UUID] | None: ...
 
-    async def relevant_active_ids(
-        self,
-        session: AsyncSession,
-        curriculum_id: UUID,
-        item_ids: frozenset[UUID],
-        *,
-        allowed_types: frozenset[str] | None = None,
+    async def get_selectable_curriculum_ids(
+        self, student_curriculum_id: UUID
     ) -> frozenset[UUID]: ...
 
+    async def validate_section_leaves(
+        self,
+        session: AsyncSession,
+        student_curriculum_id: UUID,
+        section_ids: frozenset[UUID],
+    ) -> bool: ...
+
+    async def valid_section_leaf_ids(
+        self,
+        session: AsyncSession,
+        student_curriculum_id: UUID,
+        section_ids: frozenset[UUID],
+    ) -> frozenset[UUID]: ...
+
+    async def validate_course_topics(
+        self,
+        session: AsyncSession,
+        student_curriculum_id: UUID,
+        *,
+        course_topics: Mapping[UUID, frozenset[UUID]],
+    ) -> bool: ...
+
     async def get_academic_context(
-        self, session: AsyncSession, curriculum_id: UUID
+        self, curriculum_id: UUID
     ) -> AcademicContextRecord | None: ...

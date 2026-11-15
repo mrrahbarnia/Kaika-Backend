@@ -7,7 +7,8 @@ from uuid6 import uuid7
 
 from src.modules.counselor_relations.application import CounselorAssignmentLookup
 from src.modules.events import OutboxWriter
-from src.modules.learning_directory.application import CatalogItemLookup
+from src.modules.identity.application import StudentCurriculumLookup
+from src.modules.learning_directory.application import CurriculumLookup
 from src.modules.study_planning.application import PlannedStudyBlockLookup
 from src.shared.const import DBLock
 
@@ -362,8 +363,9 @@ class SessionService:
         room_repo: StudyRoomRepo,
         session_repo: StudySessionRepo,
         reflection_repo: StudyReflectionRepo,
-        catalog_lookup: CatalogItemLookup,
         planned_block_lookup: PlannedStudyBlockLookup,
+        curriculum_lookup: CurriculumLookup,
+        student_curriculum_lookup: StudentCurriculumLookup,
         session_maker: async_sessionmaker[AsyncSession],
         outbox_writer: OutboxWriter,
         max_open_session_minutes: int,
@@ -373,8 +375,9 @@ class SessionService:
         self._room_repo = room_repo
         self._session_repo = session_repo
         self._reflection_repo = reflection_repo
-        self._catalog_lookup = catalog_lookup
         self._planned_block_lookup = planned_block_lookup
+        self._curriculum_lookup = curriculum_lookup
+        self._student_curriculum_lookup = student_curriculum_lookup
         self._session_maker = session_maker
         self._outbox_writer = outbox_writer
         self._max_open_session_minutes = max_open_session_minutes
@@ -414,6 +417,9 @@ class SessionService:
                     has_active_membership=room.has_active_membership,
                     at=started_at,
                 )
+                if (command.catalog_id is None) and (command.plan_block_id is None):
+                    raise ValueError("either catalog_id or plan_block_id is required")
+
                 if (command.catalog_id is not None) and (
                     command.plan_block_id is not None
                 ):
@@ -422,11 +428,12 @@ class SessionService:
                     )
 
                 catalog_id = command.catalog_id
-                if command.plan_block_id is not None:
+                plan_block_id = command.plan_block_id
+                if plan_block_id is not None:
                     resolved_catalog_id = (
                         await self._planned_block_lookup.resolve_catalog_id(
                             session,
-                            block_id=command.plan_block_id,
+                            block_id=plan_block_id,
                             student_id=actor.user_id,
                             started_at=started_at,
                         )
@@ -434,12 +441,23 @@ class SessionService:
                     if resolved_catalog_id is None:
                         raise errors.StudyPlanBlockUnavailable()
 
-                    catalog_id = domain.CatalogId(resolved_catalog_id)
+                    catalog_id = None
+                else:
+                    if catalog_id is None:
+                        raise errors.StudyCatalogNotFound(
+                            "catalog selection is required"
+                        )
 
-                if (catalog_id is not None) and (
-                    not await self._catalog_lookup.is_active(session, catalog_id)
-                ):
-                    raise errors.StudyCatalogNotFound(str(catalog_id))
+                    curriculum_id = await self._student_curriculum_lookup.get_active_student_curriculum_id(
+                        session, actor.user_id
+                    )
+                    if curriculum_id is None:
+                        raise errors.StudyCatalogNotFound(str(catalog_id))
+
+                    if not await self._curriculum_lookup.validate_section_leaves(
+                        session, curriculum_id, frozenset({catalog_id})
+                    ):
+                        raise errors.StudyCatalogNotFound(str(catalog_id))
 
                 active_session = await self._session_repo.get_active_for_user(
                     session, actor.user_id
@@ -471,7 +489,7 @@ class SessionService:
                     mode=command.mode,
                     planned_duration_minutes=command.planned_duration_minutes,
                     catalog_id=catalog_id,
-                    plan_block_id=command.plan_block_id,
+                    plan_block_id=plan_block_id,
                 )
                 await self._session_repo.add(session, study_session)
                 await self._outbox_writer.write(

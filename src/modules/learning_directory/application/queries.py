@@ -110,26 +110,9 @@ class LearningDirectoryQueryService:
             if match_any_version or version in known_versions:
                 return DatasetReadResult(version=version, items=None)
 
-            stages = tuple(
-                item
-                for item in await self._repo.all_education_stages(session)
-                if item.is_active
-            )
-            grades = tuple(
-                item for item in await self._repo.all_grades(session) if item.is_active
-            )
-            tracks = tuple(
-                item
-                for item in await self._repo.all_academic_tracks(session)
-                if item.is_active
-            )
-            curricula = tuple(
-                item
-                for item in await self._repo.all_curricula(session)
-                if item.is_active
-            )
-
-        track_positions = {track.track_id: track.position for track in tracks}
+        track_positions = {
+            track.track_id: track.position for track in domain.CANONICAL_TRACKS
+        }
         structure = AcademicStructureView(
             manifest_revision=self._academic_manifest_revision,
             stages=tuple(
@@ -151,7 +134,7 @@ class LearningDirectoryQueryService:
                                 for curriculum in sorted(
                                     (
                                         item
-                                        for item in curricula
+                                        for item in domain.CANONICAL_CURRICULA
                                         if item.grade_id == grade.grade_id
                                     ),
                                     key=lambda item: (
@@ -165,14 +148,16 @@ class LearningDirectoryQueryService:
                         for grade in sorted(
                             (
                                 item
-                                for item in grades
+                                for item in domain.CANONICAL_GRADES
                                 if item.stage_id == stage.stage_id
                             ),
                             key=lambda item: item.position,
                         )
                     ),
                 )
-                for stage in sorted(stages, key=lambda item: item.position)
+                for stage in sorted(
+                    domain.CANONICAL_STAGES, key=lambda item: item.position
+                )
             ),
             tracks=tuple(
                 AcademicTrackView(
@@ -180,7 +165,9 @@ class LearningDirectoryQueryService:
                     code=track.code,
                     name=track.name,
                 )
-                for track in sorted(tracks, key=lambda item: item.position)
+                for track in sorted(
+                    domain.CANONICAL_TRACKS, key=lambda item: item.position
+                )
             ),
         )
         return DatasetReadResult(version=version, items=(structure,))
@@ -192,24 +179,24 @@ class LearningDirectoryQueryService:
         known_versions: frozenset[tuple[int, int]] = frozenset(),
         match_any_version: bool = False,
     ) -> CurriculumCatalogReadResult | None:
-        from ..infra.repository import PostgresCurriculumLookup
+        if not domain.is_valid_curriculum_id(curriculum_id):
+            return None
 
         async with self._session_maker.begin() as session:
             versions = await self._repo.lock_versions_for_read(session)
             current = (versions.catalog, versions.academic)
-            lookup = PostgresCurriculumLookup()
-            if not await lookup.exists(session, curriculum_id):
-                return None
             if match_any_version or current in known_versions:
                 return CurriculumCatalogReadResult(
                     catalog_version=versions.catalog,
                     academic_version=versions.academic,
                     items=None,
                 )
-            records = await lookup.relevant_active_catalog_items(
-                session, curriculum_id
+            catalog_items = await self._repo.get_active_catalog_items_for_curricula(
+                session, frozenset({curriculum_id})
             )
-            assert records is not None
+            records = tuple(
+                sorted(catalog_items, key=lambda i: str(i.item_id))
+            )
         return CurriculumCatalogReadResult(
             catalog_version=versions.catalog,
             academic_version=versions.academic,

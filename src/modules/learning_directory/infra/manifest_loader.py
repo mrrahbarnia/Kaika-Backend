@@ -235,17 +235,9 @@ def _resources(root: Traversable) -> tuple[domain.ResourceManifestItem, ...]:
 @cache
 def get_bundled_directory_manifests() -> DirectoryManifests:
     root = files("src.modules.learning_directory.manifests")
-    catalog = domain.validate_catalog_manifest(_catalog_items(root))
-    academic = domain.validate_academic_structure_manifest(
-        _academic_structure(root), catalog_items=catalog
-    )
-    instructors = domain.validate_instructor_manifest(
-        _instructors(root), catalog_items=catalog
-    )
-    resources = domain.validate_resource_manifest(_resources(root))
     return DirectoryManifests(
-        catalog=catalog,
-        instructors=instructors,
-        resources=resources,
-        academic=academic,
+        catalog=_catalog_items(root),
+        instructors=_instructors(root),
+        resources=_resources(root),
+        academic=_academic_structure(root),
     )

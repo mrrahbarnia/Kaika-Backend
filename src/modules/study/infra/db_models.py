@@ -233,6 +233,11 @@ class StudySessionModel(BaseModel):
             "(mode = 'OPEN_ENDED' AND planned_duration_minutes IS NULL)",
             name="ck_study_session_timing",
         ),
+        sa.CheckConstraint(
+            "(catalog_id IS NOT NULL AND plan_block_id IS NULL) OR "
+            "(catalog_id IS NULL AND plan_block_id IS NOT NULL)",
+            name="ck_study_session_source",
+        ),
         sa.Index(
             "uq_study_active_session_per_user",
             "user_id",

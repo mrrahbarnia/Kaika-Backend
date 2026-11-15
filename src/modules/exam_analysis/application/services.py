@@ -30,8 +30,6 @@ from .models import (
     to_period_window_view,
 )
 
-_QUESTION_TOPIC_TYPES = frozenset({"section", "discourse"})
-
 
 def _now() -> datetime:
     return datetime.now(UTC)
@@ -217,13 +215,22 @@ class ExamAnalysisService:
                     f"version conflict: expected {command.version}, current {analysis.version}"
                 )
 
-            await self._validate_curriculum_catalog(
-                session,
-                actor.user_id,
-                frozenset({command.subject_id}),
-                allowed_types=frozenset({"subject"}),
-                label="subject",
+            curriculum_id = (
+                await self._student_curriculum_lookup.get_active_student_curriculum_id(
+                    session, actor.user_id
+                )
             )
+            if (
+                curriculum_id is None
+                or not await self._curriculum_lookup.validate_course_topics(
+                    session,
+                    curriculum_id,
+                    course_topics={command.subject_id: frozenset()},
+                )
+            ):
+                raise errors.ExamAnalysisCatalogItemNotFound(
+                    f"learning directory subject course {command.subject_id} is unavailable"
+                )
 
             expected_version = analysis.version
             subject = analysis.upsert_subject(
@@ -338,14 +345,25 @@ class ExamAnalysisService:
                     f"subject result {command.subject_id} not found in this exam analysis"
                 )
 
-            topic_ids = frozenset(q.topic_id for q in command.questions)
-            await self._validate_curriculum_catalog(
-                session,
-                actor.user_id,
-                topic_ids,
-                allowed_types=_QUESTION_TOPIC_TYPES,
-                label="topic",
+            curriculum_id = (
+                await self._student_curriculum_lookup.get_active_student_curriculum_id(
+                    session, actor.user_id
+                )
             )
+            if curriculum_id is None:
+                raise errors.ExamAnalysisCatalogItemNotFound(
+                    "student has no active curriculum"
+                )
+
+            course_topics: dict[UUID, frozenset[UUID]] = {
+                command.subject_id: frozenset(q.topic_id for q in command.questions)
+            }
+            if not await self._curriculum_lookup.validate_course_topics(
+                session, curriculum_id, course_topics=course_topics
+            ):
+                raise errors.ExamAnalysisCatalogItemNotFound(
+                    f"learning directory topics are unavailable or do not belong to course {command.subject_id}"
+                )
 
             incoming_questions = [
                 domain.QuestionAnalysis(
@@ -408,26 +426,26 @@ class ExamAnalysisService:
                     f"version conflict: expected {command.version}, current {analysis.version}"
                 )
 
-            subject_ids = frozenset(analysis.subjects)
-            await self._validate_curriculum_catalog(
-                session,
-                actor.user_id,
-                subject_ids,
-                allowed_types=frozenset({"subject"}),
-                label="subject",
+            curriculum_id = (
+                await self._student_curriculum_lookup.get_active_student_curriculum_id(
+                    session, actor.user_id
+                )
             )
-            topic_ids = frozenset(
-                question.topic_id
-                for subject in analysis.subjects.values()
-                for question in subject.questions.values()
-            )
-            await self._validate_curriculum_catalog(
-                session,
-                actor.user_id,
-                topic_ids,
-                allowed_types=_QUESTION_TOPIC_TYPES,
-                label="topic",
-            )
+            if curriculum_id is None:
+                raise errors.ExamAnalysisCatalogItemNotFound(
+                    "student has no active curriculum"
+                )
+
+            course_topics: dict[UUID, frozenset[UUID]] = {
+                subject_id: frozenset(q.topic_id for q in subject.questions.values())
+                for subject_id, subject in analysis.subjects.items()
+            }
+            if not await self._curriculum_lookup.validate_course_topics(
+                session, curriculum_id, course_topics=course_topics
+            ):
+                raise errors.ExamAnalysisCatalogItemNotFound(
+                    "learning directory subject course or topic items are unavailable"
+                )
 
             expected_version = analysis.version
             report_data = analysis.complete(at=now)
@@ -451,38 +469,6 @@ class ExamAnalysisService:
             )
 
             return to_exam_analysis_detail_view(analysis)
-
-    async def _validate_curriculum_catalog(
-        self,
-        session: AsyncSession,
-        student_id: domain.UserId,
-        item_ids: frozenset[UUID],
-        *,
-        allowed_types: frozenset[str],
-        label: str,
-    ) -> None:
-        if not item_ids:
-            return
-        curriculum_id = (
-            await self._student_curriculum_lookup.get_active_student_curriculum_id(
-                session, student_id
-            )
-        )
-        relevant: frozenset[UUID] = (
-            await self._curriculum_lookup.relevant_active_ids(
-                session,
-                curriculum_id,
-                item_ids,
-                allowed_types=allowed_types,
-            )
-            if curriculum_id is not None
-            else frozenset()
-        )
-        if relevant != item_ids:
-            missing = item_ids - relevant
-            raise errors.ExamAnalysisCatalogItemNotFound(
-                f"learning directory {label} items are unavailable: {missing}"
-            )
 
     async def create_period_window(
         self,

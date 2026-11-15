@@ -677,14 +677,6 @@ class StudyRoom(AggregateRoot):
             )
         )
 
-    def assert_session_can_start(self, *, user_id: types.UserId, at: datetime) -> None:
-        self.assert_session_start_allowed(
-            status=self.status,
-            created_at=self.created_at,
-            has_active_membership=self.active_membership(user_id) is not None,
-            at=at,
-        )
-
     @staticmethod
     def assert_session_start_allowed(
         *,

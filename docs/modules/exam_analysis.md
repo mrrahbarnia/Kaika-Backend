@@ -48,8 +48,9 @@ The `exam_analysis` module owns a student's **retrospective analysis of an exam*
 
 - `id`: Unique identifier (`SubjectResultId`).
 - `exam_analysis_id`: Owning aggregate identifier.
-- `subject_id`: Reference to an active Learning Directory `SUBJECT` item relevant
-  to the student's current curriculum.
+- `subject_id`: Reference to an active Learning Directory `COURSE` item relevant
+  to the student's selectable curricula (respecting the Grade 12 retrospective study rule,
+  which permits Grade 12 students to select courses across Grades 10, 11, and 12 in their track).
 - `total_questions`: Total questions in this subject (`total_questions > 0`).
 - `correct`: Confidently correct count (`>= 0`).
 - `wrong`: Incorrect answer count (`>= 0`).
@@ -63,7 +64,7 @@ The `exam_analysis` module owns a student's **retrospective analysis of an exam*
 - `exam_subject_result_id`: Owning subject result identifier.
 - `question_number`: 1-based index (`1 <= question_number <= total_questions`). Unique per subject.
 - `topic_id`: Reference to an active, curriculum-relevant Learning Directory
-  `SECTION` or `DISCOURSE` item.
+  `SECTION` item whose ancestor course strictly matches `SubjectResult.subject_id`.
 - `response_status`: One of `WRONG`, `UNANSWERED`, `CORRECT_UNCERTAIN`. Confidently correct questions are not analyzed.
 - `reason`: Specific error cause categorized under `KNOWLEDGE`, `SKILL`, or `PHYSICAL_PSYCHOLOGICAL_ENVIRONMENTAL`.
 - `solution_understanding`: Post-review comprehension state (`SELF_UNDERSTOOD`, `UNDERSTOOD_WITH_SOLUTION`, `STILL_NOT_UNDERSTOOD`).

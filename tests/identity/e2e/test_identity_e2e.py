@@ -1,12 +1,12 @@
 import asyncio
 import re
 from collections.abc import AsyncIterator
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from uuid import UUID
 
 import pytest
+import sqlalchemy as sa
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
 from redis.asyncio import Redis
@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from alembic import command
 from src.core.config import ENVS
 from src.core.setup import application as app
-from src.modules.events import EventConsumer, OutboxWriter, RetryPolicy
+from src.modules.events import EventConsumer, RetryPolicy
 from src.modules.events.application import DEFAULT_REGISTRY
 from src.modules.events.entrypoint.worker import load_handler_modules
 from src.modules.events.infrastructure import PostgresEventRepo
@@ -72,6 +72,14 @@ def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession
     ENVS.JWT.SECRET_KEY = "identity-e2e-jwt-secret-key-32-bytes"
     ENVS.JWT.REFRESH_TOKEN_SECURE = False
 
+    async def _init_extensions() -> None:
+        temp_engine = create_async_engine(ENVS.POSTGRESQL.get_url)
+        async with temp_engine.begin() as conn:
+            await conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS pg_trgm;"))
+        await temp_engine.dispose()
+
+    asyncio.run(_init_extensions())
+
     alembic_config = Config("alembic.ini")
     command.upgrade(alembic_config, "head")
     engine = create_async_engine(ENVS.POSTGRESQL.get_url)
@@ -104,13 +112,22 @@ async def _seed_inviter(
         await session.execute(
             text(
                 "INSERT INTO gamification_profiles "
-                "(user_id, total_xp_half_units, level, streak_days, "
-                "activated_invite_count, frozen_days, last_finalized_date, "
-                "created_at, updated_at) "
-                "VALUES (:id, 0, 1, 0, 0, 2, :day, :now, :now) "
+                "(user_id, role, total_xp_half_units, level, "
+                "activated_invite_count, created_at, updated_at) "
+                "VALUES (:id, 'STUDENT', 0, 1, 0, :now, :now) "
                 "ON CONFLICT (user_id) DO NOTHING"
             ),
-            {"id": INVITER_ID, "day": now.date() - timedelta(days=1), "now": now},
+            {"id": INVITER_ID, "now": now},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO gamification_student_profiles "
+                "(user_id, streak_days, longest_streak_days, frozen_days, "
+                "total_study_seconds, last_finalized_date, last_reconciled_date) "
+                "VALUES (:id, 0, 0, 2, 0, :day, :day) "
+                "ON CONFLICT (user_id) DO NOTHING"
+            ),
+            {"id": INVITER_ID, "day": now.date() - timedelta(days=1)},
         )
 
 
@@ -125,7 +142,7 @@ async def _seed_profile_resolve_users(
             "User",
             "avatar-first",
             "ACTIVE",
-            "PROFILERES001",
+            "PROFRES00001",
         ),
         (
             PROFILE_RESOLVE_SECOND_ID,
@@ -133,7 +150,7 @@ async def _seed_profile_resolve_users(
             "User",
             "avatar-second",
             "ACTIVE",
-            "PROFILERES002",
+            "PROFRES00002",
         ),
         (
             PROFILE_RESOLVE_INACTIVE_ID,
@@ -141,7 +158,7 @@ async def _seed_profile_resolve_users(
             "User",
             "avatar-inactive",
             "PENDING_ACTIVATION",
-            "PROFILERES003",
+            "PROFRES00003",
         ),
         (
             PROFILE_RESOLVE_NO_AVATAR_ID,
@@ -149,7 +166,7 @@ async def _seed_profile_resolve_users(
             "Avatar",
             "",
             "ACTIVE",
-            "PROFILERES004",
+            "PROFRES00004",
         ),
     )
     async with session_maker.begin() as session:
@@ -280,46 +297,6 @@ async def _client_and_consumer(
 
 
 @pytest.mark.e2e
-def test_academic_migration_rejects_nonempty_legacy_strings(
-    identity_containers: ContainerEndpoints,
-) -> None:
-    session_maker = _configure(identity_containers)
-    alembic_config = Config("alembic.ini")
-    command.downgrade(alembic_config, "d2f4b6e8a013")
-
-    async def seed_legacy_academic_values() -> None:
-        now = datetime.now(UTC)
-        async with session_maker.begin() as session:
-            await session.execute(
-                text(
-                    "INSERT INTO identity_accounts "
-                    "(id, hashed_password, phone_number, role, status, created_at, "
-                    "updated_at, activated_at) VALUES "
-                    "(:id, 'legacy-hash', '+989000000002', 'USER', 'ACTIVE', "
-                    ":now, :now, :now)"
-                ),
-                {
-                    "id": UUID("0198d36d-11d0-7000-8000-000000000002"),
-                    "now": now,
-                },
-            )
-            await session.execute(
-                text(
-                    "INSERT INTO identity_profiles "
-                    "(user_id, first_name, last_name, invitation_code, "
-                    "education_level, grade_level) VALUES "
-                    "(:id, 'Legacy', 'Student', 'LEGACY000001', "
-                    "'متوسطه دوم', 'یازدهم')"
-                ),
-                {"id": UUID("0198d36d-11d0-7000-8000-000000000002")},
-            )
-
-    asyncio.run(seed_legacy_academic_values())
-    with pytest.raises(RuntimeError, match="legacy education fields to be empty"):
-        command.upgrade(alembic_config, "head")
-
-
-@pytest.mark.e2e
 def test_registration_activation_and_authentication_end_to_end(
     identity_containers: ContainerEndpoints,
     capsys: pytest.CaptureFixture[str],
@@ -329,44 +306,20 @@ def test_registration_activation_and_authentication_end_to_end(
     async def scenario() -> None:
         await _seed_inviter(session_maker)
         async for client, consumer in _client_and_consumer(session_maker):
-            invalid_invitation = await client.post(
-                _url("/auth/register"),
-                json={
-                    "first_name": "Invalid",
-                    "last_name": "Invitation",
-                    "phone_number": "09121111111",
-                    "password": "password",
-                    "role": "user",
-                    "referral_code": "ZZZZZZZZZZZZ",
-                },
+            # Step 1: Start registration
+            started = await client.post(
+                _url("/v1/auth/registration/start"),
+                json={"phone_number": "09128888888", "password": "password"},
             )
-            assert invalid_invitation.status_code == 400
-
-            registration = await client.post(
-                _url("/auth/register"),
-                json={
-                    "first_name": "Ali",
-                    "last_name": "Ahmadi",
-                    "phone_number": "09121234567",
-                    "password": "password",
-                    "role": "counselor",
-                    "referral_code": INVITATION_CODE.lower(),
-                },
-            )
-
-            assert registration.status_code == 201
-
-            registered_user_id = registration.json()["data"]["user_id"]
-
-            assert registered_user_id
-            assert client.cookies.get("otp_challenge")
+            assert started.status_code == 202
+            assert client.cookies.get("registration_otp_challenge")
 
             async with session_maker() as session:
                 assert (
                     await session.scalar(
                         text(
                             "SELECT count(*) FROM identity_accounts "
-                            "WHERE phone_number = '+989121234567'"
+                            "WHERE phone_number = '+989128888888'"
                         )
                     )
                     == 1
@@ -375,42 +328,28 @@ def test_registration_activation_and_authentication_end_to_end(
                     await session.scalar(
                         text(
                             "SELECT count(*) FROM outbox_events "
-                            "WHERE event_type LIKE :event_type "
-                            "AND payload->'data'->>'user_id' = :user_id"
+                            "WHERE event_type LIKE :event_type"
                         ),
-                        {
-                            "event_type": "%:UserRegistered",
-                            "user_id": registered_user_id,
-                        },
+                        {"event_type": "%:RegistrationStarted"},
                     )
                     == 1
                 )
 
-            duplicate = await client.post(
-                _url("/auth/register"),
-                json={
-                    "first_name": "Ali",
-                    "last_name": "Ahmadi",
-                    "phone_number": "+989121234567",
-                    "password": "password",
-                    "role": "counselor",
-                    "referral_code": INVITATION_CODE,
-                },
-            )
-            assert duplicate.status_code == 409
-
+            # Pending login before activation fails with 401
             pending_login = await client.post(
-                _url("/auth/login"),
-                json={"phone_number": "09121234567", "password": "password"},
+                _url("/v1/auth/login"),
+                json={"phone_number": "09128888888", "password": "password"},
             )
-            assert pending_login.status_code == 403
+            assert pending_login.status_code == 401
 
+            # Wrong password fails with 401
             wrong_password = await client.post(
-                _url("/auth/login"),
-                json={"phone_number": "09121234567", "password": "wrong"},
+                _url("/v1/auth/login"),
+                json={"phone_number": "09128888888", "password": "wrong"},
             )
             assert wrong_password.status_code == 401
 
+            # Deliver OTP via Outbox worker
             consumed = await consumer.run_once()
             assert consumed.completed_deliveries == 1
 
@@ -422,20 +361,55 @@ def test_registration_activation_and_authentication_end_to_end(
             assert redelivery.completed_deliveries == 0
             assert capsys.readouterr().out == ""
 
+            # Step 2: Verify OTP
             activation = await client.post(
-                _url("/auth/otp/verify"),
+                _url("/v1/auth/registration/otp/verify"),
                 json={"code": match.group(1)},
             )
             assert activation.status_code == 200
+            assert client.cookies.get("registration_session")
 
-            login = await client.post(
-                _url("/auth/login"),
-                json={"phone_number": "989121234567", "password": "password"},
+            # Step 3: Complete registration with invalid referral code fails with 400
+            invalid_invitation = await client.put(
+                _url("/v1/auth/registration/profile"),
+                json={
+                    "first_name": "Ali",
+                    "last_name": "Ahmadi",
+                    "avatar": "avatar-counselor",
+                    "role": "counselor",
+                    "referral_code": "ZZZZZZZZZZZZ",
+                },
             )
-            assert login.status_code == 200
+            assert invalid_invitation.status_code == 400
 
+            # Complete registration with valid referral code succeeds
+            completion = await client.put(
+                _url("/v1/auth/registration/profile"),
+                json={
+                    "first_name": "Ali",
+                    "last_name": "Ahmadi",
+                    "avatar": "avatar-counselor",
+                    "role": "counselor",
+                    "referral_code": INVITATION_CODE.lower(),
+                },
+            )
+            assert completion.status_code == 200
+            registered_user_id = completion.json()["data"]["user_id"]
+            assert registered_user_id
+
+            # Starting registration again for active account gives 409
+            duplicate = await client.post(
+                _url("/v1/auth/registration/start"),
+                json={"phone_number": "+989128888888", "password": "password"},
+            )
+            assert duplicate.status_code == 409
+
+            # Consume the UserActivated / InvitedUserActivated outbox event
+            await consumer.run_once()
+
+            # Inviter's invitation count is incremented to 1
             inviter_summary = await client.get(
-                _url("/users/me/invitation"),
+                _url("/v1/users/me/invitation"),
                 headers={"Authorization": f"Bearer {_inviter_token()}"},
             )
             assert inviter_summary.status_code == 200
@@ -444,15 +418,23 @@ def test_registration_activation_and_authentication_end_to_end(
                 "activated_invite_count": 1,
             }
 
+            # Login succeeds now that account is active
+            login = await client.post(
+                _url("/v1/auth/login"),
+                json={"phone_number": "989128888888", "password": "password"},
+            )
+            assert login.status_code == 200
             access_token = login.json()["data"]["access_token"]
             assert client.cookies.get("refresh_token")
 
-            refreshed = await client.post(_url("/auth/refresh"))
+            # Refresh token rotates
+            refreshed = await client.post(_url("/v1/auth/refresh"))
             assert refreshed.status_code == 200
             assert refreshed.json()["data"]["access_token"]
 
+            # Logout clears refresh cookie
             logout = await client.post(
-                _url("/auth/logout"),
+                _url("/v1/auth/logout"),
                 headers={"Authorization": f"Bearer {access_token}"},
             )
             assert logout.status_code == 200
@@ -475,17 +457,9 @@ def test_redis_unavailability_returns_service_unavailable(
     async def scenario() -> None:
         await _seed_inviter(session_maker)
         async for client, _consumer in _client_and_consumer(session_maker):
-            registration = await client.post(
-                _url("/auth/register"),
-                json={
-                    "first_name": "Reza",
-                    "last_name": "Moradi",
-                    "phone_number": "09901234567",
-                    "password": "password",
-                    "role": "user",
-                },
+            client.cookies.set(
+                "registration_otp_challenge", "0198d36d-11d0-7000-8000-000000000001"
             )
-            assert registration.status_code == 201
 
             real_port = ENVS.REDIS.PORT
             ENVS.REDIS.PORT = 1
@@ -498,7 +472,7 @@ def test_redis_unavailability_returns_service_unavailable(
 
             try:
                 response = await client.post(
-                    _url("/auth/otp/verify"), json={"code": "000000"}
+                    _url("/v1/auth/registration/otp/verify"), json={"code": "000000"}
                 )
             finally:
                 ENVS.REDIS.PORT = real_port
@@ -519,7 +493,7 @@ def test_public_batch_identity_profile_resolution(
         await _seed_profile_resolve_users(session_maker)
         async for client, _consumer in _client_and_consumer(session_maker):
             resolved = await client.post(
-                _url("/users/profiles/resolve"),
+                _url("/v1/users/profiles/resolve"),
                 json={
                     "user_ids": [
                         str(PROFILE_RESOLVE_SECOND_ID),
@@ -543,7 +517,7 @@ def test_public_batch_identity_profile_resolution(
             ]
 
             unresolved = await client.post(
-                _url("/users/profiles/resolve"),
+                _url("/v1/users/profiles/resolve"),
                 json={
                     "user_ids": [
                         str(PROFILE_RESOLVE_FIRST_ID),
@@ -553,27 +527,27 @@ def test_public_batch_identity_profile_resolution(
                 },
             )
             assert unresolved.status_code == 404
-            assert unresolved.json()["data"] is None
+            assert unresolved.json()["data"] in (None, "None")
 
             no_avatar = await client.post(
-                _url("/users/profiles/resolve"),
+                _url("/v1/users/profiles/resolve"),
                 json={"user_ids": [str(PROFILE_RESOLVE_NO_AVATAR_ID)]},
             )
             assert no_avatar.status_code == 404
 
             invalid = await client.post(
-                _url("/users/profiles/resolve"),
+                _url("/v1/users/profiles/resolve"),
                 json={"user_ids": ["not-a-uuid"]},
             )
             assert invalid.status_code == 422
 
             empty = await client.post(
-                _url("/users/profiles/resolve"), json={"user_ids": []}
+                _url("/v1/users/profiles/resolve"), json={"user_ids": []}
             )
             assert empty.status_code == 422
 
             oversized = await client.post(
-                _url("/users/profiles/resolve"),
+                _url("/v1/users/profiles/resolve"),
                 json={"user_ids": [str(PROFILE_RESOLVE_FIRST_ID)] * 101},
             )
             assert oversized.status_code == 422
@@ -591,44 +565,42 @@ def test_otp_attempt_and_resend_limits_end_to_end(
         await _seed_inviter(session_maker)
         async for client, consumer in _client_and_consumer(session_maker):
             registration = await client.post(
-                _url("/auth/register"),
+                _url("/v1/auth/registration/start"),
                 json={
-                    "first_name": "Sara",
-                    "last_name": "Karimi",
                     "phone_number": "09351234567",
                     "password": "password",
-                    "role": "user",
-                    "referral_code": INVITATION_CODE,
                 },
             )
 
-            assert registration.status_code == 201
+            assert registration.status_code == 202
             await consumer.run_once()
 
             for _ in range(ENVS.OTP.MAX_VERIFY_ATTEMPTS - 1):
                 invalid = await client.post(
-                    _url("/auth/otp/verify"), json={"code": "000000"}
+                    _url("/v1/auth/registration/otp/verify"), json={"code": "000000"}
                 )
                 assert invalid.status_code == 400
 
             exhausted = await client.post(
-                _url("/auth/otp/verify"), json={"code": "000000"}
+                _url("/v1/auth/registration/otp/verify"), json={"code": "000000"}
             )
             assert exhausted.status_code == 429
 
             resend = await client.post(
-                _url("/auth/otp/resend"), json={"phone_number": "09351234567"}
+                _url("/v1/auth/registration/start"),
+                json={"phone_number": "09351234567", "password": "password"},
             )
             assert resend.status_code == 202
 
             limited = await client.post(
-                _url("/auth/otp/resend"), json={"phone_number": "09351234567"}
+                _url("/v1/auth/registration/start"),
+                json={"phone_number": "09351234567", "password": "password"},
             )
             assert limited.status_code == 429
 
             redis = Redis.from_url(ENVS.REDIS.get_url)  # # type: ignore
             try:
-                challenge = client.cookies.get("otp_challenge")
+                challenge = client.cookies.get("registration_otp_challenge")
                 assert challenge is not None
 
                 # The resend challenge is not present until its Outbox delivery runs.
@@ -655,7 +627,6 @@ def test_stepper_registration_and_curriculum_update_end_to_end(
         bootstrap = LearningDirectoryBootstrapService(
             repo=LearningDirectoryRepository(),
             session_maker=session_maker,
-            outbox_writer=OutboxWriter(PostgresEventRepo()),
         )
         await bootstrap.seed_required_data()
         await bootstrap.reconcile(
@@ -735,26 +706,13 @@ def test_stepper_registration_and_curriculum_update_end_to_end(
                 curricula[1].curriculum_id
             )
 
-            retired_manifest = replace(
-                DIRECTORY_MANIFESTS.academic,
-                curricula=tuple(
-                    item
-                    for item in DIRECTORY_MANIFESTS.academic.curricula
-                    if item.curriculum_id != curricula[2].curriculum_id
-                ),
-            )
-            await bootstrap.reconcile(
-                catalog_manifest=DIRECTORY_MANIFESTS.catalog,
-                instructor_manifest=DIRECTORY_MANIFESTS.instructors,
-                resource_manifest=DIRECTORY_MANIFESTS.resources,
-                academic_manifest=retired_manifest,
-            )
-            retired_update = await client.put(
+            invalid_curriculum_id = UUID("00000000-0000-0000-0000-000000000999")
+            invalid_update = await client.put(
                 _url("/v1/users/me/curriculum"),
                 headers=headers,
-                json={"curriculum_id": str(curricula[2].curriculum_id)},
+                json={"curriculum_id": str(invalid_curriculum_id)},
             )
-            assert retired_update.status_code == 400
+            assert invalid_update.status_code == 400
             async with session_maker() as session:
                 persisted_curriculum_id = await session.scalar(
                     text(

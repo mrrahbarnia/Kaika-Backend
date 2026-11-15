@@ -73,14 +73,4 @@ class InstructorRevision(AggregateRoot):
             raise ValueError("instructor timestamps must be timezone-aware UTC")
 
         self.version += 1
-        # self._record(
-        #     events.InstructorsReconciled(
-        #         version=self.version,
-        #         inserted_count=inserted_count,
-        #         updated_count=updated_count,
-        #         restored_count=restored_count,
-        #         deleted_count=deleted_count,
-        #         occurred_at=at,
-        #     )
-        # )
         return True

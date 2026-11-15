@@ -1068,27 +1068,6 @@ class ExamAnalysisRepo:
             for row in rows
         ]
 
-    async def has_active_draft(
-        self,
-        session: AsyncSession,
-        student_id: domain.UserId,
-    ) -> bool:
-        """
-        SELECT EXISTS (
-            SELECT 1
-            FROM exam_analyses
-            WHERE student_id = :student_id
-              AND status = 'DRAFT'
-        );
-        """
-        statement = sa.select(
-            sa.exists().where(
-                ExamAnalysisModel.student_id == student_id,
-                ExamAnalysisModel.status == domain.ExamAnalysisStatus.DRAFT,
-            )
-        )
-        return bool(await session.scalar(statement))
-
     async def count_exams_for_student_in_date_range(
         self,
         session: AsyncSession,

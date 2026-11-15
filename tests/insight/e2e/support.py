@@ -30,9 +30,9 @@ from src.modules.insight.infra import PostgresInsightRepository
 from src.modules.learning_directory import domain as directory_domain
 from src.modules.learning_directory.application import LearningDirectoryBootstrapService
 from src.modules.learning_directory.infra import (
+    CurriculumLookupService,
     LearningDirectoryRepository,
     PostgresCatalogItemLookup,
-    PostgresCurriculumLookup,
     get_bundled_directory_manifests,
 )
 from src.modules.learning_directory.infra.db_models import CatalogItemModel
@@ -96,7 +96,6 @@ async def ensure_directory_seeded(
     directory_bootstrap = LearningDirectoryBootstrapService(
         repo=LearningDirectoryRepository(),
         session_maker=session_maker,
-        outbox_writer=OutboxWriter(PostgresEventRepo()),
     )
     await directory_bootstrap.seed_required_data()
     await directory_bootstrap.reconcile(
@@ -227,7 +226,7 @@ def make_worker_service(
         synthesizer=synthesizer if synthesizer is not None else cast(Any, None),
         student_lookup=PostgresActiveStudentProfileLookup(),
         catalog_lookup=PostgresCatalogItemLookup(),
-        curriculum_lookup=PostgresCurriculumLookup(),
+        curriculum_lookup=CurriculumLookupService(),
         clock=lambda: clock,
     )
 

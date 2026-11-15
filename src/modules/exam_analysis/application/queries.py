@@ -599,31 +599,3 @@ class ExamAnalysisQueryService:
             series=series,
         )
 
-    async def get_completed_analysis(
-        self,
-        analysis_id: domain.ExamAnalysisId,
-    ) -> ExamAnalysisDetailView | None:
-        async with self._session_maker() as session:
-            analysis = await self._repo.get_by_id(session, analysis_id)
-            if analysis is None:
-                return None
-
-            return to_exam_analysis_detail_view(analysis)
-
-    async def get_report(
-        self,
-        analysis_id: domain.ExamAnalysisId,
-    ) -> ExamAnalysisReportView | None:
-        async with self._session_maker() as session:
-            projection = await self._repo.get_report_projection(session, analysis_id)
-            if projection is None:
-                return None
-
-            return ExamAnalysisReportView(
-                exam_analysis_id=projection.exam_analysis_id,
-                student_id=projection.student_id,
-                exam_date=projection.exam_date,
-                report_data=projection.report_data,
-                created_at=projection.created_at,
-                updated_at=projection.updated_at,
-            )

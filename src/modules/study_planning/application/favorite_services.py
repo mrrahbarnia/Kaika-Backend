@@ -275,7 +275,12 @@ class FavoriteStudyPlanService:
             for block in blocks
             if block.catalog_id is not None
         )
-        if await self._catalog_lookup.active_ids(session, catalog_ids) != catalog_ids:
+        if (
+            await self._catalog_lookup.active_ids(
+                session, catalog_ids, allowed_types=frozenset({"section"})
+            )
+            != catalog_ids
+        ):
             raise errors.StudyPlanCatalogNotFound()
 
         resource_ids = frozenset(

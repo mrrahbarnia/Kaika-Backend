@@ -1,12 +1,17 @@
+from collections.abc import Mapping
 from datetime import UTC, datetime
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.modules.events import OutboxWriter
 from src.shared.const import DBLock
 
 from .. import domain
-from ..infra.repository import DirectoryVersions, LearningDirectoryRepository
+from ..infra.repository import (
+    DirectoryVersions,
+    LearningDirectoryRepository,
+)
+from .interfaces import AcademicContextRecord, AcademicTrack
 from .models import DatasetReconciliationResult, DirectoryReconciliationResult
 
 
@@ -16,17 +21,13 @@ class LearningDirectoryBootstrapService:
         *,
         repo: LearningDirectoryRepository,
         session_maker: async_sessionmaker[AsyncSession],
-        outbox_writer: OutboxWriter,
     ) -> None:
         self._repo = repo
         self._session_maker = session_maker
-        self._outbox_writer = outbox_writer
 
     async def seed_required_data(self) -> bool:
         async with self._session_maker.begin() as session:
-            return await self._repo.add_state_if_missing(
-                session, at=datetime.now(UTC)
-            )
+            return await self._repo.add_state_if_missing(session, at=datetime.now(UTC))
 
     async def reconcile(
         self,
@@ -65,12 +66,6 @@ class LearningDirectoryBootstrapService:
             academic_result, academic_revision = await self._reconcile_academic(
                 session, desired_academic, version=versions.academic, at=now
             )
-            # events = [
-            #     *catalog_revision.collect_events(),
-            #     *instructor_revision.collect_events(),
-            #     *resource_revision.collect_events(),
-            #     *academic_revision.collect_events(),
-            # ]
             if any(
                 result.changed
                 for result in (
@@ -90,11 +85,6 @@ class LearningDirectoryBootstrapService:
                     ),
                     at=now,
                 )
-                # await self._outbox_writer.write(
-                #     session=session,
-                #     events=events,
-                #     schema_version=1,
-                # )
 
         return DirectoryReconciliationResult(
             catalog=catalog_result,
@@ -111,162 +101,34 @@ class LearningDirectoryBootstrapService:
         version: int,
         at: datetime,
     ) -> tuple[DatasetReconciliationResult, domain.AcademicStructureRevision]:
-        existing_stages = await self._repo.all_education_stages(session)
-        existing_grades = await self._repo.all_grades(session)
-        existing_tracks = await self._repo.all_academic_tracks(session)
-        existing_curricula = await self._repo.all_curricula(session)
-
-        stages_by_id = {item.stage_id: item for item in existing_stages}
-        grades_by_id = {item.grade_id: item for item in existing_grades}
-        tracks_by_id = {item.track_id: item for item in existing_tracks}
-        curricula_by_id = {item.curriculum_id: item for item in existing_curricula}
-
-        for grade_item in desired.grades:
-            stored_grade = grades_by_id.get(grade_item.grade_id)
-            if stored_grade is not None and (
-                stored_grade.stage_id != grade_item.stage_id
-                or stored_grade.code != grade_item.code
-                or stored_grade.ordinal != grade_item.ordinal
-            ):
-                raise domain.InvalidCurriculumManifest(
-                    f"grade structure changed for {grade_item.grade_id}"
-                )
-        for curriculum_item in desired.curricula:
-            stored_curriculum = curricula_by_id.get(curriculum_item.curriculum_id)
-            if stored_curriculum is not None and (
-                stored_curriculum.grade_id != curriculum_item.grade_id
-                or stored_curriculum.track_id != curriculum_item.track_id
-            ):
-                raise domain.InvalidCurriculumManifest(
-                    f"curriculum structure changed for {curriculum_item.curriculum_id}"
-                )
-
-        changed_stages = tuple(
-            item
-            for item in desired.stages
-            if (stored_stage := stages_by_id.get(item.stage_id)) is None
-            or stored_stage.name != item.name
-            or stored_stage.position != item.position
-            or stored_stage.code is not item.code
-            or not stored_stage.is_active
-        )
-        changed_grades = tuple(
-            item
-            for item in desired.grades
-            if (stored_grade := grades_by_id.get(item.grade_id)) is None
-            or stored_grade.name != item.name
-            or stored_grade.position != item.position
-            or not stored_grade.is_active
-        )
-        changed_tracks = tuple(
-            item
-            for item in desired.tracks
-            if (stored_track := tracks_by_id.get(item.track_id)) is None
-            or stored_track.name != item.name
-            or stored_track.position != item.position
-            or stored_track.code is not item.code
-            or not stored_track.is_active
-        )
+        existing_mapping = await self._repo.all_curriculum_catalog_items(session)
         changed_curricula = tuple(
             item
             for item in desired.curricula
-            if (stored_curriculum := curricula_by_id.get(item.curriculum_id)) is None
-            or stored_curriculum.catalog_ids
+            if existing_mapping.get(item.curriculum_id, ())
             != tuple(sorted(item.catalog_ids, key=str))
-            or not stored_curriculum.is_active
         )
+        if changed_curricula:
+            await self._repo.replace_curriculum_catalog_items(
+                session, changed_curricula
+            )
 
-        desired_stage_ids = {item.stage_id for item in desired.stages}
-        desired_grade_ids = {item.grade_id for item in desired.grades}
-        desired_track_ids = {item.track_id for item in desired.tracks}
-        desired_curriculum_ids = {item.curriculum_id for item in desired.curricula}
-        deleted_stages = tuple(
-            item.stage_id
-            for item in existing_stages
-            if item.is_active and item.stage_id not in desired_stage_ids
-        )
-        deleted_grades = tuple(
-            item.grade_id
-            for item in existing_grades
-            if item.is_active and item.grade_id not in desired_grade_ids
-        )
-        deleted_tracks = tuple(
-            item.track_id
-            for item in existing_tracks
-            if item.is_active and item.track_id not in desired_track_ids
-        )
-        deleted_curricula = tuple(
-            item.curriculum_id
-            for item in existing_curricula
-            if item.is_active and item.curriculum_id not in desired_curriculum_ids
-        )
-
-        await self._repo.upsert_education_stages(session, changed_stages, at=at)
-        await self._repo.upsert_academic_tracks(session, changed_tracks, at=at)
-        await self._repo.upsert_grades(session, changed_grades, at=at)
-        await self._repo.upsert_curricula(session, changed_curricula, at=at)
-        await self._repo.replace_curriculum_catalog_items(session, changed_curricula)
-        await self._repo.soft_delete_academic_items(
-            session,
-            stage_ids=deleted_stages,
-            grade_ids=deleted_grades,
-            track_ids=deleted_tracks,
-            curriculum_ids=deleted_curricula,
-            at=at,
-        )
-
-        inserted_count = sum(
-            stored is None
-            for stored in (
-                *(stages_by_id.get(item.stage_id) for item in changed_stages),
-                *(grades_by_id.get(item.grade_id) for item in changed_grades),
-                *(tracks_by_id.get(item.track_id) for item in changed_tracks),
-                *(curricula_by_id.get(item.curriculum_id) for item in changed_curricula),
-            )
-        )
-        restored_count = sum(
-            stored is not None and not stored.is_active
-            for stored in (
-                *(stages_by_id.get(item.stage_id) for item in changed_stages),
-                *(grades_by_id.get(item.grade_id) for item in changed_grades),
-                *(tracks_by_id.get(item.track_id) for item in changed_tracks),
-                *(curricula_by_id.get(item.curriculum_id) for item in changed_curricula),
-            )
-        )
-        changed_count = sum(
-            len(items)
-            for items in (
-                changed_stages,
-                changed_grades,
-                changed_tracks,
-                changed_curricula,
-            )
-        )
-        deleted_count = sum(
-            len(items)
-            for items in (
-                deleted_stages,
-                deleted_grades,
-                deleted_tracks,
-                deleted_curricula,
-            )
-        )
-        updated_count = changed_count - inserted_count - restored_count
+        updated_count = len(changed_curricula)
         revision = domain.AcademicStructureRevision(version=version)
         revision.record_reconciliation(
-            inserted_count=inserted_count,
+            inserted_count=0,
             updated_count=updated_count,
-            restored_count=restored_count,
-            deleted_count=deleted_count,
+            restored_count=0,
+            deleted_count=0,
             at=at,
         )
         return (
             DatasetReconciliationResult(
                 version=revision.version,
-                inserted_count=inserted_count,
+                inserted_count=0,
                 updated_count=updated_count,
-                restored_count=restored_count,
-                deleted_count=deleted_count,
+                restored_count=0,
+                deleted_count=0,
             ),
             revision,
         )
@@ -457,3 +319,129 @@ class LearningDirectoryBootstrapService:
             restored_count=len(restored),
             deleted_count=len(deleted),
         )
+
+
+class CurriculumLookupService:
+    def __init__(
+        self,
+        repo: LearningDirectoryRepository | None = None,
+    ) -> None:
+        self._repo = repo if repo is not None else LearningDirectoryRepository()
+
+    async def is_selectable(self, curriculum_id: UUID) -> bool:
+        return domain.is_valid_curriculum_id(curriculum_id)
+
+    async def curriculum_ids_for_active_grades(
+        self, grade_ids: frozenset[UUID]
+    ) -> frozenset[UUID] | None:
+        if not grade_ids:
+            return frozenset()
+        return domain.get_curriculum_ids_for_grades(grade_ids)
+
+    async def get_selectable_curriculum_ids(
+        self, student_curriculum_id: UUID
+    ) -> frozenset[UUID]:
+        return domain.get_selectable_curriculum_ids(student_curriculum_id)
+
+    async def _catalog_nodes_for_curricula(
+        self, session: AsyncSession, curriculum_ids: frozenset[UUID]
+    ) -> tuple[
+        dict[domain.CatalogItemId, domain.CatalogItemNode],
+        frozenset[domain.CatalogItemId],
+    ]:
+        catalog_items = await self._repo.get_active_catalog_items_for_curricula(
+            session, curriculum_ids
+        )
+        nodes_by_id: dict[domain.CatalogItemId, domain.CatalogItemNode] = {
+            item.item_id: domain.CatalogItemNode(
+                item_id=item.item_id,
+                parent_id=item.parent_id,
+                item_type=item.item_type,
+            )
+            for item in catalog_items
+        }
+        allowed_ids = frozenset(nodes_by_id.keys())
+
+        return nodes_by_id, allowed_ids
+
+    async def valid_section_leaf_ids(
+        self,
+        session: AsyncSession,
+        student_curriculum_id: UUID,
+        section_ids: frozenset[UUID],
+    ) -> frozenset[UUID]:
+        if not section_ids:
+            return frozenset()
+
+        curriculum_ids = domain.get_selectable_curriculum_ids(student_curriculum_id)
+        if not curriculum_ids:
+            return frozenset()
+
+        return await self._repo.valid_section_leaf_ids(
+            session, curriculum_ids, section_ids
+        )
+
+    async def validate_section_leaves(
+        self,
+        session: AsyncSession,
+        student_curriculum_id: UUID,
+        section_ids: frozenset[UUID],
+    ) -> bool:
+        if not section_ids:
+            return True
+
+        curriculum_ids = domain.get_selectable_curriculum_ids(student_curriculum_id)
+        if not curriculum_ids:
+            return False
+
+        valid_ids = await self._repo.valid_section_leaf_ids(
+            session, curriculum_ids, section_ids
+        )
+        return valid_ids == section_ids
+
+    async def validate_course_topics(
+        self,
+        session: AsyncSession,
+        student_curriculum_id: UUID,
+        *,
+        course_topics: Mapping[UUID, frozenset[UUID]],
+    ) -> bool:
+        curriculum_ids = domain.get_selectable_curriculum_ids(student_curriculum_id)
+        if not curriculum_ids:
+            return False
+
+        nodes_by_id, allowed_ids = await self._catalog_nodes_for_curricula(
+            session, curriculum_ids
+        )
+        for course_id, topic_ids in course_topics.items():
+            if not domain.is_valid_course(
+                nodes_by_id,
+                course_id=domain.CatalogItemId(course_id),
+                allowed_ids=allowed_ids,
+            ):
+                return False
+
+            for topic_id in topic_ids:
+                if not domain.is_valid_question_topic(
+                    nodes_by_id,
+                    course_id=domain.CatalogItemId(course_id),
+                    topic_id=domain.CatalogItemId(topic_id),
+                    allowed_ids=allowed_ids,
+                ):
+                    return False
+
+        return True
+
+    async def get_academic_context(
+        self, curriculum_id: UUID
+    ) -> AcademicContextRecord | None:
+        context = domain.get_academic_context(curriculum_id)
+        if context is None:
+            return None
+        ordinal, track_code_str = context
+        match track_code_str:
+            case "mathematics" | "experimental_sciences" | "humanities":
+                track: AcademicTrack | None = track_code_str
+            case _:
+                track = None
+        return AcademicContextRecord(grade_ordinal=ordinal, track_code=track)

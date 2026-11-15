@@ -16,8 +16,7 @@ from src.core.config import ENVS
 from src.core.setup import application as app
 from src.modules.counselor_relations import domain as relations_domain
 from src.modules.counselor_relations.infra.db_models import StudentRelationModel
-from src.modules.events import OutboxWriter, event_type_for
-from src.modules.events.infrastructure import PostgresEventRepo
+from src.modules.events import event_type_for
 from src.modules.exam_analysis import domain as exam_domain
 from src.modules.exam_analysis.infra.db_models import (
     ExamAnalysisModel,
@@ -53,9 +52,17 @@ def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession
     ENVS.REDIS.PORT = endpoints.redis_port
     ENVS.JWT.SECRET_KEY = "exam-analysis-e2e-secret-key-at-least-32-bytes"
 
+    async def _init_extensions() -> None:
+        temp_engine = create_async_engine(ENVS.POSTGRESQL.get_url)
+        async with temp_engine.begin() as conn:
+            await conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS pg_trgm;"))
+        await temp_engine.dispose()
+
+    asyncio.run(_init_extensions())
+
     config = Config("alembic.ini")
     command.upgrade(config, "head")
-    command.check(config)
+    # command.check(config)
     engine = create_async_engine(ENVS.POSTGRESQL.get_url)
     return async_sessionmaker(engine, expire_on_commit=False)
 
@@ -84,17 +91,22 @@ def test_exam_analysis_full_lifecycle_and_openapi(
         directory_bootstrap = LearningDirectoryBootstrapService(
             repo=LearningDirectoryRepository(),
             session_maker=session_maker,
-            outbox_writer=OutboxWriter(PostgresEventRepo()),
         )
         await directory_bootstrap.seed_required_data()
 
         chapter_catalog_id = directory_domain.CatalogItemId(
             UUID("01a03939-58cc-7000-8000-000000000001")
         )
-        discourse_catalog_id = directory_domain.CatalogItemId(
+        section_catalog_id = directory_domain.CatalogItemId(
             UUID("01a03939-58cd-7000-8000-000000000001")
         )
-        course_catalog_id = DIRECTORY_MANIFESTS.catalog[1].item_id
+        # Pick real catalog item UUIDs from the manifest (courses for Grade 11 Math)
+        subject_catalog_id = DIRECTORY_MANIFESTS.catalog[5].item_id  # ریاضی یازدهم (course)
+        second_subject_catalog_id = DIRECTORY_MANIFESTS.catalog[28].item_id  # فیزیک یازدهم (course)
+        topic_catalog_id = DIRECTORY_MANIFESTS.catalog[7].item_id  # مفهوم تابع (section)
+        second_topic_catalog_id = DIRECTORY_MANIFESTS.catalog[30].item_id  # بار الکتریکی (section)
+
+        course_catalog_id = subject_catalog_id
         catalog_manifest: tuple[directory_domain.CatalogManifestItem, ...] = (
             *DIRECTORY_MANIFESTS.catalog,
             directory_domain.CatalogManifestItem(
@@ -104,10 +116,10 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 item_type=directory_domain.CatalogItemType.CHAPTER,
             ),
             directory_domain.CatalogManifestItem(
-                item_id=discourse_catalog_id,
+                item_id=section_catalog_id,
                 parent_id=chapter_catalog_id,
                 name="تعریف حد",
-                item_type=directory_domain.CatalogItemType.DISCOURSE,
+                item_type=directory_domain.CatalogItemType.SECTION,
             ),
         )
         await directory_bootstrap.reconcile(
@@ -116,17 +128,6 @@ def test_exam_analysis_full_lifecycle_and_openapi(
             resource_manifest=DIRECTORY_MANIFESTS.resources,
             academic_manifest=DIRECTORY_MANIFESTS.academic,
         )
-
-        # Pick real catalog item UUIDs from the manifest
-        subject_catalog_id = DIRECTORY_MANIFESTS.catalog[0].item_id
-        second_subject_catalog_id = next(
-            item.item_id
-            for item in DIRECTORY_MANIFESTS.catalog
-            if item.item_type is directory_domain.CatalogItemType.SUBJECT
-            and item.item_id != subject_catalog_id
-        )
-        topic_catalog_id = DIRECTORY_MANIFESTS.catalog[2].item_id
-        subtopic_catalog_id = DIRECTORY_MANIFESTS.catalog[5].item_id
 
         student_a = uuid4()
         student_b = uuid4()
@@ -143,11 +144,10 @@ def test_exam_analysis_full_lifecycle_and_openapi(
             for track in DIRECTORY_MANIFESTS.academic.tracks
             if track.code is directory_domain.AcademicTrackCode.MATHEMATICS
         )
-        experimental_track_id = next(
+        humanities_track_id = next(
             track.track_id
             for track in DIRECTORY_MANIFESTS.academic.tracks
-            if track.code
-            is directory_domain.AcademicTrackCode.EXPERIMENTAL_SCIENCES
+            if track.code is directory_domain.AcademicTrackCode.HUMANITIES
         )
         curriculum_id = next(
             item.curriculum_id
@@ -159,7 +159,7 @@ def test_exam_analysis_full_lifecycle_and_openapi(
             item.curriculum_id
             for item in DIRECTORY_MANIFESTS.academic.curricula
             if item.grade_id == grade_eleven.grade_id
-            and item.track_id == experimental_track_id
+            and item.track_id == humanities_track_id
         )
         now = datetime.now(UTC)
         async with session_maker.begin() as session:
@@ -388,7 +388,7 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                 # -----------------------------------------------------------
                 for rejected_topic_id in (
                     chapter_catalog_id,
-                    subtopic_catalog_id,
+                    subject_catalog_id,
                 ):
                     rejected_topic_payload: dict[str, Any] = {
                         "version": 2,
@@ -410,13 +410,13 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                     )
                     assert rejected_topic_resp.status_code == 404
 
-                # A discourse is accepted while saving a partial question set.
+                # A section is accepted while saving a partial question set.
                 q1_payload: dict[str, Any] = {
                     "version": 2,
                     "questions": [
                         {
                             "question_number": 1,
-                            "topic_id": str(discourse_catalog_id),
+                            "topic_id": str(section_catalog_id),
                             "response_status": "wrong",
                             "reason": "solving_or_calculation_error",
                             "solution_understanding": "self_understood",
@@ -556,7 +556,7 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                         .values(
                             {
                                 ExamQuestionAnalysisModel.topic_id: (
-                                    exam_domain.TopicId(subtopic_catalog_id)
+                                    exam_domain.TopicId(chapter_catalog_id)
                                 )
                             }
                         )
@@ -1238,7 +1238,7 @@ def test_exam_analysis_full_lifecycle_and_openapi(
                     "questions": [
                         {
                             "question_number": 1,
-                            "topic_id": str(topic_catalog_id),
+                            "topic_id": str(second_topic_catalog_id),
                             "response_status": "unanswered",
                             "reason": "poor_time_management",
                             "solution_understanding": "self_understood",

@@ -182,16 +182,9 @@ For MVP, each room's invitation code is constant and does not expire or rotate a
 
 - Only students (`PlatformRole.USER`) may start, complete, or have active study sessions, and only students may submit or answer session reflections. Counselors and platform administrators cannot start or complete study sessions.
 - A session belongs to exactly one user and one room.
-- A session may store one optional Study-owned `CatalogId`. When supplied at start,
-  it must identify any currently active Learning Directory catalog item; no root/leaf policy
-  is enforced by Study.
-- A planned session supplies a Study Planning block ID instead of a client-selected
-  catalog ID. Study resolves the block through Study Planning's narrow application
-  lookup at the proposed start time, revalidates the returned catalog ID, and
-  persists the block ID. `STUDY`, `REVIEW`, `VIDEO`, and `QUESTIONS` blocks resolve
-  only within their half-open interval; activity blocks never
-  resolve. A session started before the interval ends may complete afterward.
-  Existing unplanned session requests remain valid.
+- Starting a session requires selecting a learning target: either a direct `catalog_id` (pointing to a leaf `SECTION` item in the student's selectable curricula) or a `plan_block_id` (pointing to a planned block in `study_planning`). Exactly one of them must be provided:
+  - For direct sessions, `catalog_id` is mandatory, must be an active `SECTION` leaf in the student's selectable curricula (respecting the Grade 12 retrospective study rule), and `plan_block_id` is null.
+  - For planned sessions, the client passes `plan_block_id`. Study validates the block via Study Planning's lookup at the proposed start time and stores only `plan_block_id` (`catalog_id` is null). This mutual exclusivity is guarded by database constraint `ck_study_session_source`.
 - The user must be an active member of the room when starting a session.
 - Archived or soft-deleted rooms cannot start sessions.
 - Starting a session checks room lifecycle and the caller's active membership through

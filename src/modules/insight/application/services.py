@@ -408,7 +408,7 @@ class InsightWorkerService:
                     )
 
             academic_context = await self._curriculum_lookup.get_academic_context(
-                session, curriculum_id=student_profile.curriculum_id
+                curriculum_id=student_profile.curriculum_id
             )
             grade_ordinal = (
                 academic_context.grade_ordinal if academic_context is not None else None

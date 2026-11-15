@@ -5,8 +5,6 @@ from logging.config import dictConfig
 
 from fastapi import FastAPI
 
-from src.modules.events import OutboxWriter
-from src.modules.events.infrastructure import PostgresEventRepo
 from src.modules.gamification.application import GamificationBootstrapService
 from src.modules.gamification.infra import PostgresGamificationRepository
 from src.modules.learning_directory.application import LearningDirectoryBootstrapService
@@ -39,7 +37,6 @@ async def lifespan(application: FastAPI) -> T.AsyncGenerator[None, None]:
     directory_bootstrap = LearningDirectoryBootstrapService(
         repo=LearningDirectoryRepository(),
         session_maker=SESSION_MAKER,
-        outbox_writer=OutboxWriter(PostgresEventRepo()),
     )
     inserted_directory_state = await directory_bootstrap.seed_required_data()
     logger.info(

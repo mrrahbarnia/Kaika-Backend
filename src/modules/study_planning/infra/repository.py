@@ -351,21 +351,6 @@ class StudyPlanRepo:
         await self._insert_todos(session, plan)
         await self._insert_blocks(session, plan)
 
-    async def get_by_id(
-        self,
-        session: AsyncSession,
-        plan_id: domain.PlanId,
-    ) -> domain.StudyPlan | None:
-        """
-        SELECT * FROM study_plans WHERE id = :plan_id;
-
-        -- And rehydrates domain entity with child todos and blocks via _domain.
-        """
-        statement = sa.select(StudyPlanModel).where(StudyPlanModel.id == plan_id)
-        model = await session.scalar(statement)
-
-        return await self._domain(session, model) if model is not None else None
-
     async def get_detail_root(
         self,
         session: AsyncSession,
@@ -632,7 +617,7 @@ class StudyPlanRepo:
         started_at: datetime,
     ) -> domain.CatalogId | None:
         """
-        SELECT study_plan_blocks.*
+        SELECT study_plan_blocks.kind, study_plan_blocks.details
         FROM study_plan_blocks
         JOIN study_plans ON study_plans.id = study_plan_blocks.plan_id
         WHERE study_plan_blocks.id = :block_id
@@ -642,28 +627,37 @@ class StudyPlanRepo:
           AND study_plan_blocks.ends_at > :started_at
         FOR KEY SHARE;
         """
-        block = await session.scalar(
-            sa.select(StudyPlanBlockModel)
-            .join(StudyPlanModel, StudyPlanModel.id == StudyPlanBlockModel.plan_id)
-            .where(
-                StudyPlanBlockModel.id == block_id,
-                StudyPlanModel.student_id == student_id,
-                StudyPlanBlockModel.kind.in_(
-                    (
-                        domain.BlockKind.STUDY,
-                        domain.BlockKind.REVIEW,
-                        domain.BlockKind.VIDEO,
-                        domain.BlockKind.QUESTIONS,
+        block = (
+            (
+                await session.execute(
+                    sa.select(StudyPlanBlockModel.kind, StudyPlanBlockModel.details)
+                    .join(
+                        StudyPlanModel, StudyPlanModel.id == StudyPlanBlockModel.plan_id
                     )
-                ),
-                StudyPlanBlockModel.starts_at <= started_at,
-                StudyPlanBlockModel.ends_at > started_at,
+                    .where(
+                        StudyPlanBlockModel.id == block_id,
+                        StudyPlanModel.student_id == student_id,
+                        StudyPlanBlockModel.kind.in_(
+                            (
+                                domain.BlockKind.STUDY,
+                                domain.BlockKind.REVIEW,
+                                domain.BlockKind.VIDEO,
+                                domain.BlockKind.QUESTIONS,
+                            )
+                        ),
+                        StudyPlanBlockModel.starts_at <= started_at,
+                        StudyPlanBlockModel.ends_at > started_at,
+                    )
+                    .with_for_update(read=True, key_share=True)
+                )
             )
-            .with_for_update(read=True, key_share=True)
+            .tuples()
+            .one_or_none()
         )
         if block is None:
             return None
-        return self.decode_block_details(block.kind, block.details).catalog_id
+
+        return self.decode_block_details(block[0], block[1]).catalog_id
 
     async def get_block_execution_info(
         self, session: AsyncSession, block_id: domain.PlanBlockId
@@ -1042,143 +1036,6 @@ class StudyPlanRepo:
                 )
             )
         return tuple(blocks)
-
-    async def _domain(
-        self, session: AsyncSession, model: StudyPlanModel
-    ) -> domain.StudyPlan:
-        """
-        SELECT * FROM study_plan_todos WHERE plan_id = :plan_id ORDER BY position;
-        SELECT * FROM study_plan_blocks WHERE plan_id = :plan_id ORDER BY starts_at;
-        """
-        todo_models = (
-            await session.scalars(
-                sa.select(StudyPlanTodoModel)
-                .where(StudyPlanTodoModel.plan_id == model.id)
-                .order_by(StudyPlanTodoModel.position)
-            )
-        ).all()
-        todos: list[domain.PlanTodo] = []
-        for todo in todo_models:
-            if todo.kind is domain.TodoKind.WAKE_UP:
-                if todo.scheduled_at is None:
-                    raise domain.InvalidStudyPlan("wake-up todo detail is invalid")
-                todos.append(
-                    domain.WakeUpTodo(
-                        todo_id=domain.PlanTodoId(todo.id),
-                        scheduled_at=todo.scheduled_at,
-                    )
-                )
-            elif todo.kind is domain.TodoKind.SLEEP:
-                if todo.scheduled_at is None:
-                    raise domain.InvalidStudyPlan("sleep todo detail is invalid")
-                todos.append(
-                    domain.SleepTodo(
-                        todo_id=domain.PlanTodoId(todo.id),
-                        scheduled_at=todo.scheduled_at,
-                    )
-                )
-            else:
-                if todo.text is None:
-                    raise domain.InvalidStudyPlan("other todo detail is invalid")
-                todos.append(
-                    domain.OtherTodo(
-                        todo_id=domain.PlanTodoId(todo.id),
-                        text=todo.text,
-                        scheduled_at=todo.scheduled_at,
-                    )
-                )
-
-        block_models = (
-            await session.scalars(
-                sa.select(StudyPlanBlockModel)
-                .where(StudyPlanBlockModel.plan_id == model.id)
-                .order_by(StudyPlanBlockModel.starts_at)
-            )
-        ).all()
-        blocks: list[domain.PlanBlock] = []
-        for block in block_models:
-            semantic = self.decode_block_details(block.kind, block.details)
-            if block.kind is domain.BlockKind.ACTIVITY:
-                if semantic.activity_type is None:
-                    raise domain.InvalidStudyPlan("activity block detail is invalid")
-                blocks.append(
-                    domain.ActivityBlock(
-                        block_id=domain.PlanBlockId(block.id),
-                        starts_at=block.starts_at,
-                        ends_at=block.ends_at,
-                        activity_type=semantic.activity_type,
-                        note=semantic.note,
-                    )
-                )
-            elif block.kind in (domain.BlockKind.STUDY, domain.BlockKind.REVIEW):
-                if semantic.catalog_id is None or semantic.material is None:
-                    raise domain.InvalidStudyPlan("material block detail is invalid")
-                block_type = (
-                    domain.StudyBlock
-                    if block.kind is domain.BlockKind.STUDY
-                    else domain.ReviewBlock
-                )
-                blocks.append(
-                    block_type(
-                        block_id=domain.PlanBlockId(block.id),
-                        starts_at=block.starts_at,
-                        ends_at=block.ends_at,
-                        catalog_id=semantic.catalog_id,
-                        material=semantic.material,
-                        resource_ids=semantic.resource_ids,
-                        note=semantic.note,
-                    )
-                )
-            elif block.kind is domain.BlockKind.VIDEO:
-                if semantic.catalog_id is None:
-                    raise domain.InvalidStudyPlan("video block detail is invalid")
-                blocks.append(
-                    domain.VideoBlock(
-                        block_id=domain.PlanBlockId(block.id),
-                        starts_at=block.starts_at,
-                        ends_at=block.ends_at,
-                        catalog_id=semantic.catalog_id,
-                        instructor_ids=semantic.instructor_ids,
-                        note=semantic.note,
-                    )
-                )
-            elif block.kind is domain.BlockKind.QUESTIONS:
-                if (
-                    semantic.catalog_id is None
-                    or semantic.question_type is None
-                    or semantic.question_mode is None
-                    or semantic.question_origin is None
-                ):
-                    raise domain.InvalidStudyPlan("question block detail is invalid")
-                blocks.append(
-                    domain.QuestionsBlock(
-                        block_id=domain.PlanBlockId(block.id),
-                        starts_at=block.starts_at,
-                        ends_at=block.ends_at,
-                        catalog_id=semantic.catalog_id,
-                        question_type=semantic.question_type,
-                        question_mode=semantic.question_mode,
-                        question_origin=semantic.question_origin,
-                        suggested_question_count=semantic.suggested_question_count,
-                        resource_ids=semantic.resource_ids,
-                        note=semantic.note,
-                    )
-                )
-            else:
-                raise domain.InvalidStudyPlan("block kind is invalid")
-
-        return domain.StudyPlan.rehydrate(
-            plan_id=domain.PlanId(model.id),
-            student_id=domain.StudentId(model.student_id),
-            source=model.source,
-            creator_id=domain.CreatorId(model.creator_id),
-            plan_date=model.plan_date,
-            todos=tuple(todos),
-            blocks=tuple(blocks),
-            revision=model.revision,
-            created_at=model.created_at,
-            updated_at=model.updated_at,
-        )
 
 
 class StudyPlanReportRepo:

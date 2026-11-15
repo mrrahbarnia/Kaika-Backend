@@ -174,25 +174,6 @@ class StudyPlanService:
                 schema_version=1,
             )
 
-    async def delete_future_plans_for_disconnected_counselor(
-        self,
-        *,
-        student_id: domain.StudentId,
-        counselor_id: domain.CreatorId,
-        occurred_at: datetime,
-    ) -> None:
-        tehran_date = occurred_at.astimezone(domain.TEHRAN).date()
-        current_tehran_date = self._clock().astimezone(domain.TEHRAN).date()
-        cutoff_date = max(tehran_date, current_tehran_date)
-        async with self._session_maker.begin() as session:
-            await self._repo.delete_future_counselor_plans(
-                session,
-                student_id=student_id,
-                creator_id=counselor_id,
-                cutoff_date=cutoff_date,
-                created_before_or_at=occurred_at,
-            )
-
     async def _create(
         self,
         *,
@@ -402,18 +383,20 @@ class StudyPlanService:
                     session, student_id
                 )
             )
-            active: frozenset[UUID] = (
-                await self._curriculum_lookup.relevant_active_ids(
-                    session, curriculum_id, catalog_ids
-                )
-                if curriculum_id is not None
-                else frozenset()
-            )
-        else:
-            active = await self._catalog_lookup.active_ids(session, catalog_ids)
+            if curriculum_id is None:
+                raise errors.StudyPlanCatalogNotFound()
 
-        if active != catalog_ids:
-            raise errors.StudyPlanCatalogNotFound()
+            if not await self._curriculum_lookup.validate_section_leaves(
+                session, curriculum_id, catalog_ids
+            ):
+                raise errors.StudyPlanCatalogNotFound()
+
+        else:
+            active = await self._catalog_lookup.active_ids(
+                session, catalog_ids, allowed_types=frozenset({"section"})
+            )
+            if active != catalog_ids:
+                raise errors.StudyPlanCatalogNotFound()
 
         resource_ids = frozenset(
             UUID(str(resource_id))
@@ -459,14 +442,6 @@ class StudyPlanService:
             raise errors.StudyPlanNotFound()
 
         return candidate
-
-    async def _required(
-        self, session: AsyncSession, plan_id: domain.PlanId
-    ) -> domain.StudyPlan:
-        plan = await self._repo.get_by_id(session, plan_id)
-        if plan is None:
-            raise errors.StudyPlanNotFound()
-        return plan
 
     async def _require_plan_creator_access(
         self,

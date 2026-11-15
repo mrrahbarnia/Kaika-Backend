@@ -3,24 +3,17 @@ from datetime import datetime
 from uuid import UUID
 
 import sqlalchemy as sa
+import sqlalchemy.orm as so
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.shared.const import DBLock
 
 from .. import domain
-from ..application.interfaces import (
-    AcademicContextRecord,
-    AcademicTrack,
-    CatalogItemDetails,
-)
+from ..application.interfaces import CatalogItemDetails
 from .db_models import (
-    AcademicTrackModel,
     CatalogItemModel,
     CurriculumCatalogItemModel,
-    CurriculumModel,
-    EducationStageModel,
-    GradeModel,
     InstructorCatalogItemModel,
     InstructorModel,
     LearningDirectoryStateModel,
@@ -57,44 +50,6 @@ class InstructorRecord:
 class ResourceRecord:
     resource_id: domain.ResourceId
     name: str
-    is_active: bool
-
-
-@dataclass(frozen=True)
-class EducationStageRecord:
-    stage_id: domain.EducationStageId
-    code: domain.EducationStageCode
-    name: str
-    position: int
-    is_active: bool
-
-
-@dataclass(frozen=True)
-class GradeRecord:
-    grade_id: domain.GradeId
-    stage_id: domain.EducationStageId
-    code: str
-    name: str
-    ordinal: int
-    position: int
-    is_active: bool
-
-
-@dataclass(frozen=True)
-class AcademicTrackRecord:
-    track_id: domain.AcademicTrackId
-    code: domain.AcademicTrackCode
-    name: str
-    position: int
-    is_active: bool
-
-
-@dataclass(frozen=True)
-class CurriculumRecord:
-    curriculum_id: domain.CurriculumId
-    grade_id: domain.GradeId
-    track_id: domain.AcademicTrackId | None
-    catalog_ids: tuple[domain.CatalogItemId, ...]
     is_active: bool
 
 
@@ -579,89 +534,19 @@ class LearningDirectoryRepository:
             )
         )
 
-    async def all_education_stages(
+    async def all_curriculum_catalog_items(
         self, session: AsyncSession
-    ) -> tuple[EducationStageRecord, ...]:
+    ) -> dict[domain.CurriculumId, tuple[domain.CatalogItemId, ...]]:
         """
-        SELECT id, code, name, position, is_active, created_at, updated_at, deleted_at
-        FROM learning_directory_education_stages;
-        """
-        models = (await session.scalars(sa.select(EducationStageModel))).all()
-        return tuple(
-            EducationStageRecord(
-                stage_id=model.id,
-                code=model.code,
-                name=model.name,
-                position=model.position,
-                is_active=model.is_active,
-            )
-            for model in models
-        )
-
-    async def all_grades(self, session: AsyncSession) -> tuple[GradeRecord, ...]:
-        """
-        SELECT
-            id, stage_id, code, name, ordinal, position,
-            is_active, created_at, updated_at, deleted_at
-        FROM learning_directory_grades;
-        """
-        models = (await session.scalars(sa.select(GradeModel))).all()
-        return tuple(
-            GradeRecord(
-                grade_id=model.id,
-                stage_id=model.stage_id,
-                code=model.code,
-                name=model.name,
-                ordinal=model.ordinal,
-                position=model.position,
-                is_active=model.is_active,
-            )
-            for model in models
-        )
-
-    async def all_academic_tracks(
-        self, session: AsyncSession
-    ) -> tuple[AcademicTrackRecord, ...]:
-        """
-        SELECT id, code, name, position, is_active, created_at, updated_at, deleted_at
-        FROM learning_directory_academic_tracks;
-        """
-        models = (await session.scalars(sa.select(AcademicTrackModel))).all()
-        return tuple(
-            AcademicTrackRecord(
-                track_id=model.id,
-                code=model.code,
-                name=model.name,
-                position=model.position,
-                is_active=model.is_active,
-            )
-            for model in models
-        )
-
-    async def all_curricula(
-        self, session: AsyncSession
-    ) -> tuple[CurriculumRecord, ...]:
-        """
-        SELECT id, grade_id, track_id, is_active, created_at, updated_at, deleted_at
-        FROM learning_directory_curricula;
-
         SELECT curriculum_id, catalog_id
-        FROM learning_directory_curriculum_catalog_items
-        WHERE curriculum_id IN (:curriculum_ids...);
+        FROM learning_directory_curriculum_catalog_items;
         """
-        models = (await session.scalars(sa.select(CurriculumModel))).all()
-        if not models:
-            return ()
         rows = (
             (
                 await session.execute(
                     sa.select(
                         CurriculumCatalogItemModel.curriculum_id,
                         CurriculumCatalogItemModel.catalog_id,
-                    ).where(
-                        CurriculumCatalogItemModel.curriculum_id.in_(
-                            tuple(model.id for model in models)
-                        )
                     )
                 )
             )
@@ -673,227 +558,10 @@ class LearningDirectoryRepository:
         ] = {}
         for curriculum_id, catalog_id in rows:
             catalog_by_curriculum.setdefault(curriculum_id, []).append(catalog_id)
-        return tuple(
-            CurriculumRecord(
-                curriculum_id=model.id,
-                grade_id=model.grade_id,
-                track_id=model.track_id,
-                catalog_ids=tuple(
-                    sorted(catalog_by_curriculum.get(model.id, []), key=str)
-                ),
-                is_active=model.is_active,
-            )
-            for model in models
-        )
-
-    async def upsert_education_stages(
-        self,
-        session: AsyncSession,
-        items: tuple[domain.EducationStageManifestItem, ...],
-        *,
-        at: datetime,
-    ) -> None:
-        """
-        INSERT INTO learning_directory_education_stages (
-            id, code, name, position, is_active,
-            created_at, updated_at, deleted_at
-        ) VALUES (
-            :id, :code, :name, :position, true,
-            :at, :at, NULL
-        ), ...
-        ON CONFLICT (id) DO UPDATE
-        SET code = EXCLUDED.code,
-            name = EXCLUDED.name,
-            position = EXCLUDED.position,
-            is_active = true,
-            updated_at = :at,
-            deleted_at = NULL;
-        """
-        if not items:
-            return
-        statement = postgresql_insert(EducationStageModel).values(
-            [
-                {
-                    EducationStageModel.id: item.stage_id,
-                    EducationStageModel.code: item.code,
-                    EducationStageModel.name: item.name,
-                    EducationStageModel.position: item.position,
-                    EducationStageModel.is_active: True,
-                    EducationStageModel.created_at: at,
-                    EducationStageModel.updated_at: at,
-                    EducationStageModel.deleted_at: None,
-                }
-                for item in items
-            ]
-        )
-        await session.execute(
-            statement.on_conflict_do_update(
-                index_elements=[EducationStageModel.id],
-                set_={
-                    EducationStageModel.code: statement.excluded.code,
-                    EducationStageModel.name: statement.excluded.name,
-                    EducationStageModel.position: statement.excluded.position,
-                    EducationStageModel.is_active: True,
-                    EducationStageModel.updated_at: at,
-                    EducationStageModel.deleted_at: None,
-                },
-            )
-        )
-
-    async def upsert_grades(
-        self,
-        session: AsyncSession,
-        items: tuple[domain.GradeManifestItem, ...],
-        *,
-        at: datetime,
-    ) -> None:
-        """
-        INSERT INTO learning_directory_grades (
-            id, stage_id, code, name, ordinal, position,
-            is_active, created_at, updated_at, deleted_at
-        ) VALUES (
-            :id, :stage_id, :code, :name, :ordinal, :position,
-            true, :at, :at, NULL
-        ), ...
-        ON CONFLICT (id) DO UPDATE
-        SET name = EXCLUDED.name,
-            position = EXCLUDED.position,
-            is_active = true,
-            updated_at = :at,
-            deleted_at = NULL;
-        """
-        if not items:
-            return
-        statement = postgresql_insert(GradeModel).values(
-            [
-                {
-                    GradeModel.id: item.grade_id,
-                    GradeModel.stage_id: item.stage_id,
-                    GradeModel.code: item.code,
-                    GradeModel.name: item.name,
-                    GradeModel.ordinal: item.ordinal,
-                    GradeModel.position: item.position,
-                    GradeModel.is_active: True,
-                    GradeModel.created_at: at,
-                    GradeModel.updated_at: at,
-                    GradeModel.deleted_at: None,
-                }
-                for item in items
-            ]
-        )
-        await session.execute(
-            statement.on_conflict_do_update(
-                index_elements=[GradeModel.id],
-                set_={
-                    GradeModel.name: statement.excluded.name,
-                    GradeModel.position: statement.excluded.position,
-                    GradeModel.is_active: True,
-                    GradeModel.updated_at: at,
-                    GradeModel.deleted_at: None,
-                },
-            )
-        )
-
-    async def upsert_academic_tracks(
-        self,
-        session: AsyncSession,
-        items: tuple[domain.AcademicTrackManifestItem, ...],
-        *,
-        at: datetime,
-    ) -> None:
-        """
-        INSERT INTO learning_directory_academic_tracks (
-            id, code, name, position, is_active,
-            created_at, updated_at, deleted_at
-        ) VALUES (
-            :id, :code, :name, :position, true,
-            :at, :at, NULL
-        ), ...
-        ON CONFLICT (id) DO UPDATE
-        SET code = EXCLUDED.code,
-            name = EXCLUDED.name,
-            position = EXCLUDED.position,
-            is_active = true,
-            updated_at = :at,
-            deleted_at = NULL;
-        """
-        if not items:
-            return
-        statement = postgresql_insert(AcademicTrackModel).values(
-            [
-                {
-                    AcademicTrackModel.id: item.track_id,
-                    AcademicTrackModel.code: item.code,
-                    AcademicTrackModel.name: item.name,
-                    AcademicTrackModel.position: item.position,
-                    AcademicTrackModel.is_active: True,
-                    AcademicTrackModel.created_at: at,
-                    AcademicTrackModel.updated_at: at,
-                    AcademicTrackModel.deleted_at: None,
-                }
-                for item in items
-            ]
-        )
-        await session.execute(
-            statement.on_conflict_do_update(
-                index_elements=[AcademicTrackModel.id],
-                set_={
-                    AcademicTrackModel.code: statement.excluded.code,
-                    AcademicTrackModel.name: statement.excluded.name,
-                    AcademicTrackModel.position: statement.excluded.position,
-                    AcademicTrackModel.is_active: True,
-                    AcademicTrackModel.updated_at: at,
-                    AcademicTrackModel.deleted_at: None,
-                },
-            )
-        )
-
-    async def upsert_curricula(
-        self,
-        session: AsyncSession,
-        items: tuple[domain.CurriculumManifestItem, ...],
-        *,
-        at: datetime,
-    ) -> None:
-        """
-        INSERT INTO learning_directory_curricula (
-            id, grade_id, track_id, is_active,
-            created_at, updated_at, deleted_at
-        ) VALUES (
-            :id, :grade_id, :track_id, true,
-            :at, :at, NULL
-        ), ...
-        ON CONFLICT (id) DO UPDATE
-        SET is_active = true,
-            updated_at = :at,
-            deleted_at = NULL;
-        """
-        if not items:
-            return
-        statement = postgresql_insert(CurriculumModel).values(
-            [
-                {
-                    CurriculumModel.id: item.curriculum_id,
-                    CurriculumModel.grade_id: item.grade_id,
-                    CurriculumModel.track_id: item.track_id,
-                    CurriculumModel.is_active: True,
-                    CurriculumModel.created_at: at,
-                    CurriculumModel.updated_at: at,
-                    CurriculumModel.deleted_at: None,
-                }
-                for item in items
-            ]
-        )
-        await session.execute(
-            statement.on_conflict_do_update(
-                index_elements=[CurriculumModel.id],
-                set_={
-                    CurriculumModel.is_active: True,
-                    CurriculumModel.updated_at: at,
-                    CurriculumModel.deleted_at: None,
-                },
-            )
-        )
+        return {
+            c_id: tuple(sorted(cat_ids, key=str))
+            for c_id, cat_ids in catalog_by_curriculum.items()
+        }
 
     async def replace_curriculum_catalog_items(
         self,
@@ -928,86 +596,6 @@ class LearningDirectoryRepository:
         ]
         if values:
             await session.execute(sa.insert(CurriculumCatalogItemModel).values(values))
-
-    async def soft_delete_academic_items(
-        self,
-        session: AsyncSession,
-        *,
-        stage_ids: tuple[domain.EducationStageId, ...],
-        grade_ids: tuple[domain.GradeId, ...],
-        track_ids: tuple[domain.AcademicTrackId, ...],
-        curriculum_ids: tuple[domain.CurriculumId, ...],
-        at: datetime,
-    ) -> None:
-        """
-        -- For non-empty stage_ids:
-        UPDATE learning_directory_education_stages
-        SET is_active = false, updated_at = :at, deleted_at = :at
-        WHERE id IN (:stage_ids...);
-
-        -- For non-empty grade_ids:
-        UPDATE learning_directory_grades
-        SET is_active = false, updated_at = :at, deleted_at = :at
-        WHERE id IN (:grade_ids...);
-
-        -- For non-empty track_ids:
-        UPDATE learning_directory_academic_tracks
-        SET is_active = false, updated_at = :at, deleted_at = :at
-        WHERE id IN (:track_ids...);
-
-        -- For non-empty curriculum_ids:
-        UPDATE learning_directory_curricula
-        SET is_active = false, updated_at = :at, deleted_at = :at
-        WHERE id IN (:curriculum_ids...);
-        """
-        if stage_ids:
-            await session.execute(
-                sa.update(EducationStageModel)
-                .where(EducationStageModel.id.in_(stage_ids))
-                .values(
-                    {
-                        EducationStageModel.is_active: False,
-                        EducationStageModel.updated_at: at,
-                        EducationStageModel.deleted_at: at,
-                    }
-                )
-            )
-        if grade_ids:
-            await session.execute(
-                sa.update(GradeModel)
-                .where(GradeModel.id.in_(grade_ids))
-                .values(
-                    {
-                        GradeModel.is_active: False,
-                        GradeModel.updated_at: at,
-                        GradeModel.deleted_at: at,
-                    }
-                )
-            )
-        if track_ids:
-            await session.execute(
-                sa.update(AcademicTrackModel)
-                .where(AcademicTrackModel.id.in_(track_ids))
-                .values(
-                    {
-                        AcademicTrackModel.is_active: False,
-                        AcademicTrackModel.updated_at: at,
-                        AcademicTrackModel.deleted_at: at,
-                    }
-                )
-            )
-        if curriculum_ids:
-            await session.execute(
-                sa.update(CurriculumModel)
-                .where(CurriculumModel.id.in_(curriculum_ids))
-                .values(
-                    {
-                        CurriculumModel.is_active: False,
-                        CurriculumModel.updated_at: at,
-                        CurriculumModel.deleted_at: at,
-                    }
-                )
-            )
 
     async def _instructor_records(
         self, session: AsyncSession, models: tuple[InstructorModel, ...]
@@ -1083,6 +671,179 @@ class LearningDirectoryRepository:
             is_active=model.is_active,
         )
 
+    async def get_active_catalog_items_for_curricula(
+        self, session: AsyncSession, curriculum_ids: frozenset[UUID]
+    ) -> tuple[CatalogItemRecord, ...]:
+        """
+        WITH RECURSIVE descendants(id) AS (
+            SELECT ci.id
+            FROM learning_directory_catalog_items ci
+            JOIN learning_directory_curriculum_catalog_items cci ON cci.catalog_id = ci.id
+            WHERE cci.curriculum_id IN (:curriculum_ids...)
+              AND ci.is_active IS TRUE
+            UNION
+            SELECT child.id
+            FROM learning_directory_catalog_items child, descendants
+            WHERE child.parent_id = descendants.id
+              AND child.is_active IS TRUE
+        ),
+        ancestors(id) AS (
+            SELECT ci.parent_id AS id
+            FROM learning_directory_catalog_items ci
+            JOIN learning_directory_curriculum_catalog_items cci ON cci.catalog_id = ci.id
+            WHERE cci.curriculum_id IN (:curriculum_ids...)
+              AND ci.is_active IS TRUE
+              AND ci.parent_id IS NOT NULL
+            UNION
+            SELECT parent.parent_id AS id
+            FROM learning_directory_catalog_items parent, ancestors
+            WHERE parent.id = ancestors.id
+              AND parent.is_active IS TRUE
+              AND parent.parent_id IS NOT NULL
+        )
+        SELECT ci.id, ci.parent_id, ci.name, ci.item_type, ci.is_active, ci.created_at, ci.updated_at, ci.deleted_at
+        FROM learning_directory_catalog_items ci
+        JOIN (
+            SELECT id FROM descendants
+            UNION
+            SELECT id FROM ancestors
+        ) combined_ids ON ci.id = combined_ids.id
+        WHERE ci.is_active IS TRUE
+        ORDER BY ci.parent_id ASC NULLS FIRST, ci.id ASC;
+        """
+        if not curriculum_ids:
+            return ()
+
+        descendants = (
+            sa.select(CatalogItemModel.id)
+            .join(
+                CurriculumCatalogItemModel,
+                CurriculumCatalogItemModel.catalog_id == CatalogItemModel.id,
+            )
+            .where(
+                CurriculumCatalogItemModel.curriculum_id.in_(curriculum_ids),
+                CatalogItemModel.is_active.is_(True),
+            )
+        ).cte("descendants", recursive=True)
+
+        child = so.aliased(CatalogItemModel, name="child")
+        descendants = descendants.union(
+            sa.select(child.id).where(
+                child.parent_id == descendants.c.id,
+                child.is_active.is_(True),
+            )
+        )
+
+        ancestors = (
+            sa.select(CatalogItemModel.parent_id.label("id"))
+            .join(
+                CurriculumCatalogItemModel,
+                CurriculumCatalogItemModel.catalog_id == CatalogItemModel.id,
+            )
+            .where(
+                CurriculumCatalogItemModel.curriculum_id.in_(curriculum_ids),
+                CatalogItemModel.is_active.is_(True),
+                CatalogItemModel.parent_id.is_not(None),
+            )
+        ).cte("ancestors", recursive=True)
+
+        parent = so.aliased(CatalogItemModel, name="parent")
+        ancestors = ancestors.union(
+            sa.select(parent.parent_id.label("id")).where(
+                parent.id == ancestors.c.id,
+                parent.is_active.is_(True),
+                parent.parent_id.is_not(None),
+            )
+        )
+
+        combined_ids = sa.union(
+            sa.select(descendants.c.id), sa.select(ancestors.c.id)
+        ).subquery("combined_ids")
+
+        statement = (
+            sa.select(CatalogItemModel)
+            .join(combined_ids, CatalogItemModel.id == combined_ids.c.id)
+            .where(CatalogItemModel.is_active.is_(True))
+            .order_by(
+                CatalogItemModel.parent_id.asc().nulls_first(),
+                CatalogItemModel.id.asc(),
+            )
+        )
+        models = (await session.scalars(statement)).all()
+        return tuple(self._catalog_record(model) for model in models)
+
+    async def valid_section_leaf_ids(
+        self,
+        session: AsyncSession,
+        curriculum_ids: frozenset[UUID],
+        section_ids: frozenset[UUID],
+    ) -> frozenset[domain.CatalogItemId]:
+        """
+        SELECT DISTINCT s.id
+        FROM learning_directory_catalog_items s
+        JOIN learning_directory_catalog_items ch ON ch.id = s.parent_id
+        JOIN learning_directory_catalog_items co ON co.id = ch.parent_id
+        JOIN learning_directory_curriculum_catalog_items c_cat ON (
+            c_cat.curriculum_id IN (:curriculum_ids...)
+            AND (
+                c_cat.catalog_id = s.id
+                OR c_cat.catalog_id = ch.id
+                OR c_cat.catalog_id = co.id
+                OR (co.parent_id IS NOT NULL AND c_cat.catalog_id = co.parent_id)
+            )
+        )
+        WHERE s.id IN (:section_ids...)
+          AND s.item_type = 'SECTION'
+          AND s.is_active IS TRUE
+          AND ch.item_type = 'CHAPTER'
+          AND ch.is_active IS TRUE
+          AND co.item_type = 'COURSE'
+          AND co.is_active IS TRUE;
+        """
+        if not curriculum_ids or not section_ids:
+            return frozenset()
+
+        section = so.aliased(CatalogItemModel, name="section")
+        chapter = so.aliased(CatalogItemModel, name="chapter")
+        course = so.aliased(CatalogItemModel, name="course")
+        curriculum_catalog = so.aliased(
+            CurriculumCatalogItemModel, name="curriculum_catalog"
+        )
+
+        statement = (
+            sa.select(section.id)
+            .join(chapter, chapter.id == section.parent_id)
+            .join(course, course.id == chapter.parent_id)
+            .join(
+                curriculum_catalog,
+                sa.and_(
+                    curriculum_catalog.curriculum_id.in_(curriculum_ids),
+                    sa.or_(
+                        curriculum_catalog.catalog_id == section.id,
+                        curriculum_catalog.catalog_id == chapter.id,
+                        curriculum_catalog.catalog_id == course.id,
+                        sa.and_(
+                            course.parent_id.is_not(None),
+                            curriculum_catalog.catalog_id == course.parent_id,
+                        ),
+                    ),
+                ),
+            )
+            .where(
+                section.id.in_(section_ids),
+                section.item_type == domain.CatalogItemType.SECTION,
+                section.is_active.is_(True),
+                chapter.item_type == domain.CatalogItemType.CHAPTER,
+                chapter.is_active.is_(True),
+                course.item_type == domain.CatalogItemType.COURSE,
+                course.is_active.is_(True),
+            )
+            .distinct()
+        )
+        rows = (await session.scalars(statement)).all()
+
+        return frozenset(domain.CatalogItemId(rid) for rid in rows)
+
 
 def _to_catalog_item_type(
     val: str | domain.CatalogItemType,
@@ -1096,34 +857,6 @@ def _to_catalog_item_type(
 
 
 class PostgresCatalogItemLookup:
-    async def is_active(
-        self,
-        session: AsyncSession,
-        item_id: UUID,
-        *,
-        expected_type: str | None = None,
-    ) -> bool:
-        """
-        SELECT id
-        FROM learning_directory_catalog_items
-        WHERE id = :item_id
-          AND is_active IS TRUE
-          [AND item_type = :expected_type]
-        FOR KEY SHARE;
-        """
-        statement = (
-            sa.select(CatalogItemModel.id)
-            .where(
-                CatalogItemModel.id == item_id,
-                CatalogItemModel.is_active.is_(True),
-            )
-            .with_for_update(read=True, key_share=True)
-        )
-        if expected_type is not None:
-            resolved_type = _to_catalog_item_type(expected_type)
-            statement = statement.where(CatalogItemModel.item_type == resolved_type)
-        return (await session.scalar(statement)) is not None
-
     async def active_ids(
         self,
         session: AsyncSession,
@@ -1236,208 +969,6 @@ class PostgresCatalogItemLookup:
             )
 
         return result
-
-
-class PostgresCurriculumLookup:
-    async def is_selectable(self, session: AsyncSession, curriculum_id: UUID) -> bool:
-        """
-        SELECT id
-        FROM learning_directory_curricula
-        WHERE id = :curriculum_id
-          AND is_active IS TRUE;
-        """
-        value = await session.scalar(
-            sa.select(CurriculumModel.id).where(
-                CurriculumModel.id == curriculum_id,
-                CurriculumModel.is_active.is_(True),
-            )
-        )
-        return value is not None
-
-    async def exists(self, session: AsyncSession, curriculum_id: UUID) -> bool:
-        """
-        SELECT id
-        FROM learning_directory_curricula
-        WHERE id = :curriculum_id;
-        """
-        value = await session.scalar(
-            sa.select(CurriculumModel.id).where(CurriculumModel.id == curriculum_id)
-        )
-        return value is not None
-
-    async def curriculum_ids_for_active_grades(
-        self, session: AsyncSession, grade_ids: frozenset[UUID]
-    ) -> frozenset[UUID] | None:
-        """
-        SELECT id
-        FROM learning_directory_grades
-        WHERE id IN (:grade_ids...)
-          AND is_active IS TRUE;
-
-        -- If all grades are active:
-        SELECT id
-        FROM learning_directory_curricula
-        WHERE grade_id IN (:grade_ids...);
-        """
-        if not grade_ids:
-            return frozenset()
-
-        active_grade_ids = frozenset(
-            UUID(str(value))
-            for value in (
-                await session.scalars(
-                    sa.select(GradeModel.id).where(
-                        GradeModel.id.in_(grade_ids),
-                        GradeModel.is_active.is_(True),
-                    )
-                )
-            ).all()
-        )
-        if active_grade_ids != grade_ids:
-            return None
-
-        return frozenset(
-            UUID(str(value))
-            for value in (
-                await session.scalars(
-                    sa.select(CurriculumModel.id).where(
-                        CurriculumModel.grade_id.in_(grade_ids)
-                    )
-                )
-            ).all()
-        )
-
-    async def relevant_active_ids(
-        self,
-        session: AsyncSession,
-        curriculum_id: UUID,
-        item_ids: frozenset[UUID],
-        *,
-        allowed_types: frozenset[str] | None = None,
-    ) -> frozenset[UUID]:
-        """
-        -- Checks exists(curriculum_id), then calls _relevant_models():
-        SELECT id, parent_id, name, item_type, is_active,
-               created_at, updated_at, deleted_at
-        FROM learning_directory_catalog_items
-        WHERE is_active IS TRUE;
-
-        SELECT catalog_id
-        FROM learning_directory_curriculum_catalog_items
-        WHERE curriculum_id = :curriculum_id;
-        """
-        if not item_ids or not await self.exists(session, curriculum_id):
-            return frozenset()
-        models, relevant_ids = await self._relevant_models(session, curriculum_id)
-        allowed = (
-            {_to_catalog_item_type(value) for value in allowed_types}
-            if allowed_types is not None
-            else None
-        )
-        return frozenset(
-            UUID(str(model.id))
-            for model in models
-            if UUID(str(model.id)) in item_ids
-            and model.id in relevant_ids
-            and (allowed is None or model.item_type in allowed)
-        )
-
-    async def get_academic_context(
-        self, session: AsyncSession, curriculum_id: UUID
-    ) -> AcademicContextRecord | None:
-        stmt = (
-            sa.select(GradeModel.ordinal, sa.Nullable(AcademicTrackModel.code))
-            .select_from(CurriculumModel)
-            .join(GradeModel, CurriculumModel.grade_id == GradeModel.id)
-            .outerjoin(
-                AcademicTrackModel, CurriculumModel.track_id == AcademicTrackModel.id
-            )
-            .where(CurriculumModel.id == curriculum_id)
-        )
-        row = (await session.execute(stmt)).tuples().one_or_none()
-        if row is None:
-            return None
-
-        ordinal = int(row[0])
-        track_val: str | None = row[1].value if row[1] is not None else None
-        match track_val:
-            case "mathematics" | "experimental_sciences" | "humanities":
-                track: AcademicTrack | None = track_val
-            case _:
-                track = None
-
-        return AcademicContextRecord(grade_ordinal=ordinal, track_code=track)
-
-    async def relevant_active_catalog_items(
-        self, session: AsyncSession, curriculum_id: UUID
-    ) -> tuple[CatalogItemRecord, ...] | None:
-        """
-        -- Checks exists(curriculum_id), then calls _relevant_models():
-        SELECT id, parent_id, name, item_type, is_active,
-               created_at, updated_at, deleted_at
-        FROM learning_directory_catalog_items
-        WHERE is_active IS TRUE;
-
-        SELECT catalog_id
-        FROM learning_directory_curriculum_catalog_items
-        WHERE curriculum_id = :curriculum_id;
-        """
-        if not await self.exists(session, curriculum_id):
-            return None
-        models, relevant_ids = await self._relevant_models(session, curriculum_id)
-        return tuple(
-            CatalogItemRecord(
-                item_id=domain.CatalogItemId(model.id),
-                parent_id=(
-                    domain.CatalogItemId(model.parent_id)
-                    if model.parent_id is not None
-                    else None
-                ),
-                name=model.name,
-                item_type=model.item_type,
-                is_active=model.is_active,
-            )
-            for model in sorted(models, key=lambda item: str(item.id))
-            if model.id in relevant_ids
-        )
-
-    async def _relevant_models(
-        self, session: AsyncSession, curriculum_id: UUID
-    ) -> tuple[tuple[CatalogItemModel, ...], frozenset[domain.CatalogItemId]]:
-        """
-        SELECT id, parent_id, name, item_type, is_active,
-               created_at, updated_at, deleted_at
-        FROM learning_directory_catalog_items
-        WHERE is_active IS TRUE;
-
-        SELECT catalog_id
-        FROM learning_directory_curriculum_catalog_items
-        WHERE curriculum_id = :curriculum_id;
-        """
-        models = tuple(
-            (
-                await session.scalars(
-                    sa.select(CatalogItemModel).where(
-                        CatalogItemModel.is_active.is_(True)
-                    )
-                )
-            ).all()
-        )
-        direct_ids = frozenset(
-            await session.scalars(
-                sa.select(CurriculumCatalogItemModel.catalog_id).where(
-                    CurriculumCatalogItemModel.curriculum_id == curriculum_id
-                )
-            )
-        )
-        nodes = tuple(
-            domain.CurriculumCatalogNode(
-                item_id=model.id,
-                parent_id=model.parent_id,
-            )
-            for model in models
-        )
-        return models, domain.resolve_curriculum_catalog_ids(nodes, direct_ids)
 
 
 class PostgresDirectoryReferenceLookup:

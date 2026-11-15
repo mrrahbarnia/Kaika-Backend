@@ -21,8 +21,8 @@ from src.modules.insight.infra import (
 )
 from src.modules.learning_directory import domain as directory_domain
 from src.modules.learning_directory.infra import (
+    CurriculumLookupService,
     PostgresCatalogItemLookup,
-    PostgresCurriculumLookup,
 )
 from src.modules.learning_directory.infra.db_models import CatalogItemModel
 
@@ -253,6 +253,6 @@ def make_eval_worker_service(
         synthesizer=synthesizer,
         student_lookup=PostgresActiveStudentProfileLookup(),
         catalog_lookup=PostgresCatalogItemLookup(),
-        curriculum_lookup=PostgresCurriculumLookup(),
+        curriculum_lookup=CurriculumLookupService(),
         clock=lambda: clock,
     )

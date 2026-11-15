@@ -285,7 +285,7 @@ class AuthService:
                     if command.role is domain.PlatformRole.USER and (
                         command.curriculum_id is None
                         or not await self._curriculum_lookup.is_selectable(
-                            session, command.curriculum_id
+                            command.curriculum_id
                         )
                     ):
                         raise errors.InvalidCurriculumSelection()
@@ -340,24 +340,27 @@ class AuthService:
     ) -> CurriculumSelection:
         if command.actor.role is not domain.PlatformRole.USER:
             raise errors.IdentityAccessDenied()
+
+        if not await self._curriculum_lookup.is_selectable(command.curriculum_id):
+            raise errors.InvalidCurriculumSelection()
+
         async with self._session_maker.begin() as session:
-            if not await self._curriculum_lookup.is_selectable(
-                session, command.curriculum_id
-            ):
-                raise errors.InvalidCurriculumSelection()
             user = await self._repo.get_by_id(
                 session, command.actor.user_id, DBLock(is_active=False)
             )
             if user is None or not user.is_active:
                 raise errors.AuthenticationFailed()
+
             user.change_curriculum(command.curriculum_id, at=_now())
             if not await self._repo.update_curriculum(session, user):
                 raise errors.AuthenticationFailed()
+
             await self._outbox_writer.write(
                 session=session,
                 events=user.collect_events(),
                 schema_version=1,
             )
+
         return CurriculumSelection(curriculum_id=command.curriculum_id)
 
     async def login(self, command: LoginCommand) -> TokenPair:

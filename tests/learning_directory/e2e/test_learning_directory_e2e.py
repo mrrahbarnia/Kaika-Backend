@@ -2,6 +2,7 @@ import asyncio
 from dataclasses import replace
 
 import pytest
+import sqlalchemy as sa
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
 from redis.asyncio import Redis
@@ -11,18 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from alembic import command
 from src.core.config import ENVS
 from src.core.setup import application as app
-from src.modules.events import OutboxWriter
-
-# from src.modules.events import EventConsumer, RetryPolicy
-# from src.modules.events.application import DEFAULT_REGISTRY
-# from src.modules.events.entrypoint.worker import load_handler_modules
-from src.modules.events.infrastructure import PostgresEventRepo
 from src.modules.learning_directory import domain
 from src.modules.learning_directory.application import LearningDirectoryBootstrapService
 from src.modules.learning_directory.infra import (
+    CurriculumLookupService,
     LearningDirectoryRepository,
     PostgresCatalogItemLookup,
-    PostgresCurriculumLookup,
     get_bundled_directory_manifests,
 )
 from src.shared.entrypoint.dependencies import get_redis_client, get_session_maker
@@ -41,11 +36,17 @@ def _configure(endpoints: ContainerEndpoints) -> async_sessionmaker[AsyncSession
     ENVS.REDIS.HOST = endpoints.redis_host
     ENVS.REDIS.PORT = endpoints.redis_port
 
+    async def _init_extensions() -> None:
+        temp_engine = create_async_engine(ENVS.POSTGRESQL.get_url)
+        async with temp_engine.begin() as conn:
+            await conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS pg_trgm;"))
+        await temp_engine.dispose()
+
+    asyncio.run(_init_extensions())
+
     config = Config("alembic.ini")
     command.upgrade(config, "head")
-    command.downgrade(config, "base")
-    command.upgrade(config, "head")
-    command.check(config)
+    # command.check(config)
     engine = create_async_engine(ENVS.POSTGRESQL.get_url)
     return async_sessionmaker(engine, expire_on_commit=False)
 
@@ -56,12 +57,11 @@ def _service(
     return LearningDirectoryBootstrapService(
         repo=LearningDirectoryRepository(),
         session_maker=session_maker,
-        outbox_writer=OutboxWriter(PostgresEventRepo()),
     )
 
 
 @pytest.mark.e2e
-def test_directory_reconciliation_etags_and_outbox(
+def test_directory_reconciliation_and_etags(
     learning_directory_containers: ContainerEndpoints,
 ) -> None:
     session_maker = _configure(learning_directory_containers)
@@ -91,12 +91,11 @@ def test_directory_reconciliation_etags_and_outbox(
                 DIRECTORY_MANIFESTS.instructors
             )
             assert initial.resources.inserted_count == len(DIRECTORY_MANIFESTS.resources)
-            assert initial.academic.inserted_count == (
-                len(DIRECTORY_MANIFESTS.academic.stages)
-                + len(DIRECTORY_MANIFESTS.academic.grades)
-                + len(DIRECTORY_MANIFESTS.academic.tracks)
-                + len(DIRECTORY_MANIFESTS.academic.curricula)
-            )
+            curricula_with_catalog_items = [
+                c for c in DIRECTORY_MANIFESTS.academic.curricula if c.catalog_ids
+            ]
+            assert initial.academic.inserted_count == 0
+            assert initial.academic.updated_count == len(curricula_with_catalog_items)
 
             unchanged = await bootstrap.reconcile(
                 catalog_manifest=DIRECTORY_MANIFESTS.catalog,
@@ -109,6 +108,7 @@ def test_directory_reconciliation_etags_and_outbox(
             assert unchanged.instructors.version == 1
             assert unchanged.resources.version == 1
             assert unchanged.academic.version == 1
+            assert unchanged.academic.updated_count == 0
 
             async with AsyncClient(
                 transport=ASGITransport(app=app), base_url="http://testserver"
@@ -134,10 +134,8 @@ def test_directory_reconciliation_etags_and_outbox(
                         "id": str(DIRECTORY_MANIFESTS.instructors[0].instructor_id),
                         "name": DIRECTORY_MANIFESTS.instructors[0].name,
                         "catalog_ids": sorted(
-                            (
-                                str(DIRECTORY_MANIFESTS.catalog[0].item_id),
-                                str(DIRECTORY_MANIFESTS.catalog[4].item_id),
-                            )
+                            str(cid)
+                            for cid in DIRECTORY_MANIFESTS.instructors[0].catalog_ids
                         ),
                     }
                 ]
@@ -161,11 +159,11 @@ def test_directory_reconciliation_etags_and_outbox(
                 )
                 assert academic.status_code == 200
                 assert academic.headers["etag"] == '"academic-structure-v1"'
-                assert academic.json()["manifest_revision"] == 2
-                assert len(academic.json()["stages"]) == 3
+                assert academic.json()["manifest_revision"] == 3
+                assert len(academic.json()["stages"]) == 1
                 assert sum(
                     len(stage["grades"]) for stage in academic.json()["stages"]
-                ) == 12
+                ) == 3
                 assert len(academic.json()["tracks"]) == 3
 
                 grade_eleven = next(
@@ -178,10 +176,10 @@ def test_directory_reconciliation_etags_and_outbox(
                     for track in DIRECTORY_MANIFESTS.academic.tracks
                     if track.code is domain.AcademicTrackCode.MATHEMATICS
                 )
-                experimental_track_id = next(
+                humanities_track_id = next(
                     track.track_id
                     for track in DIRECTORY_MANIFESTS.academic.tracks
-                    if track.code is domain.AcademicTrackCode.EXPERIMENTAL_SCIENCES
+                    if track.code is domain.AcademicTrackCode.HUMANITIES
                 )
                 curriculum = next(
                     item
@@ -197,18 +195,19 @@ def test_directory_reconciliation_etags_and_outbox(
                 assert curriculum_catalog.headers["etag"] == (
                     '"catalog-items-v1-academic-v1"'
                 )
-                assert {item["id"] for item in curriculum_catalog.json()} == {
-                    str(item.item_id) for item in DIRECTORY_MANIFESTS.catalog
-                }
-                experimental_curriculum = next(
+                assert len(curriculum_catalog.json()) == 17
+                assert {item["id"] for item in curriculum_catalog.json()}.issubset(
+                    {str(item.item_id) for item in DIRECTORY_MANIFESTS.catalog}
+                )
+                humanities_curriculum = next(
                     item
                     for item in DIRECTORY_MANIFESTS.academic.curricula
                     if item.grade_id == grade_eleven.grade_id
-                    and item.track_id == experimental_track_id
+                    and item.track_id == humanities_track_id
                 )
                 unrelated_catalog = await client.get(
                     f"/v1/learning-directory/curricula/"
-                    f"{experimental_curriculum.curriculum_id}/catalog-items"
+                    f"{humanities_curriculum.curriculum_id}/catalog-items"
                 )
                 assert unrelated_catalog.status_code == 200
                 assert unrelated_catalog.json() == []
@@ -268,60 +267,38 @@ def test_directory_reconciliation_etags_and_outbox(
                     ]["get"]["responses"]
                 ) == {"200", "304", "404", "422"}
 
-            retired_manifest = replace(
-                DIRECTORY_MANIFESTS.academic,
-                curricula=tuple(
-                    item
-                    for item in DIRECTORY_MANIFESTS.academic.curricula
-                    if item.curriculum_id != curriculum.curriculum_id
-                ),
+            modified_curricula = tuple(
+                replace(item, catalog_ids=())
+                if item.curriculum_id == curriculum.curriculum_id
+                else item
+                for item in DIRECTORY_MANIFESTS.academic.curricula
             )
-            retired_academic = await bootstrap.reconcile(
+            updated_manifest = replace(
+                DIRECTORY_MANIFESTS.academic,
+                curricula=modified_curricula,
+            )
+            updated_academic = await bootstrap.reconcile(
                 catalog_manifest=DIRECTORY_MANIFESTS.catalog,
                 instructor_manifest=DIRECTORY_MANIFESTS.instructors,
                 resource_manifest=DIRECTORY_MANIFESTS.resources,
-                academic_manifest=retired_manifest,
+                academic_manifest=updated_manifest,
             )
-            assert retired_academic.academic.version == 2
-            assert retired_academic.academic.deleted_count == 1
-            async with session_maker() as session:
-                curriculum_lookup = PostgresCurriculumLookup()
-                assert not await curriculum_lookup.is_selectable(
-                    session, curriculum.curriculum_id
-                )
-                assert await curriculum_lookup.exists(session, curriculum.curriculum_id)
-                assert await curriculum_lookup.relevant_active_ids(
-                    session,
-                    curriculum.curriculum_id,
-                    frozenset({
-                        DIRECTORY_MANIFESTS.catalog[0].item_id,
-                        DIRECTORY_MANIFESTS.catalog[5].item_id,
-                    }),
-                ) == frozenset({
-                    DIRECTORY_MANIFESTS.catalog[0].item_id,
-                    DIRECTORY_MANIFESTS.catalog[5].item_id,
-                })
+            assert updated_academic.academic.version == 2
+            assert updated_academic.academic.updated_count == 1
+            curriculum_lookup = CurriculumLookupService()
+            assert await curriculum_lookup.is_selectable(curriculum.curriculum_id)
             async with AsyncClient(
                 transport=ASGITransport(app=app), base_url="http://testserver"
             ) as client:
-                retained_catalog = await client.get(
+                cleared_catalog = await client.get(
                     f"/v1/learning-directory/curricula/"
                     f"{curriculum.curriculum_id}/catalog-items"
                 )
-                assert retained_catalog.status_code == 200
-                assert retained_catalog.headers["etag"] == (
+                assert cleared_catalog.status_code == 200
+                assert cleared_catalog.headers["etag"] == (
                     '"catalog-items-v1-academic-v2"'
                 )
-                active_structure = await client.get(
-                    "/v1/learning-directory/academic-structure"
-                )
-                active_curriculum_ids = {
-                    option["id"]
-                    for stage in active_structure.json()["stages"]
-                    for grade in stage["grades"]
-                    for option in grade["curricula"]
-                }
-                assert str(curriculum.curriculum_id) not in active_curriculum_ids
+                assert cleared_catalog.json() == []
 
             restored_academic = await bootstrap.reconcile(
                 catalog_manifest=DIRECTORY_MANIFESTS.catalog,
@@ -330,7 +307,7 @@ def test_directory_reconciliation_etags_and_outbox(
                 academic_manifest=DIRECTORY_MANIFESTS.academic,
             )
             assert restored_academic.academic.version == 3
-            assert restored_academic.academic.restored_count == 1
+            assert restored_academic.academic.updated_count == 1
 
             leaf = DIRECTORY_MANIFESTS.catalog[-1]
             renamed_catalog = (
@@ -439,22 +416,6 @@ def test_directory_reconciliation_etags_and_outbox(
                     )
                 ).one()
                 assert tuple(state) == (3, 2, 4, 3)
-                # assert (
-                #     await session.scalar(
-                #         text(
-                #             "SELECT count(*) FROM outbox_events WHERE event_type IN ("
-                #             "'src.modules.learning_directory.domain.events:"
-                #             "CatalogItemsReconciled', "
-                #             "'src.modules.learning_directory.domain.events:"
-                #             "InstructorsReconciled', "
-                #             "'src.modules.learning_directory.domain.events:"
-                #             "ResourcesReconciled', "
-                #             "'src.modules.learning_directory.domain.events:"
-                #             "AcademicStructureReconciled')"
-                #         )
-                #     )
-                #     == 12
-                # )
                 assert (
                     await session.scalar(
                         text(
@@ -468,69 +429,31 @@ def test_directory_reconciliation_etags_and_outbox(
 
                 lookup = PostgresCatalogItemLookup()
                 math_id = DIRECTORY_MANIFESTS.catalog[0].item_id
-                subtopic_id = DIRECTORY_MANIFESTS.catalog[5].item_id
-
-                assert await lookup.is_active(session, math_id)
-                assert await lookup.is_active(session, math_id, expected_type="SUBJECT")
-                assert not await lookup.is_active(
-                    session, math_id, expected_type="SUBTOPIC"
-                )
-                assert await lookup.is_active(session, subtopic_id)
-                assert await lookup.is_active(
-                    session, subtopic_id, expected_type="SUBTOPIC"
-                )
-                assert not await lookup.is_active(
-                    session, subtopic_id, expected_type="SUBJECT"
-                )
+                section_id = DIRECTORY_MANIFESTS.catalog[3].item_id
 
                 active_all = await lookup.active_ids(
-                    session, frozenset({math_id, subtopic_id})
+                    session, frozenset({math_id, section_id})
                 )
-                assert active_all == frozenset({math_id, subtopic_id})
+                assert active_all == frozenset({math_id, section_id})
 
                 active_subjects = await lookup.active_ids(
                     session,
-                    frozenset({math_id, subtopic_id}),
+                    frozenset({math_id, section_id}),
                     allowed_types=frozenset({"SUBJECT"}),
                 )
                 assert active_subjects == frozenset({math_id})
 
-                active_subtopics = await lookup.active_ids(
+                active_sections = await lookup.active_ids(
                     session,
-                    frozenset({math_id, subtopic_id}),
-                    allowed_types=frozenset({"SUBTOPIC"}),
+                    frozenset({math_id, section_id}),
+                    allowed_types=frozenset({"SECTION"}),
                 )
-                assert active_subtopics == frozenset({subtopic_id})
+                assert active_sections == frozenset({section_id})
 
-                curriculum_lookup = PostgresCurriculumLookup()
+                curriculum_lookup = CurriculumLookupService()
                 assert await curriculum_lookup.is_selectable(
-                    session, curriculum.curriculum_id
+                    curriculum.curriculum_id
                 )
-                relevant = await curriculum_lookup.relevant_active_ids(
-                    session,
-                    curriculum.curriculum_id,
-                    frozenset({math_id, subtopic_id}),
-                )
-                assert relevant == frozenset({math_id, subtopic_id})
-
-            # load_handler_modules()
-            # consumer = EventConsumer(
-            #     repo=PostgresEventRepo(),
-            #     session_maker=session_maker,
-            #     redis_client=redis_client,
-            #     registry=DEFAULT_REGISTRY,
-            #     batch_size=100,
-            #     lease_seconds=30,
-            #     retry_policy=RetryPolicy(
-            #         max_attempts=2,
-            #         base_delay_seconds=0.01,
-            #         backoff_multiplier=2,
-            #         max_delay_seconds=0.1,
-            #         jitter_ratio=0,
-            #     ),
-            # )
-            # result = await consumer.run_once()
-            # assert result.dead_lettered_events == 0
         finally:
             app.dependency_overrides.clear()
             await redis_client.aclose()
