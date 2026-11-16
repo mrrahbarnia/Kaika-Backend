@@ -22,6 +22,7 @@ from .events import (
     ExamAnalysisCompleted,
     ExamAnalysisReadByCounselor,
     ExamSubjectScorePayload,
+    ExamTopicReasonsPayload,
 )
 from .period_window import PeriodWindow
 from .report import (
@@ -72,6 +73,7 @@ __all__ = [
     "ExamReportDataDict",
     "ExamReportSummaryDict",
     "ExamSubjectScorePayload",
+    "ExamTopicReasonsPayload",
     "InvalidExamAnalysisTitle",
     "InvalidExamComparison",
     "InvalidExamDate",

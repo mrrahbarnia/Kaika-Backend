@@ -893,79 +893,109 @@ class PostgresCatalogItemLookup:
         catalog_ids: frozenset[UUID],
     ) -> dict[UUID, CatalogItemDetails]:
         """
-        SELECT id, parent_id, name, item_type
+        WITH RECURSIVE ancestor_tree(id, parent_id) AS (
+            SELECT id, parent_id
+            FROM learning_directory_catalog_items
+            WHERE id IN (:catalog_ids...) AND is_active IS TRUE
+            UNION ALL
+            SELECT parent.id, parent.parent_id
+            FROM learning_directory_catalog_items AS parent
+            JOIN ancestor_tree ON parent.id = ancestor_tree.parent_id
+            WHERE parent.is_active IS TRUE
+        )
+        SELECT
+            id, parent_id, name, item_type, is_active,
+            created_at, updated_at, deleted_at
         FROM learning_directory_catalog_items
-        WHERE id IN (:catalog_ids...) AND is_active IS TRUE;
+        WHERE id IN (
+            SELECT id FROM ancestor_tree
+        )
+        FOR KEY SHARE;
         """
         if not catalog_ids:
             return {}
 
-        items_stmt = (
-            sa.select(CatalogItemModel)
+        cte = (
+            sa.select(
+                CatalogItemModel.id,
+                CatalogItemModel.parent_id,
+            )
             .where(
                 CatalogItemModel.id.in_(catalog_ids),
                 CatalogItemModel.is_active.is_(True),
             )
+            .cte(name="ancestor_tree", recursive=True)
+        )
+
+        parent_alias = so.aliased(CatalogItemModel, name="parent")
+        recursive_query = (
+            sa.select(
+                parent_alias.id,
+                parent_alias.parent_id,
+            )
+            .select_from(parent_alias)
+            .join(
+                cte,
+                parent_alias.id == cte.c.parent_id,
+            )
+            .where(
+                parent_alias.is_active.is_(True),
+            )
+        )
+
+        ancestor_cte = cte.union_all(recursive_query)
+
+        statement = (
+            sa.select(CatalogItemModel)
+            .where(CatalogItemModel.id.in_(sa.select(ancestor_cte.c.id)))
             .with_for_update(read=True, key_share=True)
         )
-        items = tuple((await session.scalars(items_stmt)).all())
+        items = tuple((await session.scalars(statement)).all())
         if not items:
             return {}
 
         items_map: dict[UUID, CatalogItemModel] = {model.id: model for model in items}
-        parent_ids_to_fetch: set[domain.CatalogItemId] = {
-            model.parent_id
-            for model in items
-            if model.parent_id is not None
-            and model.item_type is not domain.CatalogItemType.SUBJECT
-        }
-
-        while parent_ids_to_fetch:
-            ancestors_stmt = (
-                sa.select(CatalogItemModel)
-                .where(
-                    CatalogItemModel.id.in_(parent_ids_to_fetch),
-                    CatalogItemModel.is_active.is_(True),
-                )
-                .with_for_update(read=True, key_share=True)
-            )
-            ancestors = tuple((await session.scalars(ancestors_stmt)).all())
-            new_parents: set[domain.CatalogItemId] = set()
-            for a in ancestors:
-                items_map[a.id] = a
-                if (
-                    a.parent_id is not None
-                    and a.item_type is not domain.CatalogItemType.SUBJECT
-                    and a.parent_id not in items_map
-                ):
-                    new_parents.add(a.parent_id)
-            parent_ids_to_fetch = new_parents
-
         result: dict[UUID, CatalogItemDetails] = {}
         for req_id in catalog_ids:
             item = items_map.get(req_id)
             if item is None:
                 continue
 
+            course_id: UUID | None = None
+            course_name: str | None = None
+            subject_name: str | None = None
+
             if item.item_type is domain.CatalogItemType.SUBJECT:
                 subject_name = item.name
+            elif item.item_type is domain.CatalogItemType.COURSE:
+                course_id = item.id
+                course_name = item.name
+                if item.parent_id and item.parent_id in items_map:
+                    parent_subj = items_map[item.parent_id]
+                    if parent_subj.item_type is domain.CatalogItemType.SUBJECT:
+                        subject_name = parent_subj.name
             else:
                 curr: CatalogItemModel | None = item
-                subject_name = None
                 while curr is not None and curr.parent_id is not None:
                     curr = items_map.get(curr.parent_id)
-                    if (
-                        curr is not None
-                        and curr.item_type is domain.CatalogItemType.SUBJECT
-                    ):
-                        subject_name = curr.name
-                        break
+                    if curr is not None:
+                        if (
+                            curr.item_type is domain.CatalogItemType.COURSE
+                            and course_id is None
+                        ):
+                            course_id = curr.id
+                            course_name = curr.name
+                        elif curr.item_type is domain.CatalogItemType.SUBJECT:
+                            subject_name = curr.name
+                            break
 
             result[req_id] = CatalogItemDetails(
                 catalog_id=req_id,
                 name=item.name,
                 subject_name=subject_name,
                 item_type=item.item_type.value,
+                course_id=course_id,
+                course_name=course_name,
             )
 
         return result

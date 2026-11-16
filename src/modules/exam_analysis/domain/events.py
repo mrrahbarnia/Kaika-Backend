@@ -7,6 +7,15 @@ from . import types
 
 
 @dataclass(frozen=True, kw_only=True)
+class ExamTopicReasonsPayload:
+    topic_id: types.TopicId
+    wrong_count: int
+    unanswered_count: int
+    uncertain_correct_count: int
+    reasons_count: dict[types.QuestionReason, int]
+
+
+@dataclass(frozen=True, kw_only=True)
 class ExamSubjectScorePayload:
     subject_id: types.SubjectId
     score_percentage: float
@@ -15,6 +24,7 @@ class ExamSubjectScorePayload:
     wrong_count: int
     unanswered_count: int
     reasons_count: dict[types.QuestionReason, int]
+    topics: tuple[ExamTopicReasonsPayload, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)

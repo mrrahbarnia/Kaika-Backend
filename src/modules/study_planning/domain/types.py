@@ -34,6 +34,7 @@ class QuestionMode(StrEnum):
     PRACTICE = auto()
     TIMED = auto()
     EXAM = auto()
+    REVIEW = auto()
 
 
 class QuestionOutcomeReason(StrEnum):

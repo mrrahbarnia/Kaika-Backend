@@ -587,6 +587,8 @@ def classify_block_telemetry(
             educational_question_minutes = duration_minutes
         elif question_mode is types.TelemetryQuestionMode.EXAM:
             exam_question_minutes = duration_minutes
+        elif question_mode is types.TelemetryQuestionMode.REVIEW:
+            review_minutes = duration_minutes
 
     return types.BlockTelemetryBreakdown(
         study_minutes=study_minutes,
@@ -615,6 +617,9 @@ def resolve_prescription_remedy(
         ):
             return types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
 
+        if question_mode is types.TelemetryQuestionMode.REVIEW:
+            return types.PrescriptionType.INCREASE_REVIEW_DOSAGE
+
     if block_kind is types.TelemetryBlockKind.REVIEW:
         return types.PrescriptionType.INCREASE_REVIEW_DOSAGE
 
@@ -632,6 +637,27 @@ def normalize_exam_subjects(
             if reason_key in types.ReasonsCountDict.__annotations__:
                 reasons_dict[reason_key] = v  # type: ignore[literal-required]
 
+        topics_list: list[types.CompletedExamTopicDict] = []
+        raw_topics = getattr(s, "topics", ())
+        if raw_topics:
+            for top in raw_topics:
+                top_reasons: types.ReasonsCountDict = {}
+                for tk, tv in top.reasons_count.items():
+                    top_reason_key = (
+                        tk.name if hasattr(tk, "name") else str(tk)
+                    ).upper()
+                    if top_reason_key in types.ReasonsCountDict.__annotations__:
+                        top_reasons[top_reason_key] = tv  # type: ignore[literal-required]
+                topics_list.append(
+                    {
+                        "topic_id": str(top.topic_id),
+                        "wrong_count": top.wrong_count,
+                        "unanswered_count": top.unanswered_count,
+                        "uncertain_correct_count": top.uncertain_correct_count,
+                        "reasons_count": top_reasons,
+                    }
+                )
+
         subjects_data.append(
             {
                 "subject_id": str(s.subject_id),
@@ -641,6 +667,7 @@ def normalize_exam_subjects(
                 "wrong_count": s.wrong_count,
                 "unanswered_count": s.unanswered_count,
                 "reasons_count": reasons_dict,
+                "topics": topics_list,
             }
         )
 

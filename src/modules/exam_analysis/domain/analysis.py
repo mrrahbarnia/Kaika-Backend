@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from typing import TypedDict
 from uuid import UUID
 
 from uuid6 import uuid7
@@ -195,6 +196,51 @@ class SubjectResult:
                 }
             )
         return missing_details
+
+
+class _TopicAggregationDict(TypedDict):
+    wrong_count: int
+    unanswered_count: int
+    uncertain_correct_count: int
+    reasons_count: dict[types.QuestionReason, int]
+
+
+def _build_subject_topic_payloads(
+    subject: SubjectResult,
+) -> tuple[events.ExamTopicReasonsPayload, ...]:
+    topics_map: dict[types.TopicId, _TopicAggregationDict] = {}
+    for q in subject.questions.values():
+        if q.topic_id not in topics_map:
+            initial_entry: _TopicAggregationDict = {
+                "wrong_count": 0,
+                "unanswered_count": 0,
+                "uncertain_correct_count": 0,
+                "reasons_count": {},
+            }
+            topics_map[q.topic_id] = initial_entry
+
+        entry: _TopicAggregationDict = topics_map[q.topic_id]
+        if q.response_status is types.ResponseStatus.WRONG:
+            entry["wrong_count"] += 1
+        elif q.response_status is types.ResponseStatus.UNANSWERED:
+            entry["unanswered_count"] += 1
+        elif q.response_status is types.ResponseStatus.CORRECT_UNCERTAIN:
+            entry["uncertain_correct_count"] += 1
+
+        current_reason_count: int = entry["reasons_count"].get(q.reason, 0)
+        entry["reasons_count"][q.reason] = current_reason_count + 1
+
+    topic_payloads: list[events.ExamTopicReasonsPayload] = [
+        events.ExamTopicReasonsPayload(
+            topic_id=t_id,
+            wrong_count=agg["wrong_count"],
+            unanswered_count=agg["unanswered_count"],
+            uncertain_correct_count=agg["uncertain_correct_count"],
+            reasons_count=dict(agg["reasons_count"]),
+        )
+        for t_id, agg in sorted(topics_map.items(), key=lambda item: str(item[0]))
+    ]
+    return tuple(topic_payloads)
 
 
 class ExamAnalysis(AggregateRoot):
@@ -562,6 +608,9 @@ class ExamAnalysis(AggregateRoot):
         self.version += 1
         self.updated_at = now
 
+        subj_by_id: dict[str, SubjectResult] = {
+            str(subj.subject_id): subj for subj in self.subjects.values()
+        }
         subjects_payload: list[events.ExamSubjectScorePayload] = [
             events.ExamSubjectScorePayload(
                 subject_id=types.SubjectId(UUID(s["subject_id"])),
@@ -571,6 +620,11 @@ class ExamAnalysis(AggregateRoot):
                 wrong_count=s["wrong"],
                 unanswered_count=s["unanswered"],
                 reasons_count=dict(s["reason_distribution"]),
+                topics=(
+                    _build_subject_topic_payloads(subj_by_id[s["subject_id"]])
+                    if s["subject_id"] in subj_by_id
+                    else ()
+                ),
             )
             for s in report["subjects"]
         ]

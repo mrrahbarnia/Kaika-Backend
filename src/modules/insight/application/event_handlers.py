@@ -1,3 +1,4 @@
+from datetime import datetime
 from uuid import UUID
 
 from uuid6 import uuid7
@@ -15,7 +16,7 @@ from src.modules.study_planning.domain import (
 )
 
 from .. import domain
-from ..infra import PostgresInsightRepository
+from ..infra import CompletedExamRecord, PostgresInsightRepository
 
 register_event(domain.InsightReportAwaitingCounselor)
 register_event(domain.InsightReportPublished)
@@ -157,6 +158,141 @@ async def handle_question_report_submitted(
         )
 
 
+def _extract_previous_exam_reasons(
+    previous_exam: CompletedExamRecord | None,
+) -> dict[domain.CatalogId, domain.ReasonsCountDict] | None:
+    if previous_exam is None:
+        return None
+
+    counts: dict[domain.CatalogId, domain.ReasonsCountDict] = {}
+    for s in previous_exam.subjects:
+        counts[domain.CatalogId(UUID(str(s["subject_id"])))] = (
+            s.get("reasons_count") or {}
+        )
+        for top in s.get("topics", []):
+            counts[domain.CatalogId(UUID(str(top["topic_id"])))] = (
+                top.get("reasons_count") or {}
+            )
+
+    return counts
+
+
+def _evaluate_catalog_clinical_outcomes(
+    *,
+    ledger: domain.StudentHabitLedger,
+    cat_id: domain.CatalogId,
+    reasons: domain.ReasonsCountDict,
+    prev_reasons_map: dict[domain.CatalogId, domain.ReasonsCountDict] | None,
+    pre_exam_rev_mins: int,
+    occurred_at: datetime,
+) -> bool:
+    updated = False
+    current_poor_time = int(reasons.get("POOR_TIME_MANAGEMENT", 0))
+
+    if prev_reasons_map is None or cat_id not in prev_reasons_map:
+        prev_poor_time: int | None = None
+        prev_forgotten: int | None = None
+    else:
+        prev_cat_reasons = prev_reasons_map[cat_id]
+        val_time = prev_cat_reasons.get("POOR_TIME_MANAGEMENT")
+        prev_poor_time = int(val_time) if val_time is not None else 0
+        val_forgotten = prev_cat_reasons.get("FORGOTTEN")
+        prev_forgotten = int(val_forgotten) if val_forgotten is not None else 0
+
+    time_outcome = domain.classify_prescription_outcome(
+        previous_error_count=prev_poor_time,
+        current_error_count=current_poor_time,
+    )
+
+    if ledger.evaluate_prescription_outcome(
+        target_catalog_id=cat_id,
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        outcome_status=time_outcome,
+        at=occurred_at,
+    ):
+        updated = True
+
+    if ledger.evaluate_prescription_outcome(
+        target_catalog_id=cat_id,
+        prescription_type=domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
+        outcome_status=time_outcome,
+        at=occurred_at,
+    ):
+        updated = True
+
+    if current_poor_time == 0:
+        speed_pattern = ledger.patterns.get((domain.PatternType.SPEED_DEFICIT, cat_id))
+        if (
+            speed_pattern is not None
+            and speed_pattern.status is not domain.PatternStatus.RESOLVED
+        ):
+            ledger.record_clean_exam(
+                pattern_type=domain.PatternType.SPEED_DEFICIT,
+                catalog_id=cat_id,
+                at=occurred_at,
+            )
+            updated = True
+    else:
+        if ledger.reset_clean_count(
+            pattern_type=domain.PatternType.SPEED_DEFICIT,
+            catalog_id=cat_id,
+        ):
+            updated = True
+
+    current_forgotten = int(reasons.get("FORGOTTEN", 0))
+    review_outcome = domain.classify_prescription_outcome(
+        previous_error_count=prev_forgotten,
+        current_error_count=current_forgotten,
+    )
+
+    if ledger.evaluate_prescription_outcome(
+        target_catalog_id=cat_id,
+        prescription_type=domain.PrescriptionType.INCREASE_REVIEW_DOSAGE,
+        outcome_status=review_outcome,
+        at=occurred_at,
+    ):
+        updated = True
+
+    if ledger.evaluate_prescription_outcome(
+        target_catalog_id=cat_id,
+        prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
+        outcome_status=review_outcome,
+        at=occurred_at,
+    ):
+        updated = True
+
+    if current_forgotten == 0:
+        ebbinghaus_pattern = ledger.patterns.get(
+            (domain.PatternType.EBBINGHAUS_DECAY, cat_id)
+        )
+        if (
+            ebbinghaus_pattern is not None
+            and ebbinghaus_pattern.status is not domain.PatternStatus.RESOLVED
+        ):
+            ledger.record_clean_exam(
+                pattern_type=domain.PatternType.EBBINGHAUS_DECAY,
+                catalog_id=cat_id,
+                at=occurred_at,
+            )
+            updated = True
+    else:
+        if ledger.reset_clean_count(
+            pattern_type=domain.PatternType.EBBINGHAUS_DECAY,
+            catalog_id=cat_id,
+        ):
+            updated = True
+
+    if pre_exam_rev_mins > 0 and ledger.increment_prescription_progress(
+        target_catalog_id=cat_id,
+        prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
+        minutes=pre_exam_rev_mins,
+        at=occurred_at,
+    ):
+        updated = True
+
+    return updated
+
+
 @register_handler(ExamAnalysisCompleted)
 async def handle_exam_analysis_completed(
     event: ExamAnalysisCompleted,
@@ -182,132 +318,70 @@ async def handle_exam_analysis_completed(
             subjects=subjects_data,
         )
 
-        # Evaluate clinical outcomes for active/pending prescriptions on tested subjects
+        # Evaluate clinical outcomes for active/pending prescriptions on tested subjects & topics
         student_id = domain.UserId(event.student_id)
         current_exam_id = domain.ExamAnalysisId(event.exam_analysis_id)
 
         ledger = await repo.get_habit_ledger(session, student_id=student_id)
         ledger_updated = False
 
+        # Set collection including subject and topic ID's
+        tested_catalog_ids: set[domain.CatalogId] = set()
         for s in subjects_data:
-            cat_id = domain.CatalogId(UUID(str(s["subject_id"])))
-            reasons = s["reasons_count"]
+            tested_catalog_ids.add(domain.CatalogId(UUID(str(s["subject_id"]))))
+            for top in s.get("topics", []):
+                tested_catalog_ids.add(domain.CatalogId(UUID(str(top["topic_id"]))))
 
-            current_poor_time = int(reasons.get("POOR_TIME_MANAGEMENT", 0))
-            prev_poor_time = await repo.get_previous_exam_subject_reason_count(
+        # TODO - There is a logic issue here, What if the distance between the current exam and previous exam is for example 1 day? In that case, There is a trivial time between two exams, So we cannot evaluate the clinical outcomes for the current exam. We need to consider a time window between two exams to evaluate the clinical outcomes. For example, if the distance between two exams is less than 7 days, we should not evaluate the clinical outcomes for the current exam. We need to discuss this with the product team and come up with a solution.
+        prev_exam = await repo.get_latest_completed_exam(
+            session,
+            student_id=student_id,
+            exclude_exam_id=current_exam_id,
+        )
+        prev_reasons_map = _extract_previous_exam_reasons(prev_exam)
+
+        anchor_catalog_ids: list[domain.CatalogId] = [
+            p.target_catalog_id
+            for p in ledger.prescriptions
+            if p.prescription_type is domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
+            and p.compliance_status is domain.ComplianceStatus.PENDING
+            and p.target_catalog_id in tested_catalog_ids
+        ]
+        pre_exam_rev_mins_map: dict[domain.CatalogId, int] = {}
+        if anchor_catalog_ids:
+            pre_exam_rev_mins_map = await repo.get_pre_exam_review_minutes_map(
                 session,
                 student_id=student_id,
-                catalog_id=cat_id,
-                reason="POOR_TIME_MANAGEMENT",
-                exclude_exam_id=current_exam_id,
-            )
-            time_outcome = domain.classify_prescription_outcome(
-                previous_error_count=prev_poor_time,
-                current_error_count=current_poor_time,
-            )
-
-            if ledger.evaluate_prescription_outcome(
-                target_catalog_id=cat_id,
-                prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
-                outcome_status=time_outcome,
-                at=event.occurred_at,
-            ):
-                ledger_updated = True
-
-            if ledger.evaluate_prescription_outcome(
-                target_catalog_id=cat_id,
-                prescription_type=domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
-                outcome_status=time_outcome,
-                at=event.occurred_at,
-            ):
-                ledger_updated = True
-
-            if current_poor_time == 0:
-                speed_pattern = ledger.patterns.get(
-                    (domain.PatternType.SPEED_DEFICIT, cat_id)
-                )
-                if (
-                    speed_pattern is not None
-                    and speed_pattern.status is not domain.PatternStatus.RESOLVED
-                ):
-                    ledger.record_clean_exam(
-                        pattern_type=domain.PatternType.SPEED_DEFICIT,
-                        catalog_id=cat_id,
-                        at=event.occurred_at,
-                    )
-                    ledger_updated = True
-            else:
-                if ledger.reset_clean_count(
-                    pattern_type=domain.PatternType.SPEED_DEFICIT,
-                    catalog_id=cat_id,
-                ):
-                    ledger_updated = True
-
-            current_forgotten = int(reasons.get("FORGOTTEN", 0))
-            prev_forgotten = await repo.get_previous_exam_subject_reason_count(
-                session,
-                student_id=student_id,
-                catalog_id=cat_id,
-                reason="FORGOTTEN",
-                exclude_exam_id=current_exam_id,
-            )
-            review_outcome = domain.classify_prescription_outcome(
-                previous_error_count=prev_forgotten,
-                current_error_count=current_forgotten,
-            )
-
-            if ledger.evaluate_prescription_outcome(
-                target_catalog_id=cat_id,
-                prescription_type=domain.PrescriptionType.INCREASE_REVIEW_DOSAGE,
-                outcome_status=review_outcome,
-                at=event.occurred_at,
-            ):
-                ledger_updated = True
-
-            if ledger.evaluate_prescription_outcome(
-                target_catalog_id=cat_id,
-                prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
-                outcome_status=review_outcome,
-                at=event.occurred_at,
-            ):
-                ledger_updated = True
-
-            if current_forgotten == 0:
-                ebbinghaus_pattern = ledger.patterns.get(
-                    (domain.PatternType.EBBINGHAUS_DECAY, cat_id)
-                )
-                if (
-                    ebbinghaus_pattern is not None
-                    and ebbinghaus_pattern.status is not domain.PatternStatus.RESOLVED
-                ):
-                    ledger.record_clean_exam(
-                        pattern_type=domain.PatternType.EBBINGHAUS_DECAY,
-                        catalog_id=cat_id,
-                        at=event.occurred_at,
-                    )
-                    ledger_updated = True
-            else:
-                if ledger.reset_clean_count(
-                    pattern_type=domain.PatternType.EBBINGHAUS_DECAY,
-                    catalog_id=cat_id,
-                ):
-                    ledger_updated = True
-
-            # Credit pre-exam review minutes toward ANCHOR_PRE_EXAM_REVIEW prescriptions
-            pre_exam_rev_mins = await repo.get_pre_exam_review_minutes(
-                session,
-                student_id=student_id,
-                catalog_id=cat_id,
+                catalog_ids=anchor_catalog_ids,
                 exam_date=exam_date,
                 window_days=3,
             )
-            if pre_exam_rev_mins > 0 and ledger.increment_prescription_progress(
-                target_catalog_id=cat_id,
-                prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
-                minutes=pre_exam_rev_mins,
-                at=event.occurred_at,
-            ):
+
+        for s in subjects_data:
+            course_cat_id = domain.CatalogId(UUID(str(s["subject_id"])))
+            course_updated = _evaluate_catalog_clinical_outcomes(
+                ledger=ledger,
+                cat_id=course_cat_id,
+                reasons=s["reasons_count"],
+                prev_reasons_map=prev_reasons_map,
+                pre_exam_rev_mins=pre_exam_rev_mins_map.get(course_cat_id, 0),
+                occurred_at=event.occurred_at,
+            )
+            if course_updated:
                 ledger_updated = True
+
+            for top in s.get("topics", []):
+                top_cat_id = domain.CatalogId(UUID(str(top["topic_id"])))
+                topic_updated = _evaluate_catalog_clinical_outcomes(
+                    ledger=ledger,
+                    cat_id=top_cat_id,
+                    reasons=top["reasons_count"],
+                    prev_reasons_map=prev_reasons_map,
+                    pre_exam_rev_mins=pre_exam_rev_mins_map.get(top_cat_id, 0),
+                    occurred_at=event.occurred_at,
+                )
+                if topic_updated:
+                    ledger_updated = True
 
         if ledger_updated:
             await repo.save_habit_ledger(session, ledger=ledger)

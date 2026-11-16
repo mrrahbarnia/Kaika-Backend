@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, TypedDict
@@ -980,25 +981,41 @@ class PostgresInsightRepository:
             )
             await session.execute(presc_stmt)
 
-    async def get_pre_exam_review_minutes(
+    async def get_pre_exam_review_minutes_map(
         self,
         session: AsyncSession,
         *,
         student_id: domain.UserId,
-        catalog_id: domain.CatalogId,
+        catalog_ids: Sequence[domain.CatalogId],
         exam_date: date,
-        window_days: int = 3,
-    ) -> int:
+        window_days: int,
+    ) -> dict[domain.CatalogId, int]:
+        if not catalog_ids:
+            empty_map: dict[domain.CatalogId, int] = {}
+            return empty_map
+
         start_date = exam_date - timedelta(days=window_days)
-        stmt = sa.select(
-            sa.func.coalesce(sa.func.sum(DailyTelemetryModel.review_minutes), 0)
-        ).where(
-            DailyTelemetryModel.student_id == student_id,
-            DailyTelemetryModel.catalog_id == catalog_id,
-            DailyTelemetryModel.date >= start_date,
-            DailyTelemetryModel.date <= exam_date,
+        stmt = (
+            sa.select(
+                DailyTelemetryModel.catalog_id,
+                sa.func.coalesce(sa.func.sum(DailyTelemetryModel.review_minutes), 0),
+            )
+            .where(
+                DailyTelemetryModel.student_id == student_id,
+                DailyTelemetryModel.catalog_id.in_(catalog_ids),
+                DailyTelemetryModel.date >= start_date,
+                DailyTelemetryModel.date <= exam_date,
+            )
+            .group_by(DailyTelemetryModel.catalog_id)
         )
-        return int(await session.scalar(stmt) or 0)
+        rows = (await session.execute(stmt)).tuples().all()
+        result_map: dict[domain.CatalogId, int] = {
+            domain.CatalogId(cat_id): int(mins)
+            for cat_id, mins in rows
+            if cat_id is not None
+        }
+
+        return result_map
 
     async def get_active_prescriptions(
         self,
@@ -1154,15 +1171,13 @@ class PostgresInsightRepository:
         )
         await session.execute(stmt)
 
-    async def get_previous_exam_subject_reason_count(
+    async def get_latest_completed_exam(
         self,
         session: AsyncSession,
         *,
         student_id: domain.UserId,
-        catalog_id: domain.CatalogId,
-        reason: domain.ExamReasonKey,
         exclude_exam_id: domain.ExamAnalysisId,
-    ) -> int | None:
+    ) -> CompletedExamRecord | None:
         stmt = (
             sa.select(CompletedExamProjectionModel)
             .where(
@@ -1175,17 +1190,18 @@ class PostgresInsightRepository:
             )
             .limit(1)
         )
-        exam = await session.scalar(stmt)
-        if exam is None:
+        m = await session.scalar(stmt)
+        if m is None:
             return None
 
-        for s in exam.subjects:
-            if str(s.get("subject_id")) == str(catalog_id):
-                reasons: domain.ReasonsCountDict = s.get("reasons_count") or {}
-                val = reasons.get(reason)
-                return val if val is not None else 0
-
-        return None
+        return CompletedExamRecord(
+            exam_analysis_id=m.exam_analysis_id,
+            student_id=m.student_id,
+            exam_title=m.exam_title,
+            exam_date=m.exam_date,
+            subjects=list(m.subjects or []),
+            created_at=m.created_at,
+        )
 
     async def upsert_daily_telemetry(
         self,

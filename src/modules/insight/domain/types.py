@@ -1,5 +1,5 @@
 import datetime as dt
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum, auto
 from typing import Any, Literal, NewType, Protocol, TypedDict
@@ -101,6 +101,7 @@ class TelemetryQuestionMode(StrEnum):
     PRACTICE = auto()
     EDUCATIONAL = auto()
     EXAM = auto()
+    REVIEW = auto()
 
 
 class StudentCadenceAction(StrEnum):
@@ -396,6 +397,14 @@ class ReportContentDict(TypedDict):
     sections: list[ReportSectionDict]
 
 
+class CompletedExamTopicDict(TypedDict):
+    topic_id: str
+    wrong_count: int
+    unanswered_count: int
+    uncertain_correct_count: int
+    reasons_count: ReasonsCountDict
+
+
 class CompletedExamSubjectDict(TypedDict):
     subject_id: str
     score_percentage: float
@@ -404,6 +413,24 @@ class CompletedExamSubjectDict(TypedDict):
     wrong_count: int
     unanswered_count: int
     reasons_count: ReasonsCountDict
+    topics: list[CompletedExamTopicDict]
+
+
+class ExamTopicScoreInput(Protocol):
+    @property
+    def topic_id(self) -> UUID | str: ...
+
+    @property
+    def wrong_count(self) -> int: ...
+
+    @property
+    def unanswered_count(self) -> int: ...
+
+    @property
+    def uncertain_correct_count(self) -> int: ...
+
+    @property
+    def reasons_count(self) -> Mapping[Any, int]: ...
 
 
 class ExamSubjectScoreInput(Protocol):
@@ -427,3 +454,6 @@ class ExamSubjectScoreInput(Protocol):
 
     @property
     def reasons_count(self) -> Mapping[Any, int]: ...
+
+    @property
+    def topics(self) -> Sequence[ExamTopicScoreInput]: ...

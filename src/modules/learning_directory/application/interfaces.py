@@ -20,6 +20,8 @@ class CatalogItemDetails:
     name: str
     subject_name: str | None
     item_type: str
+    course_id: UUID | None = None
+    course_name: str | None = None
 
 
 class CatalogItemLookup(Protocol):
