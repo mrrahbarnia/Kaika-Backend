@@ -1,7 +1,7 @@
 import datetime as dt
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
-from typing import Any
+from typing import Any, TypedDict
 from uuid import UUID
 
 from . import types
@@ -11,6 +11,7 @@ from .patterns import (
     PatternEvaluator,
     is_computational_subject,
 )
+from .tracker import StudentHabitLedger, classify_prescription_outcome
 from .types import AcademicTrack, EvaluatedSignal
 
 GRADE_12_KONKUR_WEIGHTS: dict[tuple[AcademicTrack | None, str], float] = {
@@ -394,6 +395,7 @@ def evaluate_signals(
                 + h.practice_question_minutes
                 + h.educational_question_minutes
                 + h.exam_question_minutes
+                + h.review_question_minutes
             )
             if h is not None
             else 0
@@ -575,6 +577,7 @@ def classify_block_telemetry(
     practice_question_minutes = 0
     educational_question_minutes = 0
     exam_question_minutes = 0
+    review_question_minutes = 0
     question_blocks_executed_count = 0
 
     if block_kind is types.TelemetryBlockKind.QUESTIONS:
@@ -588,7 +591,7 @@ def classify_block_telemetry(
         elif question_mode is types.TelemetryQuestionMode.EXAM:
             exam_question_minutes = duration_minutes
         elif question_mode is types.TelemetryQuestionMode.REVIEW:
-            review_minutes = duration_minutes
+            review_question_minutes = duration_minutes
 
     return types.BlockTelemetryBreakdown(
         study_minutes=study_minutes,
@@ -598,6 +601,7 @@ def classify_block_telemetry(
         practice_question_minutes=practice_question_minutes,
         educational_question_minutes=educational_question_minutes,
         exam_question_minutes=exam_question_minutes,
+        review_question_minutes=review_question_minutes,
         question_blocks_executed_count=question_blocks_executed_count,
     )
 
@@ -672,3 +676,216 @@ def normalize_exam_subjects(
         )
 
     return subjects_data
+
+
+def aggregate_catalog_exam_stats(
+    exam_subjects_batch: Iterable[Iterable[types.CompletedExamSubjectDict]],
+) -> dict[types.CatalogId, types.AggregatedCatalogExamStats]:
+    """Aggregates question volume and reason counts across multiple exams in a period.
+
+    Normalizes subjects and topic-level breakdowns into a unified CatalogId mapping.
+    """
+
+    class _CatalogExamStatsAccumulatorDict(TypedDict):
+        total: int
+        poor_time: int
+        forgotten: int
+
+    accum: dict[types.CatalogId, _CatalogExamStatsAccumulatorDict] = {}
+
+    for subjects in exam_subjects_batch:
+        for s in subjects:
+            try:
+                subject_id = types.CatalogId(UUID(str(s["subject_id"])))
+            except (ValueError, TypeError):
+                subject_id = None
+
+            if subject_id is not None:
+                stats = accum.setdefault(
+                    subject_id,
+                    {"total": 0, "poor_time": 0, "forgotten": 0},
+                )
+                stats["total"] += int(s.get("total_questions", 0))
+                rc = s.get("reasons_count") or {}
+                stats["poor_time"] += int(rc.get("POOR_TIME_MANAGEMENT", 0))
+                stats["forgotten"] += int(rc.get("FORGOTTEN", 0))
+
+            for top in s.get("topics", []):
+                try:
+                    topic_id = types.CatalogId(UUID(str(top["topic_id"])))
+                except (ValueError, TypeError):
+                    topic_id = None
+
+                if topic_id is not None:
+                    t_stats = accum.setdefault(
+                        topic_id,
+                        {"total": 0, "poor_time": 0, "forgotten": 0},
+                    )
+                    t_total = (
+                        int(top.get("wrong_count", 0))
+                        + int(top.get("unanswered_count", 0))
+                        + int(top.get("uncertain_correct_count", 0))
+                    )
+                    t_stats["total"] += t_total
+                    top_rc = top.get("reasons_count") or {}
+                    t_stats["poor_time"] += int(top_rc.get("POOR_TIME_MANAGEMENT", 0))
+                    t_stats["forgotten"] += int(top_rc.get("FORGOTTEN", 0))
+
+    result: dict[types.CatalogId, types.AggregatedCatalogExamStats] = {}
+    for cat_id, data in accum.items():
+        total_q = data["total"]
+        pt = data["poor_time"]
+        fg = data["forgotten"]
+        pt_rate = round(pt / total_q, 4) if total_q > 0 else 0.0
+        fg_rate = round(fg / total_q, 4) if total_q > 0 else 0.0
+        result[cat_id] = types.AggregatedCatalogExamStats(
+            total_questions=total_q,
+            poor_time_count=pt,
+            forgotten_count=fg,
+            poor_time_rate=pt_rate,
+            forgotten_rate=fg_rate,
+        )
+
+    return result
+
+
+def evaluate_period_clinical_outcomes(
+    *,
+    ledger: StudentHabitLedger,
+    current_exams_subjects: Iterable[Iterable[types.CompletedExamSubjectDict]],
+    baseline_exams_subjects: Iterable[Iterable[types.CompletedExamSubjectDict]],
+    anchor_review_minutes_map: Mapping[types.CatalogId, int],
+    evaluated_at: dt.datetime,
+) -> bool:
+    """Evaluates clinical outcomes and pattern resolution across the 14-day cycle.
+
+    Compares the current period's aggregated error rates against the baseline period's rates.
+    For each tested catalog item (subject/topic):
+    - Updates prescription outcome status (IMPROVED if 0 errors, PARTIALLY_IMPROVED if rate decreased, UNRESOLVED otherwise).
+    - Advances pattern consecutive_clean_count if the period has 0 errors for that symptom (2 clean periods = RESOLVED).
+    - Increments ANCHOR_PRE_EXAM_REVIEW progress with deduplicated pre-exam review minutes.
+    """
+    updated = False
+    curr_stats = aggregate_catalog_exam_stats(current_exams_subjects)
+    if not curr_stats:
+        return False
+
+    base_stats = aggregate_catalog_exam_stats(baseline_exams_subjects)
+
+    for cat_id, current in curr_stats.items():
+        baseline = base_stats.get(cat_id)
+        prev_poor_time_count = (
+            baseline["poor_time_count"] if baseline is not None else None
+        )
+        prev_poor_time_rate = (
+            baseline["poor_time_rate"] if baseline is not None else None
+        )
+
+        time_outcome = classify_prescription_outcome(
+            previous_error_count=prev_poor_time_count,
+            current_error_count=current["poor_time_count"],
+            previous_error_rate=prev_poor_time_rate,
+            current_error_rate=current["poor_time_rate"],
+        )
+
+        if ledger.evaluate_prescription_outcome(
+            target_catalog_id=cat_id,
+            prescription_type=types.PrescriptionType.ADD_TIMED_TESTS,
+            outcome_status=time_outcome,
+            at=evaluated_at,
+        ):
+            updated = True
+
+        if ledger.evaluate_prescription_outcome(
+            target_catalog_id=cat_id,
+            prescription_type=types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
+            outcome_status=time_outcome,
+            at=evaluated_at,
+        ):
+            updated = True
+
+        # Clean period check for SPEED_DEFICIT (1 clean count per period with 0 errors)
+        if current["poor_time_count"] == 0:
+            speed_pattern = ledger.patterns.get(
+                (types.PatternType.SPEED_DEFICIT, cat_id)
+            )
+            if (
+                speed_pattern is not None
+                and speed_pattern.status is not types.PatternStatus.RESOLVED
+            ):
+                ledger.record_clean_exam(
+                    pattern_type=types.PatternType.SPEED_DEFICIT,
+                    catalog_id=cat_id,
+                    at=evaluated_at,
+                )
+                updated = True
+        else:
+            if ledger.reset_clean_count(
+                pattern_type=types.PatternType.SPEED_DEFICIT,
+                catalog_id=cat_id,
+            ):
+                updated = True
+
+        prev_forgotten_count = (
+            baseline["forgotten_count"] if baseline is not None else None
+        )
+        prev_forgotten_rate = (
+            baseline["forgotten_rate"] if baseline is not None else None
+        )
+
+        review_outcome = classify_prescription_outcome(
+            previous_error_count=prev_forgotten_count,
+            current_error_count=current["forgotten_count"],
+            previous_error_rate=prev_forgotten_rate,
+            current_error_rate=current["forgotten_rate"],
+        )
+
+        if ledger.evaluate_prescription_outcome(
+            target_catalog_id=cat_id,
+            prescription_type=types.PrescriptionType.INCREASE_REVIEW_DOSAGE,
+            outcome_status=review_outcome,
+            at=evaluated_at,
+        ):
+            updated = True
+
+        # TODO - Same review_outcome passed for both INCREASE_REVIEW_DOSAGE and ANCHOR_PRE_EXAM_REVIEW; But don't you think its wrong?
+        if ledger.evaluate_prescription_outcome(
+            target_catalog_id=cat_id,
+            prescription_type=types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
+            outcome_status=review_outcome,
+            at=evaluated_at,
+        ):
+            updated = True
+
+        # Clean period check for EBBINGHAUS_DECAY (1 clean count per period with 0 errors)
+        if current["forgotten_count"] == 0:
+            ebbinghaus_pattern = ledger.patterns.get(
+                (types.PatternType.EBBINGHAUS_DECAY, cat_id)
+            )
+            if (
+                ebbinghaus_pattern is not None
+                and ebbinghaus_pattern.status is not types.PatternStatus.RESOLVED
+            ):
+                ledger.record_clean_exam(
+                    pattern_type=types.PatternType.EBBINGHAUS_DECAY,
+                    catalog_id=cat_id,
+                    at=evaluated_at,
+                )
+                updated = True
+        else:
+            if ledger.reset_clean_count(
+                pattern_type=types.PatternType.EBBINGHAUS_DECAY,
+                catalog_id=cat_id,
+            ):
+                updated = True
+
+        pre_exam_rev_mins = anchor_review_minutes_map.get(cat_id, 0)
+        if pre_exam_rev_mins > 0 and ledger.increment_prescription_progress(
+            target_catalog_id=cat_id,
+            prescription_type=types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
+            minutes=pre_exam_rev_mins,
+            at=evaluated_at,
+        ):
+            updated = True
+
+    return updated

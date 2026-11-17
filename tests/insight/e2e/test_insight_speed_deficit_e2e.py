@@ -58,8 +58,7 @@ def test_speed_deficit_fallback_claim_lifecycle(
 
     Lifecycle Verification:
     -----------------------
-    - Preview Mode (`claim=False`): Verifies database report status remains `GENERATING` without taking locks.
-    - Worker Claim Mode (`claim=True`): Verifies atomic state transition to `SYNTHESIZING` in PostgreSQL.
+    - Verifies database report status remains `GENERATING` during signal preparation.
     """
     configure_environment(insight_containers)
 
@@ -170,25 +169,22 @@ def test_speed_deficit_fallback_claim_lifecycle(
 
             worker_service = make_worker_service(session_maker, repo, now)
 
-            # 1. Preview mode (claim=False)
-            prepared_preview = await worker_service.prepare_report_signals(
-                report_id, claim=False
-            )
+            prepared = await worker_service.prepare_report_signals(report_id)
 
-            assert prepared_preview.report.id == report_id
-            assert prepared_preview.student_name == "علی"
-            assert set(prepared_preview.exam_titles) == {
+            assert prepared.report.id == report_id
+            assert prepared.student_name == "علی"
+            assert set(prepared.exam_titles) == {
                 "آزمون ماز ۵ مهر",
                 "آزمون قلم‌چی ۱۹ مهر",
             }
-            assert math_catalog_id in prepared_preview.catalog_names
-            subject_name, _ = prepared_preview.catalog_names[math_catalog_id]
+            assert math_catalog_id in prepared.catalog_names
+            subject_name, _ = prepared.catalog_names[math_catalog_id]
             assert "ریاضی" in subject_name
 
-            assert len(prepared_preview.detected_signals) >= 1
+            assert len(prepared.detected_signals) >= 1
             speed_sig = next(
                 s
-                for s in prepared_preview.detected_signals
+                for s in prepared.detected_signals
                 if s.pattern_type is domain.PatternType.SPEED_DEFICIT
             )
             assert speed_sig.category is domain.InsightCategory.BOTTLENECK
@@ -210,10 +206,10 @@ def test_speed_deficit_fallback_claim_lifecycle(
                 "ثبت دقیق گزارش واحدهای تستی در برنامه" in speed_sig.action_text
             )
 
-            assert len(prepared_preview.sections) >= 1
+            assert len(prepared.sections) >= 1
             speed_section = next(
                 s
-                for s in prepared_preview.sections
+                for s in prepared.sections
                 if s.pattern_type is domain.PatternType.SPEED_DEFICIT
             )
             assert speed_section.category is domain.InsightCategory.BOTTLENECK
@@ -234,26 +230,6 @@ def test_speed_deficit_fallback_claim_lifecycle(
                 )
                 assert raw_report is not None
                 assert raw_report.status is domain.InsightReportStatus.GENERATING
-
-            # 2. Claim mode (claim=True)
-            prepared_claimed = await worker_service.prepare_report_signals(
-                report_id, claim=True
-            )
-            assert (
-                prepared_claimed.report.status
-                is domain.InsightReportStatus.SYNTHESIZING
-            )
-
-            async with session_maker.begin() as session:
-                raw_claimed_report = await session.scalar(
-                    sa.select(InsightReportModel).where(
-                        InsightReportModel.id == report_id
-                    )
-                )
-                assert raw_claimed_report is not None
-                assert (
-                    raw_claimed_report.status is domain.InsightReportStatus.SYNTHESIZING
-                )
         finally:
             await engine.dispose()
 
@@ -374,7 +350,7 @@ def test_speed_deficit_foundational_mastery_gate(
 
             worker_service = make_worker_service(session_maker, repo, now)
             prepared = await worker_service.prepare_report_signals(
-                report_id, claim=False
+                report_id
             )
 
             sig = next(
@@ -532,7 +508,7 @@ def test_speed_deficit_tier1_minor_pace_deficit(
 
             worker_service = make_worker_service(session_maker, repo, now)
             prepared = await worker_service.prepare_report_signals(
-                report_id, claim=False
+                report_id
             )
 
             sig = next(
@@ -685,7 +661,7 @@ def test_speed_deficit_tier2_moderate_pace_deficit(
 
             worker_service = make_worker_service(session_maker, repo, now)
             prepared = await worker_service.prepare_report_signals(
-                report_id, claim=False
+                report_id
             )
 
             sig = next(
@@ -840,7 +816,7 @@ def test_speed_deficit_tier3_severe_pace_deficit(
 
             worker_service = make_worker_service(session_maker, repo, now)
             prepared = await worker_service.prepare_report_signals(
-                report_id, claim=False
+                report_id
             )
 
             sig = next(
@@ -996,7 +972,7 @@ def test_speed_deficit_unreported_blocks_encouragement_policy(
 
             worker_service = make_worker_service(session_maker, repo, now)
             prepared = await worker_service.prepare_report_signals(
-                report_id, claim=False
+                report_id
             )
 
             sig = next(
@@ -1192,7 +1168,7 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
 
             worker_service = make_worker_service(session_maker, repo, now)
             prepared = await worker_service.prepare_report_signals(
-                report_id, claim=False
+                report_id
             )
 
             sig = next(

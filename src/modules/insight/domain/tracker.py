@@ -397,13 +397,21 @@ def classify_prescription_compliance(
 
 def classify_prescription_outcome(
     *,
-    previous_error_count: int | None,
+    previous_error_count: int | None = None,
     current_error_count: int,
+    previous_error_rate: float | None = None,
+    current_error_rate: float | None = None,
 ) -> types.OutcomeStatus:
     if current_error_count == 0:
         return types.OutcomeStatus.IMPROVED
 
-    if previous_error_count is not None and current_error_count < previous_error_count:
+    if current_error_rate is not None and previous_error_rate is not None:
+        if current_error_rate < previous_error_rate:
+            return types.OutcomeStatus.PARTIALLY_IMPROVED
+
+    elif (
+        previous_error_count is not None and current_error_count < previous_error_count
+    ):
         return types.OutcomeStatus.PARTIALLY_IMPROVED
 
     return types.OutcomeStatus.UNRESOLVED

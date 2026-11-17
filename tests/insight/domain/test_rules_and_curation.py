@@ -348,6 +348,7 @@ class DummyExamSubjectInput:
     wrong_count: int
     unanswered_count: int
     reasons_count: dict[str, int]
+    topics: tuple[domain.ExamTopicScoreInput, ...] = ()
 
 
 def test_evaluate_student_cadence_tri_state_segmentation() -> None:
@@ -449,6 +450,16 @@ def test_classify_block_telemetry_breakdowns() -> None:
     )
     assert b_exam.exam_question_minutes == 80
     assert b_exam.question_blocks_executed_count == 1
+
+    # 8. Questions with REVIEW mode
+    b_rev_q = domain.classify_block_telemetry(
+        block_kind=domain.TelemetryBlockKind.QUESTIONS,
+        question_mode=domain.TelemetryQuestionMode.REVIEW,
+        duration_minutes=45,
+    )
+    assert b_rev_q.review_question_minutes == 45
+    assert b_rev_q.review_minutes == 0
+    assert b_rev_q.question_blocks_executed_count == 1
 
 
 def test_normalize_exam_subjects_mapping() -> None:

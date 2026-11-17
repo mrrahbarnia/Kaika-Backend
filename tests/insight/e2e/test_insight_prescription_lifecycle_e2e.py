@@ -346,7 +346,7 @@ def test_prescription_becomes_inactive_ignored_on_cycle_expiration_zero_study(
                 )
 
             worker_service = make_worker_service(session_maker, repo, now)
-            await worker_service.prepare_report_signals(report_id, claim=False)
+            await worker_service.prepare_report_signals(report_id)
 
             # Verify the stale prescription transitioned to IGNORED and is inactive
             async with session_maker.begin() as session:
@@ -492,7 +492,7 @@ def test_prescription_becomes_inactive_partially_complied_on_cycle_expiration(
                 )
 
             worker_service = make_worker_service(session_maker, repo, now)
-            await worker_service.prepare_report_signals(report_id, claim=False)
+            await worker_service.prepare_report_signals(report_id)
 
             # Verify the partial prescription transitioned to PARTIALLY_COMPLIED and is inactive
             async with session_maker.begin() as session:

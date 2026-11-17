@@ -285,6 +285,30 @@ def test_prescription_lifecycle_domain_transitions() -> None:
         )
         is domain.OutcomeStatus.UNRESOLVED
     )
+    assert (
+        domain.classify_prescription_outcome(
+            current_error_count=2,
+            previous_error_rate=0.20,
+            current_error_rate=0.10,
+        )
+        is domain.OutcomeStatus.PARTIALLY_IMPROVED
+    )
+    assert (
+        domain.classify_prescription_outcome(
+            current_error_count=2,
+            previous_error_rate=0.10,
+            current_error_rate=0.15,
+        )
+        is domain.OutcomeStatus.UNRESOLVED
+    )
+    assert (
+        domain.classify_prescription_outcome(
+            current_error_count=0,
+            previous_error_rate=0.20,
+            current_error_rate=0.0,
+        )
+        is domain.OutcomeStatus.IMPROVED
+    )
 
     # Case 4: Cancel -> IGNORED
     p3 = domain.StudentPrescription(
@@ -633,3 +657,174 @@ def test_prescription_progress_lock_once_complied_or_ignored() -> None:
 
     prescription.evaluate_outcome(status=domain.OutcomeStatus.UNRESOLVED, at=NOW)
     assert prescription.outcome_status is domain.OutcomeStatus.IMPROVED
+
+
+def test_evaluate_period_clinical_outcomes() -> None:
+    student_id = domain.UserId(uuid4())
+    cat_id = domain.CatalogId(uuid4())
+    report_id = domain.InsightReportId(uuid4())
+    ledger = domain.StudentHabitLedger(
+        id=domain.StudentHabitLedgerId(uuid4()),
+        student_id=student_id,
+    )
+
+    pat = ledger.register_pattern_occurrence(
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    pat.register_occurrence(NOW)
+    assert pat.status is domain.PatternStatus.CONFIRMED
+
+    p_time = ledger.add_prescription(
+        pattern_id=pat.id,
+        report_id=report_id,
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        target_catalog_id=cat_id,
+        target_minutes=60,
+        at=NOW,
+    )
+
+    p_anchor = ledger.add_prescription(
+        pattern_id=pat.id,
+        report_id=report_id,
+        prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
+        target_catalog_id=cat_id,
+        target_minutes=60,
+        at=NOW,
+    )
+
+    baseline_subjects: list[domain.CompletedExamSubjectDict] = [
+        {
+            "subject_id": str(cat_id),
+            "score_percentage": 50.0,
+            "total_questions": 30,
+            "correct_count": 15,
+            "wrong_count": 10,
+            "unanswered_count": 5,
+            "reasons_count": {
+                "POOR_TIME_MANAGEMENT": 6,
+                "FORGOTTEN": 4,
+            },
+            "topics": [],
+        }
+    ]
+
+    current_exam1_subjects: list[domain.CompletedExamSubjectDict] = [
+        {
+            "subject_id": str(cat_id),
+            "score_percentage": 70.0,
+            "total_questions": 30,
+            "correct_count": 21,
+            "wrong_count": 5,
+            "unanswered_count": 4,
+            "reasons_count": {
+                "POOR_TIME_MANAGEMENT": 2,
+                "FORGOTTEN": 1,
+            },
+            "topics": [],
+        }
+    ]
+
+    current_exam2_subjects: list[domain.CompletedExamSubjectDict] = [
+        {
+            "subject_id": str(cat_id),
+            "score_percentage": 75.0,
+            "total_questions": 20,
+            "correct_count": 15,
+            "wrong_count": 3,
+            "unanswered_count": 2,
+            "reasons_count": {
+                "POOR_TIME_MANAGEMENT": 1,
+                "FORGOTTEN": 0,
+            },
+            "topics": [],
+        }
+    ]
+
+    # Baseline rate: 6/30 = 0.20 poor time, 4/30 = 0.1333 forgotten
+    # Current period aggregated: 3/50 = 0.06 poor time, 1/50 = 0.02 forgotten
+    anchor_minutes_map: dict[domain.CatalogId, int] = {cat_id: 45}
+
+    updated = domain.evaluate_period_clinical_outcomes(
+        ledger=ledger,
+        current_exams_subjects=[current_exam1_subjects, current_exam2_subjects],
+        baseline_exams_subjects=[baseline_subjects],
+        anchor_review_minutes_map=anchor_minutes_map,
+        evaluated_at=NOW,
+    )
+
+    assert updated is True
+    # Rate dropped from 0.20 to 0.06 -> PARTIALLY_IMPROVED
+    assert p_time.outcome_status is domain.OutcomeStatus.PARTIALLY_IMPROVED
+    # Anchor prescription got 45 minutes of progress
+    assert p_anchor.current_completed_minutes == 45
+    # Since poor_time errors were > 0 (3 errors total), clean count was reset
+    assert pat.consecutive_clean_count == 0
+
+
+def test_evaluate_period_clean_resolution() -> None:
+    student_id = domain.UserId(uuid4())
+    cat_id = domain.CatalogId(uuid4())
+    report_id = domain.InsightReportId(uuid4())
+    ledger = domain.StudentHabitLedger(
+        id=domain.StudentHabitLedgerId(uuid4()),
+        student_id=student_id,
+    )
+
+    pat = ledger.register_pattern_occurrence(
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    pat.register_occurrence(NOW)
+
+    p_time = ledger.add_prescription(
+        pattern_id=pat.id,
+        report_id=report_id,
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        target_catalog_id=cat_id,
+        target_minutes=60,
+        at=NOW,
+    )
+
+    clean_subjects: list[domain.CompletedExamSubjectDict] = [
+        {
+            "subject_id": str(cat_id),
+            "score_percentage": 90.0,
+            "total_questions": 30,
+            "correct_count": 27,
+            "wrong_count": 3,
+            "unanswered_count": 0,
+            "reasons_count": {
+                "POOR_TIME_MANAGEMENT": 0,
+            },
+            "topics": [],
+        }
+    ]
+
+    empty_anchor: dict[domain.CatalogId, int] = {}
+
+    # Period 1: Clean (0 poor time errors)
+    domain.evaluate_period_clinical_outcomes(
+        ledger=ledger,
+        current_exams_subjects=[clean_subjects],
+        baseline_exams_subjects=[],
+        anchor_review_minutes_map=empty_anchor,
+        evaluated_at=NOW,
+    )
+    assert p_time.outcome_status is domain.OutcomeStatus.IMPROVED
+    assert pat.consecutive_clean_count == 1
+    assert pat.status is domain.PatternStatus.CONFIRMED
+
+    # Period 2: Clean again (0 poor time errors) -> 2 clean periods resolves pattern!
+    domain.evaluate_period_clinical_outcomes(
+        ledger=ledger,
+        current_exams_subjects=[clean_subjects],
+        baseline_exams_subjects=[],
+        anchor_review_minutes_map=empty_anchor,
+        evaluated_at=NOW,
+    )
+    resolved_pat = ledger.patterns[(domain.PatternType.SPEED_DEFICIT, cat_id)]
+    assert resolved_pat.consecutive_clean_count == 2
+    assert resolved_pat.status is domain.PatternStatus.RESOLVED

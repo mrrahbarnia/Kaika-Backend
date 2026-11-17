@@ -53,6 +53,7 @@ class QuestionReason(StrEnum):
     STRESS_OR_ANXIETY = auto()
     DISTRACTION_OR_LOW_FOCUS = auto()
     POOR_PHYSICAL_CONDITION = auto()
+    COGNITIVE_FATIGUE = auto()
 
     @property
     def category(self) -> ReasonCategory:
@@ -81,6 +82,9 @@ REASON_TO_CATEGORY: dict[QuestionReason, ReasonCategory] = {
         ReasonCategory.PHYSICAL_PSYCHOLOGICAL_ENVIRONMENTAL
     ),
     QuestionReason.POOR_PHYSICAL_CONDITION: (
+        ReasonCategory.PHYSICAL_PSYCHOLOGICAL_ENVIRONMENTAL
+    ),
+    QuestionReason.COGNITIVE_FATIGUE: (
         ReasonCategory.PHYSICAL_PSYCHOLOGICAL_ENVIRONMENTAL
     ),
 }

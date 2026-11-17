@@ -2,7 +2,7 @@ import datetime as dt
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum, auto
-from typing import Any, Literal, NewType, Protocol, TypedDict
+from typing import Any, Literal, NewType, NotRequired, Protocol, TypedDict
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -119,6 +119,7 @@ class BlockTelemetryBreakdown:
     practice_question_minutes: int
     educational_question_minutes: int
     exam_question_minutes: int
+    review_question_minutes: int = 0
     question_blocks_executed_count: int
 
 
@@ -135,6 +136,7 @@ class HabitTelemetrySnapshot:
     practice_question_minutes: int
     educational_question_minutes: int = 0
     exam_question_minutes: int = 0
+    review_question_minutes: int = 0
     question_blocks_executed_count: int = 0
     pre_exam_review_minutes: int = 0
     daily_review_minutes: Mapping[dt.date, int] = field(
@@ -413,7 +415,7 @@ class CompletedExamSubjectDict(TypedDict):
     wrong_count: int
     unanswered_count: int
     reasons_count: ReasonsCountDict
-    topics: list[CompletedExamTopicDict]
+    topics: NotRequired[list[CompletedExamTopicDict]]
 
 
 class ExamTopicScoreInput(Protocol):
@@ -457,3 +459,11 @@ class ExamSubjectScoreInput(Protocol):
 
     @property
     def topics(self) -> Sequence[ExamTopicScoreInput]: ...
+
+
+class AggregatedCatalogExamStats(TypedDict):
+    total_questions: int
+    poor_time_count: int
+    forgotten_count: int
+    poor_time_rate: float
+    forgotten_rate: float

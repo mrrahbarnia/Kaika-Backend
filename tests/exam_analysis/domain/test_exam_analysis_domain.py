@@ -329,6 +329,10 @@ def test_question_reason_category_mapping() -> None:
         domain.QuestionReason.POOR_PHYSICAL_CONDITION.category
         is domain.ReasonCategory.PHYSICAL_PSYCHOLOGICAL_ENVIRONMENTAL
     )
+    assert (
+        domain.QuestionReason.COGNITIVE_FATIGUE.category
+        is domain.ReasonCategory.PHYSICAL_PSYCHOLOGICAL_ENVIRONMENTAL
+    )
 
 
 # ---------------------------------------------------------------------------

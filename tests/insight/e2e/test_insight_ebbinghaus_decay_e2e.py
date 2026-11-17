@@ -61,8 +61,7 @@ def test_ebbinghaus_decay_severe_deficit_claim_lifecycle(
 
     Lifecycle Verification:
     -----------------------
-    - Preview Mode (`claim=False`): Verifies database report status remains `GENERATING` without taking locks.
-    - Worker Claim Mode (`claim=True`): Verifies atomic state transition to `SYNTHESIZING` in PostgreSQL.
+    - Verifies database report status remains `GENERATING` during signal preparation.
     """
     configure_environment(insight_containers)
 
@@ -173,22 +172,19 @@ def test_ebbinghaus_decay_severe_deficit_claim_lifecycle(
 
             worker_service = make_worker_service(session_maker, repo, now)
 
-            # 1. Preview mode (claim=False)
-            prepared_preview = await worker_service.prepare_report_signals(
-                report_id, claim=False
-            )
+            prepared = await worker_service.prepare_report_signals(report_id)
 
-            assert prepared_preview.report.id == report_id
-            assert prepared_preview.student_name == "علی"
-            assert set(prepared_preview.exam_titles) == {
+            assert prepared.report.id == report_id
+            assert prepared.student_name == "علی"
+            assert set(prepared.exam_titles) == {
                 "آزمون ماز ۵ مهر",
                 "آزمون قلم‌چی ۱۹ مهر",
             }
-            assert math_catalog_id in prepared_preview.catalog_names
+            assert math_catalog_id in prepared.catalog_names
 
             ebbinghaus_sig = next(
                 s
-                for s in prepared_preview.detected_signals
+                for s in prepared.detected_signals
                 if s.pattern_type is domain.PatternType.EBBINGHAUS_DECAY
             )
             assert ebbinghaus_sig.category is domain.InsightCategory.BOTTLENECK
@@ -228,10 +224,10 @@ def test_ebbinghaus_decay_severe_deficit_claim_lifecycle(
             assert ebbinghaus_sig.chart.student_value == 15.0
             assert ebbinghaus_sig.chart.recommended_value == 30.0
 
-            assert len(prepared_preview.sections) >= 1
+            assert len(prepared.sections) >= 1
             ebbinghaus_section = next(
                 s
-                for s in prepared_preview.sections
+                for s in prepared.sections
                 if s.pattern_type is domain.PatternType.EBBINGHAUS_DECAY
             )
             assert ebbinghaus_section.category is domain.InsightCategory.BOTTLENECK
@@ -252,27 +248,6 @@ def test_ebbinghaus_decay_severe_deficit_claim_lifecycle(
                 )
                 assert raw_report is not None
                 assert raw_report.status is domain.InsightReportStatus.GENERATING
-
-            # 2. Claim mode (claim=True)
-            prepared_claimed = await worker_service.prepare_report_signals(
-                report_id, claim=True
-            )
-            assert (
-                prepared_claimed.report.status
-                is domain.InsightReportStatus.SYNTHESIZING
-            )
-
-            async with session_maker.begin() as session:
-                raw_claimed_report = await session.scalar(
-                    sa.select(InsightReportModel).where(
-                        InsightReportModel.id == report_id
-                    )
-                )
-                assert raw_claimed_report is not None
-                assert (
-                    raw_claimed_report.status
-                    is domain.InsightReportStatus.SYNTHESIZING
-                )
         finally:
             await engine.dispose()
 
@@ -412,7 +387,7 @@ def test_ebbinghaus_decay_premature_review_temporal_decay(
 
             worker_service = make_worker_service(session_maker, repo, now)
             prepared = await worker_service.prepare_report_signals(
-                report_id, claim=False
+                report_id
             )
 
             sig = next(
@@ -587,7 +562,7 @@ def test_ebbinghaus_decay_passive_review_competence_illusion(
 
             worker_service = make_worker_service(session_maker, repo, now)
             prepared = await worker_service.prepare_report_signals(
-                report_id, claim=False
+                report_id
             )
 
             sig = next(
@@ -775,7 +750,7 @@ def test_ebbinghaus_decay_discipline_specific_action_texts(
 
             worker_service = make_worker_service(session_maker, repo, now)
             prepared = await worker_service.prepare_report_signals(
-                report_id, claim=False
+                report_id
             )
 
             # Computational verification (Mathematics)
@@ -940,7 +915,7 @@ def test_ebbinghaus_decay_multi_exam_timeline_independent_windows(
 
             worker_service = make_worker_service(session_maker, repo, now)
             prepared = await worker_service.prepare_report_signals(
-                report_id, claim=False
+                report_id
             )
 
             sig = next(
@@ -1072,7 +1047,7 @@ def test_ebbinghaus_decay_two_week_variance_handling(
 
             worker_service = make_worker_service(session_maker, repo, now)
             prepared = await worker_service.prepare_report_signals(
-                report_id, claim=False
+                report_id
             )
 
             sig = next(
@@ -1193,7 +1168,7 @@ def test_ebbinghaus_decay_dominant_mistake_gate_non_trigger(
 
             worker_service = make_worker_service(session_maker, repo, now)
             prepared = await worker_service.prepare_report_signals(
-                report_id, claim=False
+                report_id
             )
 
             # EBBINGHAUS_DECAY should be suppressed by the dominant mistake gate

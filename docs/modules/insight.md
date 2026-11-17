@@ -76,7 +76,7 @@ Insight translates foreign identifiers from other contexts at its boundaries and
 - `status`: Lifecycle state of the pattern (`PatternStatus`):
   - `EMERGING`: Detected once in recent history.
   - `CONFIRMED`: Detected multiple times across the student's lifetime exam history.
-  - `RESOLVED`: Cured by the student; not detected in recent exams following compliance (2 consecutive clean exams).
+  - `RESOLVED`: Cured by the student; not detected across 2 consecutive clean 14-day periods (0 errors in the subject with $\ge 1$ completed exam).
   - `DISMISSED`: Dismissed by counselor intervention.
   - *Relapse Reactivation:* If a previously `RESOLVED` pattern is re-detected in a subsequent exam, the master tracker preserves its stable identity (`PatternTrackerId`), reactivates to `CONFIRMED`, increments cumulative lifetime `occurrences_count`, and resets `resolved_at` to `None`.
 - `occurrences_count`: Total lifetime detections of this pattern for this subject.
@@ -102,10 +102,11 @@ Insight translates foreign identifiers from other contexts at its boundaries and
   - `COMPLIED`: Student executed $\ge 90\%$ of the prescribed target minutes (`completed_minutes * 10 >= target_minutes * 9`) in the observation window.
   - `PARTIALLY_COMPLIED`: Student engaged and logged practice toward the prescription but completed $< 90\%$ of the prescribed dosage.
   - `IGNORED`: Student logged 0 practice minutes toward the prescription.
-- `outcome_status`: Measured impact state (`OutcomeStatus`):
-  - `PENDING`: Awaiting the next exam analysis covering this subject.
-  - `IMPROVED`: Next exam demonstrated measurable reduction or elimination of the error.
-  - `UNRESOLVED`: Error persisted in the next exam.
+- `outcome_status`: Measured impact state (`OutcomeStatus`), evaluated at the close of the 14-day cycle against the preceding 14-day baseline rate across all exams in the period:
+  - `PENDING`: Awaiting the 14-day cycle close and evaluation of completed exams.
+  - `IMPROVED`: Aggregated errors for this symptom across the period dropped to 0.
+  - `PARTIALLY_IMPROVED`: Aggregated error rate across the period decreased compared to the baseline period rate (`current_error_rate < previous_error_rate`).
+  - `UNRESOLVED`: Error rate persisted or increased compared to the baseline period.
 
 ---
 
@@ -261,15 +262,16 @@ Pre-aggregates daily subject-level study time and question counts:
 - `catalog_id`: `UUID NULLABLE` (`NULL` represents uncategorized/free study sessions)
 - `planned_minutes`: `INTEGER DEFAULT 0`
 - `actual_minutes`: `INTEGER DEFAULT 0`
+- `unplanned_minutes`: `INTEGER DEFAULT 0`
+- `study_minutes`: `INTEGER DEFAULT 0`
+- `review_minutes`: `INTEGER DEFAULT 0`
+- `video_minutes`: `INTEGER DEFAULT 0`
 - `timed_question_minutes`: `INTEGER DEFAULT 0`
 - `practice_question_minutes`: `INTEGER DEFAULT 0`
-- `review_minutes`: `INTEGER DEFAULT 0`
-- `study_minutes`: `INTEGER DEFAULT 0`
-- `video_minutes`: `INTEGER DEFAULT 0`
-- `questions_attempted_count`: `INTEGER DEFAULT 0`
-- `questions_correct_count`: `INTEGER DEFAULT 0`
-- `questions_wrong_count`: `INTEGER DEFAULT 0`
-- `questions_unanswered_count`: `INTEGER DEFAULT 0`
+- `educational_question_minutes`: `INTEGER DEFAULT 0`
+- `exam_question_minutes`: `INTEGER DEFAULT 0`
+- `review_question_minutes`: `INTEGER DEFAULT 0`
+- `question_blocks_executed_count`: `INTEGER DEFAULT 0`
 - Unique constraint: `UNIQUE NULLS NOT DISTINCT (student_id, date, catalog_id)`
 
 ### Table: `plan_block_projections`

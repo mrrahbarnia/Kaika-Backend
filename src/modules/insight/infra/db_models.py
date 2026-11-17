@@ -253,6 +253,7 @@ class DailyTelemetryModel(BaseModel):
         sa.Integer, default=0
     )
     exam_question_minutes: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
+    review_question_minutes: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
     question_blocks_executed_count: so.Mapped[int] = so.mapped_column(
         sa.Integer, default=0
     )

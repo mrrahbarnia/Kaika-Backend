@@ -301,20 +301,14 @@ class InsightWorkerService:
     async def prepare_report_signals(
         self,
         report_id: domain.InsightReportId,
-        *,
-        claim: bool = False,
     ) -> models.PreparedReportSignals:
         now = self._clock()
 
-        # --- Phase 1: Read & Claim Transaction (< 5ms) ---
+        # --- Phase 1: Read Transaction (< 5ms) ---
         async with self._session_maker.begin() as session:
             report = await self._repo.get_by_id(session, id=report_id)
             if report is None:
                 raise errors.ReportNotFound()
-
-            if claim:
-                report.begin_synthesizing(now)
-                await self._repo.update_report(session, report=report)
 
             # Hydrate completed exams to get their dates and titles for contextual narratives
             exam_records = await self._repo.get_completed_exams_by_ids(
@@ -359,7 +353,45 @@ class InsightWorkerService:
             stale_prescriptions = ledger.close_expired_prescriptions_before(
                 cutoff_at=cutoff_at,
             )
-            if stale_prescriptions:
+
+            # Evaluate period-level clinical outcomes and pattern clean counts
+            baseline_exam_records = (
+                await self._repo.get_preceding_period_completed_exams(
+                    session,
+                    student_id=report.student_id,
+                    period_start_date=report.period_start_date,
+                )
+            )
+
+            anchor_catalog_ids: list[domain.CatalogId] = [
+                p.target_catalog_id
+                for p in ledger.prescriptions
+                if p.prescription_type is domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
+                and p.compliance_status is domain.ComplianceStatus.PENDING
+            ]
+            exam_dates = tuple(e.exam_date for e in exam_records)
+            dedup_anchor_review_map: dict[domain.CatalogId, int] = {}
+            if anchor_catalog_ids and exam_dates:
+                dedup_anchor_review_map = (
+                    await self._repo.get_deduplicated_pre_exam_review_minutes_map(
+                        session,
+                        student_id=report.student_id,
+                        catalog_ids=anchor_catalog_ids,
+                        exam_dates=exam_dates,
+                        window_days=3,
+                    )
+                )
+
+            current_subjects_batches = [e.subjects for e in exam_records]
+            baseline_subjects_batches = [e.subjects for e in baseline_exam_records]
+            outcomes_evaluated = domain.evaluate_period_clinical_outcomes(
+                ledger=ledger,
+                current_exams_subjects=current_subjects_batches,
+                baseline_exams_subjects=baseline_subjects_batches,
+                anchor_review_minutes_map=dedup_anchor_review_map,
+                evaluated_at=now,
+            )
+            if stale_prescriptions or outcomes_evaluated:
                 await self._repo.save_habit_ledger(session, ledger=ledger)
 
             pending_prescriptions_by_catalog: dict[
@@ -478,7 +510,7 @@ class InsightWorkerService:
     ) -> None:
         now = self._clock()
 
-        prepared = await self.prepare_report_signals(command.report_id, claim=True)
+        prepared = await self.prepare_report_signals(command.report_id)
 
         # Build prompt and call narrative synthesizer (Zero DB connections held)
         user_prompt = prompt_builder.build_narrative_user_prompt(
