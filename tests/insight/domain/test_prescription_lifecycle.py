@@ -1,6 +1,6 @@
 """Tests for StudentPrescription lifecycle, compliance tracking, and pattern resolution."""
 
-from datetime import timedelta
+from datetime import date, timedelta
 from uuid import uuid4
 
 import pytest
@@ -744,13 +744,19 @@ def test_evaluate_period_clinical_outcomes() -> None:
 
     # Baseline rate: 6/30 = 0.20 poor time, 4/30 = 0.1333 forgotten
     # Current period aggregated: 3/50 = 0.06 poor time, 1/50 = 0.02 forgotten
-    anchor_minutes_map: dict[domain.CatalogId, int] = {cat_id: 45}
+    exam_date = date(2026, 11, 14)
+    anchor_minutes_by_date: dict[date, dict[domain.CatalogId, int]] = {
+        exam_date: {cat_id: 45}
+    }
 
     updated = domain.evaluate_period_clinical_outcomes(
         ledger=ledger,
-        current_exams_subjects=[current_exam1_subjects, current_exam2_subjects],
+        current_exams=[
+            (exam_date, current_exam1_subjects),
+            (exam_date, current_exam2_subjects),
+        ],
         baseline_exams_subjects=[baseline_subjects],
-        anchor_review_minutes_map=anchor_minutes_map,
+        anchor_review_minutes_by_date=anchor_minutes_by_date,
         evaluated_at=NOW,
     )
 
@@ -759,6 +765,8 @@ def test_evaluate_period_clinical_outcomes() -> None:
     assert p_time.outcome_status is domain.OutcomeStatus.PARTIALLY_IMPROVED
     # Anchor prescription got 45 minutes of progress
     assert p_anchor.current_completed_minutes == 45
+    assert p_anchor.compliance_status is domain.ComplianceStatus.PENDING
+    assert p_anchor.outcome_status is domain.OutcomeStatus.PENDING
     # Since poor_time errors were > 0 (3 errors total), clean count was reset
     assert pat.consecutive_clean_count == 0
 
@@ -803,14 +811,15 @@ def test_evaluate_period_clean_resolution() -> None:
         }
     ]
 
-    empty_anchor: dict[domain.CatalogId, int] = {}
+    exam_date = date(2026, 11, 14)
+    empty_anchor: dict[date, dict[domain.CatalogId, int]] = {}
 
     # Period 1: Clean (0 poor time errors)
     domain.evaluate_period_clinical_outcomes(
         ledger=ledger,
-        current_exams_subjects=[clean_subjects],
+        current_exams=[(exam_date, clean_subjects)],
         baseline_exams_subjects=[],
-        anchor_review_minutes_map=empty_anchor,
+        anchor_review_minutes_by_date=empty_anchor,
         evaluated_at=NOW,
     )
     assert p_time.outcome_status is domain.OutcomeStatus.IMPROVED
@@ -820,11 +829,385 @@ def test_evaluate_period_clean_resolution() -> None:
     # Period 2: Clean again (0 poor time errors) -> 2 clean periods resolves pattern!
     domain.evaluate_period_clinical_outcomes(
         ledger=ledger,
-        current_exams_subjects=[clean_subjects],
+        current_exams=[(exam_date, clean_subjects)],
         baseline_exams_subjects=[],
-        anchor_review_minutes_map=empty_anchor,
+        anchor_review_minutes_by_date=empty_anchor,
         evaluated_at=NOW,
     )
     resolved_pat = ledger.patterns[(domain.PatternType.SPEED_DEFICIT, cat_id)]
     assert resolved_pat.consecutive_clean_count == 2
     assert resolved_pat.status is domain.PatternStatus.RESOLVED
+
+
+def test_evaluate_period_anchor_pre_exam_review_multi_exam_clamped_averaging() -> None:
+    student_id = domain.UserId(uuid4())
+    cat_id = domain.CatalogId(uuid4())
+    report_id = domain.InsightReportId(uuid4())
+    ledger = domain.StudentHabitLedger(
+        id=domain.StudentHabitLedgerId(uuid4()),
+        student_id=student_id,
+    )
+
+    pat = ledger.register_pattern_occurrence(
+        pattern_type=domain.PatternType.EBBINGHAUS_DECAY,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    pat.register_occurrence(NOW)
+
+    p_anchor = ledger.add_prescription(
+        pattern_id=pat.id,
+        report_id=report_id,
+        prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
+        target_catalog_id=cat_id,
+        target_minutes=60,
+        at=NOW,
+    )
+
+    wed_date = date(2026, 11, 12)
+    fri_date = date(2026, 11, 14)
+
+    wed_subjects: list[domain.CompletedExamSubjectDict] = [
+        {
+            "subject_id": str(cat_id),
+            "score_percentage": 70.0,
+            "total_questions": 20,
+            "correct_count": 14,
+            "wrong_count": 4,
+            "unanswered_count": 2,
+            "reasons_count": {
+                "FORGOTTEN": 0,
+            },
+            "topics": [],
+        }
+    ]
+    fri_subjects: list[domain.CompletedExamSubjectDict] = [
+        {
+            "subject_id": str(cat_id),
+            "score_percentage": 75.0,
+            "total_questions": 20,
+            "correct_count": 15,
+            "wrong_count": 3,
+            "unanswered_count": 2,
+            "reasons_count": {
+                "FORGOTTEN": 0,
+            },
+            "topics": [],
+        }
+    ]
+
+    baseline_subjects: list[domain.CompletedExamSubjectDict] = [
+        {
+            "subject_id": str(cat_id),
+            "score_percentage": 50.0,
+            "total_questions": 20,
+            "correct_count": 10,
+            "wrong_count": 8,
+            "unanswered_count": 2,
+            "reasons_count": {
+                "FORGOTTEN": 5,
+            },
+            "topics": [],
+        }
+    ]
+
+    # Student did 80m before Wed (clamped to 60) and 20m before Fri (clamped to 20).
+    # Clamped average = (60 + 20) / 2 = 40 minutes.
+    anchor_by_date: dict[date, dict[domain.CatalogId, int]] = {
+        wed_date: {cat_id: 80},
+        fri_date: {cat_id: 20},
+    }
+
+    current_exams: list[tuple[date, list[domain.CompletedExamSubjectDict]]] = [
+        (wed_date, wed_subjects),
+        (fri_date, fri_subjects),
+    ]
+
+    updated = domain.evaluate_period_clinical_outcomes(
+        ledger=ledger,
+        current_exams=current_exams,
+        baseline_exams_subjects=[baseline_subjects],
+        anchor_review_minutes_by_date=anchor_by_date,
+        evaluated_at=NOW,
+    )
+
+    assert updated is True
+    # Clamped average of (min(80, 60) + min(20, 60)) / 2 = (60 + 20) / 2 = 40 mins
+    assert p_anchor.current_completed_minutes == 40
+    # Under target 60 -> PENDING compliance
+    assert p_anchor.compliance_status is domain.ComplianceStatus.PENDING
+    # Even though forgotten errors dropped to 0, outcome is NOT IMPROVED because student did not comply
+    assert p_anchor.outcome_status is domain.OutcomeStatus.PENDING
+
+
+def test_evaluate_period_anchor_pre_exam_review_compliance_gated_improvement() -> None:
+    student_id = domain.UserId(uuid4())
+    cat_id = domain.CatalogId(uuid4())
+    report_id = domain.InsightReportId(uuid4())
+    ledger = domain.StudentHabitLedger(
+        id=domain.StudentHabitLedgerId(uuid4()),
+        student_id=student_id,
+    )
+
+    pat = ledger.register_pattern_occurrence(
+        pattern_type=domain.PatternType.EBBINGHAUS_DECAY,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    pat.register_occurrence(NOW)
+
+    p_anchor = ledger.add_prescription(
+        pattern_id=pat.id,
+        report_id=report_id,
+        prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
+        target_catalog_id=cat_id,
+        target_minutes=60,
+        at=NOW,
+    )
+
+    wed_date = date(2026, 11, 12)
+    fri_date = date(2026, 11, 14)
+
+    wed_subjects: list[domain.CompletedExamSubjectDict] = [
+        {
+            "subject_id": str(cat_id),
+            "score_percentage": 80.0,
+            "total_questions": 20,
+            "correct_count": 16,
+            "wrong_count": 2,
+            "unanswered_count": 2,
+            "reasons_count": {
+                "FORGOTTEN": 0,
+            },
+            "topics": [],
+        }
+    ]
+    fri_subjects: list[domain.CompletedExamSubjectDict] = [
+        {
+            "subject_id": str(cat_id),
+            "score_percentage": 85.0,
+            "total_questions": 20,
+            "correct_count": 17,
+            "wrong_count": 2,
+            "unanswered_count": 1,
+            "reasons_count": {
+                "FORGOTTEN": 0,
+            },
+            "topics": [],
+        }
+    ]
+
+    baseline_subjects: list[domain.CompletedExamSubjectDict] = [
+        {
+            "subject_id": str(cat_id),
+            "score_percentage": 50.0,
+            "total_questions": 20,
+            "correct_count": 10,
+            "wrong_count": 8,
+            "unanswered_count": 2,
+            "reasons_count": {
+                "FORGOTTEN": 4,
+            },
+            "topics": [],
+        }
+    ]
+
+    # Student achieved 60m+ before Wed and 60m+ before Fri
+    # Clamped average = (60 + 60) / 2 = 60 minutes.
+    anchor_by_date: dict[date, dict[domain.CatalogId, int]] = {
+        wed_date: {cat_id: 70},
+        fri_date: {cat_id: 60},
+    }
+
+    current_exams: list[tuple[date, list[domain.CompletedExamSubjectDict]]] = [
+        (wed_date, wed_subjects),
+        (fri_date, fri_subjects),
+    ]
+
+    updated = domain.evaluate_period_clinical_outcomes(
+        ledger=ledger,
+        current_exams=current_exams,
+        baseline_exams_subjects=[baseline_subjects],
+        anchor_review_minutes_by_date=anchor_by_date,
+        evaluated_at=NOW,
+    )
+
+    assert updated is True
+    assert p_anchor.current_completed_minutes == 60
+    assert p_anchor.compliance_status is domain.ComplianceStatus.COMPLIED
+    # Because student complied AND forgotten errors reached 0 -> IMPROVED!
+    assert p_anchor.outcome_status is domain.OutcomeStatus.IMPROVED
+
+
+def test_evaluate_period_anchor_pre_exam_review_non_compliance_unresolved_errors() -> None:
+    student_id = domain.UserId(uuid4())
+    cat_id = domain.CatalogId(uuid4())
+    report_id = domain.InsightReportId(uuid4())
+    ledger = domain.StudentHabitLedger(
+        id=domain.StudentHabitLedgerId(uuid4()),
+        student_id=student_id,
+    )
+
+    pat = ledger.register_pattern_occurrence(
+        pattern_type=domain.PatternType.EBBINGHAUS_DECAY,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    pat.register_occurrence(NOW)
+
+    p_anchor = ledger.add_prescription(
+        pattern_id=pat.id,
+        report_id=report_id,
+        prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
+        target_catalog_id=cat_id,
+        target_minutes=60,
+        at=NOW,
+    )
+
+    exam_date = date(2026, 11, 14)
+    current_subjects: list[domain.CompletedExamSubjectDict] = [
+        {
+            "subject_id": str(cat_id),
+            "score_percentage": 50.0,
+            "total_questions": 20,
+            "correct_count": 10,
+            "wrong_count": 8,
+            "unanswered_count": 2,
+            "reasons_count": {
+                "FORGOTTEN": 5,
+            },
+            "topics": [],
+        }
+    ]
+
+    baseline_subjects: list[domain.CompletedExamSubjectDict] = [
+        {
+            "subject_id": str(cat_id),
+            "score_percentage": 50.0,
+            "total_questions": 20,
+            "correct_count": 10,
+            "wrong_count": 8,
+            "unanswered_count": 2,
+            "reasons_count": {
+                "FORGOTTEN": 4,
+            },
+            "topics": [],
+        }
+    ]
+
+    # Student did only 10m review
+    anchor_by_date: dict[date, dict[domain.CatalogId, int]] = {
+        exam_date: {cat_id: 10},
+    }
+
+    current_exams: list[tuple[date, list[domain.CompletedExamSubjectDict]]] = [
+        (exam_date, current_subjects),
+    ]
+
+    domain.evaluate_period_clinical_outcomes(
+        ledger=ledger,
+        current_exams=current_exams,
+        baseline_exams_subjects=[baseline_subjects],
+        anchor_review_minutes_by_date=anchor_by_date,
+        evaluated_at=NOW,
+    )
+
+    assert p_anchor.current_completed_minutes == 10
+    assert p_anchor.compliance_status is domain.ComplianceStatus.PENDING
+    # Student failed to comply AND forgotten error rate worsened (5/20 vs 4/20) -> UNRESOLVED
+    assert p_anchor.outcome_status is domain.OutcomeStatus.UNRESOLVED
+
+
+def test_evaluate_period_anchor_pre_exam_review_same_day_exams() -> None:
+    student_id = domain.UserId(uuid4())
+    cat_id = domain.CatalogId(uuid4())
+    report_id = domain.InsightReportId(uuid4())
+    ledger = domain.StudentHabitLedger(
+        id=domain.StudentHabitLedgerId(uuid4()),
+        student_id=student_id,
+    )
+
+    pat = ledger.register_pattern_occurrence(
+        pattern_type=domain.PatternType.EBBINGHAUS_DECAY,
+        catalog_id=cat_id,
+        at=NOW,
+    )
+    pat.register_occurrence(NOW)
+
+    p_anchor = ledger.add_prescription(
+        pattern_id=pat.id,
+        report_id=report_id,
+        prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
+        target_catalog_id=cat_id,
+        target_minutes=60,
+        at=NOW,
+    )
+
+    exam_date = date(2026, 11, 14)
+    # Two exams on the same day (e.g. morning and afternoon)
+    exam1_subjects: list[domain.CompletedExamSubjectDict] = [
+        {
+            "subject_id": str(cat_id),
+            "score_percentage": 75.0,
+            "total_questions": 20,
+            "correct_count": 15,
+            "wrong_count": 3,
+            "unanswered_count": 2,
+            "reasons_count": {
+                "FORGOTTEN": 0,
+            },
+            "topics": [],
+        }
+    ]
+    exam2_subjects: list[domain.CompletedExamSubjectDict] = [
+        {
+            "subject_id": str(cat_id),
+            "score_percentage": 80.0,
+            "total_questions": 20,
+            "correct_count": 16,
+            "wrong_count": 2,
+            "unanswered_count": 2,
+            "reasons_count": {
+                "FORGOTTEN": 0,
+            },
+            "topics": [],
+        }
+    ]
+
+    baseline_subjects: list[domain.CompletedExamSubjectDict] = [
+        {
+            "subject_id": str(cat_id),
+            "score_percentage": 50.0,
+            "total_questions": 20,
+            "correct_count": 10,
+            "wrong_count": 8,
+            "unanswered_count": 2,
+            "reasons_count": {
+                "FORGOTTEN": 3,
+            },
+            "topics": [],
+        }
+    ]
+
+    # Pre-exam review for that day: 60 minutes
+    anchor_by_date: dict[date, dict[domain.CatalogId, int]] = {
+        exam_date: {cat_id: 60},
+    }
+
+    current_exams: list[tuple[date, list[domain.CompletedExamSubjectDict]]] = [
+        (exam_date, exam1_subjects),
+        (exam_date, exam2_subjects),
+    ]
+
+    domain.evaluate_period_clinical_outcomes(
+        ledger=ledger,
+        current_exams=current_exams,
+        baseline_exams_subjects=[baseline_subjects],
+        anchor_review_minutes_by_date=anchor_by_date,
+        evaluated_at=NOW,
+    )
+
+    # Both exams occurred on the same date, so both look up exam_date -> [min(60, 60), min(60, 60)] -> average = 60
+    assert p_anchor.current_completed_minutes == 60
+    assert p_anchor.compliance_status is domain.ComplianceStatus.COMPLIED
+    assert p_anchor.outcome_status is domain.OutcomeStatus.IMPROVED

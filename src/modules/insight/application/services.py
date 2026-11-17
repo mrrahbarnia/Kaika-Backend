@@ -2,7 +2,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from contextlib import suppress
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -370,10 +370,10 @@ class InsightWorkerService:
                 and p.compliance_status is domain.ComplianceStatus.PENDING
             ]
             exam_dates = tuple(e.exam_date for e in exam_records)
-            dedup_anchor_review_map: dict[domain.CatalogId, int] = {}
+            anchor_review_by_date: dict[date, dict[domain.CatalogId, int]] = {}
             if anchor_catalog_ids and exam_dates:
-                dedup_anchor_review_map = (
-                    await self._repo.get_deduplicated_pre_exam_review_minutes_map(
+                anchor_review_by_date = (
+                    await self._repo.get_pre_exam_review_minutes_by_date_map(
                         session,
                         student_id=report.student_id,
                         catalog_ids=anchor_catalog_ids,
@@ -382,13 +382,13 @@ class InsightWorkerService:
                     )
                 )
 
-            current_subjects_batches = [e.subjects for e in exam_records]
+            current_exams_batches = [(e.exam_date, e.subjects) for e in exam_records]
             baseline_subjects_batches = [e.subjects for e in baseline_exam_records]
             outcomes_evaluated = domain.evaluate_period_clinical_outcomes(
                 ledger=ledger,
-                current_exams_subjects=current_subjects_batches,
+                current_exams=current_exams_batches,
                 baseline_exams_subjects=baseline_subjects_batches,
-                anchor_review_minutes_map=dedup_anchor_review_map,
+                anchor_review_minutes_by_date=anchor_review_by_date,
                 evaluated_at=now,
             )
             if stale_prescriptions or outcomes_evaluated:

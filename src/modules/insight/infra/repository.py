@@ -982,47 +982,58 @@ class PostgresInsightRepository:
             )
             await session.execute(presc_stmt)
 
-    async def get_pre_exam_review_minutes_map(
+    async def get_pre_exam_review_minutes_by_date_map(
         self,
         session: AsyncSession,
         *,
         student_id: domain.UserId,
         catalog_ids: Sequence[domain.CatalogId],
-        exam_date: date,
+        exam_dates: Sequence[date],
         window_days: int,
-    ) -> dict[domain.CatalogId, int]:
-        if not catalog_ids:
-            empty_map: dict[domain.CatalogId, int] = {}
-            return empty_map
+    ) -> dict[date, dict[domain.CatalogId, int]]:
+        if not catalog_ids or not exam_dates:
+            empty_by_date: dict[date, dict[domain.CatalogId, int]] = {}
+            return empty_by_date
 
-        start_date = exam_date - timedelta(days=window_days)
-        stmt = (
-            sa.select(
-                DailyTelemetryModel.catalog_id,
-                sa.func.coalesce(
-                    sa.func.sum(
-                        DailyTelemetryModel.review_minutes
-                        + DailyTelemetryModel.review_question_minutes
-                    ),
-                    0,
-                ),
-            )
-            .where(
-                DailyTelemetryModel.student_id == student_id,
-                DailyTelemetryModel.catalog_id.in_(catalog_ids),
-                DailyTelemetryModel.date >= start_date,
-                DailyTelemetryModel.date <= exam_date,
-            )
-            .group_by(DailyTelemetryModel.catalog_id)
+        unique_exam_dates = sorted(set(exam_dates))
+        min_date = min(unique_exam_dates) - timedelta(days=window_days)
+        max_date = max(unique_exam_dates)
+
+        # Single lightweight query reading daily review minutes across the bounding date range
+        stmt = sa.select(
+            DailyTelemetryModel.catalog_id,
+            DailyTelemetryModel.date,
+            sa.func.coalesce(
+                DailyTelemetryModel.review_minutes
+                + DailyTelemetryModel.review_question_minutes,
+                0,
+            ),
+        ).where(
+            DailyTelemetryModel.student_id == student_id,
+            DailyTelemetryModel.catalog_id.in_(catalog_ids),
+            DailyTelemetryModel.date >= min_date,
+            DailyTelemetryModel.date <= max_date,
         )
         rows = (await session.execute(stmt)).tuples().all()
-        result_map: dict[domain.CatalogId, int] = {
-            domain.CatalogId(cat_id): int(mins)
-            for cat_id, mins in rows
-            if cat_id is not None
-        }
 
-        return result_map
+        daily_by_cat: dict[domain.CatalogId, dict[date, int]] = {}
+        for cat_id, d, mins in rows:
+            if cat_id is not None:
+                daily_by_cat.setdefault(cat_id, {})[d] = int(mins or 0)
+
+        result: dict[date, dict[domain.CatalogId, int]] = {}
+        for ed in unique_exam_dates:
+            window_dates = [
+                ed - timedelta(days=offset) for offset in range(window_days + 1)
+            ]
+            date_map: dict[domain.CatalogId, int] = {}
+            for cat_id in catalog_ids:
+                cat_daily = daily_by_cat.get(cat_id, {})
+                tot = sum(cat_daily.get(d, 0) for d in window_dates)
+                date_map[cat_id] = tot
+            result[ed] = date_map
+
+        return result
 
     async def get_deduplicated_pre_exam_review_minutes_map(
         self,

@@ -752,9 +752,9 @@ def aggregate_catalog_exam_stats(
 def evaluate_period_clinical_outcomes(
     *,
     ledger: StudentHabitLedger,
-    current_exams_subjects: Iterable[Iterable[types.CompletedExamSubjectDict]],
-    baseline_exams_subjects: Iterable[Iterable[types.CompletedExamSubjectDict]],
-    anchor_review_minutes_map: Mapping[types.CatalogId, int],
+    current_exams: Sequence[tuple[dt.date, Iterable[types.CompletedExamSubjectDict]]],
+    baseline_exams_subjects: Sequence[Iterable[types.CompletedExamSubjectDict]],
+    anchor_review_minutes_by_date: Mapping[dt.date, Mapping[types.CatalogId, int]],
     evaluated_at: dt.datetime,
 ) -> bool:
     """Evaluates clinical outcomes and pattern resolution across the 14-day cycle.
@@ -763,10 +763,35 @@ def evaluate_period_clinical_outcomes(
     For each tested catalog item (subject/topic):
     - Updates prescription outcome status (IMPROVED if 0 errors, PARTIALLY_IMPROVED if rate decreased, UNRESOLVED otherwise).
     - Advances pattern consecutive_clean_count if the period has 0 errors for that symptom (2 clean periods = RESOLVED).
-    - Increments ANCHOR_PRE_EXAM_REVIEW progress with deduplicated pre-exam review minutes.
+    - Increments ANCHOR_PRE_EXAM_REVIEW progress using clamped per-exam averaging across tested dates.
+    - Evaluates ANCHOR_PRE_EXAM_REVIEW outcome gated on compliance (preventing unearned clinical cure).
     """
     updated = False
-    curr_stats = aggregate_catalog_exam_stats(current_exams_subjects)
+
+    # Extract exam subjects and map tested dates per catalog item
+    exams_subjects_list: list[Iterable[types.CompletedExamSubjectDict]] = []
+    tested_dates_by_catalog: dict[types.CatalogId, list[dt.date]] = {}
+
+    for ex_date, subjects in current_exams:
+        exams_subjects_list.append(subjects)
+        for s in subjects:
+            try:
+                subject_id = types.CatalogId(UUID(str(s["subject_id"])))
+                tested_dates_by_catalog.setdefault(subject_id, []).append(ex_date)
+            except (ValueError, TypeError):
+                pass
+
+            for top in s.get("topics", []):
+                try:
+                    topic_id = types.CatalogId(UUID(str(top["topic_id"])))
+                    tested_dates_by_catalog.setdefault(topic_id, []).append(ex_date)
+                except (ValueError, TypeError):
+                    pass
+
+    if not exams_subjects_list:
+        return False
+
+    curr_stats = aggregate_catalog_exam_stats(exams_subjects_list)
     if not curr_stats:
         return False
 
@@ -848,14 +873,80 @@ def evaluate_period_clinical_outcomes(
         ):
             updated = True
 
-        # TODO - Same review_outcome passed for both INCREASE_REVIEW_DOSAGE and ANCHOR_PRE_EXAM_REVIEW; But don't you think its wrong?
-        if ledger.evaluate_prescription_outcome(
-            target_catalog_id=cat_id,
-            prescription_type=types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
-            outcome_status=review_outcome,
-            at=evaluated_at,
-        ):
-            updated = True
+        # -------------------------------------------------------------------------
+        # ANCHOR_PRE_EXAM_REVIEW: Temporal Compliance & Gated Outcome Evaluation
+        # -------------------------------------------------------------------------
+        # Find active/pending ANCHOR_PRE_EXAM_REVIEW prescription for this catalog
+        anchor_prescription = next(
+            (
+                p
+                for p in ledger.prescriptions
+                if p.target_catalog_id == cat_id
+                and p.prescription_type is types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
+                and p.compliance_status is types.ComplianceStatus.PENDING
+            ),
+            None,
+        )
+
+        if anchor_prescription is not None:
+            # 1. Clamped Per-Exam Averaging:
+            # When multiple exams are taken in the cycle, each exam has its own distinct pre-exam window.
+            # Review done in overlapping windows (or for exams on the same day) naturally prepares the student
+            # for both exams, while reviews done on non-overlapping days remain isolated to their respective exam.
+            # To avoid cross-exam leakage (e.g. studying 10h before exam 1 covering up 0h before exam 2),
+            # each exam's pre-exam minutes is clamped to at most the prescription target, and we evaluate the average.
+            rep_pre_exam_mins = 0
+            target_mins = anchor_prescription.target_minutes
+            dates_tested = tested_dates_by_catalog.get(cat_id, [])
+
+            if dates_tested:
+                exam_minutes_list: list[int] = []
+                for ed in dates_tested:
+                    raw_mins = anchor_review_minutes_by_date.get(ed, {}).get(cat_id, 0)
+                    clamped_mins = min(raw_mins, target_mins)
+                    exam_minutes_list.append(clamped_mins)
+
+                if exam_minutes_list:
+                    rep_pre_exam_mins = round(
+                        sum(exam_minutes_list) / len(exam_minutes_list)
+                    )
+
+            # 2. Increment Compliance Progress:
+            # Increment progress first so compliance status is determined before evaluating clinical outcome.
+            if rep_pre_exam_mins > 0 and ledger.increment_prescription_progress(
+                target_catalog_id=cat_id,
+                prescription_type=types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
+                minutes=rep_pre_exam_mins,
+                at=evaluated_at,
+            ):
+                updated = True
+
+            # 3. Compliance-Gated Clinical Outcome Evaluation:
+            # Pedagogical Invariant: An intervention cannot be credited with a clinical cure if the student
+            # never actually complied with the intervention ("unearned cure" fallacy).
+            # For ANCHOR_PRE_EXAM_REVIEW, the student was asked to anchor review within 72h of the exam:
+            # - If COMPLIED and FORGOTTEN errors reduced/zeroed -> IMPROVED / PARTIALLY_IMPROVED.
+            # - If COMPLIED but errors persisted -> UNRESOLVED.
+            # - If NOT COMPLIED and errors persisted -> UNRESOLVED.
+            # - If NOT COMPLIED but errors dropped coincidentally -> Leave outcome PENDING (not cured by anchor).
+            is_complied = (
+                anchor_prescription.compliance_status is types.ComplianceStatus.COMPLIED
+            )
+            if is_complied:
+                anchor_outcome: types.OutcomeStatus | None = review_outcome
+            else:
+                if review_outcome is types.OutcomeStatus.UNRESOLVED:
+                    anchor_outcome = types.OutcomeStatus.UNRESOLVED
+                else:
+                    anchor_outcome = None
+
+            if anchor_outcome is not None and ledger.evaluate_prescription_outcome(
+                target_catalog_id=cat_id,
+                prescription_type=types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
+                outcome_status=anchor_outcome,
+                at=evaluated_at,
+            ):
+                updated = True
 
         # Clean period check for EBBINGHAUS_DECAY (1 clean count per period with 0 errors)
         if current["forgotten_count"] == 0:
@@ -878,14 +969,5 @@ def evaluate_period_clinical_outcomes(
                 catalog_id=cat_id,
             ):
                 updated = True
-
-        pre_exam_rev_mins = anchor_review_minutes_map.get(cat_id, 0)
-        if pre_exam_rev_mins > 0 and ledger.increment_prescription_progress(
-            target_catalog_id=cat_id,
-            prescription_type=types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
-            minutes=pre_exam_rev_mins,
-            at=evaluated_at,
-        ):
-            updated = True
 
     return updated
