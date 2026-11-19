@@ -18,6 +18,7 @@ from .models import (
     StudentPatternSummaryView,
     StudentReportDetailView,
     StudentReportSummaryView,
+    SynthesizedCourseOverview,
     SynthesizedReportPayload,
     SynthesizedSectionNarrative,
     SynthesizeReportNarrativeCommand,
@@ -50,6 +51,7 @@ __all__ = [
     "StudentReportDetailView",
     "StudentReportSummaryView",
     "SynthesizeReportNarrativeCommand",
+    "SynthesizedCourseOverview",
     "SynthesizedReportPayload",
     "SynthesizedSectionNarrative",
 ]

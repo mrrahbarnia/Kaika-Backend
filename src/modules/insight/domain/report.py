@@ -15,6 +15,7 @@ class InsightReport(AggregateRoot):
     general_narrative: str
     summary: types.ReportSummaryPayload
     sections: tuple[types.InsightReportSection, ...]
+    courses: tuple[types.InsightCourseGroup, ...]
     has_habit_telemetry: bool
     reviewed_by_user_id: types.UserId | None
     counselor_reviewed_at: datetime | None
@@ -38,6 +39,7 @@ class InsightReport(AggregateRoot):
         has_habit_telemetry: bool,
         created_at: datetime,
         updated_at: datetime,
+        courses: tuple[types.InsightCourseGroup, ...] = (),
         reviewed_by_user_id: types.UserId | None = None,
         counselor_reviewed_at: datetime | None = None,
         counselor_read_at: datetime | None = None,
@@ -59,6 +61,7 @@ class InsightReport(AggregateRoot):
         self.general_narrative = general_narrative
         self.summary = summary
         self.sections = sections
+        self.courses = courses
         self.has_habit_telemetry = has_habit_telemetry
         self.reviewed_by_user_id = reviewed_by_user_id
         self.counselor_reviewed_at = counselor_reviewed_at
@@ -80,6 +83,7 @@ class InsightReport(AggregateRoot):
         general_narrative: str = "",
         summary: types.ReportSummaryPayload | None = None,
         sections: tuple[types.InsightReportSection, ...] = (),
+        courses: tuple[types.InsightCourseGroup, ...] = (),
         at: datetime,
     ) -> "InsightReport":
         return cls(
@@ -100,6 +104,7 @@ class InsightReport(AggregateRoot):
                 )
             ),
             sections=sections,
+            courses=courses,
             has_habit_telemetry=has_habit_telemetry,
             created_at=at,
             updated_at=at,
@@ -142,6 +147,7 @@ class InsightReport(AggregateRoot):
         self.general_narrative = payload.general_narrative
         self.summary = payload.summary
         self.sections = payload.sections
+        self.courses = payload.courses
         self.updated_at = at
 
         if has_assigned_counselor:

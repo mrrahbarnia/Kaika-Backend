@@ -40,6 +40,8 @@ def test_curate_primary_bottlenecks_per_catalog_frequency_dominance() -> None:
         [sig_ebbinghaus, sig_speed],
         catalog_names={cat_math: ("ریاضی", None)},
         active_patterns_by_catalog={},
+        unresolved_locks={},
+        suppressed_catalogs=set(),
     )
 
     assert len(curated) == 1
@@ -109,6 +111,8 @@ def test_curate_primary_bottlenecks_discipline_tie_breakers() -> None:
             cat_bio: ("زیست‌شناسی", None),
         },
         active_patterns_by_catalog={},
+        unresolved_locks={},
+        suppressed_catalogs=set(),
     )
 
     assert len(curated) == 2
@@ -160,6 +164,8 @@ def test_curate_primary_bottlenecks_active_pattern_stickiness() -> None:
         [sig_ebbinghaus, sig_speed],
         catalog_names={cat_math: ("ریاضی", None)},
         active_patterns_by_catalog=active_patterns,
+        unresolved_locks={},
+        suppressed_catalogs=set(),
     )
 
     # Stickiness: SPEED_DEFICIT is chosen because it was active and re-triggered,
@@ -195,6 +201,8 @@ def test_curate_primary_bottlenecks_active_pattern_clean_transition() -> None:
         [sig_ebbinghaus],
         catalog_names={cat_math: ("ریاضی", None)},
         active_patterns_by_catalog=active_patterns,
+        unresolved_locks={},
+        suppressed_catalogs=set(),
     )
 
     # Since active pattern didn't trigger, new bottleneck is free to be addressed
@@ -254,6 +262,8 @@ def test_curate_primary_bottlenecks_sorting_across_catalogs() -> None:
             cat_math: ("ریاضی", None),
         },
         active_patterns_by_catalog={},
+        unresolved_locks={},
+        suppressed_catalogs=set(),
     )
 
     assert len(curated) == 3

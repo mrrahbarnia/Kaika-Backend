@@ -452,9 +452,58 @@ class InsightWorkerService:
         # End of Phase 1 transaction - connection released back to pool!
 
         # --- Phase 2: Async Signal Evaluation & Section Construction ---
-        catalog_snapshots = domain.hydrate_catalog_snapshots(
+        exam_tuples = tuple(
             (e.exam_title, e.exam_analysis_id, e.subjects, e.exam_date)
             for e in exam_records
+        )
+        catalog_snapshots = domain.hydrate_catalog_snapshots(exam_tuples)
+
+        # 1. Calculate parent course scores
+        course_scores = domain.calculate_period_course_scores(exam_tuples)
+
+        # 2. Map topic IDs to their parent course/subject IDs
+        catalog_to_parent_course: dict[domain.CatalogId, domain.CatalogId] = {}
+        for exam in exam_records:
+            for s in exam.subjects:
+                try:
+                    parent_id = domain.CatalogId(UUID(str(s["subject_id"])))
+                    catalog_to_parent_course[parent_id] = parent_id
+                    for top in s.get("topics", []):
+                        try:
+                            topic_id = domain.CatalogId(UUID(str(top["topic_id"])))
+                            catalog_to_parent_course[topic_id] = parent_id
+                        except (ValueError, TypeError):
+                            pass
+                except (ValueError, TypeError):
+                    pass
+
+        # 3. Detect sustained mastery (courses with score >= 80%)
+        mastery_sections_map = domain.detect_sustained_mastery_sections(
+            course_scores,
+            catalog_names=catalog_names,
+            habits=habits,
+            habit_summaries=question_summaries,
+        )
+        mastery_course_ids = set(mastery_sections_map.keys())
+        suppressed_catalogs: set[domain.CatalogId] = {
+            cat_id
+            for cat_id, parent_id in catalog_to_parent_course.items()
+            if parent_id in mastery_course_ids
+        }
+        suppressed_catalogs.update(mastery_course_ids)
+
+        # 4. Extract stateful prescription feedback (Milestones & Unresolved Locks)
+        current_exams_batches_subjects = [e.subjects for e in exam_records]
+        baseline_subjects_batches = [e.subjects for e in baseline_exam_records]
+        curr_stats = domain.aggregate_catalog_exam_stats(current_exams_batches_subjects)
+        base_stats = domain.aggregate_catalog_exam_stats(baseline_subjects_batches)
+        milestone_sections, unresolved_locks = (
+            domain.extract_stateful_prescription_signals(
+                ledger,
+                catalog_names=catalog_names,
+                baseline_stats=base_stats,
+                current_stats=curr_stats,
+            )
         )
 
         detected_signals = domain.evaluate_signals(
@@ -467,7 +516,7 @@ class InsightWorkerService:
             pending_prescriptions_by_catalog=pending_prescriptions_by_catalog,
         )
 
-        # Curate primary bottlenecks: exactly one bottleneck per catalog
+        # 5. Curate primary bottlenecks: exactly one bottleneck per catalog with continuity lock & suppression
         active_patterns_by_catalog: dict[domain.CatalogId, domain.PatternType] = {
             p.catalog_id: p.pattern_type
             for p in ledger.patterns.values()
@@ -477,6 +526,8 @@ class InsightWorkerService:
             detected_signals,
             catalog_names=catalog_names,
             active_patterns_by_catalog=active_patterns_by_catalog,
+            unresolved_locks=unresolved_locks,
+            suppressed_catalogs=suppressed_catalogs,
         )
 
         pattern_occurrences: dict[tuple[domain.PatternType, domain.CatalogId], int] = {
@@ -486,10 +537,25 @@ class InsightWorkerService:
             tuple[domain.PatternType, domain.CatalogId], domain.PatternTrackerId
         ] = {k: p.id for k, p in ledger.patterns.items()}
 
-        sections_list = domain.build_report_sections(
+        bottleneck_sections = domain.build_report_sections(
             curated_signals,
             pattern_occurrences=pattern_occurrences,
             catalog_names=catalog_names,
+        )
+
+        # 6. Combine all sections (Mastery + Milestones + Bottlenecks)
+        all_sections: list[domain.InsightReportSection] = (
+            list(mastery_sections_map.values())
+            + milestone_sections
+            + bottleneck_sections
+        )
+
+        # 7. Group into hierarchical Course Groups with Silent Filter
+        courses = domain.build_hierarchical_course_groups(
+            sections=all_sections,
+            course_scores=course_scores,
+            catalog_names=catalog_names,
+            catalog_to_parent_course=catalog_to_parent_course,
         )
 
         return models.PreparedReportSignals(
@@ -499,7 +565,9 @@ class InsightWorkerService:
             catalog_names=catalog_names,
             detected_signals=detected_signals,
             curated_signals=curated_signals,
-            sections=sections_list,
+            sections=all_sections,
+            courses=courses,
+            course_scores=course_scores,
             existing_pattern_occurrences=pattern_occurrences,
             existing_pattern_ids=pattern_ids,
         )
@@ -519,6 +587,7 @@ class InsightWorkerService:
             period_end=prepared.report.period_end_date,
             sections=tuple(prepared.sections),
             has_habit_telemetry=prepared.report.has_habit_telemetry,
+            courses=prepared.courses,
             exam_titles=prepared.exam_titles,
             catalog_names=prepared.catalog_names,
         )
@@ -531,11 +600,16 @@ class InsightWorkerService:
         section_narratives: dict[str, str] = {
             s.section_id: s.narrative for s in synth_result.sections
         }
+        course_overviews: dict[str, str] = {
+            c.course_id: c.overview_narrative for c in synth_result.courses
+        }
         structured_payload = domain.assemble_structured_report(
             sections=prepared.sections,
             general_narrative=synth_result.general_narrative,
             section_narratives=section_narratives,
             has_habit_telemetry=prepared.report.has_habit_telemetry,
+            courses=prepared.courses,
+            course_overviews=course_overviews,
         )
 
         # --- Phase 3: Short Atomic Write Transaction (< 5ms) ---
@@ -565,6 +639,9 @@ class InsightWorkerService:
                 session, student_id=re_report.student_id
             )
             for sec in structured_payload.sections:
+                if sec.category is not domain.InsightCategory.BOTTLENECK:
+                    continue
+
                 pat = ledger.register_pattern_occurrence(
                     pattern_type=sec.pattern_type,
                     catalog_id=sec.catalog_id,

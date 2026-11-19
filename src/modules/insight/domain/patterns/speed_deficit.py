@@ -169,6 +169,12 @@ def evaluate_speed_deficit(
     if time_management_errors <= 0:
         return None
 
+    error_rate = (
+        time_management_errors / subject.total_questions
+        if subject.total_questions > 0
+        else 0.0
+    )
+
     is_foundational_active = (
         types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE in pending_prescriptions
     )
@@ -245,6 +251,8 @@ def evaluate_speed_deficit(
                 action_text=action_text,
                 target_minutes=target_minutes,
                 diagnostic_facts=cast(types.DiagnosticFacts, diag_foundational),
+                error_rate=error_rate,
+                total_questions=subject.total_questions,
             )
 
     # 2. Granular Speed / Pace Evaluation across all question modes (TIMED, PRACTICE, EXAM, EDUCATIONAL)
@@ -304,6 +312,8 @@ def evaluate_speed_deficit(
                 ),
                 target_minutes=target_minutes,
                 diagnostic_facts=cast(types.DiagnosticFacts, diag_t1),
+                error_rate=error_rate,
+                total_questions=subject.total_questions,
             )
         elif pace_ratio <= 1.70:
             # Tier 2: Moderate Pace Deficit (1.3x to 1.7x)
@@ -347,6 +357,8 @@ def evaluate_speed_deficit(
                 ),
                 target_minutes=target_minutes,
                 diagnostic_facts=cast(types.DiagnosticFacts, diag_t2),
+                error_rate=error_rate,
+                total_questions=subject.total_questions,
             )
         else:
             # Tier 3: Severe Pace Deficit (> 1.7x)
@@ -397,6 +409,8 @@ def evaluate_speed_deficit(
                 action_text=tier3_action_text,
                 target_minutes=target_minutes,
                 diagnostic_facts=cast(types.DiagnosticFacts, diag_t3),
+                error_rate=error_rate,
+                total_questions=subject.total_questions,
             )
 
     # 3. Default Fallback (Insufficient reports or < 20 attempted questions)
@@ -436,6 +450,8 @@ def evaluate_speed_deficit(
         ),
         target_minutes=target_minutes,
         diagnostic_facts=cast(types.DiagnosticFacts, diag_fallback),
+        error_rate=error_rate,
+        total_questions=subject.total_questions,
     )
 
 

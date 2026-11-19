@@ -49,6 +49,12 @@ def evaluate_ebbinghaus_decay(
     if forgotten_errors < 2:
         return None
 
+    error_rate = (
+        forgotten_errors / subject.total_questions
+        if subject.total_questions > 0
+        else 0.0
+    )
+
     # Dominant mistake gate: FORGOTTEN must rank among the top 2 mistake causes in that subject
     reasons_higher_than_forgotten = 0
     for reason, count in subject.reasons_count.items():
@@ -190,6 +196,8 @@ def evaluate_ebbinghaus_decay(
         action_text=action_text,
         target_minutes=prescribed_target_minutes,
         diagnostic_facts=cast(types.DiagnosticFacts, diag),
+        error_rate=error_rate,
+        total_questions=subject.total_questions,
     )
 
 

@@ -263,49 +263,57 @@ def test_prescription_lifecycle_domain_transitions() -> None:
     # Case 4: classify_prescription_outcome policy
     assert (
         domain.classify_prescription_outcome(
-            previous_error_count=7, current_error_count=0
+            previous_error_count=7,
+            current_error_count=0,
+            current_error_rate=0.0,
         )
         is domain.OutcomeStatus.IMPROVED
     )
     assert (
         domain.classify_prescription_outcome(
-            previous_error_count=7, current_error_count=2
-        )
-        is domain.OutcomeStatus.PARTIALLY_IMPROVED
-    )
-    assert (
-        domain.classify_prescription_outcome(
-            previous_error_count=7, current_error_count=7
-        )
-        is domain.OutcomeStatus.UNRESOLVED
-    )
-    assert (
-        domain.classify_prescription_outcome(
-            previous_error_count=None, current_error_count=3
-        )
-        is domain.OutcomeStatus.UNRESOLVED
-    )
-    assert (
-        domain.classify_prescription_outcome(
+            previous_error_count=7,
             current_error_count=2,
-            previous_error_rate=0.20,
             current_error_rate=0.10,
         )
         is domain.OutcomeStatus.PARTIALLY_IMPROVED
     )
     assert (
         domain.classify_prescription_outcome(
-            current_error_count=2,
-            previous_error_rate=0.10,
+            previous_error_count=7,
+            current_error_count=7,
+            current_error_rate=0.35,
+        )
+        is domain.OutcomeStatus.UNRESOLVED
+    )
+    assert (
+        domain.classify_prescription_outcome(
+            previous_error_count=None,
+            current_error_count=3,
             current_error_rate=0.15,
         )
         is domain.OutcomeStatus.UNRESOLVED
     )
     assert (
         domain.classify_prescription_outcome(
-            current_error_count=0,
+            current_error_count=2,
+            current_error_rate=0.10,
             previous_error_rate=0.20,
+        )
+        is domain.OutcomeStatus.PARTIALLY_IMPROVED
+    )
+    assert (
+        domain.classify_prescription_outcome(
+            current_error_count=2,
+            current_error_rate=0.15,
+            previous_error_rate=0.10,
+        )
+        is domain.OutcomeStatus.UNRESOLVED
+    )
+    assert (
+        domain.classify_prescription_outcome(
+            current_error_count=0,
             current_error_rate=0.0,
+            previous_error_rate=0.20,
         )
         is domain.OutcomeStatus.IMPROVED
     )

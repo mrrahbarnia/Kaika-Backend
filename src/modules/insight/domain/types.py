@@ -67,6 +67,8 @@ class OutcomeStatus(StrEnum):
 class InsightCategory(StrEnum):
     SUPERPOWER = auto()
     BOTTLENECK = auto()
+    PRESCRIPTION_MILESTONE = auto()
+    SUSTAINED_MASTERY = auto()
 
 
 class ChartType(StrEnum):
@@ -253,6 +255,18 @@ type DiagnosticKey = Literal[
     "accuracy_rate",
     "is_breakthrough",
     "is_zero_error_mastery",
+    # Proportional error rate and stateful clinical follow-up diagnostics
+    "error_rate",
+    "total_questions",
+    "total_study_minutes",
+    "total_attempted_questions",
+    "prior_prescription_type",
+    "prior_target_minutes",
+    "prior_completed_minutes",
+    "prior_compliance_status",
+    "prior_outcome_status",
+    "prior_error_rate",
+    "current_error_rate",
 ]
 
 type DiagnosticValue = int | float | str | bool | None
@@ -275,6 +289,20 @@ class EvaluatedSignal:
     triggered_exams: tuple[str, ...] = ()
     clean_exams: tuple[str, ...] = ()
     diagnostic_facts: DiagnosticFacts = field(default_factory=dict[DiagnosticKey, Any])
+    error_rate: float = 0.0
+    total_questions: int = 0
+
+    @property
+    def computed_error_rate(self) -> float:
+        """Returns normalized error rate relative to total section questions.
+
+        Falls back to raw error frequency if total_questions is zero/unpopulated.
+        """
+        if self.error_rate > 0.0:
+            return self.error_rate
+        if self.total_questions > 0:
+            return self.error_frequency / self.total_questions
+        return float(self.error_frequency)
 
     @property
     def error_frequency(self) -> int:
@@ -330,10 +358,35 @@ class InsightReportSection:
 
 
 @dataclass(frozen=True, kw_only=True)
+class ClinicalFollowUpData:
+    prior_prescription_type: PrescriptionType
+    target_minutes: int
+    completed_minutes: int
+    compliance_status: ComplianceStatus
+    outcome_status: OutcomeStatus
+    previous_errors_count: int | None = None
+    current_errors_count: int | None = None
+    previous_error_rate: float | None = None
+    current_error_rate: float | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class InsightCourseGroup:
+    course_id: CatalogId
+    course_name: str
+    score_percentage: float | None
+    overview_narrative: str
+    sections: tuple[InsightReportSection, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
 class ReportSummaryPayload:
+    # TODO - Do we need total_superpowers at all?
     total_superpowers: int
     total_bottlenecks: int
     has_habit_telemetry: bool
+    total_milestones: int = 0
+    total_masteries: int = 0
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -341,6 +394,7 @@ class StructuredReportPayload:
     general_narrative: str
     summary: ReportSummaryPayload
     sections: tuple[InsightReportSection, ...]
+    courses: tuple[InsightCourseGroup, ...] = ()
 
 
 class ChartPayloadDict(TypedDict):
@@ -368,6 +422,18 @@ class EvidenceCardDict(TypedDict):
     historical_comparison: str | None
 
 
+class ClinicalFollowUpDict(TypedDict):
+    prior_prescription_type: str
+    target_minutes: int
+    completed_minutes: int
+    compliance_status: str
+    outcome_status: str
+    previous_errors_count: NotRequired[int | None]
+    current_errors_count: NotRequired[int | None]
+    previous_error_rate: NotRequired[float | None]
+    current_error_rate: NotRequired[float | None]
+
+
 class RecommendationCardDict(TypedDict):
     prescription_type: str | None
     confidence_level: str
@@ -391,12 +457,23 @@ class ReportSummaryDict(TypedDict):
     total_superpowers: int
     total_bottlenecks: int
     has_habit_telemetry: bool
+    total_milestones: NotRequired[int]
+    total_masteries: NotRequired[int]
+
+
+class ReportCourseGroupDict(TypedDict):
+    course_id: str
+    course_name: str
+    score_percentage: float | None
+    overview_narrative: str
+    sections: list[ReportSectionDict]
 
 
 class ReportContentDict(TypedDict):
     general_narrative: str
     summary: ReportSummaryDict
     sections: list[ReportSectionDict]
+    courses: NotRequired[list[ReportCourseGroupDict]]
 
 
 class CompletedExamTopicDict(TypedDict):

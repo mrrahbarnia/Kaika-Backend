@@ -96,33 +96,83 @@ def curate_primary_bottlenecks_per_catalog(
     *,
     catalog_names: Mapping[types.CatalogId, tuple[str, str | None]],
     active_patterns_by_catalog: Mapping[types.CatalogId, types.PatternType],
+    unresolved_locks: Mapping[
+        types.CatalogId, tuple[types.PatternType, types.ClinicalFollowUpData]
+    ],
+    suppressed_catalogs: set[types.CatalogId],
 ) -> list[EvaluatedSignal]:
     """Curates at most one primary bottleneck per catalog/subject.
 
     For each catalog:
+    0. Clinical Continuity Lock: If an active unresolved prescription exists for this catalog,
+       strictly lock onto that same pattern (even if other patterns have higher error rates).
     1. Active stickiness: If the student already has an active unresolved pattern for this catalog
        and that same pattern re-triggered in this exam, stick to it.
-    2. Error frequency dominance: Compare candidate bottleneck signals by question error count;
-       the signal with strictly highest error frequency wins.
-    3. Discipline tie-breaker: If frequencies are tied, resolve based on subject nature
+    2. Proportional Error Rate Ranking: Candidate bottleneck signals are compared by normalized error rate
+       (symptom_errors / total_questions); the signal with strictly highest error density wins.
+    3. Discipline tie-breaker: If error rates are tied, resolve based on subject nature
        (computational prioritizes SPEED_DEFICIT; descriptive prioritizes EBBINGHAUS_DECAY).
        If still tied, deterministically pick the first encountered.
 
     The curated primary bottlenecks across all subjects are returned sorted descending
-    by error frequency.
+    by computed error rate.
     """
     bottlenecks = [s for s in signals if s.category is types.InsightCategory.BOTTLENECK]
     if not bottlenecks:
         return []
 
-    # Group candidate bottlenecks by catalog_id
+    # Group candidate bottlenecks by catalog_id, excluding suppressed catalogs
     by_catalog: dict[types.CatalogId, list[EvaluatedSignal]] = {}
     for sig in bottlenecks:
+        if sig.catalog_id in suppressed_catalogs:
+            continue
+
         by_catalog.setdefault(sig.catalog_id, []).append(sig)
 
     curated: list[EvaluatedSignal] = []
 
     for cat_id, candidates in by_catalog.items():
+        cat_info = catalog_names.get(cat_id)
+        subject_name = cat_info[0] if cat_info else None
+
+        # Step 0: Clinical Continuity Lock (for UNRESOLVED prior prescriptions)
+        if cat_id in unresolved_locks:
+            locked_pattern, follow_up = unresolved_locks[cat_id]
+            locked_match = next(
+                (c for c in candidates if c.pattern_type is locked_pattern),
+                None,
+            )
+            if locked_match is not None:
+                facts_dict: dict[types.DiagnosticKey, types.DiagnosticValue] = dict(
+                    locked_match.diagnostic_facts
+                )
+                facts_dict["prior_prescription_type"] = (
+                    follow_up.prior_prescription_type.value
+                )
+                facts_dict["prior_target_minutes"] = follow_up.target_minutes
+                facts_dict["prior_completed_minutes"] = follow_up.completed_minutes
+                facts_dict["prior_compliance_status"] = (
+                    follow_up.compliance_status.value
+                )
+                facts_dict["prior_outcome_status"] = follow_up.outcome_status.value
+                if follow_up.previous_error_rate is not None:
+                    facts_dict["prior_error_rate"] = follow_up.previous_error_rate
+                if follow_up.current_error_rate is not None:
+                    facts_dict["current_error_rate"] = follow_up.current_error_rate
+
+                action_text = locked_match.action_text
+                if follow_up.compliance_status is types.ComplianceStatus.IGNORED:
+                    # TODO - Later we can generate more meaningful action text based on the prescription type and pattern type.
+                    action_text = f"از سرگیری گام‌به‌گام و سبک‌تر: {action_text}"
+
+                enhanced_match = replace(
+                    locked_match,
+                    action_text=action_text,
+                    diagnostic_facts=facts_dict,
+                )
+                curated.append(enhanced_match)
+                continue
+
         if len(candidates) == 1:
             curated.append(candidates[0])
             continue
@@ -138,23 +188,20 @@ def curate_primary_bottlenecks_per_catalog(
                 curated.append(active_match)
                 continue
 
-        # Step 2: Compare by error frequency & Step 3: Discipline tie-breaker
-        cat_info = catalog_names.get(cat_id)
-        subject_name = cat_info[0] if cat_info else None
-
+        # Step 2: Proportional Error Rate Ranking & Step 3: Discipline tie-breaker
         def candidate_sort_key(
             s: EvaluatedSignal, _subj: str | None = subject_name
-        ) -> tuple[int, float]:
-            freq = get_signal_error_frequency(s)
+        ) -> tuple[float, float]:
+            rate = s.computed_error_rate
             weight = get_bottleneck_discipline_weight(s.pattern_type, _subj)
 
-            return (freq, weight)
+            return (rate, weight)
 
         best_candidate = max(candidates, key=candidate_sort_key)
         curated.append(best_candidate)
 
-    # Sort all curated bottlenecks across catalogs descending by error frequency
-    curated.sort(key=get_signal_error_frequency, reverse=True)
+    # Sort all curated bottlenecks across catalogs descending by computed error rate
+    curated.sort(key=lambda s: s.computed_error_rate, reverse=True)
 
     return curated
 
@@ -331,15 +378,13 @@ def evaluate_signals(
         Mapping[types.CatalogId, types.ExamSubjectSnapshot]
         | Mapping[types.CatalogId, Sequence[types.ExamSubjectSnapshot]]
     ),
-    habit_summaries: (
-        Mapping[types.CatalogId, types.QuestionBlockTelemetrySummary] | None
-    ) = None,
+    habit_summaries: Mapping[types.CatalogId, types.QuestionBlockTelemetrySummary],
+    catalog_names: Mapping[types.CatalogId, tuple[str, str | None]],
+    pending_prescriptions_by_catalog: Mapping[
+        types.CatalogId, Sequence[types.PrescriptionType]
+    ],
     grade_ordinal: int | None = None,
     track_code: AcademicTrack | None = None,
-    catalog_names: (Mapping[types.CatalogId, tuple[str, str | None]] | None) = None,
-    pending_prescriptions_by_catalog: (
-        Mapping[types.CatalogId, Sequence[types.PrescriptionType]] | None
-    ) = None,
 ) -> list[EvaluatedSignal]:
     """
     Evaluates learning behavior patterns across curriculum catalogs by correlating
@@ -382,8 +427,8 @@ def evaluate_signals(
             continue
 
         # Extract granular telemetry (e.g. block reporting counts and accuracy) and catalog metadata
-        h_summary = habit_summaries.get(cat_id) if habit_summaries else None
-        cat_info = catalog_names.get(cat_id) if catalog_names is not None else None
+        h_summary = habit_summaries.get(cat_id)
+        cat_info = catalog_names.get(cat_id)
         subject_name = cat_info[0] if cat_info is not None else None
 
         total_study_mins = (
@@ -407,11 +452,7 @@ def evaluate_signals(
             calculate_representative_weekly_study_volume(daily_study, total_study_mins)
         )
 
-        cat_pending_prescriptions = (
-            pending_prescriptions_by_catalog.get(cat_id, ())
-            if pending_prescriptions_by_catalog is not None
-            else ()
-        )
+        cat_pending_prescriptions = pending_prescriptions_by_catalog.get(cat_id, ())
 
         # Run each registered pattern evaluator over the multi-exam timeline for this catalog
         for evaluator in ALL_PATTERNS:
@@ -460,10 +501,10 @@ def build_report_sections(
         )
 
         pattern_key = (sig.pattern_type, sig.catalog_id)
-        occurrences = pattern_occurrences.get(pattern_key, 0)
-        if occurrences >= 1:
+        prior_occurrences = pattern_occurrences.get(pattern_key, 0)
+        if prior_occurrences >= 1:
             confidence_level = types.ConfidenceLevel.CONFIRMED
-            repetition_count = occurrences + 1
+            repetition_count = prior_occurrences + 1
         else:
             confidence_level = types.ConfidenceLevel.EMERGING
             repetition_count = 1
@@ -508,6 +549,8 @@ def assemble_structured_report(
     general_narrative: str,
     section_narratives: Mapping[str, str],
     has_habit_telemetry: bool,
+    courses: Sequence[types.InsightCourseGroup] = (),
+    course_overviews: Mapping[str, str] | None = None,
 ) -> types.StructuredReportPayload:
     final_sections: list[types.InsightReportSection] = []
     for sec in sections:
@@ -525,11 +568,45 @@ def assemble_structured_report(
             )
         )
 
+    sections_by_id = {s.section_id: s for s in final_sections}
+    final_courses: list[types.InsightCourseGroup] = []
+    for cg in courses:
+        cg_id_str = str(cg.course_id)
+        overview = (
+            course_overviews.get(cg_id_str, cg.overview_narrative)
+            if course_overviews is not None
+            else cg.overview_narrative
+        )
+        child_sections = tuple(
+            sections_by_id[s.section_id]
+            for s in cg.sections
+            if s.section_id in sections_by_id
+        )
+        final_courses.append(
+            types.InsightCourseGroup(
+                course_id=cg.course_id,
+                course_name=cg.course_name,
+                score_percentage=cg.score_percentage,
+                overview_narrative=overview,
+                sections=child_sections,
+            )
+        )
+
     superpowers_count = sum(
         1 for s in final_sections if s.category is types.InsightCategory.SUPERPOWER
     )
     bottlenecks_count = sum(
         1 for s in final_sections if s.category is types.InsightCategory.BOTTLENECK
+    )
+    milestones_count = sum(
+        1
+        for s in final_sections
+        if s.category is types.InsightCategory.PRESCRIPTION_MILESTONE
+    )
+    masteries_count = sum(
+        1
+        for s in final_sections
+        if s.category is types.InsightCategory.SUSTAINED_MASTERY
     )
 
     return types.StructuredReportPayload(
@@ -538,9 +615,332 @@ def assemble_structured_report(
             total_superpowers=superpowers_count,
             total_bottlenecks=bottlenecks_count,
             has_habit_telemetry=has_habit_telemetry,
+            total_milestones=milestones_count,
+            total_masteries=masteries_count,
         ),
         sections=tuple(final_sections),
+        courses=tuple(final_courses),
     )
+
+
+def calculate_period_course_scores(
+    exam_records: Sequence[
+        tuple[
+            str,
+            types.ExamAnalysisId,
+            Iterable[types.CompletedExamSubjectDict],
+            dt.date,
+        ]
+    ],
+) -> dict[types.CatalogId, float]:
+    """Calculates the weighted Konkur score percentage for each parent subject/course across all exams in the period."""
+    accum: dict[types.CatalogId, dict[str, float]] = {}
+
+    for _, _, subjects, _ in exam_records:
+        for s in subjects:
+            try:
+                subject_id = types.CatalogId(UUID(str(s["subject_id"])))
+            except (ValueError, TypeError):
+                continue
+
+            total_q = float(s.get("total_questions", 0))
+            score_pct = float(s.get("score_percentage", 0.0))
+
+            entry = accum.setdefault(
+                subject_id,
+                {"weighted_sum": 0.0, "total_q": 0.0, "count": 0.0, "sum_pct": 0.0},
+            )
+            if total_q > 0:
+                entry["weighted_sum"] += score_pct * total_q
+                entry["total_q"] += total_q
+            entry["sum_pct"] += score_pct
+            entry["count"] += 1.0
+
+    scores: dict[types.CatalogId, float] = {}
+    for cat_id, data in accum.items():
+        if data["total_q"] > 0:
+            scores[cat_id] = round(data["weighted_sum"] / data["total_q"], 2)
+        elif data["count"] > 0:
+            scores[cat_id] = round(data["sum_pct"] / data["count"], 2)
+        else:
+            scores[cat_id] = 0.0
+
+    return scores
+
+
+def detect_sustained_mastery_sections(
+    course_scores: Mapping[types.CatalogId, float],
+    *,
+    catalog_names: Mapping[types.CatalogId, tuple[str, str | None]],
+    habits: Sequence[types.HabitTelemetrySnapshot] = (),
+    habit_summaries: (
+        Mapping[types.CatalogId, types.QuestionBlockTelemetrySummary] | None
+    ) = None,
+) -> dict[types.CatalogId, types.InsightReportSection]:
+    """Identifies parent courses with score >= 80% and constructs SUSTAINED_MASTERY sections.
+
+    Courses in sustained mastery do NOT receive any remedial prescriptions; the section celebrates
+    their stability and displays telemetry evidence of the study habits that sustained it.
+    """
+    mastery_sections: dict[types.CatalogId, types.InsightReportSection] = {}
+
+    for course_id, score in course_scores.items():
+        if score < 80.0:
+            continue
+
+        cat_info = catalog_names.get(course_id)
+        subject_name = cat_info[0] if cat_info else "این درس"
+
+        habit = next((h for h in habits if h.catalog_id == course_id), None)
+        study_minutes = habit.study_minutes if habit is not None else 0
+        summary = habit_summaries.get(course_id) if habit_summaries else None
+        total_questions = summary.relevant_attempted if summary is not None else 0
+
+        section = types.InsightReportSection(
+            section_id=f"sustained_mastery_{course_id}",
+            category=types.InsightCategory.SUSTAINED_MASTERY,
+            pattern_type=types.PatternType.WINNING_FORMULA,
+            catalog_id=course_id,
+            headline=f"تسلط و پایداری در نقطه مطلوب ({subject_name})",
+            narrative="",
+            evidence=types.EvidenceCard(
+                chart=types.ChartPayload(
+                    chart_type=types.ChartType.RATIO_COMPARISON,
+                    student_value=score,
+                    recommended_value=80.0,
+                    unit="PERCENT",
+                    labels=("درصد تراز شما در این درس", "مرز تسلط پایدار (۸۰٪)"),
+                    data_points=(score, 80.0),
+                ),
+                metrics=types.EvidenceMetrics(
+                    student_value=score,
+                    recommended_value=80.0,
+                    mark_impact=0.0,
+                    stability=types.PatternStability.PERSISTENT,
+                    triggered_exams=(),
+                    clean_exams=(),
+                    diagnostic_facts={
+                        "accuracy_rate": score,
+                        "total_study_minutes": study_minutes,
+                        "total_attempted_questions": total_questions,
+                    },
+                ),
+                historical_comparison=f"حفظ عملکرد عالی با درصد {score:.1f}٪ در آزمون‌های دوره اخیر.",
+            ),
+            recommendation=types.RecommendationCard(
+                prescription_type=None,
+                confidence_level=types.ConfidenceLevel.CONFIRMED,
+                repetition_count=1,
+                action_text="حفظ ترکیب برنده و استمرار ریتم فعلی مطالعه",
+                target_minutes=0,
+            ),
+        )
+        mastery_sections[course_id] = section
+
+    return mastery_sections
+
+
+def extract_stateful_prescription_signals(
+    ledger: StudentHabitLedger,
+    *,
+    catalog_names: Mapping[types.CatalogId, tuple[str, str | None]],
+    baseline_stats: Mapping[types.CatalogId, types.AggregatedCatalogExamStats],
+    current_stats: Mapping[types.CatalogId, types.AggregatedCatalogExamStats],
+) -> tuple[
+    list[types.InsightReportSection],  # Milestone sections
+    dict[
+        types.CatalogId, tuple[types.PatternType, types.ClinicalFollowUpData]
+    ],  # Unresolved for clinical continuity
+]:
+    """
+    Inspects recent evaluated prescriptions in the ledger to:
+    1. Emit PRESCRIPTION_MILESTONE sections when adherence and outcome were positive (liberating the catalog).
+    2. Enforce Clinical Continuity Lock when outcome was UNRESOLVED (locking the catalog to that pattern).
+    """
+    milestone_sections: list[types.InsightReportSection] = []
+    unresolved_locks: dict[
+        types.CatalogId, tuple[types.PatternType, types.ClinicalFollowUpData]
+    ] = {}
+
+    sorted_prescriptions = sorted(
+        ledger.prescriptions,
+        key=lambda p: p.updated_at,
+        reverse=True,
+    )
+    seen_catalogs: set[types.CatalogId] = set()
+
+    for p in sorted_prescriptions:
+        if p.target_catalog_id in seen_catalogs:
+            continue
+
+        if (
+            p.compliance_status is types.ComplianceStatus.PENDING
+            and p.outcome_status is types.OutcomeStatus.PENDING
+        ):
+            continue
+
+        seen_catalogs.add(p.target_catalog_id)
+        pat = next(
+            (pt for pt in ledger.patterns.values() if pt.id == p.pattern_id), None
+        )
+        if pat is None:
+            continue
+
+        cat_info = catalog_names.get(p.target_catalog_id)
+        subject_name = cat_info[0] if cat_info else "این درس"
+        topic_name = cat_info[1] if cat_info else None
+        target_label = (
+            f"{subject_name} ({topic_name})"
+            if topic_name and topic_name != subject_name
+            else subject_name
+        )
+
+        prev_stat = baseline_stats.get(p.target_catalog_id)
+        curr_stat = current_stats.get(p.target_catalog_id)
+
+        prev_rate = None
+        curr_rate = None
+        prev_errors = None
+        curr_errors = None
+        # TODO - Later when we add other patterns we have to extract related erros count and rate for it.
+        if p.prescription_type in (
+            types.PrescriptionType.ADD_TIMED_TESTS,
+            types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
+        ):
+            prev_rate = prev_stat["poor_time_rate"] if prev_stat else None
+            curr_rate = curr_stat["poor_time_rate"] if curr_stat else None
+            prev_errors = prev_stat["poor_time_count"] if prev_stat else None
+            curr_errors = curr_stat["poor_time_count"] if curr_stat else None
+        else:
+            prev_rate = prev_stat["forgotten_rate"] if prev_stat else None
+            curr_rate = curr_stat["forgotten_rate"] if curr_stat else None
+            prev_errors = prev_stat["forgotten_count"] if prev_stat else None
+            curr_errors = curr_stat["forgotten_count"] if curr_stat else None
+
+        follow_up = types.ClinicalFollowUpData(
+            prior_prescription_type=p.prescription_type,
+            target_minutes=p.target_minutes,
+            completed_minutes=p.current_completed_minutes,
+            compliance_status=p.compliance_status,
+            outcome_status=p.outcome_status,
+            previous_errors_count=prev_errors,
+            current_errors_count=curr_errors,
+            previous_error_rate=prev_rate,
+            current_error_rate=curr_rate,
+        )
+
+        is_complied = p.compliance_status in (
+            types.ComplianceStatus.COMPLIED,
+            types.ComplianceStatus.PARTIALLY_COMPLIED,
+        )
+        is_improved = p.outcome_status in (
+            types.OutcomeStatus.IMPROVED,
+            types.OutcomeStatus.PARTIALLY_IMPROVED,
+        )
+
+        if is_complied and is_improved:
+            curr_val = round(curr_rate * 100.0, 1) if curr_rate is not None else 0.0
+            labels: tuple[str, ...]
+            data_points: tuple[float, ...]
+            if prev_rate is not None:
+                prev_val = round(prev_rate * 100.0, 1)
+                labels = ("نرخ خطای آزمون جدید", "نرخ خطای دوره قبل")
+                data_points = (curr_val, prev_val)
+            else:
+                labels = ("نرخ خطای آزمون جدید",)
+                data_points = (curr_val,)
+
+            milestone_sec = types.InsightReportSection(
+                section_id=f"milestone_{p.target_catalog_id}_{p.id}",
+                category=types.InsightCategory.PRESCRIPTION_MILESTONE,
+                pattern_type=pat.pattern_type,
+                catalog_id=p.target_catalog_id,
+                headline=f"دست‌آورد مهار خطا با اجرای نسخه مطالعاتی در {target_label}",
+                narrative="",
+                evidence=types.EvidenceCard(
+                    chart=types.ChartPayload(
+                        chart_type=types.ChartType.RATIO_COMPARISON,
+                        student_value=curr_val,
+                        recommended_value=0.0,
+                        unit="PERCENT",
+                        labels=labels,
+                        data_points=data_points,
+                    ),
+                    metrics=types.EvidenceMetrics(
+                        student_value=curr_val,
+                        recommended_value=0.0,
+                        mark_impact=0.0,
+                        stability=types.PatternStability.PERSISTENT,
+                        triggered_exams=(),
+                        clean_exams=(),
+                        diagnostic_facts={
+                            "prior_prescription_type": p.prescription_type.value,
+                            "prior_target_minutes": p.target_minutes,
+                            "prior_completed_minutes": p.current_completed_minutes,
+                            "prior_compliance_status": p.compliance_status.value,
+                            "prior_outcome_status": p.outcome_status.value,
+                            "prior_error_rate": prev_rate,
+                            "current_error_rate": curr_rate,
+                        },
+                    ),
+                    historical_comparison=f"کاهش محسوس خطاها پس از اجرای {p.current_completed_minutes} دقیقه تمرین هدفمند.",
+                ),
+                recommendation=types.RecommendationCard(
+                    prescription_type=None,
+                    confidence_level=types.ConfidenceLevel.CONFIRMED,
+                    repetition_count=1,
+                    action_text="تثبیت تکنیک آموخته‌شده و انتقال به روتین دائم",
+                    target_minutes=0,
+                ),
+            )
+            milestone_sections.append(milestone_sec)
+        elif p.outcome_status is types.OutcomeStatus.UNRESOLVED:
+            unresolved_locks[p.target_catalog_id] = (pat.pattern_type, follow_up)
+
+    return milestone_sections, unresolved_locks
+
+
+def build_hierarchical_course_groups(
+    *,
+    sections: Sequence[types.InsightReportSection],
+    course_scores: Mapping[types.CatalogId, float],
+    catalog_names: Mapping[types.CatalogId, tuple[str, str | None]],
+    catalog_to_parent_course: Mapping[types.CatalogId, types.CatalogId] | None = None,
+) -> tuple[types.InsightCourseGroup, ...]:
+    """
+    Groups sections under their parent CourseGroup and applies the Silent Filter.
+
+    Courses with zero active sections (neither Sustained Mastery, nor Milestone, nor Bottleneck)
+    are completely omitted from the resulting tuple.
+    """
+    sections_by_course: dict[types.CatalogId, list[types.InsightReportSection]] = {}
+
+    for sec in sections:
+        parent_id = sec.catalog_id
+        if catalog_to_parent_course is not None:
+            parent_id = catalog_to_parent_course.get(sec.catalog_id, sec.catalog_id)
+
+        sections_by_course.setdefault(parent_id, []).append(sec)
+
+    course_groups: list[types.InsightCourseGroup] = []
+
+    for course_id, course_sections in sections_by_course.items():
+        cat_info = catalog_names.get(course_id)
+        course_name = cat_info[0] if cat_info else "درس"
+        score = course_scores.get(course_id)
+
+        course_groups.append(
+            types.InsightCourseGroup(
+                course_id=course_id,
+                course_name=course_name,
+                score_percentage=score,
+                overview_narrative="",
+                sections=tuple(course_sections),
+            )
+        )
+
+    course_groups.sort(key=lambda cg: cg.course_name)
+    return tuple(course_groups)
 
 
 def evaluate_student_cadence(

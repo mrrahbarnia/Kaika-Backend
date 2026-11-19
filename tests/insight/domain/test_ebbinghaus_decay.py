@@ -69,9 +69,7 @@ def test_evaluate_ebbinghaus_decay_scenario_b_premature_decay() -> None:
 
     signal = domain.evaluate_ebbinghaus_decay(subject, habit, subject_name="حسابان")
     assert signal is not None
-    assert (
-        signal.prescription_type is domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
-    )
+    assert signal.prescription_type is domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
     assert signal.headline == "فاصله زمانی زیاد آخرین مرور تا روز آزمون و محو الگوها"
     assert signal.chart.unit == "PERCENT"
     assert signal.chart.student_value == 16.7
@@ -227,9 +225,7 @@ def test_ebbinghaus_decay_prior_7d_review_horizon() -> None:
         daily_review_minutes=daily_reviews,
     )
 
-    signal = domain.evaluate_ebbinghaus_decay(
-        snap, habit, weekly_study_minutes=250
-    )
+    signal = domain.evaluate_ebbinghaus_decay(snap, habit, weekly_study_minutes=250)
     assert signal is not None
     # Standard dosage for 250 min weekly study = round(250 * 0.18 / 15) * 15 = 45 min
     # Prior 7d review was 40 min (< 45 min standard dosage) -> triggers Scenario A

@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Literal
 
@@ -10,11 +10,18 @@ from .. import domain
 class SynthesizedSectionNarrative(BaseModel):
     section_id: str
     narrative: str
-    action_text: str
+
+
+class SynthesizedCourseOverview(BaseModel):
+    course_id: str
+    overview_narrative: str
 
 
 class SynthesizedReportPayload(BaseModel):
     general_narrative: str
+    courses: list[SynthesizedCourseOverview] = Field(
+        default_factory=list[SynthesizedCourseOverview]
+    )
     sections: list[SynthesizedSectionNarrative] = Field(
         default_factory=list[SynthesizedSectionNarrative]
     )
@@ -41,6 +48,10 @@ class PreparedReportSignals:
     detected_signals: list[domain.EvaluatedSignal]
     curated_signals: list[domain.EvaluatedSignal]
     sections: list[domain.InsightReportSection]
+    courses: tuple[domain.InsightCourseGroup, ...] = ()
+    course_scores: dict[domain.CatalogId, float] = field(
+        default_factory=dict[domain.CatalogId, float]
+    )
     existing_pattern_occurrences: dict[tuple[domain.PatternType, domain.CatalogId], int]
     existing_pattern_ids: dict[
         tuple[domain.PatternType, domain.CatalogId], domain.PatternTrackerId

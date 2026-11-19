@@ -29,6 +29,7 @@ def serialize_report_content(
     general_narrative: str,
     summary: domain.ReportSummaryPayload,
     sections: tuple[domain.InsightReportSection, ...],
+    courses: tuple[domain.InsightCourseGroup, ...] = (),
 ) -> domain.ReportContentDict:
     sections_list: list[domain.ReportSectionDict] = []
     for s in sections:
@@ -77,29 +78,57 @@ def serialize_report_content(
         }
         sections_list.append(section_dict)
 
+    courses_list: list[domain.ReportCourseGroupDict] = []
+    sec_map: dict[str, domain.ReportSectionDict] = {
+        s["section_id"]: s for s in sections_list
+    }
+    for cg in courses:
+        cg_sections = [
+            sec_map[s.section_id] for s in cg.sections if s.section_id in sec_map
+        ]
+        courses_list.append(
+            {
+                "course_id": str(cg.course_id),
+                "course_name": cg.course_name,
+                "score_percentage": cg.score_percentage,
+                "overview_narrative": cg.overview_narrative,
+                "sections": cg_sections,
+            }
+        )
+
     summary_dict: domain.ReportSummaryDict = {
         "total_superpowers": summary.total_superpowers,
         "total_bottlenecks": summary.total_bottlenecks,
         "has_habit_telemetry": summary.has_habit_telemetry,
+        "total_milestones": summary.total_milestones,
+        "total_masteries": summary.total_masteries,
     }
 
     result: domain.ReportContentDict = {
         "general_narrative": general_narrative,
         "summary": summary_dict,
         "sections": sections_list,
+        "courses": courses_list,
     }
     return result
 
 
 def deserialize_report_content(
     content: domain.ReportContentDict,
-) -> tuple[str, domain.ReportSummaryPayload, tuple[domain.InsightReportSection, ...]]:
+) -> tuple[
+    str,
+    domain.ReportSummaryPayload,
+    tuple[domain.InsightReportSection, ...],
+    tuple[domain.InsightCourseGroup, ...],
+]:
     general_narrative = content.get("general_narrative", "")
     summary_data = content.get("summary", {})
     summary = domain.ReportSummaryPayload(
         total_superpowers=summary_data.get("total_superpowers", 0),
         total_bottlenecks=summary_data.get("total_bottlenecks", 0),
         has_habit_telemetry=summary_data.get("has_habit_telemetry", False),
+        total_milestones=summary_data.get("total_milestones", 0),
+        total_masteries=summary_data.get("total_masteries", 0),
     )
     sections_list: list[domain.InsightReportSection] = []
     for s in content.get("sections", []):
@@ -162,7 +191,30 @@ def deserialize_report_content(
         )
         sections_list.append(section)
 
-    return general_narrative, summary, tuple(sections_list)
+    sections_by_id = {sec.section_id: sec for sec in sections_list}
+    courses_list: list[domain.InsightCourseGroup] = []
+    for cg_data in content.get("courses", []):
+        child_sections = tuple(
+            sections_by_id[s_data["section_id"]]
+            for s_data in cg_data.get("sections", [])
+            if s_data.get("section_id") in sections_by_id
+        )
+        courses_list.append(
+            domain.InsightCourseGroup(
+                course_id=domain.CatalogId(UUID(str(cg_data["course_id"]))),
+                course_name=str(cg_data.get("course_name", "")),
+                score_percentage=cg_data.get("score_percentage"),
+                overview_narrative=str(cg_data.get("overview_narrative", "")),
+                sections=child_sections,
+            )
+        )
+
+    return (
+        general_narrative,
+        summary,
+        tuple(sections_list),
+        tuple(courses_list),
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -443,7 +495,7 @@ class PostgresInsightRepository:
         exam_ids: tuple[domain.ExamAnalysisId, ...] = tuple(
             exams_result.scalars().all()
         )
-        general_narrative, summary, sections = deserialize_report_content(
+        general_narrative, summary, sections, courses = deserialize_report_content(
             model.report_content
         )
         return domain.InsightReport(
@@ -456,6 +508,7 @@ class PostgresInsightRepository:
             general_narrative=general_narrative,
             summary=summary,
             sections=sections,
+            courses=courses,
             has_habit_telemetry=model.has_habit_telemetry,
             reviewed_by_user_id=model.reviewed_by_user_id,
             counselor_reviewed_at=model.counselor_reviewed_at,
@@ -2095,6 +2148,7 @@ class PostgresInsightRepository:
                     general_narrative=r.general_narrative,
                     summary=r.summary,
                     sections=r.sections,
+                    courses=r.courses,
                 ),
                 InsightReportModel.has_habit_telemetry: r.has_habit_telemetry,
                 InsightReportModel.reviewed_by_user_id: r.reviewed_by_user_id,
@@ -2171,6 +2225,7 @@ class PostgresInsightRepository:
             general_narrative=report.general_narrative,
             summary=report.summary,
             sections=report.sections,
+            courses=report.courses,
         )
         values_dict: dict[Any, Any] = {
             InsightReportModel.status: report.status,
