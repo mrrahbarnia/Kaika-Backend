@@ -267,6 +267,7 @@ type DiagnosticKey = Literal[
     "prior_outcome_status",
     "prior_error_rate",
     "current_error_rate",
+    "adaptation_reason",
 ]
 
 type DiagnosticValue = int | float | str | bool | None
@@ -368,6 +369,21 @@ class ClinicalFollowUpData:
     current_errors_count: int | None = None
     previous_error_rate: float | None = None
     current_error_rate: float | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class AdaptedPrescription:
+    prescription_type: PrescriptionType | None
+    target_minutes: int
+    action_text: str
+    adaptation_reason: Literal[
+        "PIVOT_TIMED_TO_FOUNDATION",
+        "MAINTAIN_FOUNDATION_DEEPEN_FOCUS",
+        "PIVOT_DOSAGE_TO_PRE_EXAM_QUESTION_REVIEW",
+        "PIVOT_PASSIVE_TO_ACTIVE_QUESTION_REVIEW",
+        "MICRO_DOSING_RESTART",
+        "CONTINUATION",
+    ]
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -401,7 +401,11 @@ def test_extract_stateful_prescription_signals_continuity_lock_and_ignored_adjus
     # Locked onto Ebbinghaus even though Speed Deficit had a 40% error rate vs 15%!
     assert curated[0].pattern_type is domain.PatternType.EBBINGHAUS_DECAY
     # Action text is adjusted because previous compliance was IGNORED
-    assert "از سرگیری گام‌به‌گام و سبک‌تر:" in curated[0].action_text
+    assert "بازگشت آرام به ریتم مطالعه" in curated[0].action_text
+    assert (
+        curated[0].diagnostic_facts["adaptation_reason"]
+        == "MICRO_DOSING_RESTART"
+    )
     # Diagnostic facts preserve clinical follow-up tracking
     assert (
         curated[0].diagnostic_facts["prior_prescription_type"]

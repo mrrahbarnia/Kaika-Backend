@@ -179,7 +179,9 @@ def test_ebbinghaus_decay_multi_exam_timeline_per_exam_window() -> None:
     signals = domain.evaluate_signals(
         habits=[habit],
         snapshots={cat_id: [snap1, snap2]},
+        habit_summaries={},
         catalog_names={cat_id: ("زیست‌شناسی", None)},
+        pending_prescriptions_by_catalog={},
     )
 
     ebbinghaus_signals = [

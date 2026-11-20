@@ -592,3 +592,214 @@ def test_build_report_sections_and_assemble_structured_report() -> None:
     assert assembled.summary.has_habit_telemetry is True
     assert len(assembled.sections) == 1
     assert assembled.sections[0].narrative == "روایت تحلیل مبحث مشتق برای دانش‌آموز."
+
+
+def test_adapt_prescription_speed_deficit_timed_to_foundation_pivot() -> None:
+    cat_math = domain.CatalogId(uuid4())
+    dummy_chart = domain.ChartPayload(
+        chart_type=domain.ChartType.RATIO_COMPARISON, student_value=1.0
+    )
+    candidate = domain.EvaluatedSignal(
+        category=domain.InsightCategory.BOTTLENECK,
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_math,
+        mark_impact=5.0,
+        headline="کسری سرعت در ریاضی",
+        chart=dummy_chart,
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        action_text="تست زمان‌دار",
+        target_minutes=60,
+    )
+    # Student COMPLIED with ADD_TIMED_TESTS, but outcome was UNRESOLVED
+    follow_up = domain.ClinicalFollowUpData(
+        prior_prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        target_minutes=60,
+        completed_minutes=60,
+        compliance_status=domain.ComplianceStatus.COMPLIED,
+        outcome_status=domain.OutcomeStatus.UNRESOLVED,
+    )
+
+    # Computational subject (ریاضی) -> pivots to foundational practice focusing on mental math & archetypes
+    adapted_math = domain.adapt_prescription_from_clinical_history(
+        candidate=candidate,
+        follow_up=follow_up,
+        subject_name="ریاضی ۳",
+    )
+    assert (
+        adapted_math.prescription_type
+        is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
+    )
+    assert adapted_math.target_minutes == 60
+    assert adapted_math.adaptation_reason == "PIVOT_TIMED_TO_FOUNDATION"
+    assert "تمرین آموزشی بدون زمان" in adapted_math.action_text
+    assert "روان‌سازی محاسبات" in adapted_math.action_text
+
+    # Descriptive subject (زیست) -> pivots to foundational practice focusing on option elimination & traps
+    adapted_bio = domain.adapt_prescription_from_clinical_history(
+        candidate=candidate,
+        follow_up=follow_up,
+        subject_name="زیست‌شناسی",
+    )
+    assert (
+        adapted_bio.prescription_type
+        is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
+    )
+    assert adapted_bio.adaptation_reason == "PIVOT_TIMED_TO_FOUNDATION"
+    assert "شناسایی دام‌ها" in adapted_bio.action_text
+
+
+def test_adapt_prescription_speed_deficit_maintain_foundation_deepen_focus() -> None:
+    cat_math = domain.CatalogId(uuid4())
+    dummy_chart = domain.ChartPayload(
+        chart_type=domain.ChartType.RATIO_COMPARISON, student_value=1.0
+    )
+    candidate = domain.EvaluatedSignal(
+        category=domain.InsightCategory.BOTTLENECK,
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_math,
+        mark_impact=5.0,
+        headline="کسری سرعت در ریاضی",
+        chart=dummy_chart,
+        prescription_type=domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
+        action_text="تمرین پایه‌ای",
+        target_minutes=75,
+    )
+    # Student PARTIALLY_COMPLIED with STRENGTHEN_FOUNDATIONAL_PRACTICE, outcome UNRESOLVED
+    follow_up = domain.ClinicalFollowUpData(
+        prior_prescription_type=domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
+        target_minutes=75,
+        completed_minutes=50,
+        compliance_status=domain.ComplianceStatus.PARTIALLY_COMPLIED,
+        outcome_status=domain.OutcomeStatus.UNRESOLVED,
+    )
+
+    adapted = domain.adapt_prescription_from_clinical_history(
+        candidate=candidate,
+        follow_up=follow_up,
+        subject_name="حسابان ۲",
+    )
+    assert (
+        adapted.prescription_type
+        is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
+    )
+    assert adapted.target_minutes == 75
+    assert adapted.adaptation_reason == "MAINTAIN_FOUNDATION_DEEPEN_FOCUS"
+    assert "استمرار تمرین مفهومی" in adapted.action_text
+
+
+def test_adapt_prescription_ebbinghaus_dosage_to_pre_exam_question_review() -> None:
+    cat_bio = domain.CatalogId(uuid4())
+    dummy_chart = domain.ChartPayload(
+        chart_type=domain.ChartType.RATIO_COMPARISON, student_value=1.0
+    )
+    candidate = domain.EvaluatedSignal(
+        category=domain.InsightCategory.BOTTLENECK,
+        pattern_type=domain.PatternType.EBBINGHAUS_DECAY,
+        catalog_id=cat_bio,
+        mark_impact=4.0,
+        headline="فراموشی در زیست",
+        chart=dummy_chart,
+        prescription_type=domain.PrescriptionType.INCREASE_REVIEW_DOSAGE,
+        action_text="افزایش مرور",
+        target_minutes=90,
+    )
+    follow_up = domain.ClinicalFollowUpData(
+        prior_prescription_type=domain.PrescriptionType.INCREASE_REVIEW_DOSAGE,
+        target_minutes=90,
+        completed_minutes=90,
+        compliance_status=domain.ComplianceStatus.COMPLIED,
+        outcome_status=domain.OutcomeStatus.UNRESOLVED,
+    )
+
+    adapted = domain.adapt_prescription_from_clinical_history(
+        candidate=candidate,
+        follow_up=follow_up,
+        subject_name="زیست‌شناسی",
+    )
+    assert (
+        adapted.prescription_type
+        is domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
+    )
+    assert adapted.target_minutes == 90
+    assert (
+        adapted.adaptation_reason == "PIVOT_DOSAGE_TO_PRE_EXAM_QUESTION_REVIEW"
+    )
+    assert "لنگر انداختن واحدهای مرور" in adapted.action_text
+    assert "تست‌های نشان‌دار" in adapted.action_text
+
+
+def test_adapt_prescription_ebbinghaus_active_question_review_pivot() -> None:
+    cat_chem = domain.CatalogId(uuid4())
+    dummy_chart = domain.ChartPayload(
+        chart_type=domain.ChartType.RATIO_COMPARISON, student_value=1.0
+    )
+    candidate = domain.EvaluatedSignal(
+        category=domain.InsightCategory.BOTTLENECK,
+        pattern_type=domain.PatternType.EBBINGHAUS_DECAY,
+        catalog_id=cat_chem,
+        mark_impact=4.0,
+        headline="فراموشی در شیمی",
+        chart=dummy_chart,
+        prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
+        action_text="لنگر مرور",
+        target_minutes=60,
+    )
+    follow_up = domain.ClinicalFollowUpData(
+        prior_prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
+        target_minutes=60,
+        completed_minutes=60,
+        compliance_status=domain.ComplianceStatus.COMPLIED,
+        outcome_status=domain.OutcomeStatus.UNRESOLVED,
+    )
+
+    adapted = domain.adapt_prescription_from_clinical_history(
+        candidate=candidate,
+        follow_up=follow_up,
+        subject_name="شیمی ۳",
+    )
+    assert (
+        adapted.prescription_type
+        is domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
+    )
+    assert (
+        adapted.adaptation_reason == "PIVOT_PASSIVE_TO_ACTIVE_QUESTION_REVIEW"
+    )
+    assert "تبدیل مرور به حل فعال تست" in adapted.action_text
+
+
+def test_adapt_prescription_micro_dosing_when_ignored() -> None:
+    cat_phys = domain.CatalogId(uuid4())
+    dummy_chart = domain.ChartPayload(
+        chart_type=domain.ChartType.RATIO_COMPARISON, student_value=1.0
+    )
+    candidate = domain.EvaluatedSignal(
+        category=domain.InsightCategory.BOTTLENECK,
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_phys,
+        mark_impact=6.0,
+        headline="کسری سرعت فیزیک",
+        chart=dummy_chart,
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        action_text="تست زمان‌دار",
+        target_minutes=60,
+    )
+    # Student IGNORED the prescription (0 mins completed)
+    follow_up = domain.ClinicalFollowUpData(
+        prior_prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        target_minutes=60,
+        completed_minutes=0,
+        compliance_status=domain.ComplianceStatus.IGNORED,
+        outcome_status=domain.OutcomeStatus.UNRESOLVED,
+    )
+
+    adapted = domain.adapt_prescription_from_clinical_history(
+        candidate=candidate,
+        follow_up=follow_up,
+        subject_name="فیزیک",
+    )
+    assert adapted.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
+    # Cut in half: 60 // 2 = 30
+    assert adapted.target_minutes == 30
+    assert adapted.adaptation_reason == "MICRO_DOSING_RESTART"
+    assert "شروع دوباره با گام‌های سبک و بدون فشار" in adapted.action_text
+    assert "30 دقیقه در دو هفته" in adapted.action_text

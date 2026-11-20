@@ -30,6 +30,7 @@ from .patterns import (
 )
 from .report import InsightReport
 from .rules import (
+    adapt_prescription_from_clinical_history,
     aggregate_catalog_exam_stats,
     assemble_structured_report,
     build_hierarchical_course_groups,
@@ -62,6 +63,7 @@ from .types import (
     TEHRAN,
     TEHRAN_TIMEZONE,
     AcademicTrack,
+    AdaptedPrescription,
     AggregatedCatalogExamStats,
     BlockTelemetryBreakdown,
     CatalogId,
@@ -126,6 +128,7 @@ __all__ = [
     "TEHRAN",
     "TEHRAN_TIMEZONE",
     "AcademicTrack",
+    "AdaptedPrescription",
     "AggregatedCatalogExamStats",
     "BlockTelemetryBreakdown",
     "CatalogId",
@@ -202,6 +205,7 @@ __all__ = [
     "TelemetryBlockKind",
     "TelemetryQuestionMode",
     "UserId",
+    "adapt_prescription_from_clinical_history",
     "aggregate_catalog_exam_stats",
     "assemble_structured_report",
     "build_hierarchical_course_groups",
