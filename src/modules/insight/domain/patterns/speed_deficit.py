@@ -255,7 +255,7 @@ def evaluate_speed_deficit(
                 total_questions=subject.total_questions,
             )
 
-    # 2. Granular Speed / Pace Evaluation across all question modes (TIMED, PRACTICE, EXAM, EDUCATIONAL)
+    # 2. Granular Speed / Pace Evaluation across active test-solving modes (TIMED, PRACTICE, EXAM; excluding EDUCATIONAL and REVIEW)
     relevant_attempted = (
         habit_summary.relevant_attempted if habit_summary is not None else 0
     )

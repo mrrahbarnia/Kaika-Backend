@@ -1018,16 +1018,18 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
          receiving an active `STRENGTHEN_FOUNDATIONAL_PRACTICE` prescription.
     2. Progressive Evaluation Rule:
        - On this new exam cycle, the student still logs `POOR_TIME_MANAGEMENT` errors on Mathematics.
-       - Both the Foundational Mastery Gate (>= 20 questions) and pace calculation count ALL question modes
-         including `EDUCATIONAL`.
+       - The Foundational Mastery Gate (>= 20 questions) counts ALL question modes including `EDUCATIONAL`.
+       - Pace evaluation strictly measures active test-solving modes (`TIMED`, `PRACTICE`, `EXAM`),
+         deliberately excluding untimed `EDUCATIONAL` (and `REVIEW`) blocks so thorough educational study
+         never skews actual solving speed.
     3. Mastery Breakthrough & Pace Transition:
        - The student logged 20 educational questions in 1380s (16 correct = 80%) and 20 timed questions in 2640s (8 correct = 40%).
        - Across all modes, total accuracy is 24 / 40 = 60.0%, satisfying the foundational threshold (>= 50%).
        - Having established conceptual mastery, the gate now unlocks pace evaluation!
-       - Across all 40 questions in 4020s (67 minutes), actual pace is 4020s / 40 = 100.5s on standard 90s Math
-         (pace ratio 1.12x -> Tier 1).
-       - Prescribes `ADD_TIMED_TESTS` (target 30 minutes), successfully graduating the student from foundational
-         remediation to timed test pacing.
+       - Measuring strictly the 20 timed questions in 2640s (44 minutes), actual pace is 2640s / 20 = 132.0s on standard 90s Math
+         (pace ratio 1.47x -> Tier 2).
+       - Prescribes `ADD_TIMED_TESTS` (target 45 minutes, stepped pace target 112s), successfully graduating the student
+         from foundational remediation to stepped timed test pacing.
     """
     configure_environment(insight_containers)
 
@@ -1177,18 +1179,132 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
                 if s.pattern_type is domain.PatternType.SPEED_DEFICIT
             )
             # Combined accuracy: (16 + 8) / 40 = 60.0% >= 50% gate -> UNLOCKS pace evaluation!
-            # Combined pace across all 40 questions in 4020s (44m timed + 23m educational): 100.5s / 90s = 1.12x -> Tier 1!
-            assert sig.diagnostic_facts.get("pace_ratio") == 1.12
-            assert sig.diagnostic_facts.get("actual_pace_seconds") == 100.5
+            # Pace excludes EDUCATIONAL (23m / 20q) and evaluates strictly TIMED (44m = 2640s / 20q):
+            # 132.0s / 90s = 1.47x -> Tier 2!
+            assert sig.diagnostic_facts.get("pace_ratio") == 1.47
+            assert sig.diagnostic_facts.get("actual_pace_seconds") == 132.0
             assert sig.diagnostic_facts.get("standard_pace_seconds") == 90
-            assert sig.diagnostic_facts.get("stepped_target_pace_seconds") is None
+            assert sig.diagnostic_facts.get("pace_delta_seconds") == 42.0
+            assert sig.diagnostic_facts.get("stepped_target_pace_seconds") == 112
             assert sig.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
-            assert sig.target_minutes == 30
-            assert sig.headline == "بهبود سرعت تست‌زنی با زمان نقصانی"
+            assert sig.target_minutes == 45
+            assert sig.headline == "بهبود پله‌ای سرعت تست‌زنی و مدیریت زمان"
             assert (
-                "اجرای تست‌های زمان‌دار در واحدهای تستی بر اساس زمان استاندارد (90 ثانیه) و تمرین زمان نقصانی"
+                "کاهش پله‌ای زمان حل تست به سمت 112 ثانیه در واحدهای تستی و تمرین استراتژی ضربدر و منها"
                 in sig.action_text
             )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.e2e
+def test_speed_deficit_excludes_slow_educational_blocks_from_pace(
+    insight_containers: ContainerEndpoints,
+) -> None:
+    """Scenario 8: Slow EDUCATIONAL blocks must not pollute actual_pace into a false Tier 3 deficit."""
+    configure_environment(insight_containers)
+
+    async def scenario() -> None:
+        engine, session_maker = create_session_maker()
+        try:
+            await ensure_directory_seeded(session_maker)
+            curriculum_id, math_catalog_id, _ = get_official_curriculum_and_subjects()
+
+            student_id = domain.UserId(uuid4())
+            now = datetime.now(UTC)
+            start_date = date(2026, 10, 1)
+            end_date = date(2026, 10, 14)
+
+            async with session_maker.begin() as session:
+                await seed_student_account_and_profile(
+                    session,
+                    student_id=student_id,
+                    curriculum_id=curriculum_id,
+                    first_name="کیان",
+                    last_name="نوری",
+                    phone_number=f"+98912{uuid4().int % 10000000:07d}",
+                    at=now,
+                )
+
+            repo = PostgresInsightRepository()
+            async with session_maker.begin() as session:
+                # 100 minutes spent thoroughly studying 25 EDUCATIONAL questions (240s/q)
+                # and 0 minutes in TIMED / PRACTICE / EXAM modes.
+                await repo.upsert_daily_telemetry(
+                    session,
+                    id=domain.DailyTelemetryId(uuid4()),
+                    student_id=student_id,
+                    date=date(2026, 10, 6),
+                    catalog_id=math_catalog_id,
+                    study_minutes=60,
+                    review_minutes=20,
+                    educational_question_minutes=100,
+                    question_blocks_executed_count=2,
+                )
+
+                await repo.upsert_block_question_result(
+                    session,
+                    block_id=uuid4(),
+                    student_id=student_id,
+                    date=date(2026, 10, 6),
+                    catalog_id=math_catalog_id,
+                    question_mode=domain.TelemetryQuestionMode.EDUCATIONAL,
+                    attempted_count=25,
+                    correct_count=20,
+                    wrong_count=5,
+                    unanswered_count=0,
+                )
+
+                exam_id = domain.ExamAnalysisId(uuid4())
+                await repo.record_completed_exam(
+                    session,
+                    exam_analysis_id=exam_id,
+                    student_id=student_id,
+                    exam_title="آزمون قلم‌چی ۲۰ مهر",
+                    exam_date=date(2026, 10, 12),
+                    subjects=[
+                        {
+                            "subject_id": str(math_catalog_id),
+                            "score_percentage": 60.0,
+                            "total_questions": 20,
+                            "correct_count": 13,
+                            "wrong_count": 5,
+                            "unanswered_count": 2,
+                            "reasons_count": {"POOR_TIME_MANAGEMENT": 4},
+                        }
+                    ],
+                )
+
+                report_id = domain.InsightReportId(uuid4())
+                await repo.add_report(
+                    session,
+                    id=report_id,
+                    student_id=student_id,
+                    period_start_date=start_date,
+                    period_end_date=end_date,
+                    status=domain.InsightReportStatus.GENERATING,
+                    report_content=make_empty_report_content(has_habit=True),
+                    has_habit_telemetry=True,
+                    exam_analysis_ids=(exam_id,),
+                )
+
+            worker_service = make_worker_service(session_maker, repo, now)
+            prepared = await worker_service.prepare_report_signals(report_id)
+
+            sig = next(
+                s
+                for s in prepared.detected_signals
+                if s.pattern_type is domain.PatternType.SPEED_DEFICIT
+            )
+            # 20 / 25 = 80% accuracy passes foundational gate;
+            # EDUCATIONAL excluded from pace -> fallback ADD_TIMED_TESTS (NOT Tier 3!)
+            assert sig.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
+            assert sig.diagnostic_facts.get("foundational_accuracy") is None
+            assert sig.diagnostic_facts.get("pace_ratio") is None
+            assert sig.diagnostic_facts.get("actual_pace_seconds") is None
+            assert sig.headline == "کمبود تست‌های زمان‌دار و کنترل زمان"
         finally:
             await engine.dispose()
 

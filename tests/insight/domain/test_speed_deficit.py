@@ -336,9 +336,9 @@ def test_speed_deficit_foundational_gate_counts_all_modes_and_requires_20_questi
         reported_blocks_count=2,
         educational_attempted=12,
         educational_correct=3,
-        relevant_attempted=22,
-        relevant_correct=8,
-        relevant_seconds=1800,
+        relevant_attempted=10,
+        relevant_correct=5,
+        relevant_seconds=900,
         total_attempted=22,
         total_correct=8,
     )
@@ -367,9 +367,9 @@ def test_speed_deficit_foundational_gate_counts_all_modes_and_requires_20_questi
         reported_blocks_count=2,
         educational_attempted=10,
         educational_correct=3,
-        relevant_attempted=15,
-        relevant_correct=5,
-        relevant_seconds=1200,
+        relevant_attempted=5,
+        relevant_correct=2,
+        relevant_seconds=450,
         total_attempted=15,
         total_correct=5,
     )
@@ -385,3 +385,36 @@ def test_speed_deficit_foundational_gate_counts_all_modes_and_requires_20_questi
     assert sig_below.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
     assert sig_below.diagnostic_facts.get("foundational_accuracy") is None
     assert sig_below.diagnostic_facts.get("pace_ratio") is None
+
+
+def test_speed_deficit_educational_only_high_accuracy_falls_back_to_timed_tests() -> (
+    None
+):
+    subject = make_subject_snapshot(
+        reasons_count={"POOR_TIME_MANAGEMENT": 4}, subject_weight=1.0
+    )
+    # 25 educational questions (20 correct = 80% >= 50%), 0 timed/practice/exam questions
+    # EDUCATIONAL is excluded from pace (relevant_attempted=0, relevant_seconds=0),
+    # so the student passes the foundational gate and receives fallback ADD_TIMED_TESTS.
+    educational_only_summary = domain.QuestionBlockTelemetrySummary(
+        catalog_id=subject.catalog_id,
+        total_executed_blocks=2,
+        reported_blocks_count=2,
+        educational_attempted=25,
+        educational_correct=20,
+        relevant_attempted=0,
+        relevant_correct=0,
+        relevant_seconds=0,
+        total_attempted=25,
+        total_correct=20,
+    )
+    sig = domain.evaluate_speed_deficit(
+        subject,
+        habit_summary=educational_only_summary,
+        subject_name="ریاضی",
+    )
+    assert sig is not None
+    assert sig.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
+    assert sig.diagnostic_facts.get("foundational_accuracy") is None
+    assert sig.diagnostic_facts.get("pace_ratio") is None
+    assert sig.diagnostic_facts.get("actual_pace_seconds") is None

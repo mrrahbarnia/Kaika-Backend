@@ -90,12 +90,19 @@ def test_detect_sustained_mastery_sections_threshold_and_suppression() -> None:
         domain.HabitTelemetrySnapshot(
             catalog_id=cat_math,
             planned_minutes=180,
-            actual_minutes=170,
+            actual_minutes=230,
             study_minutes=120,
             review_minutes=30,
-            video_minutes=0,
+            video_minutes=15,
             timed_question_minutes=20,
-            practice_question_minutes=0,
+            practice_question_minutes=10,
+            educational_question_minutes=25,
+            exam_question_minutes=5,
+            review_question_minutes=5,
+            daily_study_minutes={
+                date(2026, 10, 1): 120,
+                date(2026, 10, 8): 110,
+            },
         )
     ]
     habit_summaries: dict[domain.CatalogId, domain.QuestionBlockTelemetrySummary] = {
@@ -105,8 +112,8 @@ def test_detect_sustained_mastery_sections_threshold_and_suppression() -> None:
             reported_blocks_count=5,
             educational_attempted=100,
             educational_correct=85,
-            relevant_attempted=150,
-            relevant_correct=130,
+            relevant_attempted=50,
+            relevant_correct=45,
             relevant_seconds=4500,
             total_attempted=150,
             total_correct=130,
@@ -120,7 +127,7 @@ def test_detect_sustained_mastery_sections_threshold_and_suppression() -> None:
         habit_summaries=habit_summaries,
     )
 
-    # Math (84.5 >= 80) must be detected as sustained mastery
+    # Math (84.5 >= 80) must be detected as sustained mastery with full winning habit blueprint
     assert cat_math in mastery_sections
     math_sec = mastery_sections[cat_math]
     assert math_sec.category is domain.InsightCategory.SUSTAINED_MASTERY
@@ -128,13 +135,38 @@ def test_detect_sustained_mastery_sections_threshold_and_suppression() -> None:
     assert math_sec.recommendation.prescription_type is None
     assert math_sec.recommendation.target_minutes == 0
     assert "حفظ ترکیب برنده" in math_sec.recommendation.action_text
-    assert math_sec.evidence.metrics.diagnostic_facts["total_study_minutes"] == 120
-    assert (
-        math_sec.evidence.metrics.diagnostic_facts["total_attempted_questions"] == 150
-    )
+    facts = math_sec.evidence.metrics.diagnostic_facts
+    assert facts["accuracy_rate"] == 84.5
+    assert facts["total_study_minutes"] == 230
+    assert facts["weekly_study_minutes"] == 115
+    assert facts["study_minutes"] == 120
+    assert facts["review_minutes"] == 30
+    assert facts["video_minutes"] == 15
+    assert facts["timed_question_minutes"] == 20
+    assert facts["practice_question_minutes"] == 10
+    assert facts["educational_question_minutes"] == 25
+    assert facts["exam_question_minutes"] == 5
+    assert facts["review_question_minutes"] == 5
+    assert facts["total_attempted_questions"] == 150
 
     # Bio (78.0 < 80) must NOT have a sustained mastery section
     assert cat_bio not in mastery_sections
+
+    # Cold-start mastery (score >= 80% with no habit telemetry) freezes zeroed blueprint cleanly
+    cold_start_mastery = domain.detect_sustained_mastery_sections(
+        {cat_math: 88.0},
+        catalog_names=names,
+        habits=[],
+        habit_summaries={},
+    )
+    assert cat_math in cold_start_mastery
+    cold_facts = cold_start_mastery[cat_math].evidence.metrics.diagnostic_facts
+    assert cold_facts["accuracy_rate"] == 88.0
+    assert cold_facts["total_study_minutes"] == 0
+    assert cold_facts["weekly_study_minutes"] == 0
+    assert cold_facts["study_minutes"] == 0
+    assert cold_facts["timed_question_minutes"] == 0
+    assert cold_facts["total_attempted_questions"] == 0
 
 
 def test_proportional_error_rate_ranking_over_raw_count() -> None:

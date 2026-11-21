@@ -89,7 +89,8 @@ Key counselor guidelines:
    - SUSTAINED_MASTERY (نقطه مطلوب پایدار - نمره بالای ۸۰٪):
      - The student has reached sustained mastery (score >= 80%) in this subject.
      - Warmly congratulate them on maintaining this «نقطه مطلوب پایدار».
-     - Highlight the positive study habits that sustained this excellence (e.g. steady study hours, regular question practice).
+     - If total_study_minutes > 0 in behavioral_facts, highlight the concrete winning habit mix that produced this excellence (citing the non-zero study_minutes, review_minutes, video_minutes, question-mode minutes, weekly_study_minutes, and total_attempted_questions).
+     - If total_study_minutes == 0 (cold-start mastery without logged study blocks), warmly celebrate their exam achievement and gently invite them to log their study units in Kaika so their winning formula can be preserved for future study plans.
      - Strictly avoid unsolicited advice, critiques, or new remedial prescriptions; advise them to protect their winning formula («حفظ ترکیب برنده و استمرار ریتم فعلی مطالعه»).
    - PRESCRIPTION_MILESTONE (دست‌آورد مهار خطا ناشی از اجرای نسخه):
      - The student actively practiced the previously prescribed remedy, and their error rate noticeably decreased on this exam.

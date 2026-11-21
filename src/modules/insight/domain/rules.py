@@ -816,8 +816,54 @@ def detect_sustained_mastery_sections(
 
         habit = next((h for h in habits if h.catalog_id == course_id), None)
         study_minutes = habit.study_minutes if habit is not None else 0
+        review_minutes = habit.review_minutes if habit is not None else 0
+        video_minutes = habit.video_minutes if habit is not None else 0
+        timed_question_minutes = (
+            habit.timed_question_minutes if habit is not None else 0
+        )
+        practice_question_minutes = (
+            habit.practice_question_minutes if habit is not None else 0
+        )
+        educational_question_minutes = (
+            habit.educational_question_minutes if habit is not None else 0
+        )
+        exam_question_minutes = habit.exam_question_minutes if habit is not None else 0
+        review_question_minutes = (
+            habit.review_question_minutes if habit is not None else 0
+        )
+        total_study_minutes = (
+            study_minutes
+            + review_minutes
+            + video_minutes
+            + timed_question_minutes
+            + practice_question_minutes
+            + educational_question_minutes
+            + exam_question_minutes
+            + review_question_minutes
+        )
+        daily_study: Mapping[dt.date, int] = (
+            habit.daily_study_minutes if habit is not None else {}
+        )
+        weekly_study_minutes, _, _ = calculate_representative_weekly_study_volume(
+            daily_study, total_study_minutes
+        )
         summary = habit_summaries.get(course_id) if habit_summaries else None
-        total_questions = summary.relevant_attempted if summary is not None else 0
+        total_questions = summary.total_attempted if summary is not None else 0
+
+        mastery_facts: types.DiagnosticFactsDict = {
+            "accuracy_rate": score,
+            "total_study_minutes": total_study_minutes,
+            "weekly_study_minutes": weekly_study_minutes,
+            "study_minutes": study_minutes,
+            "review_minutes": review_minutes,
+            "video_minutes": video_minutes,
+            "timed_question_minutes": timed_question_minutes,
+            "practice_question_minutes": practice_question_minutes,
+            "educational_question_minutes": educational_question_minutes,
+            "exam_question_minutes": exam_question_minutes,
+            "review_question_minutes": review_question_minutes,
+            "total_attempted_questions": total_questions,
+        }
 
         section = types.InsightReportSection(
             section_id=f"sustained_mastery_{course_id}",
@@ -842,11 +888,7 @@ def detect_sustained_mastery_sections(
                     stability=types.PatternStability.PERSISTENT,
                     triggered_exams=(),
                     clean_exams=(),
-                    diagnostic_facts={
-                        "accuracy_rate": score,
-                        "total_study_minutes": study_minutes,
-                        "total_attempted_questions": total_questions,
-                    },
+                    diagnostic_facts=mastery_facts,
                 ),
                 historical_comparison=f"حفظ عملکرد عالی با درصد {score:.1f}٪ در آزمون‌های دوره اخیر.",
             ),
