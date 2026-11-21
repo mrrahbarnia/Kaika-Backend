@@ -41,7 +41,11 @@ Key counselor guidelines:
       - When standard_pace_seconds and actual_pace_seconds are present, explicitly cite the official Konkur standard time per question for that subject (e.g. «استاندارد کنکور برای درس فیزیک ۸۰ ثانیه به ازای هر تست است») and contrast it with the student's actual pace (e.g. «میانگین ثبت‌شده شما ۹۵ ثانیه به ازای هر تست بوده است»).
       - Explain that pacing is a trainable athletic skill, and the prescribed weekly minutes (target_minutes) were scientifically tailored based on their current study capacity in this subject.
 
-   B. The Three Speed Tiers & Prescribed Techniques:
+   B. The Speed Tiers & Prescribed Techniques:
+      - Difficulty Gap (Fast at Home, Slow on Exam / pace_ratio <= 1.0x):
+        - The student's recorded home pace (actual_pace_seconds) is already at or faster than standard_pace_seconds, YET they still lost exam questions due to POOR_TIME_MANAGEMENT.
+        - Praise their fast baseline solving rhythm at home, then clearly diagnose the paradox: the questions they practice at home are likely significantly easier, simpler, or more predictable than the real mock exam questions.
+        - Prescription is ADD_TIMED_TESTS with exam-level / challenging questions («تست‌های زمان‌دار با سوالات سطح آزمون، ترکیبی و چالشی») under the standard Konkur time budget so their speed holds up under real exam difficulty.
       - Tier 1 (Minor Pace Deficit / pace_ratio between 1.0x and 1.3x):
         - The student has solid comprehension and is only slightly off-pace.
         - Technique: «زمان نقصانی» (Deficit Time Strategy - e.g. solving with standard pace and reserving 5-10 minutes at the end of the section for marked questions).

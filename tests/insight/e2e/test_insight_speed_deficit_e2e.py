@@ -1,6 +1,7 @@
 """Speed Deficit (Poor Time Management) end-to-end tests across all clinical tiers and policies."""
 
 import asyncio
+import json
 from datetime import UTC, date, datetime
 from uuid import uuid4
 
@@ -8,6 +9,7 @@ import pytest
 import sqlalchemy as sa
 
 from src.modules.insight import domain
+from src.modules.insight.application import prompt_builder
 from src.modules.insight.infra import PostgresInsightRepository
 from src.modules.insight.infra.db_models import InsightReportModel
 
@@ -1305,6 +1307,140 @@ def test_speed_deficit_excludes_slow_educational_blocks_from_pace(
             assert sig.diagnostic_facts.get("pace_ratio") is None
             assert sig.diagnostic_facts.get("actual_pace_seconds") is None
             assert sig.headline == "کمبود تست‌های زمان‌دار و کنترل زمان"
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.e2e
+def test_speed_deficit_difficulty_gap_fast_home_pace_with_exam_time_loss(
+    insight_containers: ContainerEndpoints,
+) -> None:
+    """Scenario 9: Fast home pace (pace_ratio <= 1.0) alongside exam time-management loss triggers DIFFICULTY_GAP."""
+    configure_environment(insight_containers)
+
+    async def scenario() -> None:
+        engine, session_maker = create_session_maker()
+        try:
+            await ensure_directory_seeded(session_maker)
+            curriculum_id, math_catalog_id, _ = get_official_curriculum_and_subjects()
+
+            student_id = domain.UserId(uuid4())
+            now = datetime.now(UTC)
+            start_date = date(2026, 10, 1)
+            end_date = date(2026, 10, 14)
+
+            async with session_maker.begin() as session:
+                await seed_student_account_and_profile(
+                    session,
+                    student_id=student_id,
+                    curriculum_id=curriculum_id,
+                    first_name="آرش",
+                    last_name="مهدوی",
+                    phone_number=f"+98912{uuid4().int % 10000000:07d}",
+                    at=now,
+                )
+
+            repo = PostgresInsightRepository()
+            async with session_maker.begin() as session:
+                # 20 timed questions in 20 minutes (1200s -> 60.0s/q on 90s Math -> pace_ratio = 0.67 <= 1.0)
+                await repo.upsert_daily_telemetry(
+                    session,
+                    id=domain.DailyTelemetryId(uuid4()),
+                    student_id=student_id,
+                    date=date(2026, 10, 6),
+                    catalog_id=math_catalog_id,
+                    study_minutes=60,
+                    review_minutes=20,
+                    timed_question_minutes=20,
+                    question_blocks_executed_count=2,
+                )
+
+                await repo.upsert_block_question_result(
+                    session,
+                    block_id=uuid4(),
+                    student_id=student_id,
+                    date=date(2026, 10, 6),
+                    catalog_id=math_catalog_id,
+                    question_mode=domain.TelemetryQuestionMode.TIMED,
+                    attempted_count=20,
+                    correct_count=16,
+                    wrong_count=4,
+                    unanswered_count=0,
+                )
+
+                exam_id = domain.ExamAnalysisId(uuid4())
+                await repo.record_completed_exam(
+                    session,
+                    exam_analysis_id=exam_id,
+                    student_id=student_id,
+                    exam_title="آزمون ماز ۲۰ مهر",
+                    exam_date=date(2026, 10, 12),
+                    subjects=[
+                        {
+                            "subject_id": str(math_catalog_id),
+                            "score_percentage": 55.0,
+                            "total_questions": 20,
+                            "correct_count": 12,
+                            "wrong_count": 6,
+                            "unanswered_count": 2,
+                            "reasons_count": {"POOR_TIME_MANAGEMENT": 4},
+                        }
+                    ],
+                )
+
+                report_id = domain.InsightReportId(uuid4())
+                await repo.add_report(
+                    session,
+                    id=report_id,
+                    student_id=student_id,
+                    period_start_date=start_date,
+                    period_end_date=end_date,
+                    status=domain.InsightReportStatus.GENERATING,
+                    report_content=make_empty_report_content(has_habit=True),
+                    has_habit_telemetry=True,
+                    exam_analysis_ids=(exam_id,),
+                )
+
+            worker_service = make_worker_service(session_maker, repo, now)
+            prepared = await worker_service.prepare_report_signals(report_id)
+
+            sig = next(
+                s
+                for s in prepared.detected_signals
+                if s.pattern_type is domain.PatternType.SPEED_DEFICIT
+            )
+            assert sig.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
+            assert sig.diagnostic_facts.get("pace_ratio") == 0.67
+            assert sig.diagnostic_facts.get("actual_pace_seconds") == 60.0
+            assert sig.diagnostic_facts.get("standard_pace_seconds") == 90
+            assert sig.diagnostic_facts.get("pace_delta_seconds") == -30.0
+            assert sig.diagnostic_facts.get("stepped_target_pace_seconds") is None
+            assert sig.target_minutes == 30
+            assert (
+                sig.headline
+                == "تفاوت سطح دشواری تست‌های تمرینی با آزمون و نیاز به تست زمان‌دار چالشی"
+            )
+            assert (
+                "اجرای تست‌های زمان‌دار با سوالات سطح آزمون و چالشی بر اساس زمان استاندارد (90 ثانیه)"
+                in sig.action_text
+            )
+
+            # Verify prompt builder selects the difficulty_gap few-shot example
+            user_prompt_json = prompt_builder.build_narrative_user_prompt(
+                student_name=prepared.student_name,
+                period_start=start_date,
+                period_end=end_date,
+                sections=tuple(prepared.sections),
+                has_habit_telemetry=True,
+                courses=prepared.courses,
+                exam_titles=prepared.exam_titles,
+                catalog_names=prepared.catalog_names,
+            )
+            payload = json.loads(user_prompt_json)
+            examples = payload["targeted_few_shot_examples"]
+            assert any(ex.get("sub_scenario") == "difficulty_gap" for ex in examples)
         finally:
             await engine.dispose()
 

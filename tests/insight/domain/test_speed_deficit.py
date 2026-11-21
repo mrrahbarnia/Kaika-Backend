@@ -19,9 +19,12 @@ def test_evaluate_speed_deficit_triggered() -> None:
     assert signal.target_minutes == 45
 
 
-def test_evaluate_speed_deficit_not_triggered_when_pace_is_fast_or_standard() -> None:
+def test_evaluate_speed_deficit_difficulty_gap_when_home_pace_is_fast_or_standard() -> (
+    None
+):
     subject = make_subject_snapshot(reasons_count={"POOR_TIME_MANAGEMENT": 3})
     # Biology standard pace = 60s. Student solved 20 questions in 1000s -> 50s/q (pace_ratio = 0.83 <= 1.0)
+    # Fast at home yet lost exam questions to time -> DIFFICULTY_GAP (ADD_TIMED_TESTS with challenging questions)
     summary = domain.QuestionBlockTelemetrySummary(
         catalog_id=subject.catalog_id,
         total_executed_blocks=2,
@@ -31,13 +34,59 @@ def test_evaluate_speed_deficit_not_triggered_when_pace_is_fast_or_standard() ->
         relevant_attempted=20,
         relevant_correct=15,
         relevant_seconds=1000,
+        total_attempted=20,
+        total_correct=15,
     )
     signal = domain.evaluate_speed_deficit(
         subject,
         habit_summary=summary,
         subject_name="زیست‌شناسی",
     )
-    assert signal is None
+    assert signal is not None
+    assert signal.category is domain.InsightCategory.BOTTLENECK
+    assert signal.pattern_type is domain.PatternType.SPEED_DEFICIT
+    assert signal.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
+    assert signal.target_minutes == 45
+    assert signal.diagnostic_facts.get("pace_ratio") == 0.83
+    assert signal.diagnostic_facts.get("actual_pace_seconds") == 50.0
+    assert signal.diagnostic_facts.get("standard_pace_seconds") == 60
+    assert signal.diagnostic_facts.get("pace_delta_seconds") == -10.0
+    assert signal.diagnostic_facts.get("stepped_target_pace_seconds") is None
+    assert (
+        signal.headline
+        == "تفاوت سطح دشواری تست‌های تمرینی با آزمون و نیاز به تست زمان‌دار چالشی"
+    )
+    assert (
+        "اجرای تست‌های زمان‌دار با سوالات سطح آزمون و چالشی بر اساس زمان استاندارد (60 ثانیه)"
+        in signal.action_text
+    )
+
+    # Exact boundary: pace_ratio == 1.0 (60s/q on 60s Biology) also maps to DIFFICULTY_GAP
+    exact_boundary_summary = domain.QuestionBlockTelemetrySummary(
+        catalog_id=subject.catalog_id,
+        total_executed_blocks=2,
+        reported_blocks_count=2,
+        educational_attempted=0,
+        educational_correct=0,
+        relevant_attempted=20,
+        relevant_correct=16,
+        relevant_seconds=1200,
+        total_attempted=20,
+        total_correct=16,
+    )
+    boundary_signal = domain.evaluate_speed_deficit(
+        subject,
+        habit_summary=exact_boundary_summary,
+        subject_name="زیست‌شناسی",
+    )
+    assert boundary_signal is not None
+    assert boundary_signal.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
+    assert boundary_signal.diagnostic_facts.get("pace_ratio") == 1.0
+    assert boundary_signal.diagnostic_facts.get("pace_delta_seconds") == 0.0
+    assert (
+        boundary_signal.headline
+        == "تفاوت سطح دشواری تست‌های تمرینی با آزمون و نیاز به تست زمان‌دار چالشی"
+    )
 
 
 def test_speed_deficit_unreported_blocks_triggers_encouragement() -> None:

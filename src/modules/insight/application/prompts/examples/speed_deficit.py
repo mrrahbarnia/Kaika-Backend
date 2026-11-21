@@ -3,6 +3,7 @@
 from enum import StrEnum, auto
 
 __all__ = [
+    "SPEED_DEFICIT_DIFFICULTY_GAP_EXAMPLE",
     "SPEED_DEFICIT_EXAMPLES",
     "SPEED_DEFICIT_FALLBACK_EXAMPLE",
     "SPEED_DEFICIT_FOUNDATIONAL_EXAMPLE",
@@ -17,6 +18,7 @@ class SpeedDeficitSubScenario(StrEnum):
     """Distinct clinical sub-scenarios inside the Speed Deficit pattern."""
 
     FOUNDATIONAL = auto()
+    DIFFICULTY_GAP = auto()
     TIER_1 = auto()
     TIER_2 = auto()
     TIER_3 = auto()
@@ -261,8 +263,57 @@ SPEED_DEFICIT_FALLBACK_EXAMPLE: dict[str, object] = {
     ),
 }
 
+SPEED_DEFICIT_DIFFICULTY_GAP_EXAMPLE: dict[str, object] = {
+    "pattern_type": "SPEED_DEFICIT",
+    "sub_scenario": SpeedDeficitSubScenario.DIFFICULTY_GAP.value,
+    "sample_input_context": {
+        "section_id": "sec_speed_biology_diff_gap",
+        "category": "BOTTLENECK",
+        "subject_name": "زیست‌شناسی",
+        "topic_name": "تنفس سلولی",
+        "headline": "تفاوت سطح دشواری تست‌های تمرینی با آزمون و نیاز به تست زمان‌دار چالشی",
+        "confidence_level": "EMERGING",
+        "repetition_count": 1,
+        "stability": "isolated",
+        "prescription_type": "ADD_TIMED_TESTS",
+        "triggered_in_exams": ["قلم‌چی ۱۹ مهر"],
+        "clean_in_exams": [],
+        "behavioral_facts": {
+            "subject_name": "زیست‌شناسی",
+            "topic_name": "تنفس سلولی",
+            "student_value": 50.0,
+            "recommended_value": 60.0,
+            "unit": "SECONDS_PER_QUESTION",
+            "actual_pace_seconds": 50.0,
+            "standard_pace_seconds": 60,
+            "pace_delta_seconds": -10.0,
+            "pace_ratio": 0.83,
+            "stepped_target_pace_seconds": None,
+            "foundational_accuracy": None,
+            "time_management_errors": 4,
+            "total_wrong_count": 6,
+            "prescribed_target_minutes": 60,
+            "unreported_blocks_count": 0,
+            "discipline": "memorizing",
+            "weekly_variance_detected": False,
+            "variance_note": None,
+        },
+        "action_prescription": "اجرای تست‌های زمان‌دار با سوالات سطح آزمون و چالشی بر اساس زمان استاندارد (۶۰ ثانیه) (اختصاص ۳۰ دقیقه در هر هفته، در مجموع ۶۰ دقیقه برای دو هفته آینده)",
+        "target_minutes": 60,
+    },
+    "sample_counselor_narrative": (
+        "علی جان، در درس زیست‌شناسی و مبحث تنفس سلولی، نکته بسیار جالبی در گزارش‌هایت دیده می‌شود: میانگین زمان "
+        "حل تست تو در خانه ۵۰ ثانیه بوده که حتی ۱۰ ثانیه سریع‌تر از استاندارد ۶۰ ثانیه‌ای کنکور است! با این حال، "
+        "در آزمون «قلم‌چی ۱۹ مهر» ۴ تست را به دلیل کمبود وقت از دست داده‌ای. این تضاد معمولاً یک دلیل مشخص دارد: "
+        "سوالاتی که در خانه حل می‌کنی احتمالاً نسبت به سطح آزمون خیلی ساده‌تر و یک‌مرحله‌ای‌تر هستند و وقتی سر جلسه "
+        "با تست‌های چالشی و ترکیبی روبه‌رو می‌شوی، ریتمت می‌شکند. برای دو هفته آینده، بیا هفته‌ای ۳۰ دقیقه (در مجموع ۶۰ دقیقه) "
+        "تست زمان‌دار را مشخصاً از منابع و سوالات سطح آزمون و چالشی‌تر با استاندارد ۶۰ ثانیه تمرین کنیم تا سرعتت زیر فشار واقعی آزمون هم تثبیت شود."
+    ),
+}
+
 SPEED_DEFICIT_EXAMPLES: dict[SpeedDeficitSubScenario, dict[str, object]] = {
     SpeedDeficitSubScenario.FOUNDATIONAL: SPEED_DEFICIT_FOUNDATIONAL_EXAMPLE,
+    SpeedDeficitSubScenario.DIFFICULTY_GAP: SPEED_DEFICIT_DIFFICULTY_GAP_EXAMPLE,
     SpeedDeficitSubScenario.TIER_1: SPEED_DEFICIT_TIER_1_EXAMPLE,
     SpeedDeficitSubScenario.TIER_2: SPEED_DEFICIT_TIER_2_EXAMPLE,
     SpeedDeficitSubScenario.TIER_3: SPEED_DEFICIT_TIER_3_EXAMPLE,

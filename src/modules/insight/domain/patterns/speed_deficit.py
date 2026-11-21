@@ -269,7 +269,50 @@ def evaluate_speed_deficit(
         pace_delta = round(actual_pace - standard_pace, 1)
 
         if pace_ratio <= 1.0:
-            return None
+            # Difficulty Gap: Fast/standard pace at home (<= 1.0x), yet lost exam questions to time.
+            # Indicates home practice questions are likely easier/less complex than real exam questions.
+            target_minutes = calculate_prescribed_target_minutes(
+                "tier_1", subject_weekly_minutes
+            )
+            diag_diff_gap: SpeedDeficitDiagnostics = {
+                "time_management_errors": time_management_errors,
+                "unreported_blocks_count": unreported_blocks,
+                "pace_ratio": pace_ratio,
+                "standard_pace_seconds": standard_pace,
+                "actual_pace_seconds": actual_pace,
+                "pace_delta_seconds": pace_delta,
+                "stepped_target_pace_seconds": None,
+                "prescribed_target_minutes": target_minutes,
+                "foundational_accuracy": None,
+                "discipline": discipline_str,
+            }
+            return types.EvaluatedSignal(
+                category=types.InsightCategory.BOTTLENECK,
+                pattern_type=types.PatternType.SPEED_DEFICIT,
+                catalog_id=subject.catalog_id,
+                mark_impact=mark_impact,
+                headline="تفاوت سطح دشواری تست‌های تمرینی با آزمون و نیاز به تست زمان‌دار چالشی",
+                chart=types.ChartPayload(
+                    chart_type=types.ChartType.RATIO_COMPARISON,
+                    student_value=actual_pace,
+                    recommended_value=float(standard_pace),
+                    unit="SECONDS_PER_QUESTION",
+                    labels=(
+                        "میانگین زمان هر تست شما (ثانیه)",
+                        f"زمان استاندارد آزمون ({standard_pace} ثانیه)",
+                    ),
+                    data_points=(actual_pace, float(standard_pace)),
+                ),
+                prescription_type=types.PrescriptionType.ADD_TIMED_TESTS,
+                action_text=(
+                    f"اجرای تست‌های زمان‌دار با سوالات سطح آزمون و چالشی بر اساس زمان استاندارد ({standard_pace} ثانیه) "
+                    f"({format_prescription_target_text(target_minutes)})"
+                ),
+                target_minutes=target_minutes,
+                diagnostic_facts=cast(types.DiagnosticFacts, diag_diff_gap),
+                error_rate=error_rate,
+                total_questions=subject.total_questions,
+            )
 
         if pace_ratio <= 1.30:
             # Tier 1: Minor Pace Deficit (1.0x to 1.3x)

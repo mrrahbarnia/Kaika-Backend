@@ -48,6 +48,9 @@ def _classify_speed_deficit_sub_scenario(
     if pace_ratio is None:
         return SpeedDeficitSubScenario.FALLBACK
 
+    if pace_ratio <= 1.0:
+        return SpeedDeficitSubScenario.DIFFICULTY_GAP
+
     if pace_ratio <= 1.30:
         return SpeedDeficitSubScenario.TIER_1
 
