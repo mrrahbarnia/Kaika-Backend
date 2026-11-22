@@ -193,8 +193,13 @@ def test_ebbinghaus_decay_multi_exam_timeline_per_exam_window() -> None:
     assert sig.triggered_exams == ("آزمون سنجش ۱",)
     # Exam 2 was clean
     assert sig.clean_exams == ("آزمون جامع ۲",)
-    # Stability across multi-exam timeline is FLUCTUATING
+    # Stability across multi-exam timeline is FLUCTUATING with IMPROVING trajectory
     assert sig.stability is domain.PatternStability.FLUCTUATING
+    assert sig.diagnostic_facts.get("intra_period_trend") == (
+        domain.IntraPeriodTrend.IMPROVING.value
+    )
+    assert sig.target_minutes == 30
+    assert "تثبیت روند رو به بهبود اخیر" in sig.action_text
 
 
 def test_ebbinghaus_decay_prior_7d_review_horizon() -> None:

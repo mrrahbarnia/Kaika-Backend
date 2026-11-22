@@ -803,3 +803,245 @@ def test_adapt_prescription_micro_dosing_when_ignored() -> None:
     assert adapted.adaptation_reason == "MICRO_DOSING_RESTART"
     assert "شروع دوباره با گام‌های سبک و بدون فشار" in adapted.action_text
     assert "30 دقیقه در دو هفته" in adapted.action_text
+
+
+def test_intra_period_trajectory_improving_consolidation_and_chronological_sort() -> None:
+    cat_bio = domain.CatalogId(uuid4())
+    # Pass exams deliberately OUT OF ORDER (Exam 2 clean on Oct 13 BEFORE Exam 1 triggered on Oct 6)
+    snap_later_clean = domain.ExamSubjectSnapshot(
+        catalog_id=cat_bio,
+        total_questions=20,
+        correct_count=16,
+        wrong_count=4,
+        unanswered_count=0,
+        accuracy_rate=0.80,
+        reasons_count={"FORGOTTEN": 0},
+        exam_analysis_id=domain.ExamAnalysisId(uuid4()),
+        exam_title="آزمون دوم (پاک)",
+        exam_date=date(2026, 10, 13),
+    )
+    snap_earlier_triggered = domain.ExamSubjectSnapshot(
+        catalog_id=cat_bio,
+        total_questions=20,
+        correct_count=12,
+        wrong_count=6,
+        unanswered_count=2,
+        accuracy_rate=0.60,
+        reasons_count={"FORGOTTEN": 5},
+        exam_analysis_id=domain.ExamAnalysisId(uuid4()),
+        exam_title="آزمون اول (خطا)",
+        exam_date=date(2026, 10, 6),
+    )
+    # Weekly study volume = 330m -> 18% = 59.4 -> 60m weekly -> 120m 2-week target.
+    # Because trajectory is IMPROVING (clean on final exam), consolidation cuts 120m -> 60m!
+    habit = domain.HabitTelemetrySnapshot(
+        catalog_id=cat_bio,
+        planned_minutes=660,
+        actual_minutes=660,
+        study_minutes=660,
+        review_minutes=0,
+        video_minutes=0,
+        timed_question_minutes=0,
+        practice_question_minutes=0,
+        daily_study_minutes={
+            date(2026, 10, 2): 330,
+            date(2026, 10, 10): 330,
+        },
+        daily_review_minutes={},
+    )
+
+    signals = domain.evaluate_signals(
+        habits=[habit],
+        snapshots={cat_bio: [snap_later_clean, snap_earlier_triggered]},
+        habit_summaries={},
+        catalog_names={cat_bio: ("زیست‌شناسی", None)},
+        pending_prescriptions_by_catalog={},
+    )
+    ebb = next(
+        s for s in signals if s.pattern_type is domain.PatternType.EBBINGHAUS_DECAY
+    )
+    assert ebb.stability is domain.PatternStability.FLUCTUATING
+    assert ebb.diagnostic_facts.get("intra_period_trend") == (
+        domain.IntraPeriodTrend.IMPROVING.value
+    )
+    assert ebb.triggered_exams == ("آزمون اول (خطا)",)
+    assert ebb.clean_exams == ("آزمون دوم (پاک)",)
+    assert ebb.target_minutes == 60
+    assert ebb.diagnostic_facts.get("prescribed_target_minutes") == 60
+    assert "تثبیت روند رو به بهبود اخیر" in ebb.action_text
+    assert "در مجموع 60 دقیقه" in ebb.action_text
+
+
+def test_intra_period_trajectory_regressing_and_volatile() -> None:
+    cat_math = domain.CatalogId(uuid4())
+    habit = domain.HabitTelemetrySnapshot(
+        catalog_id=cat_math,
+        planned_minutes=660,
+        actual_minutes=660,
+        study_minutes=660,
+        review_minutes=0,
+        video_minutes=0,
+        timed_question_minutes=0,
+        practice_question_minutes=0,
+        daily_study_minutes={
+            date(2026, 10, 2): 330,
+            date(2026, 10, 10): 330,
+        },
+    )
+
+    # 1. REGRESSING: Exam 1 clean (Oct 6) -> Exam 2 triggered (Oct 13)
+    snap_e1_clean = domain.ExamSubjectSnapshot(
+        catalog_id=cat_math,
+        total_questions=20,
+        correct_count=16,
+        wrong_count=4,
+        unanswered_count=0,
+        accuracy_rate=0.80,
+        reasons_count={"POOR_TIME_MANAGEMENT": 0},
+        exam_analysis_id=domain.ExamAnalysisId(uuid4()),
+        exam_title="آزمون ۱",
+        exam_date=date(2026, 10, 6),
+    )
+    snap_e2_triggered = domain.ExamSubjectSnapshot(
+        catalog_id=cat_math,
+        total_questions=20,
+        correct_count=12,
+        wrong_count=6,
+        unanswered_count=2,
+        accuracy_rate=0.60,
+        reasons_count={"POOR_TIME_MANAGEMENT": 4},
+        exam_analysis_id=domain.ExamAnalysisId(uuid4()),
+        exam_title="آزمون ۲",
+        exam_date=date(2026, 10, 13),
+    )
+
+    reg_signals = domain.evaluate_signals(
+        habits=[habit],
+        snapshots={cat_math: [snap_e1_clean, snap_e2_triggered]},
+        habit_summaries={},
+        catalog_names={cat_math: ("ریاضی", None)},
+        pending_prescriptions_by_catalog={},
+    )
+    reg_sig = next(
+        s for s in reg_signals if s.pattern_type is domain.PatternType.SPEED_DEFICIT
+    )
+    assert reg_sig.stability is domain.PatternStability.FLUCTUATING
+    assert reg_sig.diagnostic_facts.get("intra_period_trend") == (
+        domain.IntraPeriodTrend.REGRESSING.value
+    )
+    # Full dosage retained (20% of 330m = 66 -> 60m)
+    assert reg_sig.target_minutes == 60
+    assert reg_sig.mark_impact == 4.0
+
+    # 2. VOLATILE: Exam 1 triggered (6 errors) -> Exam 2 clean -> Exam 3 triggered (3 errors)
+    # Latest triggered exam (Exam 3, 3 errors) must be selected as representative evidence
+    snap_v1 = domain.ExamSubjectSnapshot(
+        catalog_id=cat_math,
+        total_questions=20,
+        correct_count=10,
+        wrong_count=8,
+        unanswered_count=2,
+        accuracy_rate=0.50,
+        reasons_count={"POOR_TIME_MANAGEMENT": 6},
+        exam_analysis_id=domain.ExamAnalysisId(uuid4()),
+        exam_title="آزمون ۱",
+        exam_date=date(2026, 10, 3),
+    )
+    snap_v2 = domain.ExamSubjectSnapshot(
+        catalog_id=cat_math,
+        total_questions=20,
+        correct_count=16,
+        wrong_count=4,
+        unanswered_count=0,
+        accuracy_rate=0.80,
+        reasons_count={"POOR_TIME_MANAGEMENT": 0},
+        exam_analysis_id=domain.ExamAnalysisId(uuid4()),
+        exam_title="آزمون ۲",
+        exam_date=date(2026, 10, 8),
+    )
+    snap_v3 = domain.ExamSubjectSnapshot(
+        catalog_id=cat_math,
+        total_questions=20,
+        correct_count=14,
+        wrong_count=5,
+        unanswered_count=1,
+        accuracy_rate=0.70,
+        reasons_count={"POOR_TIME_MANAGEMENT": 3},
+        exam_analysis_id=domain.ExamAnalysisId(uuid4()),
+        exam_title="آزمون ۳",
+        exam_date=date(2026, 10, 13),
+    )
+    vol_signals = domain.evaluate_signals(
+        habits=[habit],
+        snapshots={cat_math: [snap_v1, snap_v2, snap_v3]},
+        habit_summaries={},
+        catalog_names={cat_math: ("ریاضی", None)},
+        pending_prescriptions_by_catalog={},
+    )
+    vol_sig = next(
+        s for s in vol_signals if s.pattern_type is domain.PatternType.SPEED_DEFICIT
+    )
+    assert vol_sig.stability is domain.PatternStability.FLUCTUATING
+    assert vol_sig.diagnostic_facts.get("intra_period_trend") == (
+        domain.IntraPeriodTrend.VOLATILE.value
+    )
+    assert vol_sig.mark_impact == 3.0
+    assert vol_sig.target_minutes == 60
+
+
+def test_curate_primary_bottlenecks_regressing_beats_improving() -> None:
+    cat_bio = domain.CatalogId(uuid4())
+    dummy_chart = domain.ChartPayload(
+        chart_type=domain.ChartType.RATIO_COMPARISON, student_value=1.0
+    )
+
+    # Ebbinghaus had 5/30 (16.7%) in Exam 1, but finished CLEAN in Exam 2 (IMPROVING)
+    sig_ebb_improving = domain.EvaluatedSignal(
+        category=domain.InsightCategory.BOTTLENECK,
+        pattern_type=domain.PatternType.EBBINGHAUS_DECAY,
+        catalog_id=cat_bio,
+        mark_impact=5.0,
+        headline="فراموشی در زیست",
+        chart=dummy_chart,
+        prescription_type=domain.PrescriptionType.INCREASE_REVIEW_DOSAGE,
+        action_text="تثبیت مرور",
+        diagnostic_facts={
+            "forgotten_errors": 5,
+            "intra_period_trend": domain.IntraPeriodTrend.IMPROVING.value,
+        },
+        error_rate=5 / 30,
+        total_questions=30,
+        stability=domain.PatternStability.FLUCTUATING,
+    )
+    # Speed Deficit was clean in Exam 1, then failed with 4/30 (13.3%) in Exam 2 (REGRESSING)
+    sig_speed_regressing = domain.EvaluatedSignal(
+        category=domain.InsightCategory.BOTTLENECK,
+        pattern_type=domain.PatternType.SPEED_DEFICIT,
+        catalog_id=cat_bio,
+        mark_impact=4.0,
+        headline="کسری سرعت در زیست",
+        chart=dummy_chart,
+        prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
+        action_text="تست زمان‌دار",
+        diagnostic_facts={
+            "time_management_errors": 4,
+            "intra_period_trend": domain.IntraPeriodTrend.REGRESSING.value,
+        },
+        error_rate=4 / 30,
+        total_questions=30,
+        stability=domain.PatternStability.FLUCTUATING,
+    )
+
+    curated = domain.curate_primary_bottlenecks_per_catalog(
+        [sig_ebb_improving, sig_speed_regressing],
+        catalog_names={cat_bio: ("زیست‌شناسی", None)},
+        active_patterns_by_catalog={},
+        unresolved_locks={},
+        suppressed_catalogs=set(),
+    )
+
+    assert len(curated) == 1
+    assert curated[0].pattern_type is domain.PatternType.SPEED_DEFICIT
+    assert curated[0].diagnostic_facts.get("intra_period_trend") == (
+        domain.IntraPeriodTrend.REGRESSING.value
+    )

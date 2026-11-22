@@ -1,7 +1,7 @@
 import datetime as dt
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
-from typing import Any, TypedDict
+from typing import Any, Literal, TypedDict
 from uuid import UUID
 
 from . import types
@@ -9,6 +9,7 @@ from .patterns import (
     ALL_PATTERNS,
     EvaluationContext,
     PatternEvaluator,
+    format_prescription_target_text,
     is_computational_subject,
 )
 from .tracker import StudentHabitLedger, classify_prescription_outcome
@@ -311,20 +312,35 @@ def curate_primary_bottlenecks_per_catalog(
                 curated.append(active_match)
                 continue
 
-        # Step 2: Proportional Error Rate Ranking & Step 3: Discipline tie-breaker
+        # Step 2: Active-Over-Improving Priority, Proportional Error Rate Ranking & Step 3: Discipline tie-breaker
         def candidate_sort_key(
             s: EvaluatedSignal, _subj: str | None = subject_name
-        ) -> tuple[float, float]:
+        ) -> tuple[int, float, float]:
+            is_still_active = (
+                0
+                if s.diagnostic_facts.get("intra_period_trend")
+                == types.IntraPeriodTrend.IMPROVING.value
+                else 1
+            )
             rate = s.computed_error_rate
             weight = get_bottleneck_discipline_weight(s.pattern_type, _subj)
 
-            return (rate, weight)
+            return (is_still_active, rate, weight)
 
         best_candidate = max(candidates, key=candidate_sort_key)
         curated.append(best_candidate)
 
-    # Sort all curated bottlenecks across catalogs descending by computed error rate
-    curated.sort(key=lambda s: s.computed_error_rate, reverse=True)
+    # Sort all curated bottlenecks across catalogs descending by active status then computed error rate
+    curated.sort(
+        key=lambda s: (
+            0
+            if s.diagnostic_facts.get("intra_period_trend")
+            == types.IntraPeriodTrend.IMPROVING.value
+            else 1,
+            s.computed_error_rate,
+        ),
+        reverse=True,
+    )
 
     return curated
 
@@ -432,19 +448,29 @@ def evaluate_pattern_timeline(
 ) -> EvaluatedSignal | None:
     """Evaluates a specific pattern against a chronological timeline of exam snapshots for a subject/topic.
 
-    Iterates over each exam in the timeline to:
+    Iterates over exams in chronological order to:
     1. Determine whether the pattern triggered or if the student demonstrated clean performance.
-    2. Select the candidate signal with the highest mark impact as the representative evidence.
-    3. Categorize multi-exam stability:
-       - FLUCTUATING: Pattern triggered in some exams, but student was clean in others.
-       - PERSISTENT: Pattern triggered across multiple consecutive exams without clean occurrences.
-       - ISOLATED: Pattern observed in only a single exam.
+    2. Categorize multi-exam stability (ISOLATED, PERSISTENT, FLUCTUATING) and intra-period trajectory:
+       - IMPROVING: Triggered earlier in the period, but finished CLEAN on the latest exam
+         (scales dosage to a 50% consolidation dose, rounded to 15-min increments with 30-min floor).
+       - REGRESSING: Started clean earlier in the period, then triggered on the latest exam
+         (retains latest triggered exam evidence and full remedial dosage).
+       - VOLATILE: Triggered both before and after a clean exam across 3+ exams
+         (retains latest triggered exam evidence and full remedial dosage).
+       - STABLE: Consistent across the timeline (ISOLATED or PERSISTENT).
     """
+    chronological_snaps = sorted(
+        subject_snaps,
+        key=lambda s: (s.exam_date, str(s.exam_analysis_id)),
+    )
+
     triggered_exams: list[str] = []
     clean_exams: list[str] = []
+    chronological_states: list[Literal["triggered", "clean"]] = []
     best_sig: EvaluatedSignal | None = None
+    latest_triggered_sig: EvaluatedSignal | None = None
 
-    for snap in subject_snaps:
+    for snap in chronological_snaps:
         # Build evaluation context binding the exam snapshot with student habits and benchmark criteria
         ctx = EvaluationContext(
             snapshot=snap,
@@ -462,13 +488,16 @@ def evaluate_pattern_timeline(
         exam_label = snap.exam_title or "آزمون"
 
         if outcome.signal is not None:
-            # Retain the signal with the highest mark impact as the representative evidence card
+            latest_triggered_sig = outcome.signal
+            chronological_states.append("triggered")
+            # Retain the signal with the highest mark impact as peak evidence
             if best_sig is None or outcome.signal.mark_impact > best_sig.mark_impact:
                 best_sig = outcome.signal
             if exam_label not in triggered_exams:
                 triggered_exams.append(exam_label)
 
         elif outcome.is_clean:
+            chronological_states.append("clean")
             # Record exams where the student explicitly satisfied clean criteria (e.g. adequate review/speed)
             if exam_label not in clean_exams:
                 clean_exams.append(exam_label)
@@ -477,17 +506,64 @@ def evaluate_pattern_timeline(
     if best_sig is None:
         return None
 
-    # Classify pattern stability across the multi-exam timeline
+    # Classify pattern stability and chronological trajectory across the multi-exam timeline
     if triggered_exams and clean_exams:
         stability = types.PatternStability.FLUCTUATING
+        if chronological_states and chronological_states[-1] == "clean":
+            intra_period_trend = types.IntraPeriodTrend.IMPROVING
+        else:
+            first_clean_idx = chronological_states.index("clean")
+            triggered_before_clean = (
+                "triggered" in chronological_states[:first_clean_idx]
+            )
+            if triggered_before_clean:
+                intra_period_trend = types.IntraPeriodTrend.VOLATILE
+            else:
+                intra_period_trend = types.IntraPeriodTrend.REGRESSING
+
     elif len(triggered_exams) > 1:
         stability = types.PatternStability.PERSISTENT
+        intra_period_trend = types.IntraPeriodTrend.STABLE
+
     else:
         stability = types.PatternStability.ISOLATED
+        intra_period_trend = types.IntraPeriodTrend.STABLE
 
-    # Return the representative signal enriched with timeline stability and exam lists
+    representative_sig = (
+        latest_triggered_sig
+        if (
+            intra_period_trend
+            in (types.IntraPeriodTrend.REGRESSING, types.IntraPeriodTrend.VOLATILE)
+            and latest_triggered_sig is not None
+        )
+        else best_sig
+    )
+
+    facts_dict: types.DiagnosticFactsDict = dict(representative_sig.diagnostic_facts)
+    facts_dict["intra_period_trend"] = intra_period_trend.value
+
+    target_minutes = representative_sig.target_minutes
+    action_text = representative_sig.action_text
+
+    if intra_period_trend is types.IntraPeriodTrend.IMPROVING and target_minutes > 0:
+        consolidation_minutes = max(30, int(round((target_minutes * 0.5) / 15.0) * 15))
+        old_target_text = format_prescription_target_text(target_minutes)
+        new_target_text = format_prescription_target_text(consolidation_minutes)
+        if old_target_text in action_text:
+            updated_action = action_text.replace(old_target_text, new_target_text)
+        else:
+            updated_action = f"{action_text} ({new_target_text})"
+        action_text = f"تثبیت روند رو به بهبود اخیر: {updated_action}"
+        target_minutes = consolidation_minutes
+        if "prescribed_target_minutes" in facts_dict:
+            facts_dict["prescribed_target_minutes"] = consolidation_minutes
+
+    # Return the representative signal enriched with timeline stability, trajectory, and exam lists
     return replace(
-        best_sig,
+        representative_sig,
+        target_minutes=target_minutes,
+        action_text=action_text,
+        diagnostic_facts=facts_dict,
         stability=stability,
         triggered_exams=tuple(triggered_exams),
         clean_exams=tuple(clean_exams),

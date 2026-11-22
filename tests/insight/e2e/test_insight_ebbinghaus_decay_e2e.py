@@ -924,9 +924,14 @@ def test_ebbinghaus_decay_multi_exam_timeline_independent_windows(
                 if s.pattern_type is domain.PatternType.EBBINGHAUS_DECAY
             )
             assert sig.stability is domain.PatternStability.FLUCTUATING
+            assert sig.diagnostic_facts.get("intra_period_trend") == (
+                domain.IntraPeriodTrend.IMPROVING.value
+            )
             assert sig.triggered_exams == ("آزمون مرحله اول",)
             assert sig.clean_exams == ("آزمون مرحله دوم",)
             assert sig.mark_impact == 3.0
+            assert sig.target_minutes == 30
+            assert "تثبیت روند رو به بهبود اخیر" in sig.action_text
             assert sig.prescription_type is domain.PrescriptionType.INCREASE_REVIEW_DOSAGE
         finally:
             await engine.dispose()
@@ -1179,6 +1184,146 @@ def test_ebbinghaus_decay_dominant_mistake_gate_non_trigger(
             assert not any(
                 s.pattern_type is domain.PatternType.EBBINGHAUS_DECAY
                 for s in prepared.sections
+            )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.e2e
+def test_regressing_bottleneck_beats_improving_bottleneck_in_curation(
+    insight_containers: ContainerEndpoints,
+) -> None:
+    """Scenario 7: Active REGRESSING bottleneck (Exam 2 failure) takes priority over IMPROVING bottleneck (fixed in Exam 2)."""
+    configure_environment(insight_containers)
+
+    async def scenario() -> None:
+        engine, session_maker = create_session_maker()
+        try:
+            await ensure_directory_seeded(session_maker)
+            curriculum_id, _, bio_catalog_id = get_official_curriculum_and_subjects()
+
+            student_id = domain.UserId(uuid4())
+            now = datetime.now(UTC)
+            start_date = date(2026, 10, 1)
+            end_date = date(2026, 10, 14)
+
+            async with session_maker.begin() as session:
+                await seed_student_account_and_profile(
+                    session,
+                    student_id=student_id,
+                    curriculum_id=curriculum_id,
+                    first_name="مهسا",
+                    last_name="جعفری",
+                    phone_number=f"+98912{uuid4().int % 10000000:07d}",
+                    at=now,
+                )
+
+            repo = PostgresInsightRepository()
+            async with session_maker.begin() as session:
+                await repo.upsert_daily_telemetry(
+                    session,
+                    id=domain.DailyTelemetryId(uuid4()),
+                    student_id=student_id,
+                    date=date(2026, 10, 3),
+                    catalog_id=bio_catalog_id,
+                    study_minutes=120,
+                    review_minutes=0,
+                    question_blocks_executed_count=1,
+                )
+                await repo.upsert_daily_telemetry(
+                    session,
+                    id=domain.DailyTelemetryId(uuid4()),
+                    student_id=student_id,
+                    date=date(2026, 10, 10),
+                    catalog_id=bio_catalog_id,
+                    study_minutes=120,
+                    review_minutes=45,
+                    question_blocks_executed_count=1,
+                )
+
+                # Exam 1 (Oct 6): 5 FORGOTTEN, 0 POOR_TIME_MANAGEMENT
+                exam_id_1 = domain.ExamAnalysisId(uuid4())
+                await repo.record_completed_exam(
+                    session,
+                    exam_analysis_id=exam_id_1,
+                    student_id=student_id,
+                    exam_title="آزمون مرحله اول",
+                    exam_date=date(2026, 10, 6),
+                    subjects=[
+                        {
+                            "subject_id": str(bio_catalog_id),
+                            "score_percentage": 55.0,
+                            "total_questions": 30,
+                            "correct_count": 18,
+                            "wrong_count": 9,
+                            "unanswered_count": 3,
+                            "reasons_count": {"FORGOTTEN": 5},
+                        }
+                    ],
+                )
+
+                # Exam 2 (Oct 13): 0 FORGOTTEN (IMPROVING!), 4 POOR_TIME_MANAGEMENT (REGRESSING!)
+                exam_id_2 = domain.ExamAnalysisId(uuid4())
+                await repo.record_completed_exam(
+                    session,
+                    exam_analysis_id=exam_id_2,
+                    student_id=student_id,
+                    exam_title="آزمون مرحله دوم",
+                    exam_date=date(2026, 10, 13),
+                    subjects=[
+                        {
+                            "subject_id": str(bio_catalog_id),
+                            "score_percentage": 60.0,
+                            "total_questions": 30,
+                            "correct_count": 20,
+                            "wrong_count": 7,
+                            "unanswered_count": 3,
+                            "reasons_count": {"POOR_TIME_MANAGEMENT": 4},
+                        }
+                    ],
+                )
+
+                report_id = domain.InsightReportId(uuid4())
+                await repo.add_report(
+                    session,
+                    id=report_id,
+                    student_id=student_id,
+                    period_start_date=start_date,
+                    period_end_date=end_date,
+                    status=domain.InsightReportStatus.GENERATING,
+                    report_content=make_empty_report_content(has_habit=True),
+                    has_habit_telemetry=True,
+                    exam_analysis_ids=(exam_id_1, exam_id_2),
+                )
+
+            worker_service = make_worker_service(session_maker, repo, now)
+            prepared = await worker_service.prepare_report_signals(report_id)
+
+            # Both patterns detected with opposite intra-period trends
+            ebb_sig = next(
+                s
+                for s in prepared.detected_signals
+                if s.pattern_type is domain.PatternType.EBBINGHAUS_DECAY
+            )
+            speed_sig = next(
+                s
+                for s in prepared.detected_signals
+                if s.pattern_type is domain.PatternType.SPEED_DEFICIT
+            )
+            assert ebb_sig.diagnostic_facts.get("intra_period_trend") == (
+                domain.IntraPeriodTrend.IMPROVING.value
+            )
+            assert speed_sig.diagnostic_facts.get("intra_period_trend") == (
+                domain.IntraPeriodTrend.REGRESSING.value
+            )
+
+            # Curated primary bottleneck must select REGRESSING SPEED_DEFICIT over IMPROVING EBBINGHAUS_DECAY
+            assert len(prepared.curated_signals) == 1
+            assert prepared.curated_signals[0].pattern_type is domain.PatternType.SPEED_DEFICIT
+            assert prepared.curated_signals[0].diagnostic_facts.get("intra_period_trend") == (
+                domain.IntraPeriodTrend.REGRESSING.value
             )
         finally:
             await engine.dispose()

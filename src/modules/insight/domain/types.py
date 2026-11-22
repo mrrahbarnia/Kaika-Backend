@@ -89,6 +89,13 @@ class PatternStability(StrEnum):
     ISOLATED = auto()
 
 
+class IntraPeriodTrend(StrEnum):
+    IMPROVING = auto()
+    REGRESSING = auto()
+    VOLATILE = auto()
+    STABLE = auto()
+
+
 class TelemetryBlockKind(StrEnum):
     STUDY = auto()
     REVIEW = auto()
@@ -277,6 +284,7 @@ type DiagnosticKey = Literal[
     "prior_error_rate",
     "current_error_rate",
     "adaptation_reason",
+    "intra_period_trend",
 ]
 
 type DiagnosticValue = int | float | str | bool | None
