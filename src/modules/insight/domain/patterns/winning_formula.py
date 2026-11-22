@@ -76,4 +76,20 @@
 #     def evaluate(self, ctx: EvaluationContext) -> EvaluationOutcome:
 #         sig = evaluate_winning_formula(ctx.snapshot, ctx.habit)
 #         return EvaluationOutcome(signal=sig, is_clean=sig is None)
+#
+#     def adapt(
+#         self,
+#         *,
+#         candidate: types.EvaluatedSignal,
+#         follow_up: types.ClinicalFollowUpData,
+#         subject_name: str | None,
+#     ) -> types.AdaptedPrescription:
+#         _ = (follow_up, subject_name)
+#         return types.AdaptedPrescription(
+#             headline=candidate.headline,
+#             prescription_type=candidate.prescription_type,
+#             target_minutes=candidate.target_minutes,
+#             action_text=candidate.action_text,
+#             adaptation_reason="CONTINUATION",
+#         )
 

@@ -1,9 +1,13 @@
-from collections.abc import Sequence
-from typing import Literal, TypedDict, cast
+from typing import Literal, NotRequired, TypedDict, cast
 
 from .. import types
 from ..types import AcademicTrack
-from .base import EvaluationContext, EvaluationOutcome, is_computational_subject
+from .base import (
+    EvaluationContext,
+    EvaluationOutcome,
+    format_prescription_target_text,
+    is_computational_subject,
+)
 
 # Default fallback seconds per question when academic context/subject is unspecified
 DEFAULT_STANDARD_PACE_SECONDS: int = 80
@@ -105,14 +109,15 @@ def get_standard_pace_seconds(
 class SpeedDeficitDiagnostics(TypedDict):
     time_management_errors: int
     unreported_blocks_count: int
-    pace_ratio: float | None
     standard_pace_seconds: int
-    actual_pace_seconds: float | None
-    pace_delta_seconds: float | None
-    stepped_target_pace_seconds: int | None
     prescribed_target_minutes: int
-    foundational_accuracy: float | None
     discipline: Literal["computational", "memorizing"]
+    total_attempted_questions: NotRequired[int]
+    pace_ratio: NotRequired[float]
+    actual_pace_seconds: NotRequired[float]
+    pace_delta_seconds: NotRequired[float]
+    stepped_target_pace_seconds: NotRequired[int]
+    foundational_accuracy: NotRequired[float]
 
 
 type SpeedDeficitTier = Literal["foundational", "tier_1", "tier_2", "tier_3"]
@@ -144,17 +149,6 @@ def calculate_prescribed_target_minutes(
     return max(60, int(round(clamped / 15.0) * 15))
 
 
-def format_prescription_target_text(target_minutes: int) -> str:
-    """Formats prescription dosage text indicating weekly dosage over the 14-day cycle."""
-    weekly = target_minutes / 2
-    if weekly.is_integer():
-        weekly_str = f"{int(weekly)}"
-    else:
-        weekly_str = f"{int(weekly)} الی {int(weekly) + 1}"
-
-    return f"اختصاص {weekly_str} دقیقه در هر هفته (در مجموع {target_minutes} دقیقه برای دو هفته آینده)"
-
-
 def evaluate_speed_deficit(
     subject: types.ExamSubjectSnapshot,
     *,
@@ -162,7 +156,6 @@ def evaluate_speed_deficit(
     grade_ordinal: int | None = None,
     track_code: AcademicTrack | None = None,
     subject_name: str | None = None,
-    pending_prescriptions: Sequence[types.PrescriptionType] = (),
     subject_weekly_minutes: int = 0,
 ) -> types.EvaluatedSignal | None:
     time_management_errors = subject.reasons_count.get("POOR_TIME_MANAGEMENT", 0)
@@ -173,10 +166,6 @@ def evaluate_speed_deficit(
         time_management_errors / subject.total_questions
         if subject.total_questions > 0
         else 0.0
-    )
-
-    is_foundational_active = (
-        types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE in pending_prescriptions
     )
 
     mark_impact = float(time_management_errors)
@@ -197,9 +186,11 @@ def evaluate_speed_deficit(
         "computational" if is_computational else "memorizing"
     )
 
+    total_attempted = habit_summary.total_attempted if habit_summary is not None else 0
+
     # 1. Foundational Mastery Gate (< 50% accuracy across all question modes)
-    if habit_summary is not None and habit_summary.total_attempted >= 20:
-        overall_acc = habit_summary.total_correct / habit_summary.total_attempted
+    if habit_summary is not None and total_attempted >= 20:
+        overall_acc = habit_summary.total_correct / total_attempted
         if overall_acc < 0.50:
             student_acc = round(overall_acc * 100, 1)
             recommended_acc = 50.0
@@ -209,27 +200,19 @@ def evaluate_speed_deficit(
             diag_foundational: SpeedDeficitDiagnostics = {
                 "time_management_errors": time_management_errors,
                 "unreported_blocks_count": unreported_blocks,
-                "pace_ratio": None,
                 "standard_pace_seconds": standard_pace,
-                "actual_pace_seconds": None,
-                "pace_delta_seconds": None,
-                "stepped_target_pace_seconds": None,
                 "prescribed_target_minutes": target_minutes,
+                "total_attempted_questions": total_attempted,
                 "foundational_accuracy": student_acc,
                 "discipline": discipline_str,
             }
-            if is_foundational_active:
-                headline = "استمرار نیاز به تقویت یادگیری مفهومی و حل تست آموزشی"
-                action_text = (
-                    "استمرار حل تست‌های آموزشی بدون زمان در واحدهای تستی جهت ارتقای تسلط مفهومی "
-                    f"({format_prescription_target_text(target_minutes)})"
-                )
-            else:
-                headline = "نیاز به تقویت یادگیری مفهومی و تست آموزشی یا تمرینی قبل از تست زمان‌دار"
-                action_text = (
-                    "تمرکز بر حل تست‌های آموزشی یا تمرینی بدون در نظر گرفتن زمان جهت تثبیت مفاهیم و الگوهای حل "
-                    f"({format_prescription_target_text(target_minutes)})"
-                )
+            headline = (
+                "نیاز به تقویت یادگیری مفهومی و تست آموزشی یا تمرینی قبل از تست زمان‌دار"
+            )
+            action_text = (
+                "تمرکز بر حل تست‌های آموزشی یا تمرینی بدون در نظر گرفتن زمان جهت تثبیت مفاهیم و الگوهای حل "
+                f"({format_prescription_target_text(target_minutes)})"
+            )
             return types.EvaluatedSignal(
                 category=types.InsightCategory.BOTTLENECK,
                 pattern_type=types.PatternType.SPEED_DEFICIT,
@@ -281,11 +264,11 @@ def evaluate_speed_deficit(
                 "standard_pace_seconds": standard_pace,
                 "actual_pace_seconds": actual_pace,
                 "pace_delta_seconds": pace_delta,
-                "stepped_target_pace_seconds": None,
                 "prescribed_target_minutes": target_minutes,
-                "foundational_accuracy": None,
                 "discipline": discipline_str,
             }
+            if total_attempted > 0:
+                diag_diff_gap["total_attempted_questions"] = total_attempted
             return types.EvaluatedSignal(
                 category=types.InsightCategory.BOTTLENECK,
                 pattern_type=types.PatternType.SPEED_DEFICIT,
@@ -326,11 +309,11 @@ def evaluate_speed_deficit(
                 "standard_pace_seconds": standard_pace,
                 "actual_pace_seconds": actual_pace,
                 "pace_delta_seconds": pace_delta,
-                "stepped_target_pace_seconds": None,
                 "prescribed_target_minutes": target_minutes,
-                "foundational_accuracy": None,
                 "discipline": discipline_str,
             }
+            if total_attempted > 0:
+                diag_t1["total_attempted_questions"] = total_attempted
             return types.EvaluatedSignal(
                 category=types.InsightCategory.BOTTLENECK,
                 pattern_type=types.PatternType.SPEED_DEFICIT,
@@ -373,9 +356,10 @@ def evaluate_speed_deficit(
                 "pace_delta_seconds": pace_delta,
                 "stepped_target_pace_seconds": stepped_target,
                 "prescribed_target_minutes": target_minutes,
-                "foundational_accuracy": None,
                 "discipline": discipline_str,
             }
+            if total_attempted > 0:
+                diag_t2["total_attempted_questions"] = total_attempted
             return types.EvaluatedSignal(
                 category=types.InsightCategory.BOTTLENECK,
                 pattern_type=types.PatternType.SPEED_DEFICIT,
@@ -415,11 +399,11 @@ def evaluate_speed_deficit(
                 "standard_pace_seconds": standard_pace,
                 "actual_pace_seconds": actual_pace,
                 "pace_delta_seconds": pace_delta,
-                "stepped_target_pace_seconds": None,
                 "prescribed_target_minutes": target_minutes,
-                "foundational_accuracy": None,
                 "discipline": discipline_str,
             }
+            if total_attempted > 0:
+                diag_t3["total_attempted_questions"] = total_attempted
             target_text = format_prescription_target_text(target_minutes)
             if is_computational:
                 tier3_action_text = (
@@ -463,15 +447,12 @@ def evaluate_speed_deficit(
     diag_fallback: SpeedDeficitDiagnostics = {
         "time_management_errors": time_management_errors,
         "unreported_blocks_count": unreported_blocks,
-        "pace_ratio": None,
         "standard_pace_seconds": standard_pace,
-        "actual_pace_seconds": None,
-        "pace_delta_seconds": None,
-        "stepped_target_pace_seconds": None,
         "prescribed_target_minutes": target_minutes,
-        "foundational_accuracy": None,
         "discipline": discipline_str,
     }
+    if total_attempted > 0:
+        diag_fallback["total_attempted_questions"] = total_attempted
     return types.EvaluatedSignal(
         category=types.InsightCategory.BOTTLENECK,
         pattern_type=types.PatternType.SPEED_DEFICIT,
@@ -511,7 +492,144 @@ class SpeedDeficitEvaluator:
             grade_ordinal=ctx.grade_ordinal,
             track_code=ctx.track_code,
             subject_name=ctx.subject_name,
-            pending_prescriptions=ctx.pending_prescriptions,
             subject_weekly_minutes=ctx.subject_weekly_minutes,
         )
         return EvaluationOutcome(signal=sig, is_clean=time_errors == 0)
+
+    def adapt(
+        self,
+        *,
+        candidate: types.EvaluatedSignal,
+        follow_up: types.ClinicalFollowUpData,
+        subject_name: str | None,
+    ) -> types.AdaptedPrescription:
+        prior_type = follow_up.prior_prescription_type
+        prior_compliance = follow_up.compliance_status
+        prior_outcome = follow_up.outcome_status
+        is_computational = is_computational_subject(subject_name)
+        target_suffix = (
+            f" ({format_prescription_target_text(candidate.target_minutes)})"
+            if candidate.target_minutes > 0
+            else ""
+        )
+
+        # 1. Tactical Pivot / Deepen Focus (Complied or Partially Complied with Unresolved Outcome)
+        if (
+            prior_compliance
+            in (
+                types.ComplianceStatus.COMPLIED,
+                types.ComplianceStatus.PARTIALLY_COMPLIED,
+            )
+            and prior_outcome is types.OutcomeStatus.UNRESOLVED
+        ):
+            if prior_type is types.PrescriptionType.ADD_TIMED_TESTS:
+                action_text = (
+                    f"تغییر استراتژی به تمرین آموزشی بدون زمان: تسلط بر تیپ‌بندی و افزایش دقت و روان‌سازی محاسبات{target_suffix}"
+                    if is_computational
+                    else f"تغییر استراتژی به تست‌زنی آموزشی بدون زمان: تحلیل عمیق صورت سوال، شناسایی دام‌ها و روان‌سازی گزینه‌ها{target_suffix}"
+                )
+                return types.AdaptedPrescription(
+                    headline="تغییر استراتژی به تقویت تسلط مفهومی و حل تست بدون زمان",
+                    prescription_type=types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
+                    target_minutes=candidate.target_minutes,
+                    action_text=action_text,
+                    adaptation_reason="PIVOT_TIMED_TO_FOUNDATION",
+                )
+
+            if prior_type is types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE:
+                raw_attempted = candidate.diagnostic_facts.get(
+                    "total_attempted_questions"
+                )
+                total_attempted = (
+                    raw_attempted
+                    if isinstance(raw_attempted, int)
+                    and not isinstance(raw_attempted, bool)
+                    else 0
+                )
+                # Graduate to ADD_TIMED_TESTS only when foundational mastery is actually verified:
+                # either evaluated pace telemetry landed in Difficulty Gap / Tier 1 / Tier 2 (pace_ratio present),
+                # or the student passed the >= 20 question accuracy gate (>= 50%) via untimed educational blocks.
+                # Unverified blind fallbacks (< 20 reported questions and no pace_ratio) stay in foundational mode.
+                has_verified_mastery = (
+                    candidate.prescription_type
+                    is types.PrescriptionType.ADD_TIMED_TESTS
+                    and (
+                        candidate.diagnostic_facts.get("pace_ratio") is not None
+                        or total_attempted >= 20
+                    )
+                )
+                if has_verified_mastery:
+                    return types.AdaptedPrescription(
+                        headline="عبور از مرحله پایه‌ای و ورود به بهبود سرعت تست‌زنی",
+                        prescription_type=types.PrescriptionType.ADD_TIMED_TESTS,
+                        target_minutes=candidate.target_minutes,
+                        action_text=candidate.action_text,
+                        adaptation_reason="GRADUATE_FOUNDATION_TO_TIMED",
+                    )
+
+                action_text = (
+                    f"استمرار تمرین مفهومی با تمرکز اختصاصی بر روان‌سازی محاسبات ذهنی و دسته‌بندی تیپ سوالات دشوار{target_suffix}"
+                    if is_computational
+                    else f"استمرار تمرین مفهومی با تمرکز بر ریشه‌یابی دام‌های پرتکرار آزمون و تقویت تکنیک رد گزینه{target_suffix}"
+                )
+                return types.AdaptedPrescription(
+                    headline="استمرار نیاز به تقویت یادگیری مفهومی و حل تست آموزشی",
+                    prescription_type=types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
+                    target_minutes=candidate.target_minutes,
+                    action_text=action_text,
+                    adaptation_reason="MAINTAIN_FOUNDATION_DEEPEN_FOCUS",
+                )
+
+        # 2. Micro-Dosing & Empathy (Ignored with Unresolved Outcome)
+        if (
+            prior_compliance is types.ComplianceStatus.IGNORED
+            and prior_outcome is types.OutcomeStatus.UNRESOLVED
+        ):
+            micro_minutes = max(15, round(candidate.target_minutes * 0.5))
+            # Respect the Foundational Mastery Gate / Tier 3 safety guard even during micro-dosing
+            effective_prescription_type = (
+                types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
+                if candidate.prescription_type
+                is types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
+                else prior_type
+            )
+            target_text = format_prescription_target_text(micro_minutes)
+            if (
+                effective_prescription_type
+                is types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
+            ):
+                action_text = (
+                    "همراهی دوباره با گام‌های کوچک و دست‌یافتنی: حل واحدهای کوتاه تست آموزشی بدون فشار زمان "
+                    f"({target_text})"
+                )
+            else:
+                action_text = (
+                    "شروع دوباره با گام‌های سبک و بدون فشار: اجرای واحدهای کوتاه تمرین زمان‌دار "
+                    f"({target_text})"
+                )
+
+            return types.AdaptedPrescription(
+                headline=candidate.headline,
+                prescription_type=effective_prescription_type,
+                target_minutes=micro_minutes,
+                action_text=action_text,
+                adaptation_reason="MICRO_DOSING_RESTART",
+            )
+
+        # 3. Fallback Continuation
+        headline = (
+            "استمرار نیاز به تقویت یادگیری مفهومی و حل تست آموزشی"
+            if (
+                prior_type is types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
+                and candidate.prescription_type
+                is types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
+            )
+            else candidate.headline
+        )
+        return types.AdaptedPrescription(
+            headline=headline,
+            prescription_type=candidate.prescription_type,
+            target_minutes=candidate.target_minutes,
+            action_text=candidate.action_text,
+            adaptation_reason="CONTINUATION",
+        )

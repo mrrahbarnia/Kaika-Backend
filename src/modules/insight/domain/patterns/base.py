@@ -1,4 +1,3 @@
-from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -20,6 +19,17 @@ COMPUTATIONAL_KEYWORDS: tuple[str, ...] = (
 )
 
 
+def format_prescription_target_text(target_minutes: int) -> str:
+    """Formats prescription dosage text indicating weekly dosage over the 14-day cycle."""
+    weekly = target_minutes / 2
+    if weekly.is_integer():
+        weekly_str = f"{int(weekly)}"
+    else:
+        weekly_str = f"{int(weekly)} الی {int(weekly) + 1}"
+
+    return f"اختصاص {weekly_str} دقیقه در هر هفته (در مجموع {target_minutes} دقیقه برای دو هفته آینده)"
+
+
 def is_computational_subject(subject_name: str | None) -> bool:
     """Classifies whether the subject is computational/problem-solving based on keyword matching."""
     if not subject_name:
@@ -37,7 +47,6 @@ class EvaluationContext:
     grade_ordinal: int | None = None
     track_code: AcademicTrack | None = None
     subject_name: str | None = None
-    pending_prescriptions: Sequence[types.PrescriptionType] = ()
     subject_weekly_minutes: int = 0
     weekly_variance_detected: bool = False
     variance_note: str | None = None
@@ -55,12 +64,20 @@ class PatternEvaluator(Protocol):
 
     def evaluate(self, ctx: EvaluationContext) -> EvaluationOutcome: ...
 
+    def adapt(
+        self,
+        *,
+        candidate: types.EvaluatedSignal,
+        follow_up: types.ClinicalFollowUpData,
+        subject_name: str | None,
+    ) -> types.AdaptedPrescription: ...
+
 
 __all__ = [
     "COMPUTATIONAL_KEYWORDS",
     "EvaluationContext",
     "EvaluationOutcome",
     "PatternEvaluator",
+    "format_prescription_target_text",
     "is_computational_subject",
 ]
-

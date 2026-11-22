@@ -390,12 +390,14 @@ class ClinicalFollowUpData:
 
 @dataclass(frozen=True, kw_only=True)
 class AdaptedPrescription:
+    headline: str
     prescription_type: PrescriptionType | None
     target_minutes: int
     action_text: str
     adaptation_reason: Literal[
         "PIVOT_TIMED_TO_FOUNDATION",
         "MAINTAIN_FOUNDATION_DEEPEN_FOCUS",
+        "GRADUATE_FOUNDATION_TO_TIMED",
         "PIVOT_DOSAGE_TO_PRE_EXAM_QUESTION_REVIEW",
         "PIVOT_PASSIVE_TO_ACTIVE_QUESTION_REVIEW",
         "MICRO_DOSING_RESTART",

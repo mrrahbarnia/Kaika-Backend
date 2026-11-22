@@ -1,11 +1,16 @@
+from collections.abc import Mapping
+
+from .. import types
 from .base import (
     COMPUTATIONAL_KEYWORDS,
     EvaluationContext,
     EvaluationOutcome,
     PatternEvaluator,
+    format_prescription_target_text,
     is_computational_subject,
 )
 from .ebbinghaus_decay import (
+    PRE_EXAM_REVIEW_WINDOW_DAYS,
     EbbinghausDecayDiagnostics,
     EbbinghausDecayEvaluator,
     calculate_prescribed_review_target,
@@ -17,7 +22,6 @@ from .speed_deficit import (
     SpeedDeficitTier,
     calculate_prescribed_target_minutes,
     evaluate_speed_deficit,
-    format_prescription_target_text,
     get_standard_pace_seconds,
 )
 
@@ -33,9 +37,15 @@ ALL_PATTERNS: tuple[PatternEvaluator, ...] = (
     # WinningFormulaEvaluator(),  # Superpowers temporarily disabled
 )
 
+PATTERNS_BY_TYPE: Mapping[types.PatternType, PatternEvaluator] = {
+    evaluator.pattern_type: evaluator for evaluator in ALL_PATTERNS
+}
+
 __all__ = [
     "ALL_PATTERNS",
     "COMPUTATIONAL_KEYWORDS",
+    "PATTERNS_BY_TYPE",
+    "PRE_EXAM_REVIEW_WINDOW_DAYS",
     "EbbinghausDecayDiagnostics",
     "EbbinghausDecayEvaluator",
     "EvaluationContext",

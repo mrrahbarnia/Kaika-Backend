@@ -20,21 +20,25 @@ def test_evaluate_ebbinghaus_decay_triggered() -> None:
     assert signal.prescription_type is domain.PrescriptionType.INCREASE_REVIEW_DOSAGE
 
 
-def test_evaluate_ebbinghaus_decay_not_triggered_when_not_dominant() -> None:
-    # 1 error is below the >= 2 dominant threshold
+def test_evaluate_ebbinghaus_decay_minimum_threshold() -> None:
+    # 1 error is below the >= 2 noise floor threshold
     subject_minor = make_subject_snapshot(reasons_count={"FORGOTTEN": 1})
     habit = make_habit_snapshot(review_minutes=15)
     assert domain.evaluate_ebbinghaus_decay(subject_minor, habit) is None
 
-    # FORGOTTEN is 2 errors, but ranked 3rd (behind TIME_SHORTAGE: 5 and SOLVING_ERROR: 4)
-    subject_ranked_third = make_subject_snapshot(
+    # >= 2 FORGOTTEN errors still triggers regardless of other mistake counts;
+    # cross-pattern prioritization is delegated to curate_primary_bottlenecks_per_catalog
+    subject_with_other_causes = make_subject_snapshot(
         reasons_count={
             "TIME_SHORTAGE": 5,
             "SOLVING_OR_CALCULATION_ERROR": 4,
             "FORGOTTEN": 2,
         }
     )
-    assert domain.evaluate_ebbinghaus_decay(subject_ranked_third, habit) is None
+    sig = domain.evaluate_ebbinghaus_decay(subject_with_other_causes, habit)
+    assert sig is not None
+    assert sig.pattern_type is domain.PatternType.EBBINGHAUS_DECAY
+    assert sig.mark_impact == 2.0
 
 
 def test_evaluate_ebbinghaus_decay_scenario_a_severe_deficit() -> None:
@@ -54,7 +58,7 @@ def test_evaluate_ebbinghaus_decay_scenario_a_severe_deficit() -> None:
 
 def test_evaluate_ebbinghaus_decay_scenario_b_premature_decay() -> None:
     subject = make_subject_snapshot(reasons_count={"FORGOTTEN": 3}, subject_weight=1.0)
-    # Adequate overall review (60 min >= 45 min), but only 10 min (16.7% < 25%) in 72h pre-exam window
+    # Adequate overall review (60 min >= 45 min), but only 10 min (16.7% < 25%) in 48h pre-exam window
     habit = domain.HabitTelemetrySnapshot(
         catalog_id=subject.catalog_id,
         planned_minutes=120,
@@ -73,16 +77,17 @@ def test_evaluate_ebbinghaus_decay_scenario_b_premature_decay() -> None:
     assert signal.headline == "فاصله زمانی زیاد آخرین مرور تا روز آزمون و محو الگوها"
     assert signal.chart.unit == "PERCENT"
     assert signal.chart.student_value == 16.7
-    assert (
-        "انتقال واحدهای مطالعاتی مرور به ۴۸ تا ۷۲ ساعت قبل از آزمون"
-        in signal.action_text
+    assert signal.chart.labels == (
+        "سهم مرور در ۴۸ ساعت قبل از آزمون",
+        "حداقل سهم مرور متصل به آزمون",
     )
+    assert "انتقال واحدهای مطالعاتی مرور به ۴۸ ساعت پیش از آزمون" in signal.action_text
     assert signal.diagnostic_facts["discipline"] == "computational"
 
 
 def test_evaluate_ebbinghaus_decay_scenario_c_passive_re_reading() -> None:
     subject = make_subject_snapshot(reasons_count={"FORGOTTEN": 4}, subject_weight=1.0)
-    # High review (75 min) AND timely (45 min in 72h window = 60% >= 25%), yet forgot 4 questions
+    # High review (75 min) AND timely (45 min in 48h window = 60% >= 25%), yet forgot 4 questions
     habit = domain.HabitTelemetrySnapshot(
         catalog_id=subject.catalog_id,
         planned_minutes=150,
@@ -158,9 +163,9 @@ def test_ebbinghaus_decay_multi_exam_timeline_per_exam_window() -> None:
 
     # Habit telemetry:
     # Total review: 70 min
-    # Day 2: 40 min (Review took place 6 days before Exam 1; outside the 72h window [Oct 5, Oct 8])
-    # Day 11: 30 min (In the 72h window [Oct 10, Oct 13] for Exam 2)
-    daily_reviews = {
+    # Day 2: 40 min (Review took place 6 days before Exam 1; outside the 48h window [Oct 6, Oct 8])
+    # Day 11: 30 min (In the 48h window [Oct 11, Oct 13] for Exam 2)
+    daily_reviews: dict[date, int] = {
         date(2026, 10, 2): 40,
         date(2026, 10, 11): 30,
     }
@@ -181,7 +186,6 @@ def test_ebbinghaus_decay_multi_exam_timeline_per_exam_window() -> None:
         snapshots={cat_id: [snap1, snap2]},
         habit_summaries={},
         catalog_names={cat_id: ("زیست‌شناسی", None)},
-        pending_prescriptions_by_catalog={},
     )
 
     ebbinghaus_signals = [
@@ -189,7 +193,7 @@ def test_ebbinghaus_decay_multi_exam_timeline_per_exam_window() -> None:
     ]
     assert len(ebbinghaus_signals) == 1
     sig = ebbinghaus_signals[0]
-    # Exam 1 triggered because its 72h window [Oct 5, Oct 8] had 0 review minutes
+    # Exam 1 triggered because its 48h window [Oct 6, Oct 8] had 0 review minutes
     assert sig.triggered_exams == ("آزمون سنجش ۱",)
     # Exam 2 was clean
     assert sig.clean_exams == ("آزمون جامع ۲",)
@@ -240,3 +244,46 @@ def test_ebbinghaus_decay_prior_7d_review_horizon() -> None:
     assert signal.diagnostic_facts["prior_7d_review_minutes"] == 40
     # Day 10's 60 min review did not leak
     assert signal.diagnostic_facts["prior_7d_review_minutes"] != 100
+
+
+def test_ebbinghaus_decay_48h_pre_exam_window_boundary() -> None:
+    """Verifies the exact 48h pre-exam window [exam_date - 2 days, exam_date].
+
+    Review logged 3 days before the exam (72h mark) is excluded from pre_exam_review_minutes,
+    while review logged 2 days before the exam (48h mark) is included.
+    """
+    cat_id = domain.CatalogId(uuid4())
+    exam_date = date(2026, 10, 10)
+    snap = make_subject_snapshot(
+        catalog_id=cat_id,
+        exam_title="آزمون سنجش",
+        reasons_count={"FORGOTTEN": 3},
+        exam_date=exam_date,
+    )
+
+    # Oct 7 is 3 days prior (outside 48h window [Oct 8, Oct 10]); Oct 8 is 2 days prior (inside 48h window)
+    daily_reviews: dict[date, int] = {
+        date(2026, 10, 7): 50,
+        date(2026, 10, 8): 10,
+    }
+    habit = domain.HabitTelemetrySnapshot(
+        catalog_id=cat_id,
+        planned_minutes=150,
+        actual_minutes=140,
+        study_minutes=80,
+        review_minutes=60,
+        video_minutes=0,
+        timed_question_minutes=0,
+        practice_question_minutes=0,
+        daily_review_minutes=daily_reviews,
+    )
+
+    signal = domain.evaluate_ebbinghaus_decay(
+        snap, habit, subject_name="زیست‌شناسی", weekly_study_minutes=200
+    )
+    assert signal is not None
+    # Prior 7d review = 60 >= standard dosage (30); 48h pre-exam review = 10 -> ratio 10/60 = 0.1667 < 0.25
+    assert signal.prescription_type is domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
+    assert signal.diagnostic_facts["prior_7d_review_minutes"] == 60
+    assert signal.diagnostic_facts["pre_exam_review_minutes"] == 10
+    assert signal.diagnostic_facts["pre_exam_review_ratio"] == 0.1667

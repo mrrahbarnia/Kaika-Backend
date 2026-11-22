@@ -378,7 +378,7 @@ class InsightWorkerService:
                         student_id=report.student_id,
                         catalog_ids=anchor_catalog_ids,
                         exam_dates=exam_dates,
-                        window_days=3,
+                        window_days=domain.PRE_EXAM_REVIEW_WINDOW_DAYS,
                     )
                 )
 
@@ -393,23 +393,6 @@ class InsightWorkerService:
             )
             if stale_prescriptions or outcomes_evaluated:
                 await self._repo.save_habit_ledger(session, ledger=ledger)
-
-            pending_prescriptions_by_catalog: dict[
-                domain.CatalogId, list[domain.PrescriptionType]
-            ] = {}
-            for pr in ledger.prescriptions:
-                if pr.compliance_status is domain.ComplianceStatus.PENDING:
-                    pat = next(
-                        (p for p in ledger.patterns.values() if p.id == pr.pattern_id),
-                        None,
-                    )
-                    if (
-                        pat is not None
-                        and pat.status is not domain.PatternStatus.RESOLVED
-                    ):
-                        pending_prescriptions_by_catalog.setdefault(
-                            pr.target_catalog_id, []
-                        ).append(pr.prescription_type)
 
             # Hydrate catalog item details for contextual headlines and LLM grounding
             catalog_names: dict[domain.CatalogId, tuple[str, str | None]] = {}
@@ -513,7 +496,6 @@ class InsightWorkerService:
             grade_ordinal=grade_ordinal,
             track_code=track_code,
             catalog_names=catalog_names,
-            pending_prescriptions_by_catalog=pending_prescriptions_by_catalog,
         )
 
         # 5. Curate primary bottlenecks: exactly one bottleneck per catalog with continuity lock & suppression

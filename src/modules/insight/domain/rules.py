@@ -7,12 +7,17 @@ from uuid import UUID
 from . import types
 from .patterns import (
     ALL_PATTERNS,
+    PATTERNS_BY_TYPE,
     EvaluationContext,
     PatternEvaluator,
     format_prescription_target_text,
     is_computational_subject,
 )
-from .tracker import StudentHabitLedger, classify_prescription_outcome
+from .tracker import (
+    StudentHabitLedger,
+    classify_prescription_compliance,
+    classify_prescription_outcome,
+)
 from .types import AcademicTrack, EvaluatedSignal
 
 GRADE_12_KONKUR_WEIGHTS: dict[tuple[AcademicTrack | None, str], float] = {
@@ -92,6 +97,23 @@ def get_bottleneck_discipline_weight(
     return DESCRIPTIVE_BOTTLENECK_WEIGHTS.get(pattern_type, 1.0)
 
 
+def _resolve_follow_up_for_adaptation(
+    follow_up: types.ClinicalFollowUpData,
+) -> types.ClinicalFollowUpData:
+    """Normalizes still-PENDING compliance on an UNRESOLVED follow-up from logged minutes."""
+    if (
+        follow_up.compliance_status is types.ComplianceStatus.PENDING
+        and follow_up.outcome_status is types.OutcomeStatus.UNRESOLVED
+    ):
+        effective_compliance = classify_prescription_compliance(
+            completed_minutes=follow_up.completed_minutes,
+            target_minutes=follow_up.target_minutes,
+        )
+        return replace(follow_up, compliance_status=effective_compliance)
+
+    return follow_up
+
+
 def adapt_prescription_from_clinical_history(
     *,
     candidate: EvaluatedSignal,
@@ -99,107 +121,23 @@ def adapt_prescription_from_clinical_history(
     subject_name: str | None,
 ) -> types.AdaptedPrescription:
     """
-    Adapts a bottleneck candidate's prescription and dosage based on prior clinical history.
+    Adapts a bottleneck candidate's headline, prescription, and dosage based on prior clinical history.
 
-    Counselor Decision Matrix:
-    1. Tactical Pivot (COMPLIED or PARTIALLY_COMPLIED with UNRESOLVED outcome):
-       - SPEED_DEFICIT:
-         * Prior was ADD_TIMED_TESTS -> Pivot to STRENGTHEN_FOUNDATIONAL_PRACTICE.
-           Speed comes from mastery; pushing stopwatch practice without conceptual fluency causes frustration.
-         * Prior was STRENGTHEN_FOUNDATIONAL_PRACTICE -> Keep foundational practice, maintain dosage,
-           and adjust action focus to mental math / calculation fluency (computational) or option-elimination
-           and exam traps analysis (descriptive).
-       - EBBINGHAUS_DECAY:
-         * Prior was INCREASE_REVIEW_DOSAGE -> Pivot to ANCHOR_PRE_EXAM_REVIEW with active question units
-           (moving review into 48-72h window before exams to avoid temporal decay).
-         * Prior was ANCHOR_PRE_EXAM_REVIEW -> Active Retrieval via Review Question Mode (solving test units
-           and marked questions instead of passive re-reading, which Kaika can track via question blocks).
-    2. Micro-Dosing & Empathy (IGNORED with UNRESOLVED outcome):
-       - If the student was unable to complete the prescription (0 minutes logged), cut target dosage in half
-         (with a floor of 15 minutes across the 2-week cycle) and provide an empathetic, low-friction, guilt-free
-         restart action text.
-    3. Fallback:
-       - Maintain candidate's evaluated prescription with CONTINUATION reason.
+    Resolves still-PENDING compliance on UNRESOLVED follow-ups from logged minutes so
+    in-flight/not-yet-superseded prescriptions trigger the proper pivot or micro-dosing
+    strategy, then dispatches adaptation to the owning PatternEvaluator.
     """
-    prior_type = follow_up.prior_prescription_type
-    prior_compliance = follow_up.compliance_status
-    prior_outcome = follow_up.outcome_status
-    is_computational = is_computational_subject(subject_name)
-
-    # 1. Tactical Pivot (Complied or Partially Complied with Unresolved Outcome)
-    if (
-        prior_compliance
-        in (types.ComplianceStatus.COMPLIED, types.ComplianceStatus.PARTIALLY_COMPLIED)
-        and prior_outcome is types.OutcomeStatus.UNRESOLVED
-    ):
-        if candidate.pattern_type is types.PatternType.SPEED_DEFICIT:
-            if prior_type is types.PrescriptionType.ADD_TIMED_TESTS:
-                action_text = (
-                    "تغییر استراتژی به تمرین آموزشی بدون زمان: تسلط بر تیپ‌بندی و افزایش دقت و روان‌سازی محاسبات"
-                    if is_computational
-                    else "تغییر استراتژی به تست‌زنی آموزشی بدون زمان: تحلیل عمیق صورت سوال، شناسایی دام‌ها و روان‌سازی گزینه‌ها"
-                )
-                return types.AdaptedPrescription(
-                    prescription_type=types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
-                    target_minutes=candidate.target_minutes,
-                    action_text=action_text,
-                    adaptation_reason="PIVOT_TIMED_TO_FOUNDATION",
-                )
-
-            elif prior_type is types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE:
-                action_text = (
-                    "استمرار تمرین مفهومی با تمرکز اختصاصی بر روان‌سازی محاسبات ذهنی و دسته‌بندی تیپ سوالات دشوار"
-                    if is_computational
-                    else "استمرار تمرین مفهومی با تمرکز بر ریشه‌یابی دام‌های پرتکرار آزمون و تقویت تکنیک رد گزینه"
-                )
-                return types.AdaptedPrescription(
-                    prescription_type=types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
-                    target_minutes=candidate.target_minutes,
-                    action_text=action_text,
-                    adaptation_reason="MAINTAIN_FOUNDATION_DEEPEN_FOCUS",
-                )
-
-        elif candidate.pattern_type is types.PatternType.EBBINGHAUS_DECAY:
-            if prior_type is types.PrescriptionType.INCREASE_REVIEW_DOSAGE:
-                action_text = "تغییر استراتژی: لنگر انداختن واحدهای مرور به بازه ۴۸ تا ۷۲ ساعت پیش از آزمون با اولویت حل مجدد تست‌های نشان‌دار"
-                return types.AdaptedPrescription(
-                    prescription_type=types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
-                    target_minutes=candidate.target_minutes,
-                    action_text=action_text,
-                    adaptation_reason="PIVOT_DOSAGE_TO_PRE_EXAM_QUESTION_REVIEW",
-                )
-
-            elif prior_type is types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW:
-                action_text = "تبدیل مرور به حل فعال تست: اختصاص واحدهای مروری پیش از آزمون به تست‌زنی بازپخش و سوالات علامت‌دار (به جای روخوانی متن)"
-                return types.AdaptedPrescription(
-                    prescription_type=types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
-                    target_minutes=candidate.target_minutes,
-                    action_text=action_text,
-                    adaptation_reason="PIVOT_PASSIVE_TO_ACTIVE_QUESTION_REVIEW",
-                )
-
-    # 2. Micro-Dosing & Empathy (Ignored with Unresolved Outcome)
-    elif (
-        prior_compliance is types.ComplianceStatus.IGNORED
-        and prior_outcome is types.OutcomeStatus.UNRESOLVED
-    ):
-        micro_minutes = max(15, round(candidate.target_minutes * 0.5))
-        if prior_type is types.PrescriptionType.ADD_TIMED_TESTS:
-            action_text = f"شروع دوباره با گام‌های سبک و بدون فشار: روزانه فقط ۱۰ دقیقه تمرین زمان‌دار ({micro_minutes} دقیقه در دو هفته)"
-        elif prior_type is types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE:
-            action_text = f"همراهی دوباره با گام‌های کوچک و دست‌یافتنی: حل چند تست آموزشی در روز ({micro_minutes} دقیقه در دو هفته)"
-        else:
-            action_text = f"بازگشت آرام به ریتم مطالعه: مرور سبک ۱۰ دقیقه‌ای با حل تست‌های برگزیده ({micro_minutes} دقیقه در دو هفته)"
-
-        return types.AdaptedPrescription(
-            prescription_type=prior_type,
-            target_minutes=micro_minutes,
-            action_text=action_text,
-            adaptation_reason="MICRO_DOSING_RESTART",
+    resolved_follow_up = _resolve_follow_up_for_adaptation(follow_up)
+    evaluator = PATTERNS_BY_TYPE.get(candidate.pattern_type)
+    if evaluator is not None:
+        return evaluator.adapt(
+            candidate=candidate,
+            follow_up=resolved_follow_up,
+            subject_name=subject_name,
         )
 
-    # 3. Fallback
     return types.AdaptedPrescription(
+        headline=candidate.headline,
         prescription_type=candidate.prescription_type,
         target_minutes=candidate.target_minutes,
         action_text=candidate.action_text,
@@ -263,32 +201,42 @@ def curate_primary_bottlenecks_per_catalog(
                 None,
             )
             if locked_match is not None:
+                resolved_follow_up = _resolve_follow_up_for_adaptation(follow_up)
                 facts_dict: dict[types.DiagnosticKey, types.DiagnosticValue] = dict(
                     locked_match.diagnostic_facts
                 )
                 facts_dict["prior_prescription_type"] = (
-                    follow_up.prior_prescription_type.value
+                    resolved_follow_up.prior_prescription_type.value
                 )
-                facts_dict["prior_target_minutes"] = follow_up.target_minutes
-                facts_dict["prior_completed_minutes"] = follow_up.completed_minutes
+                facts_dict["prior_target_minutes"] = resolved_follow_up.target_minutes
+                facts_dict["prior_completed_minutes"] = (
+                    resolved_follow_up.completed_minutes
+                )
                 facts_dict["prior_compliance_status"] = (
-                    follow_up.compliance_status.value
+                    resolved_follow_up.compliance_status.value
                 )
-                facts_dict["prior_outcome_status"] = follow_up.outcome_status.value
-                if follow_up.previous_error_rate is not None:
-                    facts_dict["prior_error_rate"] = follow_up.previous_error_rate
-                if follow_up.current_error_rate is not None:
-                    facts_dict["current_error_rate"] = follow_up.current_error_rate
+                facts_dict["prior_outcome_status"] = (
+                    resolved_follow_up.outcome_status.value
+                )
+                if resolved_follow_up.previous_error_rate is not None:
+                    facts_dict["prior_error_rate"] = (
+                        resolved_follow_up.previous_error_rate
+                    )
+                if resolved_follow_up.current_error_rate is not None:
+                    facts_dict["current_error_rate"] = (
+                        resolved_follow_up.current_error_rate
+                    )
 
                 adapted = adapt_prescription_from_clinical_history(
                     candidate=locked_match,
-                    follow_up=follow_up,
+                    follow_up=resolved_follow_up,
                     subject_name=subject_name,
                 )
                 facts_dict["adaptation_reason"] = adapted.adaptation_reason
 
                 enhanced_match = replace(
                     locked_match,
+                    headline=adapted.headline,
                     prescription_type=adapted.prescription_type,
                     target_minutes=adapted.target_minutes,
                     action_text=adapted.action_text,
@@ -441,7 +389,6 @@ def evaluate_pattern_timeline(
     grade_ordinal: int | None,
     track_code: AcademicTrack | None,
     subject_name: str | None,
-    pending_prescriptions: Sequence[types.PrescriptionType] = (),
     subject_weekly_minutes: int = 0,
     weekly_variance_detected: bool = False,
     variance_note: str | None = None,
@@ -479,7 +426,6 @@ def evaluate_pattern_timeline(
             grade_ordinal=grade_ordinal,
             track_code=track_code,
             subject_name=subject_name,
-            pending_prescriptions=pending_prescriptions,
             subject_weekly_minutes=subject_weekly_minutes,
             weekly_variance_detected=weekly_variance_detected,
             variance_note=variance_note,
@@ -579,9 +525,6 @@ def evaluate_signals(
     ),
     habit_summaries: Mapping[types.CatalogId, types.QuestionBlockTelemetrySummary],
     catalog_names: Mapping[types.CatalogId, tuple[str, str | None]],
-    pending_prescriptions_by_catalog: Mapping[
-        types.CatalogId, Sequence[types.PrescriptionType]
-    ],
     grade_ordinal: int | None = None,
     track_code: AcademicTrack | None = None,
 ) -> list[EvaluatedSignal]:
@@ -651,8 +594,6 @@ def evaluate_signals(
             calculate_representative_weekly_study_volume(daily_study, total_study_mins)
         )
 
-        cat_pending_prescriptions = pending_prescriptions_by_catalog.get(cat_id, ())
-
         # Run each registered pattern evaluator over the multi-exam timeline for this catalog
         for evaluator in ALL_PATTERNS:
             sig = evaluate_pattern_timeline(
@@ -663,7 +604,6 @@ def evaluate_signals(
                 grade_ordinal=grade_ordinal,
                 track_code=track_code,
                 subject_name=subject_name,
-                pending_prescriptions=cat_pending_prescriptions,
                 subject_weekly_minutes=subject_weekly_minutes,
                 weekly_variance_detected=variance_detected,
                 variance_note=variance_note,
@@ -1565,7 +1505,7 @@ def evaluate_period_clinical_outcomes(
             # 3. Compliance-Gated Clinical Outcome Evaluation:
             # Pedagogical Invariant: An intervention cannot be credited with a clinical cure if the student
             # never actually complied with the intervention ("unearned cure" fallacy).
-            # For ANCHOR_PRE_EXAM_REVIEW, the student was asked to anchor review within 72h of the exam:
+            # For ANCHOR_PRE_EXAM_REVIEW, the student was asked to anchor review within 48h of the exam:
             # - If COMPLIED and FORGOTTEN errors reduced/zeroed -> IMPROVED / PARTIALLY_IMPROVED.
             # - If COMPLIED but errors persisted -> UNRESOLVED.
             # - If NOT COMPLIED and errors persisted -> UNRESOLVED.

@@ -46,8 +46,8 @@ def test_anchor_pre_exam_review_multi_exam_clamped_averaging_e2e(
     1. Active Intervention: ANCHOR_PRE_EXAM_REVIEW on Physics with target = 60 minutes.
     2. Student takes 2 exams in the cycle: Wednesday (2026-10-14) and Friday (2026-10-16).
     3. Review Telemetry Ingestion:
-       - 80 mins review on Monday (within 72h of Wednesday exam) -> clamped to min(80, 60) = 60.
-       - 20 mins review on Thursday (within 72h of Friday exam) -> clamped to min(20, 60) = 20.
+       - 80 mins review on Monday (within 48h of Wednesday exam) -> clamped to min(80, 60) = 60.
+       - 20 mins review on Thursday (within 48h of Friday exam) -> clamped to min(20, 60) = 20.
     4. Verification:
        - Without clamping/per-exam separation, a naive sum would be 100 mins (exceeding 60 mins).
        - With clamped per-exam averaging: (60 + 20) / 2 = 40 minutes.
@@ -146,7 +146,7 @@ def test_anchor_pre_exam_review_multi_exam_clamped_averaging_e2e(
             await event_handlers.handle_exam_analysis_completed(baseline_exam_ev, context)
 
             # Ingest pre-exam review study blocks:
-            # 1. 80 mins review on Monday 2026-10-12 (within 72h of Wednesday exam)
+            # 1. 80 mins review on Monday 2026-10-12 (within 48h of Wednesday exam)
             rev_mon = study_planning_domain.StudyBlockSessionCompleted(
                 session_id=study_planning_domain.SessionId(uuid4()),
                 plan_id=study_planning_domain.PlanId(uuid4()),
@@ -161,7 +161,7 @@ def test_anchor_pre_exam_review_multi_exam_clamped_averaging_e2e(
             )
             await event_handlers.handle_study_block_session_completed(rev_mon, context)
 
-            # 2. 20 mins review-mode questions on Thursday 2026-10-15 (within 72h of Friday exam)
+            # 2. 20 mins review-mode questions on Thursday 2026-10-15 (within 48h of Friday exam)
             rev_thu = study_planning_domain.StudyBlockSessionCompleted(
                 session_id=study_planning_domain.SessionId(uuid4()),
                 plan_id=study_planning_domain.PlanId(uuid4()),
@@ -279,9 +279,9 @@ def test_anchor_pre_exam_review_same_day_exams_e2e(
     1. Active Intervention: ANCHOR_PRE_EXAM_REVIEW on Physics with target = 60 minutes.
     2. Student takes 2 exams on the SAME day: Friday (2026-10-16), e.g. general and specialized tests.
     3. Review Telemetry Ingestion:
-       - 60 mins review on Thursday (2026-10-15) within 72h of Friday.
+       - 60 mins review on Thursday (2026-10-15) within 48h of Friday.
     4. Verification:
-       - Both exams look up the Friday 72h window, each finding 60 mins review.
+       - Both exams look up the Friday 48h window, each finding 60 mins review.
        - Clamped averaging: (min(60, 60) + min(60, 60)) / 2 = 60 minutes.
        - Compliance transitions to COMPLIED (60 >= 54 threshold).
        - Because student complied and forgotten errors dropped to 0, outcome transitions to IMPROVED.
@@ -578,7 +578,7 @@ def test_anchor_pre_exam_review_compliance_gated_outcomes_e2e(
             )
             await event_handlers.handle_exam_analysis_completed(baseline_exam_ev, context)
 
-            # Student did only 15 mins review within 72h before exam
+            # Student did only 15 mins review within 48h before exam
             rev_inadequate = study_planning_domain.StudyBlockSessionCompleted(
                 session_id=study_planning_domain.SessionId(uuid4()),
                 plan_id=study_planning_domain.PlanId(uuid4()),
@@ -674,7 +674,7 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
     2. Cycle 1 (Diagnostic Cycle: 2026-10-01 to 2026-10-15):
        - Telemetry:
          * Math: 12 daily question blocks (50 min each = 600 min), 0% timed mode. High accuracy (80%).
-         * Physics: 150 mins review done on Day 3-5, but 0 mins review within 72h of exams.
+         * Physics: 150 mins review done on Day 3-5, but 0 mins review within 48h of exams.
        - Exams (Wed 2026-10-12 & Fri 2026-10-14):
          * Math: 6 POOR_TIME_MANAGEMENT errors per exam.
          * Physics: 5 FORGOTTEN errors per exam.
@@ -686,8 +686,8 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
        - Remediation Telemetry Ingestion:
          * Math: Logs 2 timed question blocks (30 min each on 2026-10-18 and 2026-10-22).
            Handler increments ADD_TIMED_TESTS progress to 60m -> COMPLIED.
-         * Physics: Logs 60 mins review on 2026-10-25 (within 72h of Wed exam) and
-           60 mins review on 2026-10-27 (within 72h of Fri exam).
+         * Physics: Logs 60 mins review on 2026-10-25 (within 48h of Wed exam) and
+           60 mins review on 2026-10-27 (within 48h of Fri exam).
        - Cycle 2 Exams (Wed 2026-10-26 & Fri 2026-10-28):
          * Math: 0 POOR_TIME_MANAGEMENT errors!
          * Physics: 0 FORGOTTEN errors!
@@ -947,8 +947,8 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
                 )
                 await event_handlers.handle_study_block_session_completed(timed_ev, context)
 
-            # 2. Physics Remediation: Pre-exam review within 72h of both exams:
-            # - 60 mins review on 2026-10-25 (within 72h of Wed 2026-10-26)
+            # 2. Physics Remediation: Pre-exam review within 48h of both exams:
+            # - 60 mins review on 2026-10-25 (within 48h of Wed 2026-10-26)
             phys_rev1 = study_planning_domain.StudyBlockSessionCompleted(
                 session_id=study_planning_domain.SessionId(uuid4()),
                 plan_id=study_planning_domain.PlanId(uuid4()),
@@ -963,7 +963,7 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
             )
             await event_handlers.handle_study_block_session_completed(phys_rev1, context)
 
-            # - 60 mins review questions on 2026-10-27 (within 72h of Fri 2026-10-28)
+            # - 60 mins review questions on 2026-10-27 (within 48h of Fri 2026-10-28)
             phys_rev2 = study_planning_domain.StudyBlockSessionCompleted(
                 session_id=study_planning_domain.SessionId(uuid4()),
                 plan_id=study_planning_domain.PlanId(uuid4()),

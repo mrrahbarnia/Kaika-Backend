@@ -15,6 +15,8 @@ from .events import (
 )
 from .patterns import (
     ALL_PATTERNS,
+    PATTERNS_BY_TYPE,
+    PRE_EXAM_REVIEW_WINDOW_DAYS,
     EvaluationContext,
     EvaluationOutcome,
     PatternEvaluator,
@@ -126,6 +128,8 @@ from .types import (
 
 __all__ = [
     "ALL_PATTERNS",
+    "PATTERNS_BY_TYPE",
+    "PRE_EXAM_REVIEW_WINDOW_DAYS",
     "TEHRAN",
     "TEHRAN_TIMEZONE",
     "AcademicTrack",

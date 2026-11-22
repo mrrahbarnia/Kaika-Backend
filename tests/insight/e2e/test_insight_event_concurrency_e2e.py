@@ -354,11 +354,10 @@ def test_anchor_pre_exam_review_compliance_pre_exam_window(
     Clinical Transition Rationale:
     ------------------------------
     1. A student has an active prescription: `ANCHOR_PRE_EXAM_REVIEW` for Mathematics with target 60 min.
-    2. In the 72 hours immediately preceding the exam (e.g. 2 days before the exam), the student logs
+    2. In the 48 hours immediately preceding the exam (e.g. 2 days before the exam), the student logs
        50 minutes of review study.
     3. The exam is conducted and `ExamAnalysisCompleted` arrives.
-    4. `handle_exam_analysis_completed` queries the 3-day pre-exam telemetry window and credits the 50
-       minutes toward `ANCHOR_PRE_EXAM_REVIEW`.
+    4. `handle_exam_analysis_completed` records the exam so period-close evaluation queries the 2-day pre-exam telemetry window.
     5. Concurrent duplicate delivery of the same exam event is handled idempotently without double-crediting.
     """
     configure_environment(insight_containers)
@@ -421,7 +420,7 @@ def test_anchor_pre_exam_review_compliance_pre_exam_window(
                 )
                 await repo.save_habit_ledger(session, ledger=ledger)
 
-                # Log review telemetry in the 72h window preceding exam_date (2026-10-12: 50 min review)
+                # Log review telemetry in the 48h window preceding exam_date (2026-10-12: 50 min review)
                 await repo.upsert_daily_telemetry(
                     session,
                     id=domain.DailyTelemetryId(uuid4()),

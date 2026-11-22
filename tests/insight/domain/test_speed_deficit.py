@@ -299,23 +299,19 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
         total_correct=26,
     )
 
-    # 1. When pending_prescriptions contains STRENGTHEN_FOUNDATIONAL_PRACTICE,
-    # combined 65.0% passes foundational gate!
+    # 1. Combined 65.0% accuracy across all question modes passes the foundational gate!
     # Evaluates pace: 80s/60s = 1.33x -> Tier 2 ADD_TIMED_TESTS!
     sig_passed = domain.evaluate_speed_deficit(
         subject,
         habit_summary=summary,
         subject_name="زیست‌شناسی",
-        pending_prescriptions=[
-            domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
-        ],
     )
     assert sig_passed is not None
     assert sig_passed.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
     assert sig_passed.diagnostic_facts.get("pace_ratio") == 1.33
 
-    # 2. But if overall accuracy was still < 50% (e.g. total 10 correct out of 30 = 33.3%),
-    # STRENGTHEN_FOUNDATIONAL_PRACTICE is continued.
+    # 2. If overall accuracy is still < 50% (e.g. total 10 correct out of 30 = 33.3%),
+    # stateless evaluation emits the baseline foundational practice signal.
     low_overall_summary = domain.QuestionBlockTelemetrySummary(
         catalog_id=subject.catalog_id,
         total_executed_blocks=3,
@@ -328,28 +324,22 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
         total_attempted=30,
         total_correct=10,
     )
-    sig_continued = domain.evaluate_speed_deficit(
+    sig_foundational = domain.evaluate_speed_deficit(
         subject,
         habit_summary=low_overall_summary,
         subject_name="زیست‌شناسی",
-        pending_prescriptions=[
-            domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
-        ],
     )
-    assert sig_continued is not None
+    assert sig_foundational is not None
     assert (
-        sig_continued.prescription_type
+        sig_foundational.prescription_type
         is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
     )
-    assert sig_continued.chart.student_value == 33.3
+    assert sig_foundational.chart.student_value == 33.3
     assert (
-        sig_continued.headline == "استمرار نیاز به تقویت یادگیری مفهومی و حل تست آموزشی"
+        sig_foundational.headline
+        == "نیاز به تقویت یادگیری مفهومی و تست آموزشی یا تمرینی قبل از تست زمان‌دار"
     )
-    assert sig_continued.chart.labels[0] == "درصد پاسخ درست کل در تست‌های این درس"
-    assert (
-        sig_continued.headline == "استمرار نیاز به تقویت یادگیری مفهومی و حل تست آموزشی"
-    )
-    assert sig_continued.chart.labels[0] == "درصد پاسخ درست کل در تست‌های این درس"
+    assert sig_foundational.chart.labels[0] == "درصد پاسخ درست کل در تست‌های این درس"
 
     # 3. Verify end-to-end evaluation via evaluate_signals
     signals_e2e = domain.evaluate_signals(
@@ -357,11 +347,6 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
         snapshots={subject.catalog_id: subject},
         habit_summaries={subject.catalog_id: summary},
         catalog_names={subject.catalog_id: ("زیست‌شناسی", None)},
-        pending_prescriptions_by_catalog={
-            subject.catalog_id: [
-                domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
-            ]
-        },
     )
     speed_sigs = [
         s for s in signals_e2e if s.pattern_type is domain.PatternType.SPEED_DEFICIT
@@ -408,7 +393,7 @@ def test_speed_deficit_foundational_gate_counts_all_modes_and_requires_20_questi
         == "نیاز به تقویت یادگیری مفهومی و تست آموزشی یا تمرینی قبل از تست زمان‌دار"
     )
 
-    # Uniform 20-question threshold applies even when STRENGTHEN_FOUNDATIONAL_PRACTICE is already pending:
+    # Uniform 20-question threshold applies across all question modes:
     # 15 total attempted (< 20) with 33.3% accuracy does NOT trigger foundational gate -> falls through to fallback
     below_threshold_active = domain.QuestionBlockTelemetrySummary(
         catalog_id=subject.catalog_id,
@@ -426,9 +411,6 @@ def test_speed_deficit_foundational_gate_counts_all_modes_and_requires_20_questi
         subject,
         habit_summary=below_threshold_active,
         subject_name="زیست‌شناسی",
-        pending_prescriptions=[
-            domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
-        ],
     )
     assert sig_below is not None
     assert sig_below.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS

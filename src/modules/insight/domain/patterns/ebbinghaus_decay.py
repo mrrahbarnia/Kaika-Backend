@@ -1,10 +1,16 @@
 import datetime as dt
-from collections.abc import Sequence
-from typing import TypedDict, cast
+from typing import NotRequired, TypedDict, cast
 
 from .. import types
-from .base import EvaluationContext, EvaluationOutcome, is_computational_subject
-from .speed_deficit import format_prescription_target_text
+from .base import (
+    EvaluationContext,
+    EvaluationOutcome,
+    format_prescription_target_text,
+    is_computational_subject,
+)
+
+# Pre-exam review anchor horizon: 48 hours immediately preceding the exam ([exam_date - 2 days, exam_date])
+PRE_EXAM_REVIEW_WINDOW_DAYS: int = 2
 
 
 def calculate_prescribed_review_target(weekly_study_minutes: int) -> int:
@@ -26,13 +32,13 @@ def calculate_prescribed_review_target(weekly_study_minutes: int) -> int:
 class EbbinghausDecayDiagnostics(TypedDict):
     prior_7d_review_minutes: int
     pre_exam_review_minutes: int
-    pre_exam_review_ratio: float | None
     standard_review_dosage: int
     forgotten_errors: int
     prescribed_target_minutes: int
     discipline: str
     weekly_variance_detected: bool
-    variance_note: str | None
+    pre_exam_review_ratio: NotRequired[float]
+    variance_note: NotRequired[str]
 
 
 def evaluate_ebbinghaus_decay(
@@ -40,8 +46,7 @@ def evaluate_ebbinghaus_decay(
     habit: types.HabitTelemetrySnapshot | None = None,
     *,
     subject_name: str | None = None,
-    pending_prescriptions: Sequence[types.PrescriptionType] = (),
-    weekly_study_minutes: int = 0,
+    weekly_study_minutes: int,
     weekly_variance_detected: bool = False,
     variance_note: str | None = None,
 ) -> types.EvaluatedSignal | None:
@@ -55,25 +60,15 @@ def evaluate_ebbinghaus_decay(
         else 0.0
     )
 
-    # Dominant mistake gate: FORGOTTEN must rank among the top 2 mistake causes in that subject
-    reasons_higher_than_forgotten = 0
-    for reason, count in subject.reasons_count.items():
-        if (
-            reason != "FORGOTTEN"
-            and isinstance(count, int)
-            and count > forgotten_errors
-        ):
-            reasons_higher_than_forgotten += 1
-    if reasons_higher_than_forgotten >= 2:
-        return None
-
     # Calculate review minutes: if daily_review_minutes is available,
     # evaluate the exact 7-day prior window [exam_date - 7 days, exam_date]
-    # and the 72-hour window [exam_date - 3 days, exam_date] for this specific exam;
+    # and the 48-hour window [exam_date - 2 days, exam_date] for this specific exam;
     # otherwise fallback to scalar snapshots.
     if (habit is not None) and (habit.daily_review_minutes):
         prior_7d_start = subject.exam_date - dt.timedelta(days=7)
-        pre_exam_start = subject.exam_date - dt.timedelta(days=3)
+        pre_exam_start = subject.exam_date - dt.timedelta(
+            days=PRE_EXAM_REVIEW_WINDOW_DAYS
+        )
         prior_7d_review_minutes = sum(
             mins
             for d, mins in habit.daily_review_minutes.items()
@@ -134,9 +129,9 @@ def evaluate_ebbinghaus_decay(
         recommended_pct = 25.0
         headline = "فاصله زمانی زیاد آخرین مرور تا روز آزمون و محو الگوها"
         if is_computational:
-            action_text = f"انتقال واحدهای مطالعاتی مرور به ۴۸ تا ۷۲ ساعت قبل از آزمون و بازخوانی فرمول‌ها ({target_text})"
+            action_text = f"انتقال واحدهای مطالعاتی مرور به ۴۸ ساعت پیش از آزمون و بازخوانی فرمول‌ها ({target_text})"
         else:
-            action_text = f"انتقال واحدهای مطالعاتی مرور به بازه ۴۸ تا ۷۲ ساعت پیش از آزمون با روش بازیابی سریع ({target_text})"
+            action_text = f"انتقال واحدهای مطالعاتی مرور به بازه ۴۸ ساعت پیش از آزمون با روش بازیابی سریع ({target_text})"
 
         chart = types.ChartPayload(
             chart_type=types.ChartType.RATIO_COMPARISON,
@@ -144,7 +139,7 @@ def evaluate_ebbinghaus_decay(
             recommended_value=recommended_pct,
             unit="PERCENT",
             labels=(
-                "سهم مرور در ۷۲ ساعت قبل از آزمون",
+                "سهم مرور در ۴۸ ساعت قبل از آزمون",
                 "حداقل سهم مرور متصل به آزمون",
             ),
             data_points=(student_pct, recommended_pct),
@@ -176,14 +171,16 @@ def evaluate_ebbinghaus_decay(
     diag: EbbinghausDecayDiagnostics = {
         "prior_7d_review_minutes": prior_7d_review_minutes,
         "pre_exam_review_minutes": pre_exam_review_minutes,
-        "pre_exam_review_ratio": pre_exam_ratio,
         "standard_review_dosage": standard_dosage,
         "forgotten_errors": forgotten_errors,
         "prescribed_target_minutes": prescribed_target_minutes,
         "discipline": discipline_str,
         "weekly_variance_detected": weekly_variance_detected,
-        "variance_note": variance_note,
     }
+    if pre_exam_ratio is not None:
+        diag["pre_exam_review_ratio"] = pre_exam_ratio
+    if variance_note is not None:
+        diag["variance_note"] = variance_note
 
     return types.EvaluatedSignal(
         category=types.InsightCategory.BOTTLENECK,
@@ -212,15 +209,129 @@ class EbbinghausDecayEvaluator:
             subject=ctx.snapshot,
             habit=ctx.habit,
             subject_name=ctx.subject_name,
-            pending_prescriptions=ctx.pending_prescriptions,
             weekly_study_minutes=ctx.subject_weekly_minutes,
             weekly_variance_detected=ctx.weekly_variance_detected,
             variance_note=ctx.variance_note,
         )
         return EvaluationOutcome(signal=sig, is_clean=forgotten == 0)
 
+    def adapt(
+        self,
+        *,
+        candidate: types.EvaluatedSignal,
+        follow_up: types.ClinicalFollowUpData,
+        subject_name: str | None,
+    ) -> types.AdaptedPrescription:
+        prior_type = follow_up.prior_prescription_type
+        prior_compliance = follow_up.compliance_status
+        prior_outcome = follow_up.outcome_status
+        is_computational = is_computational_subject(subject_name)
+        target_suffix = (
+            f" ({format_prescription_target_text(candidate.target_minutes)})"
+            if candidate.target_minutes > 0
+            else ""
+        )
+
+        # 1. Tactical Pivot (Complied or Partially Complied with Unresolved Outcome)
+        if (
+            prior_compliance
+            in (
+                types.ComplianceStatus.COMPLIED,
+                types.ComplianceStatus.PARTIALLY_COMPLIED,
+            )
+            and prior_outcome is types.OutcomeStatus.UNRESOLVED
+        ):
+            if prior_type is types.PrescriptionType.INCREASE_REVIEW_DOSAGE:
+                action_text = (
+                    (
+                        "تغییر استراتژی: لنگر انداختن واحدهای مرور به بازه ۴۸ ساعت پیش از آزمون "
+                        f"با تمرکز بر بازخوانی فرمول‌ها و حل مجدد تست‌های نشان‌دار{target_suffix}"
+                    )
+                    if is_computational
+                    else (
+                        "تغییر استراتژی: لنگر انداختن واحدهای مرور به بازه ۴۸ ساعت پیش از آزمون "
+                        f"با بازیابی سریع نکات کلیدی و مرور تست‌های نشان‌دار{target_suffix}"
+                    )
+                )
+                return types.AdaptedPrescription(
+                    headline="تغییر استراتژی مرور و لنگر انداختن آن به ۴۸ ساعت پیش از آزمون",
+                    prescription_type=types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
+                    target_minutes=candidate.target_minutes,
+                    action_text=action_text,
+                    adaptation_reason="PIVOT_DOSAGE_TO_PRE_EXAM_QUESTION_REVIEW",
+                )
+
+            if prior_type is types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW:
+                action_text = (
+                    (
+                        "تغییر روش مرور ۴۸ ساعت پیش از آزمون از روخوانی جزوه و پاسخ‌نامه به "
+                        f"بازیابی فعال و حل مستقل تست‌های نشان‌دار بدون نگاه به پاسخ{target_suffix}"
+                    )
+                    if is_computational
+                    else (
+                        "تغییر روش مرور ۴۸ ساعت پیش از آزمون از روخوانی متن به بازیابی فعال "
+                        f"با حل تست‌های مروری و یادآوری نکات پیش از دیدن پاسخ{target_suffix}"
+                    )
+                )
+                return types.AdaptedPrescription(
+                    headline="تغییر روش مرور ۴۸ ساعت پیش از آزمون به بازیابی فعال با حل تست",
+                    prescription_type=types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
+                    target_minutes=candidate.target_minutes,
+                    action_text=action_text,
+                    adaptation_reason="PIVOT_PASSIVE_TO_ACTIVE_QUESTION_REVIEW",
+                )
+
+        # 2. Micro-Dosing & Empathy (Ignored with Unresolved Outcome)
+        if (
+            prior_compliance is types.ComplianceStatus.IGNORED
+            and prior_outcome is types.OutcomeStatus.UNRESOLVED
+        ):
+            micro_minutes = max(15, round(candidate.target_minutes * 0.5))
+            target_text = format_prescription_target_text(micro_minutes)
+            if prior_type is types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW:
+                action_text = (
+                    (
+                        "بازگشت آرام به ریتم مرور: اختصاص واحدهای کوتاه مرور فرمول‌ها و چند تست نشان‌دار "
+                        f"در ۴۸ ساعت پیش از آزمون ({target_text})"
+                    )
+                    if is_computational
+                    else (
+                        "بازگشت آرام به ریتم مرور: اختصاص واحدهای کوتاه مرور نکات کلیدی و خلاصه‌ها "
+                        f"در ۴۸ ساعت پیش از آزمون ({target_text})"
+                    )
+                )
+            else:
+                action_text = (
+                    (
+                        "بازگشت آرام به ریتم مطالعه: مرور سبک با حل چند تست نشان‌دار "
+                        f"({target_text})"
+                    )
+                    if is_computational
+                    else (
+                        "بازگشت آرام به ریتم مطالعه: مرور سبک نکات کلیدی و مطالب علامت‌دار "
+                        f"({target_text})"
+                    )
+                )
+            return types.AdaptedPrescription(
+                headline=candidate.headline,
+                prescription_type=prior_type,
+                target_minutes=micro_minutes,
+                action_text=action_text,
+                adaptation_reason="MICRO_DOSING_RESTART",
+            )
+
+        # 3. Fallback Continuation
+        return types.AdaptedPrescription(
+            headline=candidate.headline,
+            prescription_type=candidate.prescription_type,
+            target_minutes=candidate.target_minutes,
+            action_text=candidate.action_text,
+            adaptation_reason="CONTINUATION",
+        )
+
 
 __all__ = [
+    "PRE_EXAM_REVIEW_WINDOW_DAYS",
     "EbbinghausDecayDiagnostics",
     "EbbinghausDecayEvaluator",
     "calculate_prescribed_review_target",

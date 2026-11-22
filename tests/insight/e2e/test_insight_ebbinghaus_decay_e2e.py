@@ -269,7 +269,7 @@ def test_ebbinghaus_decay_premature_review_temporal_decay(
        - In the 7 days prior to the exam (Oct 3 to Oct 10), the student completed 70 minutes of review
          (60 min on Oct 4, and only 10 min on Oct 8).
        - Total prior 7-day review (70 min) exceeds the standard weekly dosage (30 min).
-       - However, in the critical 72-hour window directly preceding the exam (Oct 7 to Oct 10),
+       - However, in the critical 48-hour window directly preceding the exam (Oct 8 to Oct 10),
          only 10 minutes were dedicated to review.
        - Pre-exam review ratio = 10 / 70 = 0.1429 (14.3%), which falls far below the 25% threshold.
        - Clinical Insight: The student reviewed early in the cycle, but because the review was not
@@ -280,7 +280,7 @@ def test_ebbinghaus_decay_premature_review_temporal_decay(
     1. Prescribed Remedy: `PrescriptionType.ANCHOR_PRE_EXAM_REVIEW`.
     2. Target: 60 minutes (`target_minutes = 60`).
     3. Action Text (Computational Discipline):
-       "انتقال واحدهای مطالعاتی مرور به ۴۸ تا ۷۲ ساعت قبل از آزمون و بازخوانی فرمول‌ها (اختصاص 30 دقیقه در هر هفته (در مجموع 60 دقیقه برای دو هفته آینده))"
+       "انتقال واحدهای مطالعاتی مرور به ۴۸ ساعت پیش از آزمون و بازخوانی فرمول‌ها (اختصاص 30 دقیقه در هر هفته (در مجموع 60 دقیقه برای دو هفته آینده))"
     4. Headline: "فاصله زمانی زیاد آخرین مرور تا روز آزمون و محو الگوها".
     5. Chart: Ratio comparison in PERCENT comparing student's 14.3% pre-exam review share against the 25.0% threshold.
     """
@@ -324,7 +324,7 @@ def test_ebbinghaus_decay_premature_review_temporal_decay(
                     question_blocks_executed_count=2,
                 )
 
-                # 2 days before exam (Oct 8, within 72h): 10 min review + 70 min study = 80 min total
+                # 2 days before exam (Oct 8, within 48h): 10 min review + 70 min study = 80 min total
                 await repo.upsert_daily_telemetry(
                     session,
                     id=domain.DailyTelemetryId(uuid4()),
@@ -403,7 +403,7 @@ def test_ebbinghaus_decay_premature_review_temporal_decay(
                 sig.headline == "فاصله زمانی زیاد آخرین مرور تا روز آزمون و محو الگوها"
             )
             assert "انتقال واحدهای مطالعاتی مرور" in sig.action_text
-            assert "۴۸ تا ۷۲ ساعت قبل از آزمون" in sig.action_text
+            assert "۴۸ ساعت پیش از آزمون" in sig.action_text
             assert "بازخوانی فرمول‌ها" in sig.action_text
 
             assert sig.chart is not None
@@ -412,7 +412,7 @@ def test_ebbinghaus_decay_premature_review_temporal_decay(
             assert sig.chart.student_value == 14.3
             assert sig.chart.recommended_value == 25.0
             assert sig.chart.labels == (
-                "سهم مرور در ۷۲ ساعت قبل از آزمون",
+                "سهم مرور در ۴۸ ساعت قبل از آزمون",
                 "حداقل سهم مرور متصل به آزمون",
             )
 
@@ -442,7 +442,7 @@ def test_ebbinghaus_decay_passive_review_competence_illusion(
        - The student logged 3 `FORGOTTEN` errors in Mathematics on "آزمون جامع قلم‌چی" (Oct 10).
     3. Review Telemetry Evidence:
        - The student logged 60 minutes of review in the 7 days prior to the exam (Oct 3 to Oct 10).
-       - In the 72-hour pre-exam window (Oct 7 to Oct 10), the student logged 30 minutes of review.
+       - In the 48-hour pre-exam window (Oct 8 to Oct 10), the student logged 30 minutes of review.
        - Pre-exam review ratio = 30 / 60 = 0.50 (50.0%), well above the 25% temporal decay threshold.
        - Total review (60 min) comfortably meets the standard dosage (30 min).
        - Clinical Insight (Illusion of Competence): The student reviewed both sufficiently and at the
@@ -499,7 +499,7 @@ def test_ebbinghaus_decay_passive_review_competence_illusion(
                     question_blocks_executed_count=1,
                 )
 
-                # 2 days before exam (Oct 8, in 72h window): 30 min review + 70 min study = 100 min total
+                # 2 days before exam (Oct 8, in 48h window): 30 min review + 70 min study = 100 min total
                 await repo.upsert_daily_telemetry(
                     session,
                     id=domain.DailyTelemetryId(uuid4()),
@@ -796,7 +796,7 @@ def test_ebbinghaus_decay_multi_exam_timeline_independent_windows(
        - Exam 1 on Oct 6 ("آزمون مرحله اول"): Student logged 3 `FORGOTTEN` errors in Mathematics.
        - Exam 2 on Oct 13 ("آزمون مرحله دوم"): Student achieved 0 `FORGOTTEN` errors in Mathematics.
     2. Independent Evaluation Windows:
-       - The engine evaluates independent 7-day and 72-hour review windows anchored to each specific exam date.
+       - The engine evaluates independent 7-day and 48-hour review windows anchored to each specific exam date.
        - For Exam 1 (Oct 6): 0 review minutes logged in prior 7 days -> Triggers `EBBINGHAUS_DECAY`.
        - For Exam 2 (Oct 13): 0 forgotten errors -> Evaluator classifies outcome as `is_clean = True`.
     3. Multi-Exam Stability Outcome:
@@ -1078,20 +1078,16 @@ def test_ebbinghaus_decay_two_week_variance_handling(
 
 
 @pytest.mark.e2e
-def test_ebbinghaus_decay_dominant_mistake_gate_non_trigger(
+def test_ebbinghaus_decay_minimum_threshold_non_trigger(
     insight_containers: ContainerEndpoints,
 ) -> None:
-    """Scenario 7: Dominant mistake gate and minimum threshold suppression.
+    """Scenario 7: Minimum mistake threshold noise-floor suppression.
 
     Clinical Pattern Suppression Rationale:
     ---------------------------------------
-    1. Minimum Mistake Threshold Gate:
-       - If `FORGOTTEN` errors < 2, the signal is considered isolated/statistically insignificant and must NOT trigger.
-    2. Dominant Mistake Gate:
-       - If other error reasons outnumber `FORGOTTEN` errors by 2 or more causes (e.g. `QUESTION_READING_OR_COMPREHENSION_ERROR: 5`
-         and `SOLVING_OR_CALCULATION_ERROR: 4` while `FORGOTTEN: 2`), forgetting is not the dominant clinical bottleneck.
-       - In such cases, the student's primary issue lies in comprehension or precision, not memory decay.
-       - The engine must suppress `EBBINGHAUS_DECAY` so that reports do not dilute critical diagnostic focus.
+    - If `FORGOTTEN` errors < 2, the signal is considered isolated/statistically insignificant and must NOT trigger,
+      even when 0 review minutes were logged.
+    - Cross-pattern prioritization when >= 2 errors occur is handled downstream by `curate_primary_bottlenecks_per_catalog`.
     """
     configure_environment(insight_containers)
 
@@ -1133,7 +1129,7 @@ def test_ebbinghaus_decay_dominant_mistake_gate_non_trigger(
                     question_blocks_executed_count=1,
                 )
 
-                # Exam with FORGOTTEN: 2, but QUESTION_READING_OR_COMPREHENSION_ERROR: 5 and SOLVING_OR_CALCULATION_ERROR: 4 (2 reasons higher)
+                # Exam with only 1 FORGOTTEN error (below the >= 2 noise floor)
                 exam_id = domain.ExamAnalysisId(uuid4())
                 await repo.record_completed_exam(
                     session,
@@ -1150,7 +1146,7 @@ def test_ebbinghaus_decay_dominant_mistake_gate_non_trigger(
                             "wrong_count": 11,
                             "unanswered_count": 1,
                             "reasons_count": {
-                                "FORGOTTEN": 2,
+                                "FORGOTTEN": 1,
                                 "QUESTION_READING_OR_COMPREHENSION_ERROR": 5,
                                 "SOLVING_OR_CALCULATION_ERROR": 4,
                             },
@@ -1172,11 +1168,9 @@ def test_ebbinghaus_decay_dominant_mistake_gate_non_trigger(
                 )
 
             worker_service = make_worker_service(session_maker, repo, now)
-            prepared = await worker_service.prepare_report_signals(
-                report_id
-            )
+            prepared = await worker_service.prepare_report_signals(report_id)
 
-            # EBBINGHAUS_DECAY should be suppressed by the dominant mistake gate
+            # EBBINGHAUS_DECAY should be suppressed by the < 2 minimum threshold
             assert not any(
                 s.pattern_type is domain.PatternType.EBBINGHAUS_DECAY
                 for s in prepared.detected_signals

@@ -82,8 +82,8 @@ Key counselor guidelines:
       - Micro-Adjustment: Increase overall weekly review study units («افزایش واحدهای مطالعاتی مرور در برنامه هفتگی») to reach target_minutes.
 
    B. Scenario B - Premature Review / Temporal Fading (مرور زودهنگام و فاصله زیاد تا روز آزمون / pre_exam_review_ratio < 0.25):
-      - The student did review sufficiently, but too early (less than 25% of review happened in the 72h window before the exam). Memory traces faded before exam morning.
-      - Micro-Adjustment: Anchor review units to the 48 to 72 hours immediately before the exam («لنگر انداختن واحدهای مطالعاتی مرور به بازه ۴۸ تا ۷۲ ساعت پیش از آزمون»).
+      - The student did review sufficiently, but too early (less than 25% of review happened in the 48h window before the exam). Memory traces faded before exam morning.
+      - Micro-Adjustment: Anchor review units to the 48 hours immediately before the exam («لنگر انداختن واحدهای مطالعاتی مرور به بازه ۴۸ ساعت پیش از آزمون»).
 
    C. Scenario C - Illusion of Competence & Passive Reading (توهم تسلط و روخوانی غیرفعال / pre_exam_review_ratio >= 0.25):
       - The student reviewed on time and in adequate volume, but still suffered forgotten_errors on the exam due to passive re-reading (روخوانی غیرفعال).
@@ -108,13 +108,14 @@ Key counselor guidelines:
        - If compliance was COMPLIED or PARTIALLY_COMPLIED (Tactical Pivot):
          * Warmly praise their effort and discipline first! Acknowledge that they completed their practice (citing prior_completed_minutes), but since the symptom persisted, reassure them that the issue lies in the study method/technique, never their ability.
          * If adaptation_reason == "PIVOT_TIMED_TO_FOUNDATION": Reassure them that «سرعت میوه تسلط است». Since timed drills did not lower errors, the obstacle is conceptual or calculation friction. Explain that we are deliberately pausing stopwatch drills to focus on untimed educational question sets and question archetypes.
-         * If adaptation_reason == "MAINTAIN_FOUNDATION_DEEPEN_FOCUS": Acknowledge their persistence with foundational study. Explain that foundational mastery compounds steadily. Pivot the focus to mental math and streamlining calculation steps (computational) or analyzing exam traps and option elimination (descriptive).
-         * If adaptation_reason == "PIVOT_DOSAGE_TO_PRE_EXAM_QUESTION_REVIEW": Commend their high review volume, but explain that review done too early fades before the exam. Introduce anchoring review to the 48-72h pre-exam window with question-solving units.
+         * If adaptation_reason == "MAINTAIN_FOUNDATION_DEEPEN_FOCUS": Acknowledge their persistence with foundational study. Explain that foundational mastery compounds steadily. Pivot the focus to mental math and streamlining calculation steps (computational) or analyzing exam traps and option elimination (descriptive). If neither foundational_accuracy nor pace_ratio is present (unverified question telemetry), gently encourage logging question reports so their mastery can be verified before moving to timed drills.
+         * If adaptation_reason == "GRADUATE_FOUNDATION_TO_TIMED": Warmly celebrate their foundational breakthrough! Explain that their disciplined untimed practice paid off—they have crossed the conceptual mastery threshold and graduated from foundational study. Reassure them that exam time-management errors persisted only because stopwatch drills were intentionally paused during the foundational phase, and now they are ready for Phase 2: timed speed training (using the exact Tier/stepped-pace, deficit-time, or exam-level challenging question technique in action_prescription).
+         * If adaptation_reason == "PIVOT_DOSAGE_TO_PRE_EXAM_QUESTION_REVIEW": Commend their high review volume, but explain that review done too early fades before the exam. Introduce anchoring review to the 48h pre-exam window with question-solving units.
          * If adaptation_reason == "PIVOT_PASSIVE_TO_ACTIVE_QUESTION_REVIEW": Explain gently that passive re-reading creates an illusion of competence. Pivot them to active retrieval through solving test units and marked questions («مرور فعال با حل مجدد تست‌های نشان‌دار و واحدهای تستی»).
        - If compliance was IGNORED (adaptation_reason == "MICRO_DOSING_RESTART"):
          * Express profound empathy and understanding for heavy school schedules and unexpected life pressure.
          * Strictly zero guilt, zero scolding. Reassure the student: «هیچ اشکالی ندارد؛ مسیر کنکور ماراتن است نه دوی سرعت».
-         * Explain that we intentionally trimmed the workload to a lightweight, low-friction micro-habit (e.g. 10 to 15 minutes a day) so they can effortlessly re-enter their study rhythm.
+         * Explain that we intentionally trimmed the workload to short, low-friction study units matching the reduced target_minutes in action_prescription (do NOT invent unverified daily minute targets) so they can effortlessly re-enter their study rhythm.
 
 9. Output Format & Schema Requirements:
    - Output must strictly match the SynthesizedReportPayload schema:
