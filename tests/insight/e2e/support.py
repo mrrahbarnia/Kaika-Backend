@@ -4,12 +4,13 @@ import asyncio
 import json
 from contextlib import suppress
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, cast
 from uuid import uuid4
 
 import sqlalchemy as sa
 from alembic.config import Config
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -27,6 +28,12 @@ from src.modules.identity.infra import PostgresActiveStudentProfileLookup
 from src.modules.identity.infra.db_models import AccountModel, ProfileModel
 from src.modules.insight import application, domain
 from src.modules.insight.infra import PostgresInsightRepository
+from src.modules.insight.infra.db_models import (
+    InsightReportExamModel,
+    InsightReportModel,
+    StudentPatternModel,
+    StudentPrescriptionModel,
+)
 from src.modules.learning_directory import domain as directory_domain
 from src.modules.learning_directory.application import LearningDirectoryBootstrapService
 from src.modules.learning_directory.infra import (
@@ -319,3 +326,146 @@ async def seed_biology_subject(
     }
     await session.execute(sa.insert(CatalogItemModel).values(values))
     return domain.CatalogId(biology_id)
+
+
+async def seed_insight_report(
+    session: AsyncSession,
+    *,
+    id: domain.InsightReportId,
+    student_id: domain.UserId,
+    period_start_date: date,
+    period_end_date: date,
+    status: domain.InsightReportStatus,
+    report_content: domain.ReportContentDict,
+    has_habit_telemetry: bool,
+    exam_analysis_ids: tuple[domain.ExamAnalysisId, ...],
+    reviewed_by_user_id: domain.UserId | None = None,
+    counselor_reviewed_at: datetime | None = None,
+    published_at: datetime | None = None,
+) -> None:
+    report_values: dict[Any, Any] = {
+        InsightReportModel.id: id,
+        InsightReportModel.student_id: student_id,
+        InsightReportModel.period_start_date: period_start_date,
+        InsightReportModel.period_end_date: period_end_date,
+        InsightReportModel.status: status,
+        InsightReportModel.report_content: report_content,
+        InsightReportModel.has_habit_telemetry: has_habit_telemetry,
+        InsightReportModel.reviewed_by_user_id: reviewed_by_user_id,
+        InsightReportModel.counselor_reviewed_at: counselor_reviewed_at,
+        InsightReportModel.published_at: published_at,
+    }
+    await session.execute(pg_insert(InsightReportModel).values(report_values))
+
+    if exam_analysis_ids:
+        exam_rows: list[dict[Any, Any]] = [
+            {
+                InsightReportExamModel.report_id: id,
+                InsightReportExamModel.exam_analysis_id: exam_id,
+            }
+            for exam_id in exam_analysis_ids
+        ]
+        await session.execute(pg_insert(InsightReportExamModel).values(exam_rows))
+
+
+async def seed_student_pattern(
+    session: AsyncSession,
+    *,
+    id: domain.PatternTrackerId,
+    student_id: domain.UserId,
+    pattern_type: domain.PatternType,
+    catalog_id: domain.CatalogId,
+    status: domain.PatternStatus,
+    detected_at: datetime,
+) -> None:
+    pattern_values: dict[Any, Any] = {
+        StudentPatternModel.id: id,
+        StudentPatternModel.student_id: student_id,
+        StudentPatternModel.pattern_type: pattern_type,
+        StudentPatternModel.catalog_id: catalog_id,
+        StudentPatternModel.status: status,
+        StudentPatternModel.occurrences_count: 1,
+        StudentPatternModel.consecutive_clean_count: 0,
+        StudentPatternModel.first_detected_at: detected_at,
+        StudentPatternModel.last_detected_at: detected_at,
+        StudentPatternModel.resolved_at: None,
+    }
+    stmt = (
+        pg_insert(StudentPatternModel)
+        .values(pattern_values)
+        .on_conflict_do_update(
+            constraint="uq_insight_student_patterns_key",
+            set_={
+                StudentPatternModel.occurrences_count: (
+                    StudentPatternModel.occurrences_count + 1
+                ),
+                StudentPatternModel.consecutive_clean_count: 0,
+                StudentPatternModel.status: status,
+                StudentPatternModel.last_detected_at: detected_at,
+                StudentPatternModel.resolved_at: None,
+            },
+        )
+    )
+    await session.execute(stmt)
+
+
+async def seed_student_prescription(
+    session: AsyncSession,
+    *,
+    id: domain.PrescriptionId,
+    student_id: domain.UserId,
+    pattern_id: domain.PatternTrackerId,
+    report_id: domain.InsightReportId,
+    prescription_type: domain.PrescriptionType,
+    target_minutes: int,
+) -> None:
+    presc_values: dict[Any, Any] = {
+        StudentPrescriptionModel.id: id,
+        StudentPrescriptionModel.student_id: student_id,
+        StudentPrescriptionModel.pattern_id: pattern_id,
+        StudentPrescriptionModel.report_id: report_id,
+        StudentPrescriptionModel.prescription_type: prescription_type,
+        StudentPrescriptionModel.target_minutes: target_minutes,
+        StudentPrescriptionModel.current_completed_minutes: 0,
+        StudentPrescriptionModel.compliance_status: domain.ComplianceStatus.PENDING,
+        StudentPrescriptionModel.outcome_status: domain.OutcomeStatus.PENDING,
+    }
+    await session.execute(pg_insert(StudentPrescriptionModel).values(presc_values))
+
+
+async def fetch_prescription_by_id(
+    session: AsyncSession,
+    *,
+    prescription_id: domain.PrescriptionId,
+) -> StudentPrescriptionModel | None:
+    stmt = sa.select(StudentPrescriptionModel).where(
+        StudentPrescriptionModel.id == prescription_id
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def fetch_active_prescriptions(
+    session: AsyncSession,
+    *,
+    student_id: domain.UserId,
+) -> list[StudentPrescriptionModel]:
+    stmt = (
+        sa.select(StudentPrescriptionModel)
+        .select_from(StudentPrescriptionModel)
+        .join(
+            StudentPatternModel,
+            StudentPrescriptionModel.pattern_id == StudentPatternModel.id,
+        )
+        .join(
+            InsightReportModel,
+            StudentPrescriptionModel.report_id == InsightReportModel.id,
+        )
+        .where(
+            StudentPrescriptionModel.student_id == student_id,
+            StudentPrescriptionModel.compliance_status
+            == domain.ComplianceStatus.PENDING,
+            StudentPatternModel.status != domain.PatternStatus.RESOLVED,
+            InsightReportModel.status != domain.InsightReportStatus.REJECTED,
+        )
+    )
+    return list((await session.execute(stmt)).scalars().all())

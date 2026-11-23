@@ -7,11 +7,21 @@ from . import types
 
 
 @dataclass(frozen=True, kw_only=True)
+class PlannedLearningBlockPayload:
+    block_id: types.PlanBlockId
+    catalog_id: types.CatalogId
+    block_kind: types.BlockKind
+    planned_minutes: int
+    question_mode: types.QuestionMode | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
 class StudyPlanCreated(DomainEvent):
     plan_id: types.PlanId
     student_id: types.StudentId
     creator_id: types.CreatorId
     plan_date: date
+    blocks: tuple[PlannedLearningBlockPayload, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -20,6 +30,8 @@ class StudyPlanRevised(DomainEvent):
     student_id: types.StudentId
     creator_id: types.CreatorId
     revision: int
+    plan_date: date | None = None
+    blocks: tuple[PlannedLearningBlockPayload, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -27,6 +39,7 @@ class StudyPlanDeleted(DomainEvent):
     plan_id: types.PlanId
     student_id: types.StudentId
     creator_id: types.CreatorId
+    plan_date: date | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

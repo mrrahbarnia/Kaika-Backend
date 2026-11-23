@@ -30,6 +30,7 @@ from .support import (
     make_scheduler_service,
     make_worker_service,
     seed_counselor_assignment,
+    seed_insight_report,
     seed_student_account_and_profile,
 )
 
@@ -63,6 +64,8 @@ def test_biweekly_scheduler_generation_tri_state_segmentation(
             student_2_id = domain.UserId(uuid4())
             # Student 3: Segment 3 (Inactive)
             student_3_id = domain.UserId(uuid4())
+            # Student 4: Segment 3 (Planned only, zero actual study minutes, zero exams)
+            student_4_id = domain.UserId(uuid4())
 
             async with session_maker.begin() as session:
                 await seed_student_account_and_profile(
@@ -89,6 +92,15 @@ def test_biweekly_scheduler_generation_tri_state_segmentation(
                     curriculum_id=curriculum_id,
                     first_name="مریم",
                     last_name="کاظمی",
+                    phone_number=f"+98912{uuid4().int % 10000000:07d}",
+                    at=now,
+                )
+                await seed_student_account_and_profile(
+                    session,
+                    student_id=student_4_id,
+                    curriculum_id=curriculum_id,
+                    first_name="سینا",
+                    last_name="نوری",
                     phone_number=f"+98912{uuid4().int % 10000000:07d}",
                     at=now,
                 )
@@ -131,6 +143,17 @@ def test_biweekly_scheduler_generation_tri_state_segmentation(
                 )
 
                 # Student 3: Zero telemetry, zero exams
+
+                # Student 4: Planned minutes only (actual_minutes=0), zero exams -> Inactive
+                await repo.upsert_daily_telemetry(
+                    session,
+                    id=domain.DailyTelemetryId(uuid4()),
+                    student_id=student_4_id,
+                    date=date(2026, 10, 6),
+                    catalog_id=math_catalog_id,
+                    planned_minutes=90,
+                    actual_minutes=0,
+                )
 
             scheduler_service = make_scheduler_service(session_maker, repo, now)
 
@@ -193,8 +216,9 @@ def test_biweekly_scheduler_generation_tri_state_segmentation(
                 payload_data: dict[str, Any] = nudge_record.payload.get("data", {})
                 assert payload_data["period_start_date"] == str(start_date)
                 assert payload_data["period_end_date"] == str(end_date)
+                assert payload_data["study_minutes"] == 120
 
-                # Student 3 verification: No report, no nudge
+                # Student 3 & Student 4 verification: No report, no nudge
                 s3_report = await session.scalar(
                     sa.select(InsightReportModel).where(
                         InsightReportModel.student_id == student_3_id,
@@ -202,8 +226,16 @@ def test_biweekly_scheduler_generation_tri_state_segmentation(
                 )
                 assert s3_report is None
 
+                s4_report = await session.scalar(
+                    sa.select(InsightReportModel).where(
+                        InsightReportModel.student_id == student_4_id,
+                    )
+                )
+                assert s4_report is None
+
                 assert not any(
-                    e.payload.get("data", {}).get("student_id") == str(student_3_id)
+                    e.payload.get("data", {}).get("student_id")
+                    in {str(student_3_id), str(student_4_id)}
                     for e in nudge_events
                 )
 
@@ -283,7 +315,7 @@ def test_worker_synthesis_assigned_counselor_pipeline(
                         }
                     ],
                 )
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -425,7 +457,7 @@ def test_worker_synthesis_independent_student_pipeline(
                         }
                     ],
                 )
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,

@@ -292,6 +292,31 @@ def _validate_resources(
         )
 
 
+def _learning_block_payloads(
+    blocks: tuple[PlanBlock, ...],
+) -> tuple[events.PlannedLearningBlockPayload, ...]:
+    payloads: list[events.PlannedLearningBlockPayload] = []
+    for block in blocks:
+        if isinstance(block, ActivityBlock):
+            continue
+
+        planned_minutes = int((block.ends_at - block.starts_at).total_seconds() // 60)
+        question_mode = (
+            block.question_mode if isinstance(block, QuestionsBlock) else None
+        )
+        payloads.append(
+            events.PlannedLearningBlockPayload(
+                block_id=block.block_id,
+                catalog_id=block.catalog_id,
+                block_kind=block.kind,
+                planned_minutes=planned_minutes,
+                question_mode=question_mode,
+            )
+        )
+
+    return tuple(payloads)
+
+
 class StudyPlan(AggregateRoot):
     plan_id: types.PlanId
     student_id: types.StudentId
@@ -330,16 +355,16 @@ class StudyPlan(AggregateRoot):
         self.revision = 1
         self.created_at = created_at
         self.updated_at = created_at
-        if student_id != created_at:
-            self._record(
-                events.StudyPlanCreated(
-                    plan_id=plan_id,
-                    student_id=student_id,
-                    creator_id=creator_id,
-                    plan_date=plan_date,
-                    occurred_at=created_at,
-                )
+        self._record(
+            events.StudyPlanCreated(
+                plan_id=plan_id,
+                student_id=student_id,
+                creator_id=creator_id,
+                plan_date=plan_date,
+                blocks=_learning_block_payloads(blocks),
+                occurred_at=created_at,
             )
+        )
 
     @classmethod
     def rehydrate(
@@ -399,6 +424,8 @@ class StudyPlan(AggregateRoot):
                 student_id=self.student_id,
                 creator_id=actor_id,
                 revision=self.revision,
+                plan_date=self.plan_date,
+                blocks=_learning_block_payloads(blocks),
                 occurred_at=at,
             )
         )
@@ -410,6 +437,7 @@ class StudyPlan(AggregateRoot):
                 plan_id=self.plan_id,
                 student_id=self.student_id,
                 creator_id=actor_id,
+                plan_date=self.plan_date,
                 occurred_at=at,
             )
         )
@@ -555,16 +583,17 @@ class StudyPlanReplacementCandidate(AggregateRoot):
             created_at=self.created_at,
             updated_at=at,
         )
-        if self.student_id != actor_id:
-            self._record(
-                events.StudyPlanRevised(
-                    plan_id=self.plan_id,
-                    student_id=self.student_id,
-                    creator_id=actor_id,
-                    revision=revised.revision,
-                    occurred_at=at,
-                )
+        self._record(
+            events.StudyPlanRevised(
+                plan_id=self.plan_id,
+                student_id=self.student_id,
+                creator_id=actor_id,
+                revision=revised.revision,
+                plan_date=self.plan_date,
+                blocks=_learning_block_payloads(blocks),
+                occurred_at=at,
             )
+        )
         return revised
 
     @property
@@ -602,6 +631,7 @@ class StudyPlanDeletionCandidate(AggregateRoot):
                 plan_id=self.plan_id,
                 student_id=self.student_id,
                 creator_id=actor_id,
+                plan_date=self.plan_date,
                 occurred_at=at,
             )
         )

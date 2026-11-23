@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from redis.asyncio import Redis
 
 from src.core.config import ENVS
+from src.modules.counselor_relations import domain as counselor_domain
 from src.modules.events import EventHandlerContext
 from src.modules.exam_analysis import domain as exam_domain
 from src.modules.insight import domain
@@ -19,6 +20,7 @@ from src.modules.insight.infra.db_models import (
     DailyTelemetryModel,
     EventReceiptModel,
     StudentPrescriptionModel,
+    StudyPlanProjectionModel,
 )
 from src.modules.study import domain as study_domain
 from src.modules.study_planning import domain as study_planning_domain
@@ -30,6 +32,7 @@ from .support import (
     ensure_directory_seeded,
     get_official_curriculum_and_subjects,
     make_empty_report_content,
+    seed_insight_report,
     seed_student_account_and_profile,
 )
 
@@ -72,7 +75,7 @@ def test_concurrent_study_block_session_completed_idempotency(
                 )
 
                 repo = PostgresInsightRepository()
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -328,7 +331,8 @@ def test_handle_question_report_submitted_concurrency(
 
                 res = await session.scalar(
                     sa.select(BlockQuestionResultModel).where(
-                        BlockQuestionResultModel.block_id == block_id
+                        BlockQuestionResultModel.block_id
+                        == domain.PlanBlockId(block_id)
                     )
                 )
                 assert res is not None
@@ -389,7 +393,7 @@ def test_anchor_pre_exam_review_compliance_pre_exam_window(
                 )
 
                 repo = PostgresInsightRepository()
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -479,6 +483,557 @@ def test_anchor_pre_exam_review_compliance_pre_exam_window(
                 assert presc is not None
                 assert presc.current_completed_minutes == 50
                 assert presc.compliance_status is domain.ComplianceStatus.PENDING
+
+        finally:
+            await redis_client.aclose()
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.e2e
+def test_study_plan_lifecycle_sync_idempotency_and_out_of_order_guards(
+    insight_containers: ContainerEndpoints,
+) -> None:
+    """Tests StudyPlanCreated/Revised/Deleted planned_minutes sync and ordering guards.
+
+    Verifies:
+    1. Concurrent duplicate StudyPlanCreated records 1 receipt and exact planned_minutes.
+    2. StudyPlanRevised computes exact per-catalog deltas (increase, remove, add) and updates projections.
+    3. Stale revision events are ignored without altering telemetry or blocks.
+    4. StudyPlanDeleted subtracts planned_minutes back to 0, deletes block rows, and marks tombstone.
+    5. Out-of-order Deleted before Created and Revised before Created converge cleanly.
+    """
+    configure_environment(insight_containers)
+
+    async def scenario() -> None:
+        engine, session_maker = create_session_maker()
+        redis_client = Redis.from_url(ENVS.REDIS.get_url)  # # type: ignore
+        try:
+            await ensure_directory_seeded(session_maker)
+            curriculum_id, math_catalog_id, physics_catalog_id = (
+                get_official_curriculum_and_subjects()
+            )
+
+            now = datetime.now(UTC)
+            plan_date = now.astimezone(domain.TEHRAN).date() + timedelta(days=3)
+            student_id = domain.UserId(uuid4())
+            extra_catalog_id = domain.CatalogId(uuid4())
+
+            async with session_maker.begin() as session:
+                await seed_student_account_and_profile(
+                    session,
+                    student_id=student_id,
+                    curriculum_id=curriculum_id,
+                    first_name="کیان",
+                    last_name="رحیمی",
+                    phone_number=f"+98912{uuid4().int % 10000000:07d}",
+                    at=now,
+                )
+
+            context = EventHandlerContext(
+                session_maker=session_maker, redis_client=redis_client
+            )
+
+            # 1. StudyPlanCreated with concurrent duplicate delivery
+            plan_1_id = study_planning_domain.PlanId(uuid4())
+            created_event = study_planning_domain.StudyPlanCreated(
+                plan_id=plan_1_id,
+                student_id=study_planning_domain.StudentId(student_id),
+                creator_id=study_planning_domain.CreatorId(student_id),
+                plan_date=plan_date,
+                blocks=(
+                    study_planning_domain.PlannedLearningBlockPayload(
+                        block_id=study_planning_domain.PlanBlockId(uuid4()),
+                        catalog_id=study_planning_domain.CatalogId(math_catalog_id),
+                        block_kind=study_planning_domain.BlockKind.STUDY,
+                        planned_minutes=60,
+                    ),
+                    study_planning_domain.PlannedLearningBlockPayload(
+                        block_id=study_planning_domain.PlanBlockId(uuid4()),
+                        catalog_id=study_planning_domain.CatalogId(physics_catalog_id),
+                        block_kind=study_planning_domain.BlockKind.QUESTIONS,
+                        planned_minutes=45,
+                        question_mode=study_planning_domain.QuestionMode.TIMED,
+                    ),
+                ),
+                occurred_at=now,
+            )
+
+            await asyncio.gather(
+                *[
+                    event_handlers.handle_study_plan_created(created_event, context)
+                    for _ in range(4)
+                ]
+            )
+
+            async with session_maker.begin() as session:
+                receipt_count = await session.scalar(
+                    sa.select(sa.func.count(EventReceiptModel.event_id)).where(
+                        EventReceiptModel.event_id == created_event.event_id,
+                        EventReceiptModel.handler_name
+                        == "insight.handle_study_plan_created",
+                    )
+                )
+                assert receipt_count == 1
+
+                math_tel = await session.scalar(
+                    sa.select(DailyTelemetryModel).where(
+                        DailyTelemetryModel.student_id == student_id,
+                        DailyTelemetryModel.date == plan_date,
+                        DailyTelemetryModel.catalog_id == math_catalog_id,
+                    )
+                )
+                phys_tel = await session.scalar(
+                    sa.select(DailyTelemetryModel).where(
+                        DailyTelemetryModel.student_id == student_id,
+                        DailyTelemetryModel.date == plan_date,
+                        DailyTelemetryModel.catalog_id == physics_catalog_id,
+                    )
+                )
+                assert math_tel is not None and math_tel.planned_minutes == 60
+                assert phys_tel is not None and phys_tel.planned_minutes == 45
+
+                proj = await session.scalar(
+                    sa.select(StudyPlanProjectionModel).where(
+                        StudyPlanProjectionModel.plan_id == domain.PlanId(plan_1_id)
+                    )
+                )
+                assert proj is not None
+                assert proj.revision == 1
+                assert len(proj.blocks) == 2
+                assert proj.blocks[0]["block_kind"] == "study"
+                assert proj.blocks[1]["question_mode"] == "timed"
+
+            # 2. StudyPlanRevised (rev 2): Math 60 -> 90, Physics 45 -> 0, Extra 0 -> 30
+            revised_v2 = study_planning_domain.StudyPlanRevised(
+                plan_id=plan_1_id,
+                student_id=study_planning_domain.StudentId(student_id),
+                creator_id=study_planning_domain.CreatorId(student_id),
+                revision=2,
+                plan_date=plan_date,
+                blocks=(
+                    study_planning_domain.PlannedLearningBlockPayload(
+                        block_id=study_planning_domain.PlanBlockId(uuid4()),
+                        catalog_id=study_planning_domain.CatalogId(math_catalog_id),
+                        block_kind=study_planning_domain.BlockKind.REVIEW,
+                        planned_minutes=90,
+                    ),
+                    study_planning_domain.PlannedLearningBlockPayload(
+                        block_id=study_planning_domain.PlanBlockId(uuid4()),
+                        catalog_id=study_planning_domain.CatalogId(extra_catalog_id),
+                        block_kind=study_planning_domain.BlockKind.VIDEO,
+                        planned_minutes=30,
+                    ),
+                ),
+                occurred_at=now + timedelta(minutes=10),
+            )
+            await event_handlers.handle_study_plan_revised(revised_v2, context)
+
+            # 3. Stale revision (rev 2 with new event_id) must be ignored
+            stale_rev = study_planning_domain.StudyPlanRevised(
+                plan_id=plan_1_id,
+                student_id=study_planning_domain.StudentId(student_id),
+                creator_id=study_planning_domain.CreatorId(student_id),
+                revision=2,
+                plan_date=plan_date,
+                blocks=(
+                    study_planning_domain.PlannedLearningBlockPayload(
+                        block_id=study_planning_domain.PlanBlockId(uuid4()),
+                        catalog_id=study_planning_domain.CatalogId(math_catalog_id),
+                        block_kind=study_planning_domain.BlockKind.STUDY,
+                        planned_minutes=999,
+                    ),
+                ),
+                occurred_at=now + timedelta(minutes=11),
+            )
+            await event_handlers.handle_study_plan_revised(stale_rev, context)
+
+            async with session_maker.begin() as session:
+                math_tel = await session.scalar(
+                    sa.select(DailyTelemetryModel).where(
+                        DailyTelemetryModel.student_id == student_id,
+                        DailyTelemetryModel.date == plan_date,
+                        DailyTelemetryModel.catalog_id == math_catalog_id,
+                    )
+                )
+                phys_tel = await session.scalar(
+                    sa.select(DailyTelemetryModel).where(
+                        DailyTelemetryModel.student_id == student_id,
+                        DailyTelemetryModel.date == plan_date,
+                        DailyTelemetryModel.catalog_id == physics_catalog_id,
+                    )
+                )
+                extra_tel = await session.scalar(
+                    sa.select(DailyTelemetryModel).where(
+                        DailyTelemetryModel.student_id == student_id,
+                        DailyTelemetryModel.date == plan_date,
+                        DailyTelemetryModel.catalog_id == extra_catalog_id,
+                    )
+                )
+                assert math_tel is not None and math_tel.planned_minutes == 90
+                assert phys_tel is not None and phys_tel.planned_minutes == 0
+                assert extra_tel is not None and extra_tel.planned_minutes == 30
+
+            # 4. StudyPlanDeleted subtracts remaining planned minutes back to 0
+            deleted_event = study_planning_domain.StudyPlanDeleted(
+                plan_id=plan_1_id,
+                student_id=study_planning_domain.StudentId(student_id),
+                creator_id=study_planning_domain.CreatorId(student_id),
+                plan_date=plan_date,
+                occurred_at=now + timedelta(minutes=20),
+            )
+            await event_handlers.handle_study_plan_deleted(deleted_event, context)
+
+            async with session_maker.begin() as session:
+                proj = await session.scalar(
+                    sa.select(StudyPlanProjectionModel).where(
+                        StudyPlanProjectionModel.plan_id == domain.PlanId(plan_1_id)
+                    )
+                )
+                assert proj is not None and proj.is_deleted is True
+
+                math_tel = await session.scalar(
+                    sa.select(DailyTelemetryModel).where(
+                        DailyTelemetryModel.student_id == student_id,
+                        DailyTelemetryModel.date == plan_date,
+                        DailyTelemetryModel.catalog_id == math_catalog_id,
+                    )
+                )
+                extra_tel = await session.scalar(
+                    sa.select(DailyTelemetryModel).where(
+                        DailyTelemetryModel.student_id == student_id,
+                        DailyTelemetryModel.date == plan_date,
+                        DailyTelemetryModel.catalog_id == extra_catalog_id,
+                    )
+                )
+                assert math_tel is not None and math_tel.planned_minutes == 0
+                assert extra_tel is not None and extra_tel.planned_minutes == 0
+
+            # 5. Out-of-order Deleted arriving BEFORE Created creates tombstone so late Created is ignored
+            plan_2_id = study_planning_domain.PlanId(uuid4())
+            out_of_order_delete = study_planning_domain.StudyPlanDeleted(
+                plan_id=plan_2_id,
+                student_id=study_planning_domain.StudentId(student_id),
+                creator_id=study_planning_domain.CreatorId(student_id),
+                plan_date=plan_date,
+                occurred_at=now + timedelta(minutes=30),
+            )
+            late_create = study_planning_domain.StudyPlanCreated(
+                plan_id=plan_2_id,
+                student_id=study_planning_domain.StudentId(student_id),
+                creator_id=study_planning_domain.CreatorId(student_id),
+                plan_date=plan_date,
+                blocks=(
+                    study_planning_domain.PlannedLearningBlockPayload(
+                        block_id=study_planning_domain.PlanBlockId(uuid4()),
+                        catalog_id=study_planning_domain.CatalogId(math_catalog_id),
+                        block_kind=study_planning_domain.BlockKind.STUDY,
+                        planned_minutes=120,
+                    ),
+                ),
+                occurred_at=now + timedelta(minutes=25),
+            )
+            await event_handlers.handle_study_plan_deleted(out_of_order_delete, context)
+            await event_handlers.handle_study_plan_created(late_create, context)
+
+            # 6. Out-of-order Revised (rev 2) arriving BEFORE Created (rev 1) converges cleanly
+            plan_3_id = study_planning_domain.PlanId(uuid4())
+            plan_3_date = plan_date + timedelta(days=1)
+            early_rev_2 = study_planning_domain.StudyPlanRevised(
+                plan_id=plan_3_id,
+                student_id=study_planning_domain.StudentId(student_id),
+                creator_id=study_planning_domain.CreatorId(student_id),
+                revision=2,
+                plan_date=plan_3_date,
+                blocks=(
+                    study_planning_domain.PlannedLearningBlockPayload(
+                        block_id=study_planning_domain.PlanBlockId(uuid4()),
+                        catalog_id=study_planning_domain.CatalogId(math_catalog_id),
+                        block_kind=study_planning_domain.BlockKind.STUDY,
+                        planned_minutes=75,
+                    ),
+                ),
+                occurred_at=now + timedelta(minutes=40),
+            )
+            late_create_3 = study_planning_domain.StudyPlanCreated(
+                plan_id=plan_3_id,
+                student_id=study_planning_domain.StudentId(student_id),
+                creator_id=study_planning_domain.CreatorId(student_id),
+                plan_date=plan_3_date,
+                blocks=(
+                    study_planning_domain.PlannedLearningBlockPayload(
+                        block_id=study_planning_domain.PlanBlockId(uuid4()),
+                        catalog_id=study_planning_domain.CatalogId(math_catalog_id),
+                        block_kind=study_planning_domain.BlockKind.STUDY,
+                        planned_minutes=50,
+                    ),
+                ),
+                occurred_at=now + timedelta(minutes=35),
+            )
+            await event_handlers.handle_study_plan_revised(early_rev_2, context)
+            await event_handlers.handle_study_plan_created(late_create_3, context)
+
+            async with session_maker.begin() as session:
+                # Plan 2 ignored -> plan_date math still 0
+                math_tel = await session.scalar(
+                    sa.select(DailyTelemetryModel).where(
+                        DailyTelemetryModel.student_id == student_id,
+                        DailyTelemetryModel.date == plan_date,
+                        DailyTelemetryModel.catalog_id == math_catalog_id,
+                    )
+                )
+                assert math_tel is not None and math_tel.planned_minutes == 0
+
+                # Plan 3 kept rev 2 (75 min) and backfilled earlier plan_created_at
+                math_tel_3 = await session.scalar(
+                    sa.select(DailyTelemetryModel).where(
+                        DailyTelemetryModel.student_id == student_id,
+                        DailyTelemetryModel.date == plan_3_date,
+                        DailyTelemetryModel.catalog_id == math_catalog_id,
+                    )
+                )
+                assert math_tel_3 is not None and math_tel_3.planned_minutes == 75
+
+                proj_3 = await session.scalar(
+                    sa.select(StudyPlanProjectionModel).where(
+                        StudyPlanProjectionModel.plan_id == domain.PlanId(plan_3_id)
+                    )
+                )
+                assert proj_3 is not None
+                assert proj_3.revision == 2
+                assert proj_3.plan_created_at == late_create_3.occurred_at
+
+        finally:
+            await redis_client.aclose()
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.e2e
+def test_simultaneous_self_and_counselor_plans_and_disconnect_cleanup(
+    insight_containers: ContainerEndpoints,
+) -> None:
+    """Tests simultaneous SELF + COUNSELOR planned_minutes and CounselorRelationDisconnected cleanup.
+
+    Verifies:
+    1. SELF and COUNSELOR plans on the same date sum cleanly into planned_minutes.
+    2. CounselorRelationDisconnected removes future (> tehran_date) counselor plans created <= occurred_at.
+    3. Past/today counselor plans and future SELF plans remain completely intact.
+    4. Concurrent duplicate disconnect deliveries execute idempotently without double-subtracting.
+    """
+    configure_environment(insight_containers)
+
+    async def scenario() -> None:
+        engine, session_maker = create_session_maker()
+        redis_client = Redis.from_url(ENVS.REDIS.get_url)  # # type: ignore
+        try:
+            await ensure_directory_seeded(session_maker)
+            curriculum_id, math_catalog_id, physics_catalog_id = (
+                get_official_curriculum_and_subjects()
+            )
+
+            now = datetime.now(UTC)
+            today_tehran = now.astimezone(domain.TEHRAN).date()
+            yesterday = today_tehran - timedelta(days=1)
+            tomorrow = today_tehran + timedelta(days=1)
+
+            student_id = domain.UserId(uuid4())
+            counselor_id = domain.UserId(uuid4())
+
+            async with session_maker.begin() as session:
+                await seed_student_account_and_profile(
+                    session,
+                    student_id=student_id,
+                    curriculum_id=curriculum_id,
+                    first_name="هلیا",
+                    last_name="کریمی",
+                    phone_number=f"+98912{uuid4().int % 10000000:07d}",
+                    at=now,
+                )
+
+            context = EventHandlerContext(
+                session_maker=session_maker, redis_client=redis_client
+            )
+
+            past_counselor_plan_id = study_planning_domain.PlanId(uuid4())
+            today_counselor_plan_id = study_planning_domain.PlanId(uuid4())
+            future_counselor_plan_id = study_planning_domain.PlanId(uuid4())
+            future_self_plan_id = study_planning_domain.PlanId(uuid4())
+
+            plan_created_at = now - timedelta(hours=2)
+
+            for plan_event in (
+                study_planning_domain.StudyPlanCreated(
+                    plan_id=past_counselor_plan_id,
+                    student_id=study_planning_domain.StudentId(student_id),
+                    creator_id=study_planning_domain.CreatorId(counselor_id),
+                    plan_date=yesterday,
+                    blocks=(
+                        study_planning_domain.PlannedLearningBlockPayload(
+                            block_id=study_planning_domain.PlanBlockId(uuid4()),
+                            catalog_id=study_planning_domain.CatalogId(math_catalog_id),
+                            block_kind=study_planning_domain.BlockKind.STUDY,
+                            planned_minutes=60,
+                        ),
+                    ),
+                    occurred_at=plan_created_at,
+                ),
+                study_planning_domain.StudyPlanCreated(
+                    plan_id=today_counselor_plan_id,
+                    student_id=study_planning_domain.StudentId(student_id),
+                    creator_id=study_planning_domain.CreatorId(counselor_id),
+                    plan_date=today_tehran,
+                    blocks=(
+                        study_planning_domain.PlannedLearningBlockPayload(
+                            block_id=study_planning_domain.PlanBlockId(uuid4()),
+                            catalog_id=study_planning_domain.CatalogId(math_catalog_id),
+                            block_kind=study_planning_domain.BlockKind.STUDY,
+                            planned_minutes=45,
+                        ),
+                    ),
+                    occurred_at=plan_created_at,
+                ),
+                study_planning_domain.StudyPlanCreated(
+                    plan_id=future_counselor_plan_id,
+                    student_id=study_planning_domain.StudentId(student_id),
+                    creator_id=study_planning_domain.CreatorId(counselor_id),
+                    plan_date=tomorrow,
+                    blocks=(
+                        study_planning_domain.PlannedLearningBlockPayload(
+                            block_id=study_planning_domain.PlanBlockId(uuid4()),
+                            catalog_id=study_planning_domain.CatalogId(math_catalog_id),
+                            block_kind=study_planning_domain.BlockKind.STUDY,
+                            planned_minutes=90,
+                        ),
+                        study_planning_domain.PlannedLearningBlockPayload(
+                            block_id=study_planning_domain.PlanBlockId(uuid4()),
+                            catalog_id=study_planning_domain.CatalogId(
+                                physics_catalog_id
+                            ),
+                            block_kind=study_planning_domain.BlockKind.REVIEW,
+                            planned_minutes=30,
+                        ),
+                    ),
+                    occurred_at=plan_created_at,
+                ),
+                study_planning_domain.StudyPlanCreated(
+                    plan_id=future_self_plan_id,
+                    student_id=study_planning_domain.StudentId(student_id),
+                    creator_id=study_planning_domain.CreatorId(student_id),
+                    plan_date=tomorrow,
+                    blocks=(
+                        study_planning_domain.PlannedLearningBlockPayload(
+                            block_id=study_planning_domain.PlanBlockId(uuid4()),
+                            catalog_id=study_planning_domain.CatalogId(math_catalog_id),
+                            block_kind=study_planning_domain.BlockKind.QUESTIONS,
+                            planned_minutes=60,
+                            question_mode=study_planning_domain.QuestionMode.PRACTICE,
+                        ),
+                    ),
+                    occurred_at=plan_created_at,
+                ),
+            ):
+                await event_handlers.handle_study_plan_created(plan_event, context)
+
+            # Verify simultaneous SELF + COUNSELOR sum before disconnect
+            async with session_maker.begin() as session:
+                tomorrow_math = await session.scalar(
+                    sa.select(DailyTelemetryModel).where(
+                        DailyTelemetryModel.student_id == student_id,
+                        DailyTelemetryModel.date == tomorrow,
+                        DailyTelemetryModel.catalog_id == math_catalog_id,
+                    )
+                )
+                assert tomorrow_math is not None
+                assert tomorrow_math.planned_minutes == 150
+
+            # Disconnect counselor with concurrent duplicate delivery
+            disconnect_event = counselor_domain.CounselorRelationDisconnected(
+                invitation_id=counselor_domain.InvitationId(uuid4()),
+                counselor_id=counselor_domain.CounselorId(counselor_id),
+                student_id=counselor_domain.StudentId(student_id),
+                disconnected_by=student_id,
+                occurred_at=now,
+            )
+            await asyncio.gather(
+                *[
+                    event_handlers.handle_counselor_relation_disconnected(
+                        disconnect_event, context
+                    )
+                    for _ in range(3)
+                ]
+            )
+
+            async with session_maker.begin() as session:
+                receipt_count = await session.scalar(
+                    sa.select(sa.func.count(EventReceiptModel.event_id)).where(
+                        EventReceiptModel.event_id == disconnect_event.event_id,
+                        EventReceiptModel.handler_name
+                        == "insight.handle_counselor_relation_disconnected",
+                    )
+                )
+                assert receipt_count == 1
+
+                # Yesterday & today counselor plans remain intact
+                yesterday_math = await session.scalar(
+                    sa.select(DailyTelemetryModel).where(
+                        DailyTelemetryModel.student_id == student_id,
+                        DailyTelemetryModel.date == yesterday,
+                        DailyTelemetryModel.catalog_id == math_catalog_id,
+                    )
+                )
+                today_math = await session.scalar(
+                    sa.select(DailyTelemetryModel).where(
+                        DailyTelemetryModel.student_id == student_id,
+                        DailyTelemetryModel.date == today_tehran,
+                        DailyTelemetryModel.catalog_id == math_catalog_id,
+                    )
+                )
+                assert yesterday_math is not None and yesterday_math.planned_minutes == 60
+                assert today_math is not None and today_math.planned_minutes == 45
+
+                # Tomorrow counselor minutes removed, SELF plan 60m preserved
+                tomorrow_math = await session.scalar(
+                    sa.select(DailyTelemetryModel).where(
+                        DailyTelemetryModel.student_id == student_id,
+                        DailyTelemetryModel.date == tomorrow,
+                        DailyTelemetryModel.catalog_id == math_catalog_id,
+                    )
+                )
+                tomorrow_phys = await session.scalar(
+                    sa.select(DailyTelemetryModel).where(
+                        DailyTelemetryModel.student_id == student_id,
+                        DailyTelemetryModel.date == tomorrow,
+                        DailyTelemetryModel.catalog_id == physics_catalog_id,
+                    )
+                )
+                assert tomorrow_math is not None and tomorrow_math.planned_minutes == 60
+                assert tomorrow_phys is not None and tomorrow_phys.planned_minutes == 0
+
+                # Projection tombstones match expected scope
+                future_c_proj = await session.scalar(
+                    sa.select(StudyPlanProjectionModel).where(
+                        StudyPlanProjectionModel.plan_id
+                        == domain.PlanId(future_counselor_plan_id)
+                    )
+                )
+                future_s_proj = await session.scalar(
+                    sa.select(StudyPlanProjectionModel).where(
+                        StudyPlanProjectionModel.plan_id
+                        == domain.PlanId(future_self_plan_id)
+                    )
+                )
+                today_c_proj = await session.scalar(
+                    sa.select(StudyPlanProjectionModel).where(
+                        StudyPlanProjectionModel.plan_id
+                        == domain.PlanId(today_counselor_plan_id)
+                    )
+                )
+                assert future_c_proj is not None and future_c_proj.is_deleted is True
+                assert future_s_proj is not None and future_s_proj.is_deleted is False
+                assert today_c_proj is not None and today_c_proj.is_deleted is False
 
         finally:
             await redis_client.aclose()

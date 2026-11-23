@@ -21,7 +21,10 @@ from .support import (
     get_official_curriculum_and_subjects,
     make_empty_report_content,
     make_worker_service,
+    seed_insight_report,
     seed_student_account_and_profile,
+    seed_student_pattern,
+    seed_student_prescription,
 )
 
 
@@ -105,7 +108,7 @@ def test_speed_deficit_fallback_claim_lifecycle(
                 # Less than 20 questions attempted (5 questions) -> triggers fallback path
                 await repo.upsert_block_question_result(
                     session,
-                    block_id=uuid4(),
+                    block_id=domain.PlanBlockId(uuid4()),
                     student_id=student_id,
                     date=date(2026, 10, 5),
                     catalog_id=math_catalog_id,
@@ -157,7 +160,7 @@ def test_speed_deficit_fallback_claim_lifecycle(
                 )
 
                 report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -306,7 +309,7 @@ def test_speed_deficit_foundational_mastery_gate(
                 # Practice block results: 20 attempted, only 6 correct (30% < 50% gate)
                 await repo.upsert_block_question_result(
                     session,
-                    block_id=uuid4(),
+                    block_id=domain.PlanBlockId(uuid4()),
                     student_id=student_id,
                     date=date(2026, 10, 5),
                     catalog_id=math_catalog_id,
@@ -338,7 +341,7 @@ def test_speed_deficit_foundational_mastery_gate(
                 )
 
                 report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -464,7 +467,7 @@ def test_speed_deficit_tier1_minor_pace_deficit(
                 # 20 timed questions in 2160s (36 mins) -> 108s/q on standard 90s (1.20x)
                 await repo.upsert_block_question_result(
                     session,
-                    block_id=uuid4(),
+                    block_id=domain.PlanBlockId(uuid4()),
                     student_id=student_id,
                     date=date(2026, 10, 5),
                     catalog_id=math_catalog_id,
@@ -496,7 +499,7 @@ def test_speed_deficit_tier1_minor_pace_deficit(
                 )
 
                 report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -617,7 +620,7 @@ def test_speed_deficit_tier2_moderate_pace_deficit(
                 # 20 timed questions in 2700s (45 mins) -> 135s/q on standard 90s (1.50x)
                 await repo.upsert_block_question_result(
                     session,
-                    block_id=uuid4(),
+                    block_id=domain.PlanBlockId(uuid4()),
                     student_id=student_id,
                     date=date(2026, 10, 6),
                     catalog_id=math_catalog_id,
@@ -649,7 +652,7 @@ def test_speed_deficit_tier2_moderate_pace_deficit(
                 )
 
                 report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -772,7 +775,7 @@ def test_speed_deficit_tier3_severe_pace_deficit(
                 # 20 timed questions in 3600s (60 mins) -> 180s/q on standard 90s (2.0x)
                 await repo.upsert_block_question_result(
                     session,
-                    block_id=uuid4(),
+                    block_id=domain.PlanBlockId(uuid4()),
                     student_id=student_id,
                     date=date(2026, 10, 7),
                     catalog_id=math_catalog_id,
@@ -804,7 +807,7 @@ def test_speed_deficit_tier3_severe_pace_deficit(
                 )
 
                 report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -928,7 +931,7 @@ def test_speed_deficit_unreported_blocks_encouragement_policy(
                 # The 1 reported block has 20 questions in 2700s (45m) -> 135s/q on 90s Math (1.50x)
                 await repo.upsert_block_question_result(
                     session,
-                    block_id=uuid4(),
+                    block_id=domain.PlanBlockId(uuid4()),
                     student_id=student_id,
                     date=date(2026, 10, 8),
                     catalog_id=math_catalog_id,
@@ -960,7 +963,7 @@ def test_speed_deficit_unreported_blocks_encouragement_policy(
                 )
 
                 report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -1060,7 +1063,7 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
             repo = PostgresInsightRepository()
             async with session_maker.begin() as session:
                 prev_report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=prev_report_id,
                     student_id=student_id,
@@ -1074,7 +1077,7 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
 
                 # Seed pre-existing pattern tracker
                 pattern_id = domain.PatternTrackerId(uuid4())
-                await repo.upsert_pattern(
+                await seed_student_pattern(
                     session,
                     id=pattern_id,
                     student_id=student_id,
@@ -1085,7 +1088,7 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
                 )
 
                 # Seed pending STRENGTHEN_FOUNDATIONAL_PRACTICE prescription from previous cycle
-                await repo.add_prescription(
+                await seed_student_prescription(
                     session,
                     id=domain.PrescriptionId(uuid4()),
                     student_id=student_id,
@@ -1112,7 +1115,7 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
                 # Educational block: 20 attempted, 16 correct (80%)
                 await repo.upsert_block_question_result(
                     session,
-                    block_id=uuid4(),
+                    block_id=domain.PlanBlockId(uuid4()),
                     student_id=student_id,
                     date=date(2026, 10, 9),
                     catalog_id=math_catalog_id,
@@ -1126,7 +1129,7 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
                 # Timed block: 20 attempted, 8 correct, taking 2640s (132s/q on 90s Math -> 1.47x)
                 await repo.upsert_block_question_result(
                     session,
-                    block_id=uuid4(),
+                    block_id=domain.PlanBlockId(uuid4()),
                     student_id=student_id,
                     date=date(2026, 10, 9),
                     catalog_id=math_catalog_id,
@@ -1158,7 +1161,7 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
                 )
 
                 report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -1248,7 +1251,7 @@ def test_speed_deficit_excludes_slow_educational_blocks_from_pace(
 
                 await repo.upsert_block_question_result(
                     session,
-                    block_id=uuid4(),
+                    block_id=domain.PlanBlockId(uuid4()),
                     student_id=student_id,
                     date=date(2026, 10, 6),
                     catalog_id=math_catalog_id,
@@ -1280,7 +1283,7 @@ def test_speed_deficit_excludes_slow_educational_blocks_from_pace(
                 )
 
                 report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -1359,7 +1362,7 @@ def test_speed_deficit_difficulty_gap_fast_home_pace_with_exam_time_loss(
 
                 await repo.upsert_block_question_result(
                     session,
-                    block_id=uuid4(),
+                    block_id=domain.PlanBlockId(uuid4()),
                     student_id=student_id,
                     date=date(2026, 10, 6),
                     catalog_id=math_catalog_id,
@@ -1391,7 +1394,7 @@ def test_speed_deficit_difficulty_gap_fast_home_pace_with_exam_time_loss(
                 )
 
                 report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,

@@ -19,7 +19,10 @@ from src.modules.exam_analysis import domain as exam_domain
 from src.modules.insight import domain
 from src.modules.insight.application import event_handlers, models
 from src.modules.insight.infra import PostgresInsightRepository
-from src.modules.insight.infra.db_models import InsightReportModel
+from src.modules.insight.infra.db_models import (
+    InsightReportModel,
+    StudentPatternModel,
+)
 from src.modules.study_planning import domain as study_planning_domain
 
 from .support import (
@@ -27,13 +30,18 @@ from .support import (
     configure_environment,
     create_session_maker,
     ensure_directory_seeded,
+    fetch_active_prescriptions,
+    fetch_prescription_by_id,
     get_official_chemistry_catalog_id,
     get_official_curriculum_and_subjects,
     make_api_service,
     make_empty_report_content,
     make_worker_service,
     seed_counselor_assignment,
+    seed_insight_report,
     seed_student_account_and_profile,
+    seed_student_pattern,
+    seed_student_prescription,
 )
 
 
@@ -87,9 +95,8 @@ def test_prescription_becomes_inactive_when_target_minutes_complied(
                     at=now,
                 )
 
-                repo = PostgresInsightRepository()
                 report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -100,7 +107,7 @@ def test_prescription_becomes_inactive_when_target_minutes_complied(
                     has_habit_telemetry=False,
                     exam_analysis_ids=(),
                 )
-                await repo.upsert_pattern(
+                await seed_student_pattern(
                     session,
                     id=pattern_id,
                     student_id=student_id,
@@ -109,7 +116,7 @@ def test_prescription_becomes_inactive_when_target_minutes_complied(
                     status=domain.PatternStatus.CONFIRMED,
                     detected_at=now,
                 )
-                await repo.add_prescription(
+                await seed_student_prescription(
                     session,
                     id=prescription_id,
                     student_id=student_id,
@@ -121,7 +128,7 @@ def test_prescription_becomes_inactive_when_target_minutes_complied(
 
             # 1. Verify active before study blocks
             async with session_maker.begin() as session:
-                active_list = await repo.get_active_prescriptions(
+                active_list = await fetch_active_prescriptions(
                     session, student_id=student_id
                 )
                 assert len(active_list) == 1
@@ -151,7 +158,7 @@ def test_prescription_becomes_inactive_when_target_minutes_complied(
             await event_handlers.handle_study_block_session_completed(ev1, context)
 
             async with session_maker.begin() as session:
-                rec_40 = await repo.get_prescription_by_id(
+                rec_40 = await fetch_prescription_by_id(
                     session, prescription_id=prescription_id
                 )
                 assert rec_40 is not None
@@ -174,7 +181,7 @@ def test_prescription_becomes_inactive_when_target_minutes_complied(
             await event_handlers.handle_study_block_session_completed(ev2, context)
 
             async with session_maker.begin() as session:
-                rec_complied = await repo.get_prescription_by_id(
+                rec_complied = await fetch_prescription_by_id(
                     session, prescription_id=prescription_id
                 )
                 assert rec_complied is not None
@@ -184,7 +191,7 @@ def test_prescription_becomes_inactive_when_target_minutes_complied(
                 )
 
                 # Check get_active_prescriptions excludes completed prescription
-                active_after = await repo.get_active_prescriptions(
+                active_after = await fetch_active_prescriptions(
                     session, student_id=student_id
                 )
                 assert len(active_after) == 0
@@ -205,7 +212,7 @@ def test_prescription_becomes_inactive_when_target_minutes_complied(
             await event_handlers.handle_study_block_session_completed(ev3, context)
 
             async with session_maker.begin() as session:
-                rec_final = await repo.get_prescription_by_id(
+                rec_final = await fetch_prescription_by_id(
                     session, prescription_id=prescription_id
                 )
                 assert rec_final is not None
@@ -269,7 +276,7 @@ def test_prescription_becomes_inactive_ignored_on_cycle_expiration_zero_study(
 
                 repo = PostgresInsightRepository()
                 report_1_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_1_id,
                     student_id=student_id,
@@ -280,7 +287,7 @@ def test_prescription_becomes_inactive_ignored_on_cycle_expiration_zero_study(
                     has_habit_telemetry=False,
                     exam_analysis_ids=(),
                 )
-                await repo.upsert_pattern(
+                await seed_student_pattern(
                     session,
                     id=pattern_id,
                     student_id=student_id,
@@ -289,7 +296,7 @@ def test_prescription_becomes_inactive_ignored_on_cycle_expiration_zero_study(
                     status=domain.PatternStatus.CONFIRMED,
                     detected_at=old_prescribed_at,
                 )
-                await repo.add_prescription(
+                await seed_student_prescription(
                     session,
                     id=prescription_id,
                     student_id=student_id,
@@ -333,7 +340,7 @@ def test_prescription_becomes_inactive_ignored_on_cycle_expiration_zero_study(
                         }
                     ],
                 )
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -350,7 +357,7 @@ def test_prescription_becomes_inactive_ignored_on_cycle_expiration_zero_study(
 
             # Verify the stale prescription transitioned to IGNORED and is inactive
             async with session_maker.begin() as session:
-                rec = await repo.get_prescription_by_id(
+                rec = await fetch_prescription_by_id(
                     session, prescription_id=prescription_id
                 )
                 assert rec is not None
@@ -358,7 +365,7 @@ def test_prescription_becomes_inactive_ignored_on_cycle_expiration_zero_study(
                 assert rec.evaluated_at is not None
                 assert rec.current_completed_minutes == 0
 
-                active = await repo.get_active_prescriptions(
+                active = await fetch_active_prescriptions(
                     session, student_id=student_id
                 )
                 assert len(active) == 0
@@ -415,7 +422,7 @@ def test_prescription_becomes_inactive_partially_complied_on_cycle_expiration(
 
                 repo = PostgresInsightRepository()
                 report_1_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_1_id,
                     student_id=student_id,
@@ -426,7 +433,7 @@ def test_prescription_becomes_inactive_partially_complied_on_cycle_expiration(
                     has_habit_telemetry=False,
                     exam_analysis_ids=(),
                 )
-                await repo.upsert_pattern(
+                await seed_student_pattern(
                     session,
                     id=pattern_id,
                     student_id=student_id,
@@ -435,7 +442,7 @@ def test_prescription_becomes_inactive_partially_complied_on_cycle_expiration(
                     status=domain.PatternStatus.CONFIRMED,
                     detected_at=old_prescribed_at,
                 )
-                await repo.add_prescription(
+                await seed_student_prescription(
                     session,
                     id=prescription_id,
                     student_id=student_id,
@@ -479,7 +486,7 @@ def test_prescription_becomes_inactive_partially_complied_on_cycle_expiration(
                         }
                     ],
                 )
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -496,7 +503,7 @@ def test_prescription_becomes_inactive_partially_complied_on_cycle_expiration(
 
             # Verify the partial prescription transitioned to PARTIALLY_COMPLIED and is inactive
             async with session_maker.begin() as session:
-                rec = await repo.get_prescription_by_id(
+                rec = await fetch_prescription_by_id(
                     session, prescription_id=prescription_id
                 )
                 assert rec is not None
@@ -506,7 +513,7 @@ def test_prescription_becomes_inactive_partially_complied_on_cycle_expiration(
                 assert rec.evaluated_at is not None
                 assert rec.current_completed_minutes == 25
 
-                active = await repo.get_active_prescriptions(
+                active = await fetch_active_prescriptions(
                     session, student_id=student_id
                 )
                 assert len(active) == 0
@@ -566,7 +573,7 @@ def test_prescription_becomes_inactive_superseded_by_new_cycle_prescription(
 
                 repo = PostgresInsightRepository()
                 report_a_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_a_id,
                     student_id=student_id,
@@ -577,7 +584,7 @@ def test_prescription_becomes_inactive_superseded_by_new_cycle_prescription(
                     has_habit_telemetry=False,
                     exam_analysis_ids=(),
                 )
-                await repo.upsert_pattern(
+                await seed_student_pattern(
                     session,
                     id=pattern_id,
                     student_id=student_id,
@@ -587,7 +594,7 @@ def test_prescription_becomes_inactive_superseded_by_new_cycle_prescription(
                     detected_at=now,
                 )
                 # Prescription A (target: 30 min, completed: 15 min)
-                await repo.add_prescription(
+                await seed_student_prescription(
                     session,
                     id=presc_a_id,
                     student_id=student_id,
@@ -608,7 +615,7 @@ def test_prescription_becomes_inactive_superseded_by_new_cycle_prescription(
             supersede_time = now + timedelta(days=14)
             report_b_id = domain.InsightReportId(uuid4())
             async with session_maker.begin() as session:
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_b_id,
                     student_id=student_id,
@@ -619,10 +626,12 @@ def test_prescription_becomes_inactive_superseded_by_new_cycle_prescription(
                     has_habit_telemetry=False,
                     exam_analysis_ids=(),
                 )
-                await repo.supersede_prescriptions_for_pattern(
-                    session, pattern_id=pattern_id, at=supersede_time
+                ledger = await repo.get_habit_ledger(session, student_id=student_id)
+                ledger.supersede_pending_prescriptions_for_pattern(
+                    pattern_id, at=supersede_time
                 )
-                await repo.add_prescription(
+                await repo.save_habit_ledger(session, ledger=ledger)
+                await seed_student_prescription(
                     session,
                     id=presc_b_id,
                     student_id=student_id,
@@ -634,7 +643,7 @@ def test_prescription_becomes_inactive_superseded_by_new_cycle_prescription(
 
             # Verify Prescription A is superseded and Prescription B is the sole active
             async with session_maker.begin() as session:
-                rec_a = await repo.get_prescription_by_id(
+                rec_a = await fetch_prescription_by_id(
                     session, prescription_id=presc_a_id
                 )
                 assert rec_a is not None
@@ -644,7 +653,7 @@ def test_prescription_becomes_inactive_superseded_by_new_cycle_prescription(
                 )
                 assert rec_a.evaluated_at == supersede_time
 
-                rec_b = await repo.get_prescription_by_id(
+                rec_b = await fetch_prescription_by_id(
                     session, prescription_id=presc_b_id
                 )
                 assert rec_b is not None
@@ -652,7 +661,7 @@ def test_prescription_becomes_inactive_superseded_by_new_cycle_prescription(
                 assert rec_b.target_minutes == 45
                 assert rec_b.current_completed_minutes == 0
 
-                active = await repo.get_active_prescriptions(
+                active = await fetch_active_prescriptions(
                     session, student_id=student_id
                 )
                 assert len(active) == 1
@@ -706,9 +715,8 @@ def test_prescription_becomes_inactive_when_parent_pattern_resolved(
                     at=now,
                 )
 
-                repo = PostgresInsightRepository()
                 report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -719,7 +727,7 @@ def test_prescription_becomes_inactive_when_parent_pattern_resolved(
                     has_habit_telemetry=False,
                     exam_analysis_ids=(),
                 )
-                await repo.upsert_pattern(
+                await seed_student_pattern(
                     session,
                     id=pattern_id,
                     student_id=student_id,
@@ -728,7 +736,7 @@ def test_prescription_becomes_inactive_when_parent_pattern_resolved(
                     status=domain.PatternStatus.CONFIRMED,
                     detected_at=now,
                 )
-                await repo.add_prescription(
+                await seed_student_prescription(
                     session,
                     id=prescription_id,
                     student_id=student_id,
@@ -740,7 +748,7 @@ def test_prescription_becomes_inactive_when_parent_pattern_resolved(
 
             # 1. Verify initially active
             async with session_maker.begin() as session:
-                active_before = await repo.get_active_prescriptions(
+                active_before = await fetch_active_prescriptions(
                     session, student_id=student_id
                 )
                 assert len(active_before) == 1
@@ -748,15 +756,15 @@ def test_prescription_becomes_inactive_when_parent_pattern_resolved(
 
             # 2. Pattern is resolved following clean exam performance
             async with session_maker.begin() as session:
-                await repo.update_pattern_status(
-                    session,
-                    pattern_id=pattern_id,
-                    status=domain.PatternStatus.RESOLVED,
+                await session.execute(
+                    sa.update(StudentPatternModel)
+                    .where(StudentPatternModel.id == pattern_id)
+                    .values({StudentPatternModel.status: domain.PatternStatus.RESOLVED})
                 )
 
             # 3. Verify prescription is now inactive because parent pattern is RESOLVED
             async with session_maker.begin() as session:
-                active_after = await repo.get_active_prescriptions(
+                active_after = await fetch_active_prescriptions(
                     session, student_id=student_id
                 )
                 assert len(active_after) == 0
@@ -819,7 +827,7 @@ def test_prescription_becomes_inactive_when_counselor_rejects_report(
                 )
 
                 repo = PostgresInsightRepository()
-                await repo.upsert_pattern(
+                await seed_student_pattern(
                     session,
                     id=pattern_id,
                     student_id=student_id,
@@ -847,7 +855,7 @@ def test_prescription_becomes_inactive_when_counselor_rejects_report(
                         }
                     ],
                 )
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -858,7 +866,7 @@ def test_prescription_becomes_inactive_when_counselor_rejects_report(
                     has_habit_telemetry=True,
                     exam_analysis_ids=(exam_id,),
                 )
-                await repo.add_prescription(
+                await seed_student_prescription(
                     session,
                     id=prescription_id,
                     student_id=student_id,
@@ -870,7 +878,7 @@ def test_prescription_becomes_inactive_when_counselor_rejects_report(
 
             # 1. Verify prescription is initially active while awaiting review
             async with session_maker.begin() as session:
-                active_before = await repo.get_active_prescriptions(
+                active_before = await fetch_active_prescriptions(
                     session, student_id=student_id
                 )
                 assert len(active_before) == 1
@@ -894,14 +902,14 @@ def test_prescription_becomes_inactive_when_counselor_rejects_report(
                 rep = (await session.execute(stmt)).scalar_one()
                 assert rep.status is domain.InsightReportStatus.REJECTED
 
-                rec = await repo.get_prescription_by_id(
+                rec = await fetch_prescription_by_id(
                     session, prescription_id=prescription_id
                 )
                 assert rec is not None
                 assert rec.compliance_status is domain.ComplianceStatus.IGNORED
                 assert rec.evaluated_at is not None
 
-                active_after = await repo.get_active_prescriptions(
+                active_after = await fetch_active_prescriptions(
                     session, student_id=student_id
                 )
                 assert len(active_after) == 0
@@ -1019,7 +1027,7 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
 
                 # 2. Seed report, patterns and prescriptions
                 report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -1035,7 +1043,7 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
                     (chem_pat_id, chem_presc_id, chem_catalog_id),
                     (phys_pat_id, phys_presc_id, physics_catalog_id),
                 ]:
-                    await repo.upsert_pattern(
+                    await seed_student_pattern(
                         session,
                         id=pat_id,
                         student_id=student_id,
@@ -1044,7 +1052,7 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
                         status=domain.PatternStatus.CONFIRMED,
                         detected_at=now,
                     )
-                    await repo.add_prescription(
+                    await seed_student_prescription(
                         session,
                         id=presc_id,
                         student_id=student_id,
@@ -1116,14 +1124,14 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
 
             # 4. Verify terminal outcome evaluations
             async with session_maker.begin() as session:
-                math_rec = await repo.get_prescription_by_id(
+                math_rec = await fetch_prescription_by_id(
                     session, prescription_id=math_presc_id
                 )
                 assert math_rec is not None
                 assert math_rec.outcome_status is domain.OutcomeStatus.IMPROVED
                 assert math_rec.evaluated_at == exam_occurred_at
 
-                chem_rec = await repo.get_prescription_by_id(
+                chem_rec = await fetch_prescription_by_id(
                     session, prescription_id=chem_presc_id
                 )
                 assert chem_rec is not None
@@ -1132,7 +1140,7 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
                 )
                 assert chem_rec.evaluated_at == exam_occurred_at
 
-                phys_rec = await repo.get_prescription_by_id(
+                phys_rec = await fetch_prescription_by_id(
                     session, prescription_id=phys_presc_id
                 )
                 assert phys_rec is not None

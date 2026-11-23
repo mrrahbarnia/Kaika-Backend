@@ -16,6 +16,7 @@ from tests.insight.e2e.support import (
     ensure_directory_seeded,
     get_official_curriculum_and_subjects,
     make_empty_report_content,
+    seed_insight_report,
     seed_student_account_and_profile,
 )
 
@@ -226,7 +227,7 @@ def test_eval_multi_exam_conflict(
                 )
 
                 # 3. Add Insight Report
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -380,7 +381,7 @@ def test_eval_cold_start(
                 )
 
                 # Add cold-start report with NO habit telemetries
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -540,7 +541,7 @@ def test_eval_extreme_boundary(
                     ],
                 )
 
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,

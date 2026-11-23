@@ -13,7 +13,7 @@ The `insight` module is Kaika's diagnostic and prescriptive learning intelligenc
 1. Lifecycle management of the `InsightReport` aggregate (from event trigger through deterministic rule evaluation, LLM narrative synthesis, counselor review gate, 48-hour SLA auto-release, to student publication).
 2. Longitudinal memory and pattern frequency tracking across a student's entire exam history (`StudentPatternTracker`).
 3. Recommendation efficacy and compliance monitoring (`StudentPrescription`), tracking whether prescribed study adjustments were executed and their measured impact on future exams.
-4. Internal pre-aggregated study habit projections (`student_daily_telemetry` and `plan_block_projections`) built asynchronously from cross-module events.
+4. Internal pre-aggregated study habit projections (`insight_daily_telemetry` and `insight_study_plan_projections`) built asynchronously from cross-module events.
 5. Deterministic heuristic diagnostic rules, evidence dossiers, and structured chart payloads for frontend visualization.
 6. Publication of thin transactional Outbox events when reports await counselor review or become visible to students.
 
@@ -281,15 +281,15 @@ Supported `chart_type` values include:
 
 ## Internal Telemetry Projections
 
-`insight` maintains two lean internal tables updated asynchronously via domain events:
+`insight` maintains lean internal tables updated asynchronously via domain events:
 
-### Table: `student_daily_telemetry`
+### Table: `insight_daily_telemetry`
 Pre-aggregates daily subject-level study time and question counts:
 - `id`: `UUID PK`
 - `student_id`: `UUID NOT NULL`
 - `date`: `DATE NOT NULL`
 - `catalog_id`: `UUID NULLABLE` (`NULL` represents uncategorized/free study sessions)
-- `planned_minutes`: `INTEGER DEFAULT 0`
+- `planned_minutes`: `INTEGER DEFAULT 0` (kept synchronized via revision-safe deltas from study-plan lifecycle events and counselor disconnect cleanup)
 - `actual_minutes`: `INTEGER DEFAULT 0`
 - `unplanned_minutes`: `INTEGER DEFAULT 0`
 - `study_minutes`: `INTEGER DEFAULT 0`
@@ -303,15 +303,16 @@ Pre-aggregates daily subject-level study time and question counts:
 - `question_blocks_executed_count`: `INTEGER DEFAULT 0`
 - Unique constraint: `UNIQUE NULLS NOT DISTINCT (student_id, date, catalog_id)`
 
-### Table: `plan_block_projections`
-Enables `insight` to resolve `plan_block_id` from incoming `StudySessionCompleted` events to its underlying block kind, question mode, and catalog:
-- `block_id`: `UUID PK`
+### Table: `insight_study_plan_projections`
+Single denormalized projection table tracking plan-level ownership, revision watermarks, domain creation timestamps, deletion tombstones, and typed learning-block snapshots (`blocks` JSONB) so `StudyPlanCreated`, `StudyPlanRevised`, `StudyPlanDeleted`, and `CounselorRelationDisconnected` remain atomic, idempotent, and out-of-order safe without reading `study_planning` tables:
+- `plan_id`: `UUID PK`
 - `student_id`: `UUID NOT NULL`
-- `date`: `DATE NOT NULL`
-- `catalog_id`: `UUID NOT NULL`
-- `block_kind`: `VARCHAR NOT NULL`
-- `question_mode`: `VARCHAR NULLABLE`
-- `planned_minutes`: `INTEGER NOT NULL`
+- `creator_id`: `UUID NOT NULL`
+- `plan_date`: `DATE NOT NULL`
+- `plan_created_at`: `TIMESTAMPTZ NOT NULL` (domain creation instant from `study_planning`, used for cutoff parity on counselor disconnect)
+- `blocks`: `JSONB NOT NULL DEFAULT '[]'` (list of `{block_id, catalog_id, block_kind, planned_minutes, question_mode}` entries for learning blocks)
+- `revision`: `INTEGER DEFAULT 1`
+- `is_deleted`: `BOOLEAN DEFAULT FALSE`
 
 ---
 
@@ -319,16 +320,19 @@ Enables `insight` to resolve `plan_block_id` from incoming `StudySessionComplete
 
 ### Consumed Inbound Events:
 - `ExamAnalysisCompleted` (from `exam_analysis`): Records the completed exam analysis for evaluation in the active 14-day cycle.
-- `StudySessionCompleted` (from `study`): Updates `actual_minutes` and block-mode metrics in `student_daily_telemetry`.
-- `StudyPlanCreated` / `StudyPlanRevised` / `StudyPlanDeleted` (from `study_planning`): Synchronizes `plan_block_projections` and updates `planned_minutes`.
+- `StudyBlockSessionCompleted` (from `study_planning`): Updates `actual_minutes`, block-kind/question-mode telemetry columns, and prescription compliance progress.
+- `StudySessionCompleted` (from `study`): Updates `actual_minutes`, `unplanned_minutes`, and `study_minutes` for live unplanned stopwatch sessions (`plan_block_id is None`).
+- `QuestionReportSubmitted` (from `study_planning`): Upserts reported attempted/correct/wrong/unanswered question counts per block in `insight_block_question_results`.
+- `StudyPlanCreated` / `StudyPlanRevised` / `StudyPlanDeleted` (from `study_planning`): Atomically synchronizes `insight_study_plan_projections` (including `blocks` JSONB) and applies revision-safe batched `planned_minutes` deltas to `insight_daily_telemetry` for both `SELF` and `COUNSELOR` plans.
+- `CounselorRelationDisconnected` (from `counselor_relations`): Atomically marks future (`plan_date > tehran_date`, `plan_created_at <= occurred_at`) counselor-authored plan projections deleted and reverses their `planned_minutes` while preserving past/current-day counselor plans and future `SELF` plans.
 
 ### Published Outbound Events:
 - `InsightReportAwaitingCounselor` (schema v1): Published when a bi-weekly report enters `PENDING_COUNSELOR_REVIEW` to trigger counselor push notifications.
   - Fields: `report_id`, `student_id`, `period_start_date`, `period_end_date`.
 - `InsightReportPublished` (schema v1): Published when a bi-weekly report becomes visible to the student (`PUBLISHED` or `EXPIRED_AUTO_PUBLISHED`) to trigger student push notifications.
   - Fields: `report_id`, `student_id`, `period_start_date`, `period_end_date`, `is_auto_released`.
-- `StudentExamAnalysisNudgeRequested` (schema v1): Published at the end of a 14-day cycle for students who logged study sessions or plans but had zero completed exams, triggering an activation/re-engagement notification.
-  - Fields: `student_id`, `period_start_date`, `period_end_date`, `study_minutes`.
+- `StudentExamAnalysisNudgeRequested` (schema v1): Published at the end of a 14-day cycle for students who logged actual study minutes (`actual_minutes > 0`) but had zero completed exams, triggering an activation/re-engagement notification.
+  - Fields: `student_id`, `period_start_date`, `period_end_date`, `study_minutes` (sum of `actual_minutes` logged across the period).
 
 ---
 

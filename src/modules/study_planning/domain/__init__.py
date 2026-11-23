@@ -8,6 +8,7 @@ from .errors import (
     StudyPlanRevisionConflict,
 )
 from .events import (
+    PlannedLearningBlockPayload,
     QuestionReportSubmitted,
     StudyBlockSessionCompleted,
     StudyPlanCreated,
@@ -101,6 +102,7 @@ __all__ = [
     "PlanSource",
     "PlanTodo",
     "PlanTodoId",
+    "PlannedLearningBlockPayload",
     "QuestionMode",
     "QuestionOrigin",
     "QuestionOutcomeReason",

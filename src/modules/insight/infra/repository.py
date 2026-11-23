@@ -1,10 +1,11 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Any, TypedDict
+from typing import Any, Literal, TypedDict
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from uuid6 import uuid7
@@ -21,6 +22,7 @@ from .db_models import (
     InsightReportModel,
     StudentPatternModel,
     StudentPrescriptionModel,
+    StudyPlanProjectionModel,
 )
 
 
@@ -191,7 +193,9 @@ def deserialize_report_content(
         )
         sections_list.append(section)
 
-    sections_by_id = {sec.section_id: sec for sec in sections_list}
+    sections_by_id: dict[str, domain.InsightReportSection] = {
+        sec.section_id: sec for sec in sections_list
+    }
     courses_list: list[domain.InsightCourseGroup] = []
     for cg_data in content.get("courses", []):
         child_sections = tuple(
@@ -232,7 +236,6 @@ class InsightReportRecord:
     published_at: datetime | None
     created_at: datetime
     updated_at: datetime
-    exam_analysis_ids: tuple[domain.ExamAnalysisId, ...]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -262,26 +265,25 @@ class StudentPatternRecord:
 
 
 @dataclass(frozen=True, kw_only=True)
-class StudentPrescriptionRecord:
-    id: domain.PrescriptionId
-    student_id: domain.UserId
-    pattern_id: domain.PatternTrackerId
-    report_id: domain.InsightReportId
-    prescription_type: domain.PrescriptionType
-    target_minutes: int
-    current_completed_minutes: int
-    compliance_status: domain.ComplianceStatus
-    outcome_status: domain.OutcomeStatus
-    prescribed_at: datetime
-    evaluated_at: datetime | None
+class PlannedBlockInput:
+    block_id: domain.PlanBlockId
+    catalog_id: domain.CatalogId
+    block_kind: domain.TelemetryBlockKind
+    planned_minutes: int
+    question_mode: domain.TelemetryQuestionMode | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
-class DailyTelemetryRecord:
-    id: domain.DailyTelemetryId
+class CompletedExamRecord:
+    exam_analysis_id: domain.ExamAnalysisId
     student_id: domain.UserId
-    date: date
-    catalog_id: domain.CatalogId | None
+    exam_title: str
+    exam_date: date
+    subjects: list[domain.CompletedExamSubjectDict]
+    created_at: datetime
+
+
+class _CatalogTelemetryTotalsDict(TypedDict):
     planned_minutes: int
     actual_minutes: int
     unplanned_minutes: int
@@ -296,30 +298,7 @@ class DailyTelemetryRecord:
     question_blocks_executed_count: int
 
 
-@dataclass(frozen=True, kw_only=True)
-class BlockQuestionResultRecord:
-    block_id: UUID
-    student_id: domain.UserId
-    date: date
-    catalog_id: domain.CatalogId
-    question_mode: domain.TelemetryQuestionMode
-    attempted_count: int
-    correct_count: int
-    wrong_count: int
-    unanswered_count: int
-
-
-@dataclass(frozen=True, kw_only=True)
-class CompletedExamRecord:
-    exam_analysis_id: domain.ExamAnalysisId
-    student_id: domain.UserId
-    exam_title: str
-    exam_date: date
-    subjects: list[domain.CompletedExamSubjectDict]
-    created_at: datetime
-
-
-class CatalogBlockReportStatsDict(TypedDict):
+class _CatalogBlockReportStatsDict(TypedDict):
     reported_blocks: int
     educational_attempted: int
     educational_correct: int
@@ -327,6 +306,42 @@ class CatalogBlockReportStatsDict(TypedDict):
     relevant_correct: int
     total_attempted: int
     total_correct: int
+
+
+def _serialize_planned_blocks(
+    blocks: Sequence[PlannedBlockInput],
+) -> list[domain.PlannedBlockProjectionDict]:
+    serialized: list[domain.PlannedBlockProjectionDict] = []
+    for block in blocks:
+        item: domain.PlannedBlockProjectionDict = {
+            "block_id": str(block.block_id),
+            "catalog_id": str(block.catalog_id),
+            "block_kind": block.block_kind.value,
+            "planned_minutes": block.planned_minutes,
+            "question_mode": (
+                block.question_mode.value if block.question_mode is not None else None
+            ),
+        }
+        serialized.append(item)
+
+    return serialized
+
+
+def _accumulate_block_deltas(
+    *,
+    blocks: Sequence[domain.PlannedBlockProjectionDict],
+    target_date: date,
+    sign: Literal[1, -1],
+    deltas: dict[tuple[date, domain.CatalogId], int],
+) -> None:
+    for block in blocks:
+        mins = int(block.get("planned_minutes", 0))
+        if mins <= 0:
+            continue
+
+        catalog_id = domain.CatalogId(UUID(str(block["catalog_id"])))
+        key = (target_date, catalog_id)
+        deltas[key] = deltas.get(key, 0) + (sign * mins)
 
 
 def _map_to_domain_prescription(
@@ -394,76 +409,6 @@ class PostgresInsightRepository:
         result = await session.execute(stmt)
         return result.scalar_one_or_none() is not None
 
-    async def add_report(
-        self,
-        session: AsyncSession,
-        *,
-        id: domain.InsightReportId,
-        student_id: domain.UserId,
-        period_start_date: date,
-        period_end_date: date,
-        status: domain.InsightReportStatus,
-        report_content: domain.ReportContentDict,
-        has_habit_telemetry: bool,
-        exam_analysis_ids: tuple[domain.ExamAnalysisId, ...],
-        reviewed_by_user_id: domain.UserId | None = None,
-        counselor_reviewed_at: datetime | None = None,
-        published_at: datetime | None = None,
-    ) -> None:
-        report_stmt = pg_insert(InsightReportModel).values(
-            {
-                InsightReportModel.id: id,
-                InsightReportModel.student_id: student_id,
-                InsightReportModel.period_start_date: period_start_date,
-                InsightReportModel.period_end_date: period_end_date,
-                InsightReportModel.status: status,
-                InsightReportModel.report_content: report_content,
-                InsightReportModel.has_habit_telemetry: has_habit_telemetry,
-                InsightReportModel.reviewed_by_user_id: reviewed_by_user_id,
-                InsightReportModel.counselor_reviewed_at: counselor_reviewed_at,
-                InsightReportModel.published_at: published_at,
-            }
-        )
-        await session.execute(report_stmt)
-
-        if exam_analysis_ids:
-            exam_rows: list[dict[Any, Any]] = [
-                {
-                    InsightReportExamModel.report_id: id,
-                    InsightReportExamModel.exam_analysis_id: exam_id,
-                }
-                for exam_id in exam_analysis_ids
-            ]
-            exams_stmt = pg_insert(InsightReportExamModel).values(exam_rows)
-            await session.execute(exams_stmt)
-
-    async def update_report_status(
-        self,
-        session: AsyncSession,
-        *,
-        id: domain.InsightReportId,
-        status: domain.InsightReportStatus,
-        reviewed_by_user_id: domain.UserId | None = None,
-        counselor_reviewed_at: datetime | None = None,
-        published_at: datetime | None = None,
-    ) -> None:
-        values_dict: dict[Any, Any] = {InsightReportModel.status: status}
-        if reviewed_by_user_id is not None:
-            values_dict[InsightReportModel.reviewed_by_user_id] = reviewed_by_user_id
-        if counselor_reviewed_at is not None:
-            values_dict[InsightReportModel.counselor_reviewed_at] = (
-                counselor_reviewed_at
-            )
-        if published_at is not None:
-            values_dict[InsightReportModel.published_at] = published_at
-
-        stmt = (
-            sa.update(InsightReportModel)
-            .where(InsightReportModel.id == id)
-            .values(values_dict)
-        )
-        await session.execute(stmt)
-
     async def update_counselor_read(
         self,
         session: AsyncSession,
@@ -481,19 +426,39 @@ class PostgresInsightRepository:
         )
         await session.execute(stmt)
 
-    async def _hydrate_report(
+    async def get_by_id(
         self,
         session: AsyncSession,
-        model: InsightReportModel,
-    ) -> domain.InsightReport:
-        exams_stmt = (
-            sa.select(InsightReportExamModel.exam_analysis_id)
-            .where(InsightReportExamModel.report_id == model.id)
-            .order_by(InsightReportExamModel.created_at.asc())
+        *,
+        id: domain.InsightReportId,
+    ) -> domain.InsightReport | None:
+        exam_ids_subq = (
+            sa.select(
+                sa.func.coalesce(
+                    sa.func.array_agg(
+                        postgresql.aggregate_order_by(
+                            InsightReportExamModel.exam_analysis_id,
+                            InsightReportExamModel.created_at.asc(),
+                        )
+                    ),
+                    sa.literal([], type_=postgresql.ARRAY(sa.Uuid(as_uuid=True))),
+                )
+            )
+            .where(InsightReportExamModel.report_id == InsightReportModel.id)
+            .correlate(InsightReportModel)
+            .scalar_subquery()
+            .label("exam_analysis_ids")
         )
-        exams_result = await session.execute(exams_stmt)
+        stmt = sa.select(InsightReportModel, exam_ids_subq).where(
+            InsightReportModel.id == id
+        )
+        row = (await session.execute(stmt)).tuples().one_or_none()
+        if row is None:
+            return None
+
+        model, raw_exam_ids = row
         exam_ids: tuple[domain.ExamAnalysisId, ...] = tuple(
-            exams_result.scalars().all()
+            domain.ExamAnalysisId(eid) for eid in (raw_exam_ids or ())
         )
         general_narrative, summary, sections, courses = deserialize_report_content(
             model.report_content
@@ -518,20 +483,6 @@ class PostgresInsightRepository:
             updated_at=model.updated_at,
         )
 
-    async def get_by_id(
-        self,
-        session: AsyncSession,
-        *,
-        id: domain.InsightReportId,
-    ) -> domain.InsightReport | None:
-        stmt = sa.select(InsightReportModel).where(InsightReportModel.id == id)
-        result = await session.execute(stmt)
-        model = result.scalar_one_or_none()
-        if model is None:
-            return None
-
-        return await self._hydrate_report(session, model)
-
     async def get_report_record_by_id(
         self,
         session: AsyncSession,
@@ -539,20 +490,9 @@ class PostgresInsightRepository:
         id: domain.InsightReportId,
     ) -> InsightReportRecord | None:
         stmt = sa.select(InsightReportModel).where(InsightReportModel.id == id)
-        result = await session.execute(stmt)
-        model = result.scalar_one_or_none()
+        model = await session.scalar(stmt)
         if model is None:
             return None
-
-        exams_stmt = (
-            sa.select(InsightReportExamModel.exam_analysis_id)
-            .where(InsightReportExamModel.report_id == model.id)
-            .order_by(InsightReportExamModel.created_at.asc())
-        )
-        exams_result = await session.execute(exams_stmt)
-        exam_ids: tuple[domain.ExamAnalysisId, ...] = tuple(
-            exams_result.scalars().all()
-        )
 
         return InsightReportRecord(
             id=model.id,
@@ -568,60 +508,6 @@ class PostgresInsightRepository:
             published_at=model.published_at,
             created_at=model.created_at,
             updated_at=model.updated_at,
-            exam_analysis_ids=exam_ids,
-        )
-
-    async def get_report_by_id(
-        self,
-        session: AsyncSession,
-        *,
-        id: domain.InsightReportId,
-    ) -> InsightReportRecord | None:
-        return await self.get_report_record_by_id(session, id=id)
-
-    async def get_report_by_period(
-        self,
-        session: AsyncSession,
-        *,
-        student_id: domain.UserId,
-        period_start_date: date,
-        period_end_date: date,
-    ) -> InsightReportRecord | None:
-        stmt = sa.select(InsightReportModel).where(
-            InsightReportModel.student_id == student_id,
-            InsightReportModel.period_start_date == period_start_date,
-            InsightReportModel.period_end_date == period_end_date,
-        )
-        result = await session.execute(stmt)
-        model = result.scalar_one_or_none()
-        if model is None:
-            return None
-
-        exams_stmt = (
-            sa.select(InsightReportExamModel.exam_analysis_id)
-            .where(InsightReportExamModel.report_id == model.id)
-            .order_by(InsightReportExamModel.created_at.asc())
-        )
-        exams_result = await session.execute(exams_stmt)
-        exam_ids: tuple[domain.ExamAnalysisId, ...] = tuple(
-            exams_result.scalars().all()
-        )
-
-        return InsightReportRecord(
-            id=model.id,
-            student_id=model.student_id,
-            period_start_date=model.period_start_date,
-            period_end_date=model.period_end_date,
-            status=model.status,
-            report_content=model.report_content,
-            has_habit_telemetry=model.has_habit_telemetry,
-            reviewed_by_user_id=model.reviewed_by_user_id,
-            counselor_reviewed_at=model.counselor_reviewed_at,
-            counselor_read_at=model.counselor_read_at,
-            published_at=model.published_at,
-            created_at=model.created_at,
-            updated_at=model.updated_at,
-            exam_analysis_ids=exam_ids,
         )
 
     async def list_reports_by_student(
@@ -674,66 +560,6 @@ class PostgresInsightRepository:
             for row in rows
         ]
 
-    async def list_reports_for_counselor(
-        self,
-        session: AsyncSession,
-        *,
-        student_ids: list[domain.UserId],
-        status: domain.InsightReportStatus | None = None,
-        unread_only: bool = False,
-        limit: int = 30,
-        before_date: date | None = None,
-        before_id: domain.InsightReportId | None = None,
-    ) -> list[InsightReportSummaryRecord]:
-        if not student_ids:
-            return []
-
-        query = (
-            sa.select(
-                InsightReportModel.id,
-                InsightReportModel.student_id,
-                InsightReportModel.period_start_date,
-                InsightReportModel.period_end_date,
-                InsightReportModel.status,
-                InsightReportModel.has_habit_telemetry,
-                InsightReportModel.published_at,
-                InsightReportModel.counselor_read_at,
-            )
-            .where(InsightReportModel.student_id.in_(student_ids))
-            .order_by(
-                InsightReportModel.period_start_date.desc(),
-                InsightReportModel.id.desc(),
-            )
-            .limit(limit)
-        )
-
-        if status is not None:
-            query = query.where(InsightReportModel.status == status)
-        if unread_only:
-            query = query.where(InsightReportModel.counselor_read_at.is_(None))
-
-        if before_date is not None and before_id is not None:
-            query = query.where(
-                sa.tuple_(InsightReportModel.period_start_date, InsightReportModel.id)
-                < (before_date, before_id)
-            )
-
-        result = await session.execute(query)
-        rows = result.tuples().all()
-        return [
-            InsightReportSummaryRecord(
-                id=row[0],
-                student_id=row[1],
-                period_start_date=row[2],
-                period_end_date=row[3],
-                status=row[4],
-                has_habit_telemetry=row[5],
-                published_at=row[6],
-                counselor_read_at=row[7],
-            )
-            for row in rows
-        ]
-
     async def get_expired_pending_reports(
         self,
         session: AsyncSession,
@@ -763,23 +589,6 @@ class PostgresInsightRepository:
         stale_before: datetime,
         db_lock: DBLock | None = None,
     ) -> list[domain.InsightReportId]:
-        """
-        [SELECT set_config('lock_timeout', :timeout, true);]
-
-        UPDATE insight_reports
-        SET status = 'SYNTHESIZING',
-            updated_at = :now
-        WHERE insight_reports.id IN (
-            SELECT insight_reports.id
-            FROM insight_reports
-            WHERE (insight_reports.status = 'GENERATING')
-               OR (insight_reports.status = 'SYNTHESIZING' AND insight_reports.updated_at <= :stale_before)
-            ORDER BY insight_reports.created_at ASC, insight_reports.id ASC
-            LIMIT :batch_size
-            FOR UPDATE SKIP LOCKED
-        )
-        RETURNING insight_reports.id;
-        """
         lock = db_lock or DBLock(is_active=True, timeout_second=2, skip_locked=True)
         if lock.is_active:
             await session.execute(
@@ -822,47 +631,6 @@ class PostgresInsightRepository:
         result = await session.execute(stmt)
         return list(result.scalars().all())
 
-    async def upsert_pattern(
-        self,
-        session: AsyncSession,
-        *,
-        id: domain.PatternTrackerId,
-        student_id: domain.UserId,
-        pattern_type: domain.PatternType,
-        catalog_id: domain.CatalogId,
-        status: domain.PatternStatus,
-        detected_at: datetime,
-    ) -> None:
-        insert_dict: dict[Any, Any] = {
-            StudentPatternModel.id: id,
-            StudentPatternModel.student_id: student_id,
-            StudentPatternModel.pattern_type: pattern_type,
-            StudentPatternModel.catalog_id: catalog_id,
-            StudentPatternModel.status: status,
-            StudentPatternModel.occurrences_count: 1,
-            StudentPatternModel.consecutive_clean_count: 0,
-            StudentPatternModel.first_detected_at: detected_at,
-            StudentPatternModel.last_detected_at: detected_at,
-            StudentPatternModel.resolved_at: None,
-        }
-        stmt = (
-            pg_insert(StudentPatternModel)
-            .values(insert_dict)
-            .on_conflict_do_update(
-                constraint="uq_insight_student_patterns_key",
-                set_={
-                    StudentPatternModel.occurrences_count: (
-                        StudentPatternModel.occurrences_count + 1
-                    ),
-                    StudentPatternModel.consecutive_clean_count: 0,
-                    StudentPatternModel.status: status,
-                    StudentPatternModel.last_detected_at: detected_at,
-                    StudentPatternModel.resolved_at: None,
-                },
-            )
-        )
-        await session.execute(stmt)
-
     async def get_patterns_for_student(
         self,
         session: AsyncSession,
@@ -890,37 +658,12 @@ class PostgresInsightRepository:
             for m in models
         ]
 
-    async def add_prescription(
-        self,
-        session: AsyncSession,
-        *,
-        id: domain.PrescriptionId,
-        student_id: domain.UserId,
-        pattern_id: domain.PatternTrackerId,
-        report_id: domain.InsightReportId,
-        prescription_type: domain.PrescriptionType,
-        target_minutes: int,
-    ) -> None:
-        stmt = pg_insert(StudentPrescriptionModel).values(
-            {
-                StudentPrescriptionModel.id: id,
-                StudentPrescriptionModel.student_id: student_id,
-                StudentPrescriptionModel.pattern_id: pattern_id,
-                StudentPrescriptionModel.report_id: report_id,
-                StudentPrescriptionModel.prescription_type: prescription_type,
-                StudentPrescriptionModel.target_minutes: target_minutes,
-                StudentPrescriptionModel.current_completed_minutes: 0,
-                StudentPrescriptionModel.compliance_status: domain.ComplianceStatus.PENDING,
-                StudentPrescriptionModel.outcome_status: domain.OutcomeStatus.PENDING,
-            }
-        )
-        await session.execute(stmt)
-
     async def get_habit_ledger(
         self,
         session: AsyncSession,
         *,
         student_id: domain.UserId,
+        catalog_id: domain.CatalogId | None = None,
     ) -> domain.StudentHabitLedger:
         stmt = (
             sa.select(StudentPatternModel, sa.Nullable(StudentPrescriptionModel))
@@ -940,6 +683,9 @@ class PostgresInsightRepository:
             )
             .where(StudentPatternModel.student_id == student_id)
         )
+        if catalog_id is not None:
+            stmt = stmt.where(StudentPatternModel.catalog_id == catalog_id)
+
         result = await session.execute(stmt)
         rows = result.tuples().all()
 
@@ -975,63 +721,87 @@ class PostgresInsightRepository:
         *,
         ledger: domain.StudentHabitLedger,
     ) -> None:
-        for p in ledger.patterns.values():
-            pat_stmt = (
-                pg_insert(StudentPatternModel)
-                .values(
-                    {
-                        StudentPatternModel.id: p.id,
-                        StudentPatternModel.student_id: p.student_id,
-                        StudentPatternModel.pattern_type: p.pattern_type,
-                        StudentPatternModel.catalog_id: p.catalog_id,
-                        StudentPatternModel.status: p.status,
-                        StudentPatternModel.occurrences_count: p.occurrences_count,
-                        StudentPatternModel.consecutive_clean_count: p.consecutive_clean_count,
-                        StudentPatternModel.first_detected_at: p.first_detected_at,
-                        StudentPatternModel.last_detected_at: p.last_detected_at,
-                        StudentPatternModel.resolved_at: p.resolved_at,
-                    }
-                )
-                .on_conflict_do_update(
-                    constraint="uq_insight_student_patterns_key",
-                    set_={
-                        StudentPatternModel.occurrences_count: p.occurrences_count,
-                        StudentPatternModel.consecutive_clean_count: p.consecutive_clean_count,
-                        StudentPatternModel.status: p.status,
-                        StudentPatternModel.last_detected_at: p.last_detected_at,
-                        StudentPatternModel.resolved_at: p.resolved_at,
-                    },
-                )
+        ordered_patterns = sorted(
+            ledger.patterns.values(),
+            key=lambda p: (p.pattern_type.value, str(p.catalog_id)),
+        )
+        if ordered_patterns:
+            pattern_rows: list[dict[Any, Any]] = [
+                {
+                    StudentPatternModel.id: p.id,
+                    StudentPatternModel.student_id: p.student_id,
+                    StudentPatternModel.pattern_type: p.pattern_type,
+                    StudentPatternModel.catalog_id: p.catalog_id,
+                    StudentPatternModel.status: p.status,
+                    StudentPatternModel.occurrences_count: p.occurrences_count,
+                    StudentPatternModel.consecutive_clean_count: (
+                        p.consecutive_clean_count
+                    ),
+                    StudentPatternModel.first_detected_at: p.first_detected_at,
+                    StudentPatternModel.last_detected_at: p.last_detected_at,
+                    StudentPatternModel.resolved_at: p.resolved_at,
+                }
+                for p in ordered_patterns
+            ]
+            pat_insert = pg_insert(StudentPatternModel).values(pattern_rows)
+            pat_stmt = pat_insert.on_conflict_do_update(
+                constraint="uq_insight_student_patterns_key",
+                set_={
+                    StudentPatternModel.occurrences_count: (
+                        pat_insert.excluded.occurrences_count
+                    ),
+                    StudentPatternModel.consecutive_clean_count: (
+                        pat_insert.excluded.consecutive_clean_count
+                    ),
+                    StudentPatternModel.status: pat_insert.excluded.status,
+                    StudentPatternModel.last_detected_at: (
+                        pat_insert.excluded.last_detected_at
+                    ),
+                    StudentPatternModel.resolved_at: pat_insert.excluded.resolved_at,
+                },
             )
             await session.execute(pat_stmt)
 
-        for pr in ledger.prescriptions:
-            presc_stmt = (
-                pg_insert(StudentPrescriptionModel)
-                .values(
-                    {
-                        StudentPrescriptionModel.id: pr.id,
-                        StudentPrescriptionModel.student_id: pr.student_id,
-                        StudentPrescriptionModel.pattern_id: pr.pattern_id,
-                        StudentPrescriptionModel.report_id: pr.report_id,
-                        StudentPrescriptionModel.prescription_type: pr.prescription_type,
-                        StudentPrescriptionModel.target_minutes: pr.target_minutes,
-                        StudentPrescriptionModel.current_completed_minutes: pr.current_completed_minutes,
-                        StudentPrescriptionModel.compliance_status: pr.compliance_status,
-                        StudentPrescriptionModel.outcome_status: pr.outcome_status,
-                        StudentPrescriptionModel.prescribed_at: pr.created_at,
-                        StudentPrescriptionModel.evaluated_at: pr.evaluated_at,
-                    }
-                )
-                .on_conflict_do_update(
-                    index_elements=[StudentPrescriptionModel.id],
-                    set_={
-                        StudentPrescriptionModel.current_completed_minutes: pr.current_completed_minutes,
-                        StudentPrescriptionModel.compliance_status: pr.compliance_status,
-                        StudentPrescriptionModel.outcome_status: pr.outcome_status,
-                        StudentPrescriptionModel.evaluated_at: pr.evaluated_at,
-                    },
-                )
+        ordered_prescriptions = sorted(
+            ledger.prescriptions,
+            key=lambda pr: str(pr.id),
+        )
+        if ordered_prescriptions:
+            presc_rows: list[dict[Any, Any]] = [
+                {
+                    StudentPrescriptionModel.id: pr.id,
+                    StudentPrescriptionModel.student_id: pr.student_id,
+                    StudentPrescriptionModel.pattern_id: pr.pattern_id,
+                    StudentPrescriptionModel.report_id: pr.report_id,
+                    StudentPrescriptionModel.prescription_type: pr.prescription_type,
+                    StudentPrescriptionModel.target_minutes: pr.target_minutes,
+                    StudentPrescriptionModel.current_completed_minutes: (
+                        pr.current_completed_minutes
+                    ),
+                    StudentPrescriptionModel.compliance_status: pr.compliance_status,
+                    StudentPrescriptionModel.outcome_status: pr.outcome_status,
+                    StudentPrescriptionModel.prescribed_at: pr.created_at,
+                    StudentPrescriptionModel.evaluated_at: pr.evaluated_at,
+                }
+                for pr in ordered_prescriptions
+            ]
+            presc_insert = pg_insert(StudentPrescriptionModel).values(presc_rows)
+            presc_stmt = presc_insert.on_conflict_do_update(
+                index_elements=[StudentPrescriptionModel.id],
+                set_={
+                    StudentPrescriptionModel.current_completed_minutes: (
+                        presc_insert.excluded.current_completed_minutes
+                    ),
+                    StudentPrescriptionModel.compliance_status: (
+                        presc_insert.excluded.compliance_status
+                    ),
+                    StudentPrescriptionModel.outcome_status: (
+                        presc_insert.excluded.outcome_status
+                    ),
+                    StudentPrescriptionModel.evaluated_at: (
+                        presc_insert.excluded.evaluated_at
+                    ),
+                },
             )
             await session.execute(presc_stmt)
 
@@ -1052,7 +822,6 @@ class PostgresInsightRepository:
         min_date = min(unique_exam_dates) - timedelta(days=window_days)
         max_date = max(unique_exam_dates)
 
-        # Single lightweight query reading daily review minutes across the bounding date range
         stmt = sa.select(
             DailyTelemetryModel.catalog_id,
             DailyTelemetryModel.date,
@@ -1082,54 +851,10 @@ class PostgresInsightRepository:
             date_map: dict[domain.CatalogId, int] = {}
             for cat_id in catalog_ids:
                 cat_daily = daily_by_cat.get(cat_id, {})
-                tot = sum(cat_daily.get(d, 0) for d in window_dates)
-                date_map[cat_id] = tot
+                date_map[cat_id] = sum(cat_daily.get(d, 0) for d in window_dates)
             result[ed] = date_map
 
         return result
-
-    async def get_deduplicated_pre_exam_review_minutes_map(
-        self,
-        session: AsyncSession,
-        *,
-        student_id: domain.UserId,
-        catalog_ids: Sequence[domain.CatalogId],
-        exam_dates: Sequence[date],
-        window_days: int,
-    ) -> dict[domain.CatalogId, int]:
-        if not catalog_ids or not exam_dates:
-            empty_map: dict[domain.CatalogId, int] = {}
-            return empty_map
-
-        unique_dates: set[date] = set()
-        for ed in exam_dates:
-            for offset in range(window_days + 1):
-                unique_dates.add(ed - timedelta(days=offset))
-
-        stmt = (
-            sa.select(
-                DailyTelemetryModel.catalog_id,
-                sa.func.coalesce(
-                    sa.func.sum(
-                        DailyTelemetryModel.review_minutes
-                        + DailyTelemetryModel.review_question_minutes
-                    ),
-                    0,
-                ),
-            )
-            .where(
-                DailyTelemetryModel.student_id == student_id,
-                DailyTelemetryModel.catalog_id.in_(catalog_ids),
-                DailyTelemetryModel.date.in_(unique_dates),
-            )
-            .group_by(DailyTelemetryModel.catalog_id)
-        )
-        rows = (await session.execute(stmt)).tuples().all()
-        result_map: dict[domain.CatalogId, int] = {
-            cat_id: mins for cat_id, mins in rows if cat_id is not None
-        }
-
-        return result_map
 
     async def get_preceding_period_completed_exams(
         self,
@@ -1140,53 +865,32 @@ class PostgresInsightRepository:
         # TODO - Recieve this from application layer later. because this is a business rule that should be configurable.
         window_days: int = 14,
     ) -> list[CompletedExamRecord]:
-        start_date = period_start_date - timedelta(days=window_days)
-        stmt = (
-            sa.select(CompletedExamProjectionModel)
+        primary_start = period_start_date - timedelta(days=window_days)
+        anchor = (
+            sa.select(
+                sa.func.max(CompletedExamProjectionModel.exam_date).label("latest_date")
+            )
             .where(
                 CompletedExamProjectionModel.student_id == student_id,
-                CompletedExamProjectionModel.exam_date >= start_date,
                 CompletedExamProjectionModel.exam_date < period_start_date,
+            )
+            .cte("anchor")
+        )
+        stmt = (
+            sa.select(CompletedExamProjectionModel)
+            .join(anchor, anchor.c.latest_date.is_not(None))
+            .where(
+                CompletedExamProjectionModel.student_id == student_id,
+                CompletedExamProjectionModel.exam_date <= anchor.c.latest_date,
+                CompletedExamProjectionModel.exam_date
+                >= sa.case(
+                    (anchor.c.latest_date >= primary_start, primary_start),
+                    else_=anchor.c.latest_date - sa.literal(window_days),
+                ),
             )
             .order_by(CompletedExamProjectionModel.exam_date.asc())
         )
         models = (await session.execute(stmt)).scalars().all()
-        if models:
-            return [
-                CompletedExamRecord(
-                    exam_analysis_id=m.exam_analysis_id,
-                    student_id=m.student_id,
-                    exam_title=m.exam_title,
-                    exam_date=m.exam_date,
-                    subjects=list(m.subjects or []),
-                    created_at=m.created_at,
-                )
-                for m in models
-            ]
-
-        # Fallback: look back to the latest completed exam date before period_start_date
-        max_date_stmt = sa.select(
-            sa.func.max(CompletedExamProjectionModel.exam_date)
-        ).where(
-            CompletedExamProjectionModel.student_id == student_id,
-            CompletedExamProjectionModel.exam_date < period_start_date,
-        )
-        latest_date = await session.scalar(max_date_stmt)
-        if latest_date is None:
-            empty_list: list[CompletedExamRecord] = []
-            return empty_list
-
-        fallback_start = latest_date - timedelta(days=window_days)
-        fallback_stmt = (
-            sa.select(CompletedExamProjectionModel)
-            .where(
-                CompletedExamProjectionModel.student_id == student_id,
-                CompletedExamProjectionModel.exam_date >= fallback_start,
-                CompletedExamProjectionModel.exam_date <= latest_date,
-            )
-            .order_by(CompletedExamProjectionModel.exam_date.asc())
-        )
-        fallback_models = (await session.execute(fallback_stmt)).scalars().all()
         return [
             CompletedExamRecord(
                 exam_analysis_id=m.exam_analysis_id,
@@ -1196,125 +900,8 @@ class PostgresInsightRepository:
                 subjects=list(m.subjects or []),
                 created_at=m.created_at,
             )
-            for m in fallback_models
-        ]
-
-    async def get_active_prescriptions(
-        self,
-        session: AsyncSession,
-        *,
-        student_id: domain.UserId,
-    ) -> list[StudentPrescriptionRecord]:
-        stmt = (
-            sa.select(StudentPrescriptionModel)
-            .select_from(StudentPrescriptionModel)
-            .join(
-                StudentPatternModel,
-                StudentPrescriptionModel.pattern_id == StudentPatternModel.id,
-            )
-            .join(
-                InsightReportModel,
-                StudentPrescriptionModel.report_id == InsightReportModel.id,
-            )
-            .where(
-                StudentPrescriptionModel.student_id == student_id,
-                StudentPrescriptionModel.compliance_status
-                == domain.ComplianceStatus.PENDING,
-                StudentPatternModel.status != domain.PatternStatus.RESOLVED,
-                InsightReportModel.status != domain.InsightReportStatus.REJECTED,
-            )
-        )
-        result = await session.execute(stmt)
-        models = result.scalars().all()
-
-        return [
-            StudentPrescriptionRecord(
-                id=m.id,
-                student_id=m.student_id,
-                pattern_id=m.pattern_id,
-                report_id=m.report_id,
-                prescription_type=m.prescription_type,
-                target_minutes=m.target_minutes,
-                current_completed_minutes=m.current_completed_minutes,
-                compliance_status=m.compliance_status,
-                outcome_status=m.outcome_status,
-                prescribed_at=m.prescribed_at,
-                evaluated_at=m.evaluated_at,
-            )
             for m in models
         ]
-
-    async def get_prescription_by_id(
-        self,
-        session: AsyncSession,
-        *,
-        prescription_id: domain.PrescriptionId,
-    ) -> StudentPrescriptionRecord | None:
-        stmt = sa.select(StudentPrescriptionModel).where(
-            StudentPrescriptionModel.id == prescription_id
-        )
-        result = await session.execute(stmt)
-        m = result.scalar_one_or_none()
-        if m is None:
-            return None
-        return StudentPrescriptionRecord(
-            id=m.id,
-            student_id=m.student_id,
-            pattern_id=m.pattern_id,
-            report_id=m.report_id,
-            prescription_type=m.prescription_type,
-            target_minutes=m.target_minutes,
-            current_completed_minutes=m.current_completed_minutes,
-            compliance_status=m.compliance_status,
-            outcome_status=m.outcome_status,
-            prescribed_at=m.prescribed_at,
-            evaluated_at=m.evaluated_at,
-        )
-
-    async def get_prescriptions_for_student(
-        self,
-        session: AsyncSession,
-        *,
-        student_id: domain.UserId,
-    ) -> list[StudentPrescriptionRecord]:
-        stmt = sa.select(StudentPrescriptionModel).where(
-            StudentPrescriptionModel.student_id == student_id
-        )
-        result = await session.execute(stmt)
-        models = result.scalars().all()
-        return [
-            StudentPrescriptionRecord(
-                id=m.id,
-                student_id=m.student_id,
-                pattern_id=m.pattern_id,
-                report_id=m.report_id,
-                prescription_type=m.prescription_type,
-                target_minutes=m.target_minutes,
-                current_completed_minutes=m.current_completed_minutes,
-                compliance_status=m.compliance_status,
-                outcome_status=m.outcome_status,
-                prescribed_at=m.prescribed_at,
-                evaluated_at=m.evaluated_at,
-            )
-            for m in models
-        ]
-
-    async def supersede_prescriptions_for_pattern(
-        self,
-        session: AsyncSession,
-        *,
-        pattern_id: domain.PatternTrackerId,
-        at: datetime,
-    ) -> None:
-        stmt = sa.select(StudentPatternModel.student_id).where(
-            StudentPatternModel.id == pattern_id
-        )
-        student_id = await session.scalar(stmt)
-        if student_id is None:
-            return
-        ledger = await self.get_habit_ledger(session, student_id=student_id)
-        ledger.supersede_pending_prescriptions_for_pattern(pattern_id, at)
-        await self.save_habit_ledger(session, ledger=ledger)
 
     async def cancel_prescriptions_for_report(
         self,
@@ -1332,58 +919,14 @@ class PostgresInsightRepository:
             )
             .values(
                 {
-                    StudentPrescriptionModel.compliance_status: domain.ComplianceStatus.IGNORED,
+                    StudentPrescriptionModel.compliance_status: (
+                        domain.ComplianceStatus.IGNORED
+                    ),
                     StudentPrescriptionModel.evaluated_at: at,
                 }
             )
         )
         await session.execute(stmt)
-
-    async def update_pattern_status(
-        self,
-        session: AsyncSession,
-        *,
-        pattern_id: domain.PatternTrackerId,
-        status: domain.PatternStatus,
-    ) -> None:
-        stmt = (
-            sa.update(StudentPatternModel)
-            .where(StudentPatternModel.id == pattern_id)
-            .values({StudentPatternModel.status: status})
-        )
-        await session.execute(stmt)
-
-    async def get_latest_completed_exam(
-        self,
-        session: AsyncSession,
-        *,
-        student_id: domain.UserId,
-        exclude_exam_id: domain.ExamAnalysisId,
-    ) -> CompletedExamRecord | None:
-        stmt = (
-            sa.select(CompletedExamProjectionModel)
-            .where(
-                CompletedExamProjectionModel.student_id == student_id,
-                CompletedExamProjectionModel.exam_analysis_id != exclude_exam_id,
-            )
-            .order_by(
-                sa.text("exam_date DESC"),
-                sa.text("exam_analysis_id DESC"),
-            )
-            .limit(1)
-        )
-        m = await session.scalar(stmt)
-        if m is None:
-            return None
-
-        return CompletedExamRecord(
-            exam_analysis_id=m.exam_analysis_id,
-            student_id=m.student_id,
-            exam_title=m.exam_title,
-            exam_date=m.exam_date,
-            subjects=list(m.subjects or []),
-            created_at=m.created_at,
-        )
 
     async def upsert_daily_telemetry(
         self,
@@ -1419,10 +962,14 @@ class PostgresInsightRepository:
             DailyTelemetryModel.video_minutes: video_minutes,
             DailyTelemetryModel.timed_question_minutes: timed_question_minutes,
             DailyTelemetryModel.practice_question_minutes: practice_question_minutes,
-            DailyTelemetryModel.educational_question_minutes: educational_question_minutes,
+            DailyTelemetryModel.educational_question_minutes: (
+                educational_question_minutes
+            ),
             DailyTelemetryModel.exam_question_minutes: exam_question_minutes,
             DailyTelemetryModel.review_question_minutes: review_question_minutes,
-            DailyTelemetryModel.question_blocks_executed_count: question_blocks_executed_count,
+            DailyTelemetryModel.question_blocks_executed_count: (
+                question_blocks_executed_count
+            ),
         }
         stmt = (
             pg_insert(DailyTelemetryModel)
@@ -1477,6 +1024,337 @@ class PostgresInsightRepository:
         )
         await session.execute(stmt)
 
+    async def _apply_planned_minute_deltas(
+        self,
+        session: AsyncSession,
+        *,
+        student_id: domain.UserId,
+        deltas: dict[tuple[date, domain.CatalogId], int],
+    ) -> None:
+        ordered_items = sorted(
+            deltas.items(),
+            key=lambda item: (item[0][0], str(item[0][1])),
+        )
+        positive_rows: list[dict[Any, Any]] = []
+        negative_rows: list[tuple[date, domain.CatalogId, int]] = []
+
+        for (target_date, catalog_id), delta_minutes in ordered_items:
+            if delta_minutes > 0:
+                positive_rows.append(
+                    {
+                        DailyTelemetryModel.id: domain.DailyTelemetryId(uuid7()),
+                        DailyTelemetryModel.student_id: student_id,
+                        DailyTelemetryModel.date: target_date,
+                        DailyTelemetryModel.catalog_id: catalog_id,
+                        DailyTelemetryModel.planned_minutes: delta_minutes,
+                    }
+                )
+            elif delta_minutes < 0:
+                negative_rows.append((target_date, catalog_id, delta_minutes))
+
+        if positive_rows:
+            pos_insert = pg_insert(DailyTelemetryModel).values(positive_rows)
+            pos_stmt = pos_insert.on_conflict_do_update(
+                constraint="uq_insight_daily_telemetry_bucket",
+                set_={
+                    DailyTelemetryModel.planned_minutes: (
+                        DailyTelemetryModel.planned_minutes
+                        + pos_insert.excluded.planned_minutes
+                    ),
+                },
+            )
+            await session.execute(pos_stmt)
+
+        if negative_rows:
+            values_table = sa.values(
+                sa.column("target_date", sa.Date),
+                sa.column("catalog_id", sa.Uuid(as_uuid=True)),
+                sa.column("delta_minutes", sa.Integer),
+                name="planned_deltas",
+            ).data(negative_rows)
+            neg_stmt = (
+                sa.update(DailyTelemetryModel)
+                .where(
+                    DailyTelemetryModel.student_id == student_id,
+                    DailyTelemetryModel.date == values_table.c.target_date,
+                    DailyTelemetryModel.catalog_id == values_table.c.catalog_id,
+                )
+                .values(
+                    {
+                        DailyTelemetryModel.planned_minutes: sa.func.greatest(
+                            0,
+                            DailyTelemetryModel.planned_minutes
+                            + values_table.c.delta_minutes,
+                        ),
+                    }
+                )
+            )
+            await session.execute(neg_stmt)
+
+    async def apply_study_plan_created(
+        self,
+        session: AsyncSession,
+        *,
+        plan_id: domain.PlanId,
+        student_id: domain.UserId,
+        creator_id: domain.UserId,
+        plan_date: date,
+        occurred_at: datetime,
+        blocks: Sequence[PlannedBlockInput],
+    ) -> None:
+        serialized_blocks = _serialize_planned_blocks(blocks)
+        insert_values: dict[Any, Any] = {
+            StudyPlanProjectionModel.plan_id: plan_id,
+            StudyPlanProjectionModel.student_id: student_id,
+            StudyPlanProjectionModel.creator_id: creator_id,
+            StudyPlanProjectionModel.plan_date: plan_date,
+            StudyPlanProjectionModel.plan_created_at: occurred_at,
+            StudyPlanProjectionModel.blocks: serialized_blocks,
+            StudyPlanProjectionModel.revision: 1,
+            StudyPlanProjectionModel.is_deleted: False,
+        }
+        inserted_id = await session.scalar(
+            pg_insert(StudyPlanProjectionModel)
+            .values(insert_values)
+            .on_conflict_do_nothing(index_elements=[StudyPlanProjectionModel.plan_id])
+            .returning(StudyPlanProjectionModel.plan_id)
+        )
+        if inserted_id is None:
+            # Out-of-order Revised/Deleted already created the row; backfill earlier creation timestamp only.
+            backfill_values: dict[Any, Any] = {
+                StudyPlanProjectionModel.plan_created_at: occurred_at,
+            }
+            await session.execute(
+                sa.update(StudyPlanProjectionModel)
+                .where(
+                    StudyPlanProjectionModel.plan_id == plan_id,
+                    StudyPlanProjectionModel.plan_created_at > occurred_at,
+                )
+                .values(backfill_values)
+            )
+
+            return
+
+        deltas: dict[tuple[date, domain.CatalogId], int] = {}
+        _accumulate_block_deltas(
+            blocks=serialized_blocks,
+            target_date=plan_date,
+            sign=1,
+            deltas=deltas,
+        )
+        await self._apply_planned_minute_deltas(
+            session, student_id=student_id, deltas=deltas
+        )
+
+    async def apply_study_plan_revised(
+        self,
+        session: AsyncSession,
+        *,
+        plan_id: domain.PlanId,
+        student_id: domain.UserId,
+        creator_id: domain.UserId,
+        revision: int,
+        plan_date: date | None,
+        occurred_at: datetime,
+        blocks: Sequence[PlannedBlockInput],
+    ) -> None:
+        serialized_blocks = _serialize_planned_blocks(blocks)
+        existing = await session.scalar(
+            sa.select(StudyPlanProjectionModel)
+            .where(StudyPlanProjectionModel.plan_id == plan_id)
+            .with_for_update()
+        )
+        if existing is None:
+            if plan_date is None:
+                return
+
+            insert_values: dict[Any, Any] = {
+                StudyPlanProjectionModel.plan_id: plan_id,
+                StudyPlanProjectionModel.student_id: student_id,
+                StudyPlanProjectionModel.creator_id: creator_id,
+                StudyPlanProjectionModel.plan_date: plan_date,
+                StudyPlanProjectionModel.plan_created_at: occurred_at,
+                StudyPlanProjectionModel.blocks: serialized_blocks,
+                StudyPlanProjectionModel.revision: revision,
+                StudyPlanProjectionModel.is_deleted: False,
+            }
+            inserted_id = await session.scalar(
+                pg_insert(StudyPlanProjectionModel)
+                .values(insert_values)
+                .on_conflict_do_nothing(
+                    index_elements=[StudyPlanProjectionModel.plan_id]
+                )
+                .returning(StudyPlanProjectionModel.plan_id)
+            )
+            if inserted_id is not None:
+                initial_deltas: dict[tuple[date, domain.CatalogId], int] = {}
+                _accumulate_block_deltas(
+                    blocks=serialized_blocks,
+                    target_date=plan_date,
+                    sign=1,
+                    deltas=initial_deltas,
+                )
+                await self._apply_planned_minute_deltas(
+                    session, student_id=student_id, deltas=initial_deltas
+                )
+                return
+
+            existing = await session.scalar(
+                sa.select(StudyPlanProjectionModel)
+                .where(StudyPlanProjectionModel.plan_id == plan_id)
+                .with_for_update()
+            )
+            if existing is None:
+                return
+
+        if existing.is_deleted or existing.revision >= revision:
+            return
+
+        target_date = plan_date or existing.plan_date
+        deltas: dict[tuple[date, domain.CatalogId], int] = {}
+        _accumulate_block_deltas(
+            blocks=existing.blocks or [],
+            target_date=existing.plan_date,
+            sign=-1,
+            deltas=deltas,
+        )
+        _accumulate_block_deltas(
+            blocks=serialized_blocks,
+            target_date=target_date,
+            sign=1,
+            deltas=deltas,
+        )
+
+        update_values: dict[Any, Any] = {
+            StudyPlanProjectionModel.revision: revision,
+            StudyPlanProjectionModel.plan_date: target_date,
+            StudyPlanProjectionModel.blocks: serialized_blocks,
+            StudyPlanProjectionModel.updated_at: occurred_at,
+        }
+        await session.execute(
+            sa.update(StudyPlanProjectionModel)
+            .where(StudyPlanProjectionModel.plan_id == plan_id)
+            .values(update_values)
+        )
+        await self._apply_planned_minute_deltas(
+            session, student_id=student_id, deltas=deltas
+        )
+
+    async def apply_study_plan_deleted(
+        self,
+        session: AsyncSession,
+        *,
+        plan_id: domain.PlanId,
+        student_id: domain.UserId,
+        creator_id: domain.UserId,
+        plan_date: date | None,
+        occurred_at: datetime,
+    ) -> None:
+        existing = await session.scalar(
+            sa.select(StudyPlanProjectionModel)
+            .where(StudyPlanProjectionModel.plan_id == plan_id)
+            .with_for_update()
+        )
+        if existing is None:
+            tombstone_date = plan_date or occurred_at.astimezone(domain.TEHRAN).date()
+            tombstone_values: dict[Any, Any] = {
+                StudyPlanProjectionModel.plan_id: plan_id,
+                StudyPlanProjectionModel.student_id: student_id,
+                StudyPlanProjectionModel.creator_id: creator_id,
+                StudyPlanProjectionModel.plan_date: tombstone_date,
+                StudyPlanProjectionModel.plan_created_at: occurred_at,
+                StudyPlanProjectionModel.blocks: [],
+                StudyPlanProjectionModel.revision: 0,
+                StudyPlanProjectionModel.is_deleted: True,
+            }
+            inserted_id = await session.scalar(
+                pg_insert(StudyPlanProjectionModel)
+                .values(tombstone_values)
+                .on_conflict_do_nothing(
+                    index_elements=[StudyPlanProjectionModel.plan_id]
+                )
+                .returning(StudyPlanProjectionModel.plan_id)
+            )
+            if inserted_id is not None:
+                return
+
+            existing = await session.scalar(
+                sa.select(StudyPlanProjectionModel)
+                .where(StudyPlanProjectionModel.plan_id == plan_id)
+                .with_for_update()
+            )
+            if existing is None:
+                return
+
+        if existing.is_deleted:
+            return
+
+        deltas: dict[tuple[date, domain.CatalogId], int] = {}
+        _accumulate_block_deltas(
+            blocks=existing.blocks or [],
+            target_date=existing.plan_date,
+            sign=-1,
+            deltas=deltas,
+        )
+        update_values: dict[Any, Any] = {
+            StudyPlanProjectionModel.is_deleted: True,
+            StudyPlanProjectionModel.updated_at: occurred_at,
+        }
+        await session.execute(
+            sa.update(StudyPlanProjectionModel)
+            .where(StudyPlanProjectionModel.plan_id == plan_id)
+            .values(update_values)
+        )
+        await self._apply_planned_minute_deltas(
+            session, student_id=student_id, deltas=deltas
+        )
+
+    async def delete_future_counselor_plan_projections(
+        self,
+        session: AsyncSession,
+        *,
+        student_id: domain.UserId,
+        counselor_id: domain.UserId,
+        cutoff_date: date,
+        created_before_or_at: datetime,
+    ) -> None:
+        update_values: dict[Any, Any] = {
+            StudyPlanProjectionModel.is_deleted: True,
+            StudyPlanProjectionModel.updated_at: created_before_or_at,
+        }
+        stmt = (
+            sa.update(StudyPlanProjectionModel)
+            .where(
+                StudyPlanProjectionModel.student_id == student_id,
+                StudyPlanProjectionModel.creator_id == counselor_id,
+                StudyPlanProjectionModel.creator_id
+                != StudyPlanProjectionModel.student_id,
+                StudyPlanProjectionModel.plan_date > cutoff_date,
+                StudyPlanProjectionModel.plan_created_at <= created_before_or_at,
+                StudyPlanProjectionModel.is_deleted.is_(False),
+            )
+            .values(update_values)
+            .returning(
+                StudyPlanProjectionModel.plan_date,
+                StudyPlanProjectionModel.blocks,
+            )
+        )
+        rows = (await session.execute(stmt)).tuples().all()
+        if not rows:
+            return
+
+        deltas: dict[tuple[date, domain.CatalogId], int] = {}
+        for plan_date, blocks in rows:
+            _accumulate_block_deltas(
+                blocks=blocks or [],
+                target_date=plan_date,
+                sign=-1,
+                deltas=deltas,
+            )
+        await self._apply_planned_minute_deltas(
+            session, student_id=student_id, deltas=deltas
+        )
+
     async def get_period_telemetry(
         self,
         session: AsyncSession,
@@ -1485,111 +1363,123 @@ class PostgresInsightRepository:
         start_date: date,
         end_date: date,
     ) -> list[domain.HabitTelemetrySnapshot]:
-        stmt = (
-            sa.select(
-                DailyTelemetryModel.catalog_id,
-                sa.func.sum(DailyTelemetryModel.planned_minutes).label(
-                    "planned_minutes"
-                ),
-                sa.func.sum(DailyTelemetryModel.actual_minutes).label("actual_minutes"),
-                sa.func.sum(DailyTelemetryModel.unplanned_minutes).label(
-                    "unplanned_minutes"
-                ),
-                sa.func.sum(DailyTelemetryModel.study_minutes).label("study_minutes"),
-                sa.func.sum(DailyTelemetryModel.review_minutes).label("review_minutes"),
-                sa.func.sum(DailyTelemetryModel.video_minutes).label("video_minutes"),
-                sa.func.sum(DailyTelemetryModel.timed_question_minutes).label(
-                    "timed_question_minutes"
-                ),
-                sa.func.sum(DailyTelemetryModel.practice_question_minutes).label(
-                    "practice_question_minutes"
-                ),
-                sa.func.sum(DailyTelemetryModel.educational_question_minutes).label(
-                    "educational_question_minutes"
-                ),
-                sa.func.sum(DailyTelemetryModel.exam_question_minutes).label(
-                    "exam_question_minutes"
-                ),
-                sa.func.sum(DailyTelemetryModel.review_question_minutes).label(
-                    "review_question_minutes"
-                ),
-                sa.func.sum(DailyTelemetryModel.question_blocks_executed_count).label(
-                    "question_blocks_executed_count"
-                ),
-            )
-            .where(
-                DailyTelemetryModel.student_id == student_id,
-                DailyTelemetryModel.date >= start_date,
-                DailyTelemetryModel.date <= end_date,
-            )
-            .group_by(DailyTelemetryModel.catalog_id)
-        )
-        result = await session.execute(stmt)
-        rows = result.tuples().all()
-
-        total_daily_study_expr = (
-            DailyTelemetryModel.study_minutes
-            + DailyTelemetryModel.review_minutes
-            + DailyTelemetryModel.video_minutes
-            + DailyTelemetryModel.timed_question_minutes
-            + DailyTelemetryModel.practice_question_minutes
-            + DailyTelemetryModel.educational_question_minutes
-            + DailyTelemetryModel.exam_question_minutes
-            + DailyTelemetryModel.review_question_minutes
-        ).label("total_study_minutes")
-
-        total_daily_review_expr = (
-            DailyTelemetryModel.review_minutes
-            + DailyTelemetryModel.review_question_minutes
-        ).label("total_review_minutes")
-
-        daily_stmt = sa.select(
+        stmt = sa.select(
             DailyTelemetryModel.catalog_id,
             DailyTelemetryModel.date,
-            total_daily_review_expr,
-            total_daily_study_expr,
+            DailyTelemetryModel.planned_minutes,
+            DailyTelemetryModel.actual_minutes,
+            DailyTelemetryModel.unplanned_minutes,
+            DailyTelemetryModel.study_minutes,
+            DailyTelemetryModel.review_minutes,
+            DailyTelemetryModel.video_minutes,
+            DailyTelemetryModel.timed_question_minutes,
+            DailyTelemetryModel.practice_question_minutes,
+            DailyTelemetryModel.educational_question_minutes,
+            DailyTelemetryModel.exam_question_minutes,
+            DailyTelemetryModel.review_question_minutes,
+            DailyTelemetryModel.question_blocks_executed_count,
         ).where(
             DailyTelemetryModel.student_id == student_id,
             DailyTelemetryModel.date >= start_date,
             DailyTelemetryModel.date <= end_date,
-            (total_daily_review_expr > 0) | (total_daily_study_expr > 0),
         )
-        daily_result = await session.execute(daily_stmt)
-        daily_rows = daily_result.tuples().all()
+        rows = (await session.execute(stmt)).tuples().all()
+
+        totals_by_catalog: dict[
+            domain.CatalogId | None, _CatalogTelemetryTotalsDict
+        ] = {}
         daily_reviews_by_catalog: dict[domain.CatalogId | None, dict[date, int]] = {}
         daily_study_by_catalog: dict[domain.CatalogId | None, dict[date, int]] = {}
-        for cat_id, d, rev_mins, total_study in daily_rows:
-            if rev_mins > 0:
-                daily_reviews_by_catalog.setdefault(cat_id, {})[d] = int(rev_mins)
-            if total_study > 0:
-                daily_study_by_catalog.setdefault(cat_id, {})[d] = int(total_study)
+
+        for (
+            cat_id,
+            d,
+            planned_m,
+            actual_m,
+            unplanned_m,
+            study_m,
+            review_m,
+            video_m,
+            timed_q_m,
+            practice_q_m,
+            edu_q_m,
+            exam_q_m,
+            review_q_m,
+            q_blocks,
+        ) in rows:
+            totals = totals_by_catalog.setdefault(
+                cat_id,
+                {
+                    "planned_minutes": 0,
+                    "actual_minutes": 0,
+                    "unplanned_minutes": 0,
+                    "study_minutes": 0,
+                    "review_minutes": 0,
+                    "video_minutes": 0,
+                    "timed_question_minutes": 0,
+                    "practice_question_minutes": 0,
+                    "educational_question_minutes": 0,
+                    "exam_question_minutes": 0,
+                    "review_question_minutes": 0,
+                    "question_blocks_executed_count": 0,
+                },
+            )
+            totals["planned_minutes"] += planned_m
+            totals["actual_minutes"] += actual_m
+            totals["unplanned_minutes"] += unplanned_m
+            totals["study_minutes"] += study_m
+            totals["review_minutes"] += review_m
+            totals["video_minutes"] += video_m
+            totals["timed_question_minutes"] += timed_q_m
+            totals["practice_question_minutes"] += practice_q_m
+            totals["educational_question_minutes"] += edu_q_m
+            totals["exam_question_minutes"] += exam_q_m
+            totals["review_question_minutes"] += review_q_m
+            totals["question_blocks_executed_count"] += q_blocks
+
+            day_review = review_m + review_q_m
+            if day_review > 0:
+                daily_reviews_by_catalog.setdefault(cat_id, {})[d] = day_review
+
+            day_study = (
+                study_m
+                + review_m
+                + video_m
+                + timed_q_m
+                + practice_q_m
+                + edu_q_m
+                + exam_q_m
+                + review_q_m
+            )
+            if day_study > 0:
+                daily_study_by_catalog.setdefault(cat_id, {})[d] = day_study
 
         return [
             domain.HabitTelemetrySnapshot(
-                catalog_id=row[0],
-                planned_minutes=int(row[1] or 0),
-                actual_minutes=int(row[2] or 0),
-                unplanned_minutes=int(row[3] or 0),
-                study_minutes=int(row[4] or 0),
-                review_minutes=int(row[5] or 0),
-                video_minutes=int(row[6] or 0),
-                timed_question_minutes=int(row[7] or 0),
-                practice_question_minutes=int(row[8] or 0),
-                educational_question_minutes=int(row[9] or 0),
-                exam_question_minutes=int(row[10] or 0),
-                review_question_minutes=int(row[11] or 0),
-                question_blocks_executed_count=int(row[12] or 0),
-                daily_review_minutes=daily_reviews_by_catalog.get(row[0], {}),
-                daily_study_minutes=daily_study_by_catalog.get(row[0], {}),
+                catalog_id=cat_id,
+                planned_minutes=totals["planned_minutes"],
+                actual_minutes=totals["actual_minutes"],
+                unplanned_minutes=totals["unplanned_minutes"],
+                study_minutes=totals["study_minutes"],
+                review_minutes=totals["review_minutes"],
+                video_minutes=totals["video_minutes"],
+                timed_question_minutes=totals["timed_question_minutes"],
+                practice_question_minutes=totals["practice_question_minutes"],
+                educational_question_minutes=totals["educational_question_minutes"],
+                exam_question_minutes=totals["exam_question_minutes"],
+                review_question_minutes=totals["review_question_minutes"],
+                question_blocks_executed_count=totals["question_blocks_executed_count"],
+                daily_review_minutes=daily_reviews_by_catalog.get(cat_id, {}),
+                daily_study_minutes=daily_study_by_catalog.get(cat_id, {}),
             )
-            for row in rows
+            for cat_id, totals in totals_by_catalog.items()
         ]
 
     async def upsert_block_question_result(
         self,
         session: AsyncSession,
         *,
-        block_id: UUID,
+        block_id: domain.PlanBlockId,
         student_id: domain.UserId,
         date: date,
         catalog_id: domain.CatalogId,
@@ -1607,7 +1497,7 @@ class PostgresInsightRepository:
                     BlockQuestionResultModel.student_id: student_id,
                     BlockQuestionResultModel.date: date,
                     BlockQuestionResultModel.catalog_id: catalog_id,
-                    BlockQuestionResultModel.question_mode: question_mode.value,
+                    BlockQuestionResultModel.question_mode: question_mode,
                     BlockQuestionResultModel.attempted_count: attempted_count,
                     BlockQuestionResultModel.correct_count: correct_count,
                     BlockQuestionResultModel.wrong_count: wrong_count,
@@ -1619,7 +1509,7 @@ class PostgresInsightRepository:
                 set_={
                     BlockQuestionResultModel.date: date,
                     BlockQuestionResultModel.catalog_id: catalog_id,
-                    BlockQuestionResultModel.question_mode: question_mode.value,
+                    BlockQuestionResultModel.question_mode: question_mode,
                     BlockQuestionResultModel.attempted_count: attempted_count,
                     BlockQuestionResultModel.correct_count: correct_count,
                     BlockQuestionResultModel.wrong_count: wrong_count,
@@ -1629,68 +1519,6 @@ class PostgresInsightRepository:
         )
         await session.execute(stmt)
 
-    async def get_period_question_mode_aggregates(
-        self,
-        session: AsyncSession,
-        *,
-        student_id: domain.UserId,
-        start_date: date,
-        end_date: date,
-        catalog_id: domain.CatalogId | None = None,
-    ) -> list[domain.QuestionModeMetricsSnapshot]:
-        stmt = (
-            sa.select(
-                BlockQuestionResultModel.question_mode,
-                sa.func.sum(BlockQuestionResultModel.attempted_count).label(
-                    "attempted_count"
-                ),
-                sa.func.sum(BlockQuestionResultModel.correct_count).label(
-                    "correct_count"
-                ),
-                sa.func.sum(BlockQuestionResultModel.wrong_count).label("wrong_count"),
-                sa.func.sum(BlockQuestionResultModel.unanswered_count).label(
-                    "unanswered_count"
-                ),
-            )
-            .where(
-                BlockQuestionResultModel.student_id == student_id,
-                BlockQuestionResultModel.date >= start_date,
-                BlockQuestionResultModel.date <= end_date,
-            )
-            .group_by(BlockQuestionResultModel.question_mode)
-        )
-        if catalog_id is not None:
-            stmt = stmt.where(BlockQuestionResultModel.catalog_id == catalog_id)
-
-        result = await session.execute(stmt)
-        rows = result.tuples().all()
-        return [
-            domain.QuestionModeMetricsSnapshot(
-                question_mode=row[0],
-                attempted_count=int(row[1] or 0),
-                correct_count=int(row[2] or 0),
-                wrong_count=int(row[3] or 0),
-                unanswered_count=int(row[4] or 0),
-            )
-            for row in rows
-        ]
-
-    async def count_period_reported_question_blocks(
-        self,
-        session: AsyncSession,
-        *,
-        student_id: domain.UserId,
-        start_date: date,
-        end_date: date,
-    ) -> int:
-        stmt = sa.select(sa.func.count(BlockQuestionResultModel.block_id)).where(
-            BlockQuestionResultModel.student_id == student_id,
-            BlockQuestionResultModel.date >= start_date,
-            BlockQuestionResultModel.date <= end_date,
-        )
-        result = await session.execute(stmt)
-        return int(result.scalar_one_or_none() or 0)
-
     async def get_period_question_block_summaries(
         self,
         session: AsyncSession,
@@ -1698,64 +1526,17 @@ class PostgresInsightRepository:
         student_id: domain.UserId,
         start_date: date,
         end_date: date,
+        habits: Sequence[domain.HabitTelemetrySnapshot],
     ) -> dict[domain.CatalogId, domain.QuestionBlockTelemetrySummary]:
-        """
-        -- Query 1: Daily Telemetry Aggregation
-        SELECT
-            insight_daily_telemetry.catalog_id,
-            SUM(insight_daily_telemetry.question_blocks_executed_count) AS total_executed,
-            SUM(
-                insight_daily_telemetry.timed_question_minutes
-                + insight_daily_telemetry.practice_question_minutes
-                + insight_daily_telemetry.exam_question_minutes
-            ) AS relevant_minutes
-        FROM insight_daily_telemetry
-        WHERE insight_daily_telemetry.student_id = :student_id
-          AND insight_daily_telemetry.date >= :start_date
-          AND insight_daily_telemetry.date <= :end_date
-          AND insight_daily_telemetry.catalog_id IS NOT NULL
-        GROUP BY insight_daily_telemetry.catalog_id;
-
-        -- Query 2: Block Question Results Aggregation
-        SELECT
-            insight_block_question_results.catalog_id,
-            insight_block_question_results.question_mode,
-            COUNT(insight_block_question_results.block_id) AS reported_blocks,
-            SUM(insight_block_question_results.attempted_count) AS attempted,
-            SUM(insight_block_question_results.correct_count) AS correct
-        FROM insight_block_question_results
-        WHERE insight_block_question_results.student_id = :student_id
-          AND insight_block_question_results.date >= :start_date
-          AND insight_block_question_results.date <= :end_date
-        GROUP BY
-            insight_block_question_results.catalog_id,
-            insight_block_question_results.question_mode;
-        """
-        telemetry_stmt = (
-            sa.select(
-                DailyTelemetryModel.catalog_id,
-                sa.func.sum(DailyTelemetryModel.question_blocks_executed_count).label(
-                    "total_executed"
-                ),
-                sa.func.sum(
-                    DailyTelemetryModel.timed_question_minutes
-                    + DailyTelemetryModel.practice_question_minutes
-                    + DailyTelemetryModel.exam_question_minutes
-                ).label("relevant_minutes"),
-            )
-            .where(
-                DailyTelemetryModel.student_id == student_id,
-                DailyTelemetryModel.date >= start_date,
-                DailyTelemetryModel.date <= end_date,
-                DailyTelemetryModel.catalog_id.is_not(None),
-            )
-            .group_by(DailyTelemetryModel.catalog_id)
-        )
-        t_res = await session.execute(telemetry_stmt)
         telemetry_map: dict[domain.CatalogId, tuple[int, int]] = {
-            domain.CatalogId(row[0]): (int(row[1] or 0), int(row[2] or 0))
-            for row in t_res.tuples().all()
-            if row[0] is not None
+            h.catalog_id: (
+                h.question_blocks_executed_count,
+                h.timed_question_minutes
+                + h.practice_question_minutes
+                + h.exam_question_minutes,
+            )
+            for h in habits
+            if h.catalog_id is not None
         }
 
         report_stmt = (
@@ -1782,7 +1563,7 @@ class PostgresInsightRepository:
         )
         r_res = await session.execute(report_stmt)
 
-        cat_reports: dict[domain.CatalogId, CatalogBlockReportStatsDict] = {}
+        cat_reports: dict[domain.CatalogId, _CatalogBlockReportStatsDict] = {}
         for row in r_res.tuples().all():
             catalog_id = row[0]
             question_mode = row[1]
@@ -1821,7 +1602,7 @@ class PostgresInsightRepository:
 
         for cid in all_catalog_ids:
             t_exec, t_rel_mins = telemetry_map.get(cid, (0, 0))
-            r_stats: CatalogBlockReportStatsDict = cat_reports.get(
+            r_stats: _CatalogBlockReportStatsDict = cat_reports.get(
                 cid,
                 {
                     "reported_blocks": 0,
@@ -1857,33 +1638,10 @@ class PostgresInsightRepository:
         after_student_id: domain.UserId | None = None,
         limit: int = 100,
     ) -> list[domain.UserId]:
-        """
-        SELECT active_students.student_id
-        FROM (
-            SELECT insight_daily_telemetry.student_id
-            FROM insight_daily_telemetry
-            WHERE insight_daily_telemetry.date >= :start_date
-              AND insight_daily_telemetry.date <= :end_date
-            UNION
-            SELECT insight_completed_exams.student_id
-            FROM insight_completed_exams
-            WHERE insight_completed_exams.exam_date >= :start_date
-              AND insight_completed_exams.exam_date <= :end_date
-        ) AS active_students
-        WHERE NOT EXISTS (
-            SELECT 1
-            FROM insight_reports
-            WHERE insight_reports.student_id = active_students.student_id
-              AND insight_reports.period_start_date = :start_date
-              AND insight_reports.period_end_date = :end_date
-        )
-          [AND active_students.student_id > :after_student_id]
-        ORDER BY active_students.student_id ASC
-        LIMIT :limit;
-        """
         telemetry_students = sa.select(DailyTelemetryModel.student_id).where(
             DailyTelemetryModel.date >= start_date,
             DailyTelemetryModel.date <= end_date,
+            DailyTelemetryModel.actual_minutes > 0,
         )
         exam_students = sa.select(CompletedExamProjectionModel.student_id).where(
             CompletedExamProjectionModel.exam_date >= start_date,
@@ -1909,25 +1667,25 @@ class PostgresInsightRepository:
 
         return list(result.scalars().all())
 
-    async def get_students_habit_telemetry_flags(
+    async def get_students_period_actual_minutes(
         self,
         session: AsyncSession,
         *,
         student_ids: list[domain.UserId],
         start_date: date,
         end_date: date,
-    ) -> dict[domain.UserId, bool]:
+    ) -> dict[domain.UserId, int]:
         if not student_ids:
-            empty_map: dict[domain.UserId, bool] = {}
+            empty_map: dict[domain.UserId, int] = {}
             return empty_map
 
         stmt = (
             sa.select(
                 DailyTelemetryModel.student_id,
                 sa.func.coalesce(
-                    sa.func.bool_or(DailyTelemetryModel.actual_minutes > 0),
-                    False,
-                ).label("has_habit_telemetry"),
+                    sa.func.sum(DailyTelemetryModel.actual_minutes),
+                    0,
+                ).label("total_actual_minutes"),
             )
             .where(
                 DailyTelemetryModel.student_id.in_(student_ids),
@@ -1937,92 +1695,11 @@ class PostgresInsightRepository:
             .group_by(DailyTelemetryModel.student_id)
         )
         result = await session.execute(stmt)
-        result_map: dict[domain.UserId, bool] = {
-            row[0]: bool(row[1]) for row in result.tuples().all()
+        result_map: dict[domain.UserId, int] = {
+            row[0]: int(row[1] or 0) for row in result.tuples().all()
         }
 
         return result_map
-
-    async def batch_get_telemetry_for_students(
-        self,
-        session: AsyncSession,
-        *,
-        student_ids: list[domain.UserId],
-        start_date: date,
-        end_date: date,
-    ) -> dict[domain.UserId, list[domain.HabitTelemetrySnapshot]]:
-        if not student_ids:
-            return {}
-
-        stmt = (
-            sa.select(
-                DailyTelemetryModel.student_id,
-                DailyTelemetryModel.catalog_id,
-                sa.func.sum(DailyTelemetryModel.planned_minutes).label(
-                    "planned_minutes"
-                ),
-                sa.func.sum(DailyTelemetryModel.actual_minutes).label("actual_minutes"),
-                sa.func.sum(DailyTelemetryModel.unplanned_minutes).label(
-                    "unplanned_minutes"
-                ),
-                sa.func.sum(DailyTelemetryModel.study_minutes).label("study_minutes"),
-                sa.func.sum(DailyTelemetryModel.review_minutes).label("review_minutes"),
-                sa.func.sum(DailyTelemetryModel.video_minutes).label("video_minutes"),
-                sa.func.sum(DailyTelemetryModel.timed_question_minutes).label(
-                    "timed_question_minutes"
-                ),
-                sa.func.sum(DailyTelemetryModel.practice_question_minutes).label(
-                    "practice_question_minutes"
-                ),
-                sa.func.sum(DailyTelemetryModel.educational_question_minutes).label(
-                    "educational_question_minutes"
-                ),
-                sa.func.sum(DailyTelemetryModel.exam_question_minutes).label(
-                    "exam_question_minutes"
-                ),
-                sa.func.sum(DailyTelemetryModel.review_question_minutes).label(
-                    "review_question_minutes"
-                ),
-                sa.func.sum(DailyTelemetryModel.question_blocks_executed_count).label(
-                    "question_blocks_executed_count"
-                ),
-            )
-            .where(
-                DailyTelemetryModel.student_id.in_(student_ids),
-                DailyTelemetryModel.date >= start_date,
-                DailyTelemetryModel.date <= end_date,
-            )
-            .group_by(DailyTelemetryModel.student_id, DailyTelemetryModel.catalog_id)
-        )
-        result = await session.execute(stmt)
-        rows = result.tuples().all()
-
-        mapped: dict[domain.UserId, list[domain.HabitTelemetrySnapshot]] = {
-            s_id: [] for s_id in student_ids
-        }
-        for row in rows:
-            student_id = row[0]
-            snapshot = domain.HabitTelemetrySnapshot(
-                catalog_id=row[1],
-                planned_minutes=int(row[2] or 0),
-                actual_minutes=int(row[3] or 0),
-                unplanned_minutes=int(row[4] or 0),
-                study_minutes=int(row[5] or 0),
-                review_minutes=int(row[6] or 0),
-                video_minutes=int(row[7] or 0),
-                timed_question_minutes=int(row[8] or 0),
-                practice_question_minutes=int(row[9] or 0),
-                educational_question_minutes=int(row[10] or 0),
-                exam_question_minutes=int(row[11] or 0),
-                review_question_minutes=int(row[12] or 0),
-                question_blocks_executed_count=int(row[13] or 0),
-            )
-            if student_id in mapped:
-                mapped[student_id].append(snapshot)
-            else:
-                mapped[student_id] = [snapshot]
-
-        return mapped
 
     async def record_completed_exam(
         self,
@@ -2055,20 +1732,23 @@ class PostgresInsightRepository:
         )
         await session.execute(stmt)
 
-    async def get_completed_exams_for_students(
+    async def get_completed_exam_ids_for_students(
         self,
         session: AsyncSession,
         *,
         student_ids: list[domain.UserId],
         start_date: date,
         end_date: date,
-    ) -> dict[domain.UserId, list[CompletedExamRecord]]:
+    ) -> dict[domain.UserId, tuple[domain.ExamAnalysisId, ...]]:
         if not student_ids:
-            empty_map: dict[domain.UserId, list[CompletedExamRecord]] = {}
+            empty_map: dict[domain.UserId, tuple[domain.ExamAnalysisId, ...]] = {}
             return empty_map
 
         stmt = (
-            sa.select(CompletedExamProjectionModel)
+            sa.select(
+                CompletedExamProjectionModel.student_id,
+                CompletedExamProjectionModel.exam_analysis_id,
+            )
             .where(
                 CompletedExamProjectionModel.student_id.in_(student_ids),
                 CompletedExamProjectionModel.exam_date >= start_date,
@@ -2079,25 +1759,18 @@ class PostgresInsightRepository:
                 CompletedExamProjectionModel.exam_date.asc(),
             )
         )
-        result = await session.execute(stmt)
-        models = result.scalars().all()
+        rows = (await session.execute(stmt)).tuples().all()
 
-        exam_map: dict[domain.UserId, list[CompletedExamRecord]] = {
+        grouped: dict[domain.UserId, list[domain.ExamAnalysisId]] = {
             s_id: [] for s_id in student_ids
         }
-        for m in models:
-            exam_map[m.student_id].append(
-                CompletedExamRecord(
-                    exam_analysis_id=m.exam_analysis_id,
-                    student_id=m.student_id,
-                    exam_title=m.exam_title,
-                    exam_date=m.exam_date,
-                    subjects=list(m.subjects or []),
-                    created_at=m.created_at,
-                )
-            )
+        for student_id, exam_id in rows:
+            grouped[student_id].append(exam_id)
 
-        return exam_map
+        result_map: dict[domain.UserId, tuple[domain.ExamAnalysisId, ...]] = {
+            s_id: tuple(ids) for s_id, ids in grouped.items()
+        }
+        return result_map
 
     async def get_completed_exams_by_ids(
         self,
@@ -2130,9 +1803,9 @@ class PostgresInsightRepository:
         session: AsyncSession,
         *,
         reports: list[domain.InsightReport],
-    ) -> None:
+    ) -> int:
         if not reports:
-            return
+            return 0
 
         report_rows: list[dict[Any, Any]] = [
             {
@@ -2164,11 +1837,18 @@ class PostgresInsightRepository:
                     InsightReportModel.period_end_date,
                 ]
             )
+            .returning(InsightReportModel.id)
         )
-        await session.execute(stmt)
+        inserted_ids: set[domain.InsightReportId] = set(
+            (await session.execute(stmt)).scalars().all()
+        )
+        if not inserted_ids:
+            return 0
 
         exam_rows: list[dict[Any, Any]] = []
         for r in reports:
+            if r.id not in inserted_ids:
+                continue
             for exam_id in r.exam_analysis_ids:
                 exam_rows.append(
                     {
@@ -2189,28 +1869,7 @@ class PostgresInsightRepository:
             )
             await session.execute(exams_stmt)
 
-    async def update_report_content(
-        self,
-        session: AsyncSession,
-        *,
-        id: domain.InsightReportId,
-        status: domain.InsightReportStatus,
-        report_content: domain.ReportContentDict,
-        published_at: datetime | None = None,
-    ) -> None:
-        values_dict: dict[Any, Any] = {
-            InsightReportModel.status: status,
-            InsightReportModel.report_content: report_content,
-        }
-        if published_at is not None:
-            values_dict[InsightReportModel.published_at] = published_at
-
-        stmt = (
-            sa.update(InsightReportModel)
-            .where(InsightReportModel.id == id)
-            .values(values_dict)
-        )
-        await session.execute(stmt)
+        return len(inserted_ids)
 
     async def update_report(
         self,

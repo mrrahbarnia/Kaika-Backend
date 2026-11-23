@@ -120,14 +120,16 @@ class InsightSchedulerService:
                 if not chunk_students:
                     break
 
-                telemetry_flags = await self._repo.get_students_habit_telemetry_flags(
-                    read_session,
-                    student_ids=chunk_students,
-                    start_date=command.period_start_date,
-                    end_date=command.period_end_date,
+                actual_minutes_map = (
+                    await self._repo.get_students_period_actual_minutes(
+                        read_session,
+                        student_ids=chunk_students,
+                        start_date=command.period_start_date,
+                        end_date=command.period_end_date,
+                    )
                 )
 
-                exam_map = await self._repo.get_completed_exams_for_students(
+                exam_ids_map = await self._repo.get_completed_exam_ids_for_students(
                     read_session,
                     student_ids=chunk_students,
                     start_date=command.period_start_date,
@@ -143,9 +145,9 @@ class InsightSchedulerService:
             nudge_events: list[domain.StudentExamAnalysisNudgeRequested] = []
 
             for student_id in chunk_students:
-                completed_exams = exam_map.get(student_id, [])
-                has_habit = telemetry_flags.get(student_id, False)
-                exam_analysis_ids = tuple(e.exam_analysis_id for e in completed_exams)
+                exam_analysis_ids = exam_ids_map.get(student_id, ())
+                study_minutes = actual_minutes_map.get(student_id, 0)
+                has_habit = study_minutes > 0
 
                 cadence_action = domain.evaluate_student_cadence(
                     exam_analysis_count=len(exam_analysis_ids),
@@ -171,7 +173,7 @@ class InsightSchedulerService:
                         student_id=student_id,
                         period_start_date=command.period_start_date,
                         period_end_date=command.period_end_date,
-                        study_minutes=0,
+                        study_minutes=study_minutes,
                     )
                     nudge_events.append(nudge)
 
@@ -180,10 +182,11 @@ class InsightSchedulerService:
                     pass
 
             # Phase 3: Write Phase (Short write tx, < 5ms)
+            inserted_count = 0
             if batch_reports or nudge_events:
                 async with self._session_maker.begin() as write_session:
                     if batch_reports:
-                        await self._repo.batch_add_reports(
+                        inserted_count = await self._repo.batch_add_reports(
                             write_session, reports=batch_reports
                         )
                     if nudge_events:
@@ -193,7 +196,7 @@ class InsightSchedulerService:
                             schema_version=1,
                         )
 
-            generated_count += len(batch_reports)
+            generated_count += inserted_count
             after_student_id = chunk_students[-1]
 
         return generated_count
@@ -329,6 +332,7 @@ class InsightWorkerService:
                 student_id=report.student_id,
                 start_date=report.period_start_date,
                 end_date=report.period_end_date,
+                habits=habits,
             )
 
             student_profile = await self._student_lookup.get_active_student_profile(

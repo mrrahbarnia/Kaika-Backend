@@ -28,10 +28,14 @@ from .support import (
     configure_environment,
     create_session_maker,
     ensure_directory_seeded,
+    fetch_prescription_by_id,
     get_official_curriculum_and_subjects,
     make_empty_report_content,
     make_worker_service,
+    seed_insight_report,
     seed_student_account_and_profile,
+    seed_student_pattern,
+    seed_student_prescription,
 )
 
 
@@ -93,7 +97,7 @@ def test_anchor_pre_exam_review_multi_exam_clamped_averaging_e2e(
 
                 # Seed baseline report and active ANCHOR_PRE_EXAM_REVIEW prescription
                 baseline_report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=baseline_report_id,
                     student_id=student_id,
@@ -104,7 +108,7 @@ def test_anchor_pre_exam_review_multi_exam_clamped_averaging_e2e(
                     has_habit_telemetry=True,
                     exam_analysis_ids=(),
                 )
-                await repo.upsert_pattern(
+                await seed_student_pattern(
                     session,
                     id=pattern_id,
                     student_id=student_id,
@@ -113,7 +117,7 @@ def test_anchor_pre_exam_review_multi_exam_clamped_averaging_e2e(
                     status=domain.PatternStatus.CONFIRMED,
                     detected_at=now - timedelta(days=14),
                 )
-                await repo.add_prescription(
+                await seed_student_prescription(
                     session,
                     id=prescription_id,
                     student_id=student_id,
@@ -220,7 +224,7 @@ def test_anchor_pre_exam_review_multi_exam_clamped_averaging_e2e(
             # Create current report row in GENERATING status
             report_id = domain.InsightReportId(uuid4())
             async with session_maker.begin() as session:
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -322,7 +326,7 @@ def test_anchor_pre_exam_review_same_day_exams_e2e(
                 )
 
                 baseline_report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=baseline_report_id,
                     student_id=student_id,
@@ -333,7 +337,7 @@ def test_anchor_pre_exam_review_same_day_exams_e2e(
                     has_habit_telemetry=True,
                     exam_analysis_ids=(),
                 )
-                await repo.upsert_pattern(
+                await seed_student_pattern(
                     session,
                     id=pattern_id,
                     student_id=student_id,
@@ -342,7 +346,7 @@ def test_anchor_pre_exam_review_same_day_exams_e2e(
                     status=domain.PatternStatus.CONFIRMED,
                     detected_at=now - timedelta(days=14),
                 )
-                await repo.add_prescription(
+                await seed_student_prescription(
                     session,
                     id=prescription_id,
                     student_id=student_id,
@@ -432,7 +436,7 @@ def test_anchor_pre_exam_review_same_day_exams_e2e(
 
             report_id = domain.InsightReportId(uuid4())
             async with session_maker.begin() as session:
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -455,7 +459,7 @@ def test_anchor_pre_exam_review_same_day_exams_e2e(
             await worker_service.prepare_report_signals(report_id)
 
             async with session_maker.begin() as session:
-                persisted_pr = await repo.get_prescription_by_id(
+                persisted_pr = await fetch_prescription_by_id(
                     session, prescription_id=prescription_id
                 )
                 assert persisted_pr is not None
@@ -526,7 +530,7 @@ def test_anchor_pre_exam_review_compliance_gated_outcomes_e2e(
                 )
 
                 baseline_report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=baseline_report_id,
                     student_id=student_id,
@@ -537,7 +541,7 @@ def test_anchor_pre_exam_review_compliance_gated_outcomes_e2e(
                     has_habit_telemetry=True,
                     exam_analysis_ids=(),
                 )
-                await repo.upsert_pattern(
+                await seed_student_pattern(
                     session,
                     id=pattern_id,
                     student_id=student_id,
@@ -546,7 +550,7 @@ def test_anchor_pre_exam_review_compliance_gated_outcomes_e2e(
                     status=domain.PatternStatus.CONFIRMED,
                     detected_at=now - timedelta(days=14),
                 )
-                await repo.add_prescription(
+                await seed_student_prescription(
                     session,
                     id=prescription_id,
                     student_id=student_id,
@@ -618,7 +622,7 @@ def test_anchor_pre_exam_review_compliance_gated_outcomes_e2e(
 
             report_id = domain.InsightReportId(uuid4())
             async with session_maker.begin() as session:
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -856,7 +860,7 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
             # Create Report 1 in GENERATING
             report_c1_id = domain.InsightReportId(uuid4())
             async with session_maker.begin() as session:
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_c1_id,
                     student_id=student_id,
@@ -1040,7 +1044,7 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
             # Create Report 2 in GENERATING
             report_c2_id = domain.InsightReportId(uuid4())
             async with session_maker.begin() as session:
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_c2_id,
                     student_id=student_id,
@@ -1064,11 +1068,11 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
 
             # Assert final persisted state across both patterns & prescriptions
             async with session_maker.begin() as session:
-                pr_math_final = await repo.get_prescription_by_id(
+                pr_math_final = await fetch_prescription_by_id(
                     session, prescription_id=math_pr_id
                 )
                 assert pr_math_final is not None
-                pr_phys_final = await repo.get_prescription_by_id(
+                pr_phys_final = await fetch_prescription_by_id(
                     session, prescription_id=phys_pr_id
                 )
                 assert pr_phys_final is not None

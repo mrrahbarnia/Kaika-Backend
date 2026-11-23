@@ -115,10 +115,9 @@ class StudentPatternModel(BaseModel):
             "occurrences_count >= 1",
             name="ck_insight_patterns_occurrences_positive",
         ),
-        sa.Index(
-            "ix_insight_student_patterns_student_status",
-            "student_id",
-            "status",
+        sa.CheckConstraint(
+            "consecutive_clean_count >= 0",
+            name="ck_insight_patterns_clean_nonnegative",
         ),
     )
 
@@ -167,9 +166,12 @@ class StudentPrescriptionModel(BaseModel):
             name="ck_insight_prescriptions_completed_nonnegative",
         ),
         sa.Index(
-            "ix_insight_prescriptions_student_compliance",
-            "student_id",
-            "compliance_status",
+            "ix_insight_prescriptions_pattern_id",
+            "pattern_id",
+        ),
+        sa.Index(
+            "ix_insight_prescriptions_report_id",
+            "report_id",
         ),
     )
 
@@ -217,10 +219,20 @@ class DailyTelemetryModel(BaseModel):
             postgresql_nulls_not_distinct=True,
             name="uq_insight_daily_telemetry_bucket",
         ),
-        sa.Index(
-            "ix_insight_daily_telemetry_student_date",
-            "student_id",
-            sa.text("date DESC"),
+        sa.CheckConstraint(
+            "planned_minutes >= 0 "
+            "AND actual_minutes >= 0 "
+            "AND unplanned_minutes >= 0 "
+            "AND study_minutes >= 0 "
+            "AND review_minutes >= 0 "
+            "AND video_minutes >= 0 "
+            "AND timed_question_minutes >= 0 "
+            "AND practice_question_minutes >= 0 "
+            "AND educational_question_minutes >= 0 "
+            "AND exam_question_minutes >= 0 "
+            "AND review_question_minutes >= 0 "
+            "AND question_blocks_executed_count >= 0",
+            name="ck_insight_daily_telemetry_nonnegative",
         ),
     )
 
@@ -262,6 +274,13 @@ class DailyTelemetryModel(BaseModel):
 class BlockQuestionResultModel(BaseModel):
     __tablename__ = "insight_block_question_results"
     __table_args__ = (
+        sa.CheckConstraint(
+            "attempted_count >= 0 "
+            "AND correct_count >= 0 "
+            "AND wrong_count >= 0 "
+            "AND unanswered_count >= 0",
+            name="ck_insight_block_questions_counts_nonnegative",
+        ),
         sa.Index(
             "ix_insight_block_questions_student_date",
             "student_id",
@@ -269,8 +288,7 @@ class BlockQuestionResultModel(BaseModel):
         ),
     )
 
-    # TODO - This have to be BlockID type.
-    block_id: so.Mapped[UUID] = so.mapped_column(
+    block_id: so.Mapped[domain.PlanBlockId] = so.mapped_column(
         sa.Uuid(as_uuid=True), primary_key=True
     )
     student_id: so.Mapped[domain.UserId] = so.mapped_column(sa.Uuid(as_uuid=True))
@@ -319,6 +337,48 @@ class CompletedExamProjectionModel(BaseModel):
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
     )
+
+
+class StudyPlanProjectionModel(BaseModel):
+    __tablename__ = "insight_study_plan_projections"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "revision >= 0",
+            name="ck_insight_study_plan_projections_revision_nonnegative",
+        ),
+        sa.Index(
+            "ix_insight_study_plan_projections_counselor_cleanup",
+            "student_id",
+            "creator_id",
+            "plan_date",
+            postgresql_where=sa.text("is_deleted = false AND creator_id <> student_id"),
+        ),
+    )
+
+    plan_id: so.Mapped[domain.PlanId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), primary_key=True
+    )
+    student_id: so.Mapped[domain.UserId] = so.mapped_column(sa.Uuid(as_uuid=True))
+    creator_id: so.Mapped[domain.UserId] = so.mapped_column(sa.Uuid(as_uuid=True))
+    plan_date: so.Mapped[dt.date] = so.mapped_column(sa.Date)
+    plan_created_at: so.Mapped[dt.datetime] = so.mapped_column(
+        sa.DateTime(timezone=True)
+    )
+    blocks: so.Mapped[list[domain.PlannedBlockProjectionDict]] = so.mapped_column(
+        JSONB,
+        server_default=sa.text("'[]'::jsonb"),
+    )
+    created_at: so.Mapped[dt.datetime] = so.mapped_column(
+        sa.DateTime(timezone=True),
+        server_default=sa.func.now(),
+    )
+    updated_at: so.Mapped[dt.datetime] = so.mapped_column(
+        sa.DateTime(timezone=True),
+        server_default=sa.func.now(),
+        onupdate=sa.func.now(),
+    )
+    revision: so.Mapped[int] = so.mapped_column(sa.Integer, default=1)
+    is_deleted: so.Mapped[bool] = so.mapped_column(sa.Boolean, default=False)
 
 
 class EventReceiptModel(BaseModel):

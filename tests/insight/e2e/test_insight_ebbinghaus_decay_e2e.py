@@ -20,6 +20,7 @@ from .support import (
     make_empty_report_content,
     make_worker_service,
     seed_biology_subject,
+    seed_insight_report,
     seed_student_account_and_profile,
 )
 
@@ -158,7 +159,7 @@ def test_ebbinghaus_decay_severe_deficit_claim_lifecycle(
                 )
 
                 report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -373,7 +374,7 @@ def test_ebbinghaus_decay_premature_review_temporal_decay(
                 )
 
                 report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -548,7 +549,7 @@ def test_ebbinghaus_decay_passive_review_competence_illusion(
                 )
 
                 report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -736,7 +737,7 @@ def test_ebbinghaus_decay_discipline_specific_action_texts(
                 )
 
                 report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -901,7 +902,7 @@ def test_ebbinghaus_decay_multi_exam_timeline_independent_windows(
                 )
 
                 report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -1038,7 +1039,7 @@ def test_ebbinghaus_decay_two_week_variance_handling(
                 )
 
                 report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -1155,7 +1156,7 @@ def test_ebbinghaus_decay_minimum_threshold_non_trigger(
                 )
 
                 report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,
@@ -1280,7 +1281,7 @@ def test_regressing_bottleneck_beats_improving_bottleneck_in_curation(
                 )
 
                 report_id = domain.InsightReportId(uuid4())
-                await repo.add_report(
+                await seed_insight_report(
                     session,
                     id=report_id,
                     student_id=student_id,

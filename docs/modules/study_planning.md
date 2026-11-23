@@ -146,9 +146,15 @@ historical reporting.
 `StudyPlanCreated`, `StudyPlanRevised`, `StudyPlanDeleted`,
 `StudyPlanTodoReported`, `StudyPlanActivityBlockReported`,
 `StudyPlanLearningBlockReported`, and `StudyPlanQuestionResultReported` are
-schema-version-1 facts persisted to the Outbox with their transaction. Report
-events never contain free-form notes. `StudyPlanQuestionResultReported` is emitted
-only when the plan creator differs from the student.
+schema-version-1 facts persisted to the Outbox with their transaction. Both
+`SELF` and `COUNSELOR` plans emit `StudyPlanCreated`, `StudyPlanRevised`, and
+`StudyPlanDeleted`. `StudyPlanCreated` and `StudyPlanRevised` include the plan's
+learning-block summary payloads (`PlannedLearningBlockPayload`, excluding
+`ACTIVITY` blocks), and `StudyPlanRevised` and `StudyPlanDeleted` include
+`plan_date` so downstream projections remain decoupled from Study Planning
+tables. Report events never contain free-form notes.
+`StudyPlanQuestionResultReported` is emitted only when the plan creator differs
+from the student.
 
 ## HTTP API
 

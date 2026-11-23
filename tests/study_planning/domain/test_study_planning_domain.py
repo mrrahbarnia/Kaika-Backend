@@ -368,7 +368,115 @@ def test_revision_replaces_todos_and_blocks_and_records_fact() -> None:
     assert aggregate.revision == 2
     assert aggregate.todos == todos
     assert aggregate.blocks == blocks
-    assert isinstance(aggregate.events[-1], domain.StudyPlanRevised)
+    revised_event = aggregate.events[-1]
+    assert isinstance(revised_event, domain.StudyPlanRevised)
+    assert revised_event.plan_date == PLAN_DATE
+    assert len(revised_event.blocks) == 1
+    assert revised_event.blocks[0].block_kind is domain.BlockKind.STUDY
+    assert revised_event.blocks[0].planned_minutes == 60
+    assert revised_event.blocks[0].question_mode is None
+
+
+def test_lifecycle_events_include_learning_blocks_for_self_and_counselor_plans() -> (
+    None
+):
+    student_id = domain.StudentId(uuid4())
+    catalog_id = domain.CatalogId(uuid4())
+    act_start, act_end = interval(time(8), time(9))
+    study_start, study_end = interval(time(9), time(10, 30))
+    q_start, q_end = interval(time(11), time(11, 45))
+
+    study_blk = domain.StudyBlock(
+        block_id=domain.PlanBlockId(uuid4()),
+        starts_at=study_start,
+        ends_at=study_end,
+        catalog_id=catalog_id,
+        material=domain.StudyMaterial.TEXTBOOK,
+    )
+    questions_blk = domain.QuestionsBlock(
+        block_id=domain.PlanBlockId(uuid4()),
+        starts_at=q_start,
+        ends_at=q_end,
+        catalog_id=catalog_id,
+        question_type=domain.QuestionType.TEST,
+        question_mode=domain.QuestionMode.TIMED,
+        question_origin=domain.QuestionOrigin.EXAM_QUESTIONS,
+    )
+    self_plan = domain.StudyPlan(
+        plan_id=domain.PlanId(uuid4()),
+        student_id=student_id,
+        source=domain.PlanSource.SELF,
+        creator_id=domain.CreatorId(student_id),
+        plan_date=PLAN_DATE,
+        todos=(),
+        blocks=(
+            activity_block(starts_at=act_start, ends_at=act_end),
+            study_blk,
+            questions_blk,
+        ),
+        created_at=CREATED_AT,
+    )
+
+    created_event = self_plan.events[-1]
+    assert isinstance(created_event, domain.StudyPlanCreated)
+    assert created_event.plan_date == PLAN_DATE
+    assert created_event.blocks == (
+        domain.PlannedLearningBlockPayload(
+            block_id=study_blk.block_id,
+            catalog_id=catalog_id,
+            block_kind=domain.BlockKind.STUDY,
+            planned_minutes=90,
+            question_mode=None,
+        ),
+        domain.PlannedLearningBlockPayload(
+            block_id=questions_blk.block_id,
+            catalog_id=catalog_id,
+            block_kind=domain.BlockKind.QUESTIONS,
+            planned_minutes=45,
+            question_mode=domain.QuestionMode.TIMED,
+        ),
+    )
+
+    # Replacement candidate for a SELF plan must also emit StudyPlanRevised with blocks & plan_date
+    self_candidate = domain.StudyPlanReplacementCandidate(
+        plan_id=self_plan.plan_id,
+        student_id=student_id,
+        source=domain.PlanSource.SELF,
+        creator_id=domain.CreatorId(student_id),
+        plan_date=PLAN_DATE,
+        revision=1,
+        created_at=CREATED_AT,
+        updated_at=CREATED_AT,
+    )
+    self_candidate.revise(
+        actor_id=domain.CreatorId(student_id),
+        expected_revision=1,
+        todos=(),
+        blocks=(questions_blk,),
+        at=CREATED_AT + timedelta(minutes=30),
+    )
+    assert len(self_candidate.events) == 1
+    self_revised = self_candidate.events[-1]
+    assert isinstance(self_revised, domain.StudyPlanRevised)
+    assert self_revised.plan_date == PLAN_DATE
+    assert self_revised.revision == 2
+    assert self_revised.blocks == (
+        domain.PlannedLearningBlockPayload(
+            block_id=questions_blk.block_id,
+            catalog_id=catalog_id,
+            block_kind=domain.BlockKind.QUESTIONS,
+            planned_minutes=45,
+            question_mode=domain.QuestionMode.TIMED,
+        ),
+    )
+
+    self_plan.collect_events()
+    self_plan.mark_deleted(
+        actor_id=domain.CreatorId(student_id), at=CREATED_AT + timedelta(hours=1)
+    )
+    deleted_event = self_plan.events[-1]
+    assert isinstance(deleted_event, domain.StudyPlanDeleted)
+    assert deleted_event.plan_date == PLAN_DATE
 
 
 def test_lightweight_replacement_candidate_builds_the_new_aggregate_and_fact() -> None:
@@ -401,6 +509,8 @@ def test_lightweight_replacement_candidate_builds_the_new_aggregate_and_fact() -
     event = candidate.events[-1]
     assert isinstance(event, domain.StudyPlanRevised)
     assert event.revision == 2
+    assert event.plan_date == PLAN_DATE
+    assert event.blocks == ()
 
 
 def test_stale_revision_and_non_creator_are_rejected() -> None:
@@ -454,6 +564,7 @@ def test_lightweight_deletion_candidate_enforces_the_same_policy_and_records_fac
     assert event.plan_id == candidate.plan_id
     assert event.student_id == candidate.student_id
     assert event.creator_id == candidate.creator_id
+    assert event.plan_date == candidate.plan_date
 
 
 def test_question_result_validates_counts_reasons_and_derives_correct() -> None:

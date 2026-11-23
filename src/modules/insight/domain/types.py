@@ -17,6 +17,8 @@ PatternTrackerId = NewType("PatternTrackerId", UUID)
 PrescriptionId = NewType("PrescriptionId", UUID)
 DailyTelemetryId = NewType("DailyTelemetryId", UUID)
 ExamAnalysisId = NewType("ExamAnalysisId", UUID)
+PlanId = NewType("PlanId", UUID)
+PlanBlockId = NewType("PlanBlockId", UUID)
 CatalogId = NewType("CatalogId", UUID)
 UserId = NewType("UserId", UUID)
 
@@ -528,6 +530,14 @@ class CompletedExamSubjectDict(TypedDict):
     unanswered_count: int
     reasons_count: ReasonsCountDict
     topics: NotRequired[list[CompletedExamTopicDict]]
+
+
+class PlannedBlockProjectionDict(TypedDict):
+    block_id: str
+    catalog_id: str
+    block_kind: str
+    planned_minutes: int
+    question_mode: str | None
 
 
 class ExamTopicScoreInput(Protocol):
