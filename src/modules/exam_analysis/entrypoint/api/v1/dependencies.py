@@ -56,10 +56,14 @@ def get_exam_analysis_query_service(
     counselor_lookup: Annotated[
         CounselorAssignmentLookup, Depends(get_counselor_assignment_lookup)
     ],
+    student_curriculum_lookup: Annotated[
+        StudentCurriculumLookup, Depends(get_student_curriculum_lookup)
+    ],
 ) -> application.ExamAnalysisQueryService:
     return application.ExamAnalysisQueryService(
         session_maker=session_maker,
         repo=repo,
         counselor_lookup=counselor_lookup,
+        student_curriculum_lookup=student_curriculum_lookup,
         outbox_writer=OutboxWriter(PostgresEventRepo()),
     )

@@ -399,33 +399,34 @@ class CurriculumLookupService:
         )
         return valid_ids == section_ids
 
-    async def validate_course_topics(
+    async def validate_subject_sections(
         self,
         session: AsyncSession,
-        student_curriculum_id: UUID,
+        curriculum_id: UUID,
         *,
-        course_topics: Mapping[UUID, frozenset[UUID]],
+        subject_sections: Mapping[UUID, frozenset[UUID]],
     ) -> bool:
-        curriculum_ids = domain.get_selectable_curriculum_ids(student_curriculum_id)
+        curriculum_ids = domain.get_selectable_curriculum_ids(curriculum_id)
         if not curriculum_ids:
             return False
 
         nodes_by_id, allowed_ids = await self._catalog_nodes_for_curricula(
             session, curriculum_ids
         )
-        for course_id, topic_ids in course_topics.items():
-            if not domain.is_valid_course(
+        for subject_id, section_ids in subject_sections.items():
+            subject_cat_id = domain.CatalogItemId(subject_id)
+            if not domain.is_valid_subject(
                 nodes_by_id,
-                course_id=domain.CatalogItemId(course_id),
+                subject_id=subject_cat_id,
                 allowed_ids=allowed_ids,
             ):
                 return False
 
-            for topic_id in topic_ids:
-                if not domain.is_valid_question_topic(
+            for section_id in section_ids:
+                if not domain.is_valid_subject_section(
                     nodes_by_id,
-                    course_id=domain.CatalogItemId(course_id),
-                    topic_id=domain.CatalogItemId(topic_id),
+                    subject_id=subject_cat_id,
+                    section_id=domain.CatalogItemId(section_id),
                     allowed_ids=allowed_ids,
                 ):
                     return False

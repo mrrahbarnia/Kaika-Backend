@@ -1,14 +1,32 @@
 from enum import StrEnum, auto
 from typing import NewType, TypedDict
 from uuid import UUID
+from zoneinfo import ZoneInfo
+
+TEHRAN_TIMEZONE = "Asia/Tehran"
+TEHRAN = ZoneInfo(TEHRAN_TIMEZONE)
 
 ExamAnalysisId = NewType("ExamAnalysisId", UUID)
 SubjectResultId = NewType("SubjectResultId", UUID)
 QuestionAnalysisId = NewType("QuestionAnalysisId", UUID)
 UserId = NewType("UserId", UUID)
+CurriculumId = NewType("CurriculumId", UUID)
 SubjectId = NewType("SubjectId", UUID)
-TopicId = NewType("TopicId", UUID)
-PeriodWindowId = NewType("PeriodWindowId", UUID)
+SectionId = NewType("SectionId", UUID)
+ExamSeasonId = NewType("ExamSeasonId", UUID)
+ScheduledExamId = NewType("ScheduledExamId", UUID)
+ScheduledExamSubjectId = NewType("ScheduledExamSubjectId", UUID)
+ScheduledExamSubjectSectionId = NewType("ScheduledExamSubjectSectionId", UUID)
+
+
+class ExamSeasonKind(StrEnum):
+    ACADEMIC_YEAR = auto()
+    SUMMER = auto()
+
+
+class ExamProvider(StrEnum):
+    MAZE = auto()
+    GHALAMCHI = auto()
 
 
 class ExamAnalysisStatus(StrEnum):
@@ -116,9 +134,9 @@ class SubjectReportDict(TypedDict):
     questions_requiring_analysis: int
     reason_distribution: dict[QuestionReason, int]
     category_distribution: dict[str, int]
-    topic_distribution: dict[str, int]
+    section_distribution: dict[str, int]
     most_frequent_reason: str | None
-    most_frequent_topic_id: str | None
+    most_frequent_section_id: str | None
 
 
 class ExamReportSummaryDict(TypedDict):
@@ -132,9 +150,10 @@ class ExamReportSummaryDict(TypedDict):
 
 
 class ExamReportDataDict(TypedDict):
+    provider: str
     title: str
     summary: ExamReportSummaryDict
     subjects: list[SubjectReportDict]
     reason_distribution: dict[QuestionReason, int]
     category_distribution: dict[str, int]
-    topic_distribution: dict[str, int]
+    section_distribution: dict[str, int]

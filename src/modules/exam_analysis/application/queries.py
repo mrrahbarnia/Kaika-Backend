@@ -1,14 +1,13 @@
 import base64
 import binascii
-from collections.abc import Mapping
 from datetime import UTC, date, datetime
-from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.modules.counselor_relations.application import CounselorAssignmentLookup
 from src.modules.events import OutboxWriter
+from src.modules.identity.application import StudentCurriculumLookup
 
 from .. import domain
 from ..infra import ExamAnalysisRepo
@@ -20,6 +19,7 @@ from ..infra.repository import (
 from . import errors
 from .models import (
     ActorContext,
+    AvailableScheduledExamView,
     CounselorExamAnalysisSummaryView,
     CursorPage,
     ExamAnalysisDetailView,
@@ -31,21 +31,26 @@ from .models import (
     ExamComparisonSeriesView,
     ExamComparisonView,
     ExamDateRange,
+    ExamSeasonView,
+    ScheduledExamDetailView,
+    ScheduledExamSummaryView,
     StudentExamAnalysisStatus,
     StudentUnreadExamAnalysisStatusView,
     SubjectQuestionDetailView,
     SubjectQuestionView,
     to_exam_analysis_detail_view,
+    to_exam_season_view,
+    to_scheduled_exam_detail_view,
     to_student_exam_analysis_status,
 )
 
 
-def _encode_cursor(exam_date: date, identifier: domain.ExamAnalysisId) -> str:
+def _encode_analysis_cursor(exam_date: date, identifier: domain.ExamAnalysisId) -> str:
     raw = f"{exam_date.isoformat()}|{identifier}".encode()
     return base64.urlsafe_b64encode(raw).decode()
 
 
-def _decode_cursor(
+def _decode_analysis_cursor(
     value: str | None,
 ) -> tuple[date, domain.ExamAnalysisId] | None:
     if value is None:
@@ -60,39 +65,42 @@ def _decode_cursor(
     return exam_date, identifier
 
 
-def _subject_percentages(
-    report_data: Mapping[str, Any],
-) -> dict[domain.SubjectId, float]:
-    raw_subjects: object = report_data.get("subjects")
-    if not isinstance(raw_subjects, list):
-        raise errors.ExamAnalysisReportNotFound(
-            "completed exam analysis report data is invalid"
-        )
+def _encode_scheduled_exam_cursor(
+    exam_date: date, identifier: domain.ScheduledExamId
+) -> str:
+    raw = f"{exam_date.isoformat()}|{identifier}".encode()
+    return base64.urlsafe_b64encode(raw).decode()
 
+
+def _decode_scheduled_exam_cursor(
+    value: str | None,
+) -> tuple[date, domain.ScheduledExamId] | None:
+    if value is None:
+        return None
+    try:
+        raw = base64.urlsafe_b64decode(value.encode()).decode()
+        date_text, identifier_text = raw.split("|", maxsplit=1)
+        exam_date = date.fromisoformat(date_text)
+        identifier = domain.ScheduledExamId(UUID(identifier_text))
+    except (binascii.Error, ValueError, UnicodeDecodeError) as error:
+        raise ValueError("invalid scheduled exam pagination cursor") from error
+    return exam_date, identifier
+
+
+def _subject_percentages(
+    report_data: domain.ExamReportDataDict,
+) -> dict[domain.SubjectId, float]:
     percentages: dict[domain.SubjectId, float] = {}
-    for raw_subject in cast(list[object], raw_subjects):
-        if not isinstance(raw_subject, dict):
-            raise errors.ExamAnalysisReportNotFound(
-                "completed exam analysis report data is invalid"
-            )
-        subject_data: dict[str, object] = cast(dict[str, object], raw_subject)
-        raw_subject_id = subject_data.get("subject_id")
-        raw_percentage = subject_data.get("percentage")
-        if (
-            not isinstance(raw_subject_id, str)
-            or isinstance(raw_percentage, bool)
-            or not isinstance(raw_percentage, int | float)
-        ):
-            raise errors.ExamAnalysisReportNotFound(
-                "completed exam analysis report data is invalid"
-            )
+    for subject in report_data["subjects"]:
         try:
-            subject_id = domain.SubjectId(UUID(raw_subject_id))
-        except ValueError as error:
+            subject_id = domain.SubjectId(UUID(subject["subject_id"]))
+        except (KeyError, TypeError, ValueError) as error:
             raise errors.ExamAnalysisReportNotFound(
                 "completed exam analysis report data is invalid"
             ) from error
-        percentages[subject_id] = float(raw_percentage)
+
+        percentages[subject_id] = float(subject["percentage"])
+
     return percentages
 
 
@@ -103,12 +111,165 @@ class ExamAnalysisQueryService:
         session_maker: async_sessionmaker[AsyncSession],
         repo: ExamAnalysisRepo,
         counselor_lookup: CounselorAssignmentLookup,
+        student_curriculum_lookup: StudentCurriculumLookup,
         outbox_writer: OutboxWriter,
     ) -> None:
         self._session_maker = session_maker
         self._repo = repo
         self._counselor_lookup = counselor_lookup
+        self._student_curriculum_lookup = student_curriculum_lookup
         self._outbox_writer = outbox_writer
+
+    # ============================== Exam Season Reads ==============================
+
+    async def list_exam_seasons(
+        self,
+        actor: ActorContext,
+    ) -> tuple[ExamSeasonView, ...]:
+        if not actor.is_platform_admin:
+            raise errors.ExamAnalysisAccessDenied("administrator privileges required")
+
+        async with self._session_maker() as session:
+            seasons = await self._repo.list_exam_seasons(session)
+
+        return tuple(to_exam_season_view(season) for season in seasons)
+
+    # ============================== Scheduled Exam Reads ==============================
+
+    async def list_available_scheduled_exams(
+        self,
+        actor: ActorContext,
+        *,
+        provider: domain.ExamProvider,
+    ) -> tuple[AvailableScheduledExamView, ...]:
+        if not actor.is_student:
+            raise errors.ExamAnalysisAccessDenied(
+                "only students can list available scheduled exams"
+            )
+
+        today = domain.tehran_today(datetime.now(UTC))
+
+        async with self._session_maker() as session:
+            curriculum_id = (
+                await self._student_curriculum_lookup.get_active_student_curriculum_id(
+                    session, actor.user_id
+                )
+            )
+            if curriculum_id is None:
+                raise errors.ExamAnalysisCatalogItemNotFound(
+                    "student has no active curriculum"
+                )
+
+            records = await self._repo.list_available_scheduled_exams(
+                session,
+                student_id=actor.user_id,
+                curriculum_id=domain.CurriculumId(curriculum_id),
+                provider=provider,
+                today=today,
+            )
+
+        return tuple(
+            AvailableScheduledExamView(
+                id=record.id,
+                provider=record.provider,
+                exam_season_id=record.exam_season_id,
+                exam_season_title=domain.format_exam_season_title(
+                    record.season_kind, record.season_jalali_year
+                ),
+                exam_date=record.exam_date,
+                title=domain.format_exam_title(record.provider, record.exam_date),
+            )
+            for record in records
+        )
+
+    async def get_scheduled_exam(
+        self,
+        actor: ActorContext,
+        scheduled_exam_id: domain.ScheduledExamId,
+    ) -> ScheduledExamDetailView:
+        async with self._session_maker() as session:
+            record = await self._repo.get_scheduled_exam_with_season(
+                session, scheduled_exam_id
+            )
+            if record is None:
+                raise errors.ScheduledExamNotFound(
+                    f"scheduled exam {scheduled_exam_id} not found"
+                )
+
+            scheduled_exam = record.scheduled_exam
+            if actor.is_student and not (actor.is_platform_admin or actor.is_counselor):
+                curriculum_id = await self._student_curriculum_lookup.get_active_student_curriculum_id(
+                    session, actor.user_id
+                )
+                same_curriculum = curriculum_id is not None and (
+                    scheduled_exam.curriculum_id == domain.CurriculumId(curriculum_id)
+                )
+                if not same_curriculum:
+                    has_existing = (
+                        await self._repo.student_has_analysis_for_scheduled_exam(
+                            session, actor.user_id, scheduled_exam.id
+                        )
+                    )
+                    if not has_existing:
+                        raise errors.ExamAnalysisAccessDenied(
+                            "access denied to scheduled exam"
+                        )
+
+        return to_scheduled_exam_detail_view(scheduled_exam, record.season)
+
+    async def list_scheduled_exams(
+        self,
+        actor: ActorContext,
+        *,
+        provider: domain.ExamProvider | None = None,
+        curriculum_id: domain.CurriculumId | None = None,
+        exam_season_id: domain.ExamSeasonId | None = None,
+        cursor: str | None = None,
+        limit: int = 20,
+    ) -> CursorPage[ScheduledExamSummaryView]:
+        if not actor.is_platform_admin:
+            raise errors.ExamAnalysisAccessDenied("administrator privileges required")
+
+        if not 1 <= limit <= 100:
+            raise ValueError("limit must be between 1 and 100")
+
+        decoded_cursor = _decode_scheduled_exam_cursor(cursor)
+
+        async with self._session_maker() as session:
+            records = await self._repo.list_scheduled_exams(
+                session,
+                provider=provider,
+                curriculum_id=curriculum_id,
+                exam_season_id=exam_season_id,
+                cursor=decoded_cursor,
+                limit=limit + 1,
+            )
+
+        visible = records[:limit]
+        items = tuple(
+            ScheduledExamSummaryView(
+                id=record.id,
+                provider=record.provider,
+                curriculum_id=record.curriculum_id,
+                exam_season_id=record.exam_season_id,
+                exam_season_title=domain.format_exam_season_title(
+                    record.season_kind, record.season_jalali_year
+                ),
+                exam_date=record.exam_date,
+                title=domain.format_exam_title(record.provider, record.exam_date),
+                created_at=record.created_at,
+                updated_at=record.updated_at,
+            )
+            for record in visible
+        )
+        next_cursor = (
+            _encode_scheduled_exam_cursor(items[-1].exam_date, items[-1].id)
+            if len(records) > limit
+            else None
+        )
+        return CursorPage(items=items, next_cursor=next_cursor)
+
+    # ============================== Exam Analysis Reads ==============================
 
     async def query_unread_statuses(
         self,
@@ -191,7 +352,7 @@ class ExamAnalysisQueryService:
             periods=periods,
             limit=limit,
         )
-        decoded_cursor = _decode_cursor(cursor)
+        decoded_cursor = _decode_analysis_cursor(cursor)
         async with self._session_maker() as session:
             assigned_at = await self._counselor_lookup.get_assigned_at(
                 session,
@@ -228,7 +389,7 @@ class ExamAnalysisQueryService:
             periods=periods,
             limit=limit,
         )
-        decoded_cursor = _decode_cursor(cursor)
+        decoded_cursor = _decode_analysis_cursor(cursor)
         async with self._session_maker() as session:
             records = await self._repo.list_summaries(
                 session,
@@ -247,11 +408,13 @@ class ExamAnalysisQueryService:
     ) -> tuple[domain.ExamAnalysisStatus, ...] | None:
         if status is None:
             return None
+
         if status is StudentExamAnalysisStatus.PROCESSING:
             return (
                 domain.ExamAnalysisStatus.PROCESSING,
                 domain.ExamAnalysisStatus.FAILED,
             )
+
         return (domain.ExamAnalysisStatus(status.value),)
 
     @staticmethod
@@ -302,14 +465,16 @@ class ExamAnalysisQueryService:
         items = tuple(
             ExamAnalysisSummaryView(
                 id=record.id,
-                title=record.title,
+                scheduled_exam_id=record.scheduled_exam_id,
+                provider=record.provider,
+                title=domain.format_exam_title(record.provider, record.exam_date),
                 status=to_student_exam_analysis_status(record.status),
                 exam_date=record.exam_date,
             )
             for record in visible
         )
         next_cursor = (
-            _encode_cursor(items[-1].exam_date, items[-1].id)
+            _encode_analysis_cursor(items[-1].exam_date, items[-1].id)
             if len(records) > limit
             else None
         )
@@ -325,7 +490,9 @@ class ExamAnalysisQueryService:
         items = tuple(
             CounselorExamAnalysisSummaryView(
                 id=record.id,
-                title=record.title,
+                scheduled_exam_id=record.scheduled_exam_id,
+                provider=record.provider,
+                title=domain.format_exam_title(record.provider, record.exam_date),
                 status=to_student_exam_analysis_status(record.status),
                 exam_date=record.exam_date,
                 read_status=record.read_status,
@@ -333,7 +500,7 @@ class ExamAnalysisQueryService:
             for record in visible
         )
         next_cursor = (
-            _encode_cursor(items[-1].exam_date, items[-1].id)
+            _encode_analysis_cursor(items[-1].exam_date, items[-1].id)
             if len(records) > limit
             else None
         )
@@ -400,7 +567,7 @@ class ExamAnalysisQueryService:
                 SubjectQuestionView(
                     id=question.id,
                     question_number=question.question_number,
-                    topic_id=question.topic_id,
+                    section_id=question.section_id,
                     response_status=question.response_status,
                     reason=question.reason,
                     solution_understanding=question.solution_understanding,
@@ -431,7 +598,6 @@ class ExamAnalysisQueryService:
                 session, exam_analysis_id
             )
             if projection is None:
-                # Distinguish between non-existent analysis and incomplete analysis
                 if not await self._repo.exists_by_id(session, exam_analysis_id):
                     raise errors.ExamAnalysisNotFound(
                         f"exam analysis {exam_analysis_id} not found"
@@ -475,6 +641,8 @@ class ExamAnalysisQueryService:
             return ExamAnalysisReportView(
                 exam_analysis_id=projection.exam_analysis_id,
                 student_id=projection.student_id,
+                scheduled_exam_id=projection.scheduled_exam_id,
+                provider=projection.provider,
                 exam_date=projection.exam_date,
                 report_data=projection.report_data,
                 created_at=projection.created_at,
@@ -509,6 +677,7 @@ class ExamAnalysisQueryService:
                     raise errors.ExamAnalysisReportNotFound(
                         "one or more completed exam analysis reports were not found"
                     )
+
                 percentages = (
                     _subject_percentages(record.report_data)
                     if record.report_data is not None
@@ -549,7 +718,9 @@ class ExamAnalysisQueryService:
                 raise errors.ExamAnalysisAccessDenied(
                     "students can compare only their own exam analyses"
                 )
+
             return
+
         if actor.is_counselor or actor.is_platform_admin:
             if not await self._counselor_lookup.is_assigned(
                 session,
@@ -559,7 +730,9 @@ class ExamAnalysisQueryService:
                 raise errors.ExamAnalysisAccessDenied(
                     "counselor is not assigned to this student"
                 )
+
             return
+
         raise errors.ExamAnalysisAccessDenied(
             "a student, counselor, or administrator account is required"
         )
@@ -575,7 +748,9 @@ class ExamAnalysisQueryService:
         exams = tuple(
             ExamComparisonExamView(
                 exam_analysis_id=record.id,
-                title=record.title,
+                scheduled_exam_id=record.scheduled_exam_id,
+                provider=record.provider,
+                title=domain.format_exam_title(record.provider, record.exam_date),
                 exam_date=record.exam_date,
             )
             for record in records
@@ -598,4 +773,3 @@ class ExamAnalysisQueryService:
             exams=exams,
             series=series,
         )
-

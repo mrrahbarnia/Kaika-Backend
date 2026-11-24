@@ -6,117 +6,124 @@ Approved domain specification for the Exam Analysis bounded context.
 
 ## Responsibility and Ownership
 
-The `exam_analysis` module owns a student's **retrospective analysis of an exam** rather than the administrative definition or contents of the exam itself. Its primary responsibilities include:
-
-1. Lifecycle management of resumable exam analysis drafts.
-2. Incremental recording of subject-level results and detailed question-level error analyses.
-3. Strict enforcement of single active draft per student and draft-only updates and deletion by the student creator.
-4. Replaceable domain scoring policies (including negative marking).
-5. Generation of deterministic whole-exam and subject-level error/topic distribution reports upon completion.
-6. Maintenance of an optimized, atomic completed report read projection (`exam_analysis_reports`).
-7. Publishing thin transactional Outbox events upon completion
-   (`ExamAnalysisCompleted`) and the first counselor report read
-   (`ExamAnalysisReadByCounselor`). Completed analysis content is immutable.
-8. Dynamic period windows and quota enforcement managed by platform administrators.
+The `exam_analysis` module owns:
+1. Platform-administrator management of exam seasons (`ExamSeason`, e.g., `سال تحصیلی ۱۴۰۵-۱۴۰۶` and `تابستان ۱۴۰۶`) with a database-enforced single active season (`is_active`) and yearly/seasonal national mock exam schedules (`ScheduledExam`) for **Maze (`ماز`)** and **Ghalamchi (`قلم‌چی`)**, scoped by `(provider, curriculum_id, exam_date)`, defining each exam's fixed subjects, fixed `total_questions` per subject, booklet `display_order`, and allowed Learning Directory `SECTION`s.
+2. Student discovery of eligible scheduled exam dates (automatically scoped to the currently active `ExamSeason`, filtered by selected provider, the student's active curriculum, `exam_date <= today` in `Asia/Tehran`, and excluding exams the student already started or completed) and scheduled exam details (subjects, `total_questions`, and allowed sections).
+3. Lifecycle management of resumable exam analysis drafts bound to a specific `ScheduledExam`.
+4. Strict enforcement of single active draft per student (`uq_exam_analyses_student_draft`), at most one analysis per `(student_id, scheduled_exam_id)` (`uq_exam_analyses_student_scheduled_exam`), and creator-only draft updates and deletion.
+5. Replaceable domain scoring policies (including negative marking).
+6. Generation of deterministic whole-exam and subject-level error/section distribution reports upon completion.
+7. Maintenance of a normalized, atomic completed report read projection (`exam_analysis_reports`).
+8. Publishing transactional Outbox events upon completion (`ExamAnalysisCompleted`) and counselor read state tracking (`counselor_read_at`). Completed analysis content is immutable.
 
 ## Domain Model and Terminology
+
+### Aggregate Root: `ExamSeason`
+
+- `id`: Unique domain identifier (`ExamSeasonId`).
+- `kind`: Season kind (`ExamSeasonKind`: `ACADEMIC_YEAR` or `SUMMER`).
+- `jalali_year`: Jalali year (`SMALLINT`, `1400 <= jalali_year <= 1500`).
+- `title`: Derived deterministically in the domain from `(kind, jalali_year)` (e.g., `"سال تحصیلی ۱۴۰۵-۱۴۰۶"` for `ACADEMIC_YEAR` + `1405`, `"تابستان ۱۴۰۶"` for `SUMMER` + `1406`); not stored redundantly in PostgreSQL.
+- `is_active`: Boolean flag controlling which season is currently visible and selectable for student exam analyses.
+- `created_at` / `updated_at`: UTC tracking timestamps.
+- **Uniqueness**: Unique `(kind, jalali_year)` (`uq_exam_seasons_kind_jalali_year`).
+- **Single Active Season**: At most one row may have `is_active = TRUE`, enforced by a PostgreSQL partial unique index (`uq_exam_seasons_single_active`). Switching active seasons is performed atomically via `activate`, never leaving readers observing zero active seasons.
+- **Deletion**: Only inactive seasons with no referencing `ScheduledExam` rows (`ON DELETE RESTRICT`) may be deleted.
+
+### Aggregate Root: `ScheduledExam`
+
+- `id`: Unique domain identifier (`ScheduledExamId`).
+- `provider`: Exam provider (`ExamProvider`: `MAZE` or `GHALAMCHI`).
+- `curriculum_id`: Reference to a selectable Learning Directory curriculum (`CurriculumId`, combining grade and academic track).
+- `exam_season_id`: Foreign key to `exam_seasons.id` (`ExamSeasonId`, `ON DELETE RESTRICT`).
+- `exam_date`: Calendar date of the exam.
+- `title`: Derived deterministically in the domain from `(provider, exam_date)` in the Jalali calendar (e.g., `"ماز ۱۷ مهر"`, `"قلم‌چی ۱۹ مهر"`); not stored redundantly in PostgreSQL.
+- `subjects`: Non-empty tuple of `ScheduledExamSubject` child entities with unique `subject_id` and unique non-negative `display_order`, sorted by `display_order`.
+- `created_at` / `updated_at`: UTC tracking timestamps.
+- **Uniqueness**: Unique `(provider, curriculum_id, exam_date)` enforced in PostgreSQL (`uq_scheduled_exams_provider_curriculum_date`).
+- **Immutability**: Admins may create scheduled exams for any date (allowing mid-year schedule loading), but may update or delete a scheduled exam only when `exam_date > today` (`Asia/Tehran`) **and** no student `ExamAnalysis` references it (backed by `ON DELETE RESTRICT` foreign keys).
+
+#### Child Entity: `ScheduledExamSubject`
+
+- `id`: Unique identifier (`ScheduledExamSubjectId`).
+- `scheduled_exam_id`: Owning `ScheduledExamId`.
+- `subject_id`: Logical reference to an active Learning Directory `SUBJECT` (`SubjectId`) reachable in the exam's selectable curricula.
+- `total_questions`: Fixed positive integer (`total_questions > 0`).
+- `display_order`: Non-negative integer ordering subjects as they appear in the exam booklet.
+- `sections`: Non-empty tuple of `ScheduledExamSubjectSection` items with unique `section_id`s.
+
+#### Child Entity: `ScheduledExamSubjectSection`
+
+- `id`: Unique identifier (`ScheduledExamSubjectSectionId`).
+- `scheduled_exam_subject_id`: Owning `ScheduledExamSubjectId`.
+- `section_id`: Logical reference to an active Learning Directory `SECTION` (`SectionId`) belonging to the parent `subject_id` and eligible for the exam's curriculum (Grades 10–11 own grade only; Grade 12 Grades 10–12 in the same track).
 
 ### Aggregate Root: `ExamAnalysis`
 
 - `id`: Unique domain identifier (`ExamAnalysisId`).
 - `student_id`: Owning student user identifier (`UserId`).
-- `title`: Non-empty, trimmed title (e.g., "آزمون آزمایشی ۳ مهر").
-- `exam_date`: Date the exam was taken. Must not be in the future (relative to UTC).
+- `scheduled_exam_id`: Reference to the owning `ScheduledExamId` (`ON DELETE RESTRICT`).
+- `provider` / `exam_date` / derived `title`: Hydrated from `scheduled_exams` (never duplicated on `exam_analyses`).
 - `status`: Lifecycle state (`DRAFT`, `PROCESSING`, `COMPLETED`, or `FAILED`).
 - `version`: Monotonically increasing aggregate revision used for optimistic concurrency control.
 - `completed_at`: UTC timestamp of completion; `None` while not completed.
-- `counselor_read_at`: UTC timestamp of the first successful report read by an
-  assigned counselor or administrator; `None` until that read occurs.
+- `counselor_read_at`: UTC timestamp of the first successful report read by an assigned counselor or administrator; `None` until that read occurs.
 - `created_at` / `updated_at`: UTC tracking timestamps.
 - `subjects`: Map of `SubjectId` to `SubjectResult` child entities.
-
-### Entity: `PeriodWindow`
-
-- `id`: Unique domain identifier (`PeriodWindowId`).
-- `start_date`: Start date of the period window (inclusive).
-- `end_date`: End date of the period window (inclusive, `start_date <= end_date`).
-- `max_exams`: Maximum number of exams a student may create in this window (`max_exams > 0`).
-- `created_at` / `updated_at`: UTC tracking timestamps.
-- Invariants: Period windows must not overlap with existing windows (`start_date <= other.end_date AND end_date >= other.start_date`).
 
 ### Child Entity: `SubjectResult`
 
 - `id`: Unique identifier (`SubjectResultId`).
 - `exam_analysis_id`: Owning aggregate identifier.
-- `subject_id`: Reference to an active Learning Directory `COURSE` item relevant
-  to the student's selectable curricula (respecting the Grade 12 retrospective study rule,
-  which permits Grade 12 students to select courses across Grades 10, 11, and 12 in their track).
-- `total_questions`: Total questions in this subject (`total_questions > 0`).
-- `correct`: Confidently correct count (`>= 0`).
+- `scheduled_exam_subject_id`: Reference to `ScheduledExamSubjectId` (`ON DELETE RESTRICT`), resolving `subject_id`.
+- `subject_id`: Resolved `SubjectId` from `scheduled_exam_subjects`.
+- `total_questions`: Fixed from `ScheduledExamSubject.total_questions` (persisted on `exam_subject_results` to keep PostgreSQL's `correct + wrong + unanswered = total_questions` CHECK constraint enforced).
+- `correct`: Confidently correct + uncertain correct total (`>= 0`).
 - `wrong`: Incorrect answer count (`>= 0`).
 - `unanswered`: Omitted question count (`>= 0`).
-- `uncertain_correct`: Sub-count of correct questions where the student was unsure (`0 <= uncertain_correct <= correct`).
+- `uncertain_correct`: Sub-count of `correct` questions where the student was unsure (`0 <= uncertain_correct <= correct`).
 - Invariant: `correct + wrong + unanswered == total_questions`.
 
 ### Child Entity: `QuestionAnalysis`
 
 - `id`: Unique identifier (`QuestionAnalysisId`).
 - `exam_subject_result_id`: Owning subject result identifier.
+- `scheduled_exam_subject_section_id`: Reference to `ScheduledExamSubjectSectionId` (`ON DELETE RESTRICT`), resolving `section_id`.
+- `section_id`: Resolved `SectionId` from `scheduled_exam_subject_sections`, strictly restricted to the sections configured for this scheduled exam subject.
 - `question_number`: 1-based index (`1 <= question_number <= total_questions`). Unique per subject.
-- `topic_id`: Reference to an active, curriculum-relevant Learning Directory
-  `SECTION` item whose ancestor course strictly matches `SubjectResult.subject_id`.
 - `response_status`: One of `WRONG`, `UNANSWERED`, `CORRECT_UNCERTAIN`. Confidently correct questions are not analyzed.
 - `reason`: Specific error cause categorized under `KNOWLEDGE`, `SKILL`, or `PHYSICAL_PSYCHOLOGICAL_ENVIRONMENTAL`.
 - `solution_understanding`: Post-review comprehension state (`SELF_UNDERSTOOD`, `UNDERSTOOD_WITH_SOLUTION`, `STILL_NOT_UNDERSTOOD`).
 
 ## Lifecycle and Invariants
 
-### 1. DRAFT State
+### 1. Scheduled Exam Eligibility & Quota
+- A student may create a draft only for a `ScheduledExam` belonging to the currently active `ExamSeason` (`is_active = TRUE`), whose `curriculum_id` matches the student's active curriculum, and whose `exam_date <= today` (`Asia/Tehran`).
+- **One Analysis Per Scheduled Exam**: Enforced by `UNIQUE (student_id, scheduled_exam_id)` (`uq_exam_analyses_student_scheduled_exam`). Deleting a draft releases that scheduled exam so the student may start it again; once completed, it cannot be retaken.
+- **Single Active Draft**: A student can have at most one active `DRAFT` at any given time (`uq_exam_analyses_student_draft`).
+- Draft headers are bound to their `ScheduledExam` and cannot be mutated (no `PATCH /v1/exam-analyses/{id}`).
+
+### 2. DRAFT State
 - Allows partial entries so students can leave and resume analysis.
-- Every subject and question-topic mutation is validated against the actor's current
-  curriculum. Completion validates the complete draft again, so changing curriculum
-  while a draft is open can make old selections ineligible until corrected.
-- **Single Active Draft**: A student can have at most one active `DRAFT` at any given time. Creating a second draft is rejected (`ExamAnalysisDraftAlreadyExists`) and guarded at the DB level by a partial unique index (`uq_exam_analyses_student_draft`).
-- **Creator-Only Draft Operations**: Only the student creator can update header info (`PATCH /v1/exam-analyses/{id}`), upsert or delete subjects, upsert questions, or delete the draft (`DELETE /v1/exam-analyses/{id}`).
-- **Subject Deletion**: `DELETE /v1/exam-analyses/{id}/subjects/{subject_id}?version=N`
-  hard deletes an existing subject result and its question analyses from a draft.
-  It requires the current aggregate version, increments that version on success,
-  and permits deleting the final subject because drafts may be incomplete.
-- **Draft Deletion**: Hard deletes the draft exam row and child records, releasing the quota slot and draft lock.
-- Maximum count invariants:
+- **Subset Participation**: Students may analyze any non-empty subset (`>= 1`) of the scheduled exam's configured subjects, while strictly restricting chosen subjects and question sections to that scheduled exam's configured subjects and sections.
+- **Derived `total_questions`**: `PUT /v1/exam-analyses/{id}/subjects/{subject_id}` derives `total_questions` from `scheduled_exam_subjects`; students submit only `correct`, `wrong`, `unanswered`, `uncertain_correct`, and `version`.
+- **Creator-Only Draft Operations**: Only the student creator can upsert/delete subjects, batch-upsert questions, complete, or delete the draft.
+- **Subject Deletion**: `DELETE /v1/exam-analyses/{id}/subjects/{subject_id}?version=N` hard-deletes a subject result and its question analyses from a draft, incrementing the version.
+- **Draft Deletion**: Hard-deletes the draft row and child records, releasing both the active-draft lock and the `(student_id, scheduled_exam_id)` slot.
+- Draft maximum count invariants:
   - `count(WRONG questions) <= SubjectResult.wrong`
   - `count(UNANSWERED questions) <= SubjectResult.unanswered`
   - `count(CORRECT_UNCERTAIN questions) <= SubjectResult.uncertain_correct`
 
-### 2. Period Quota Enforcement
-- Admin users create and delete period windows (`POST/GET/DELETE /v1/exam-analyses/windows`).
-- Windows must be strictly non-overlapping.
-- When creating a draft or updating `exam_date`, the system finds the window where `window.start_date <= exam_date <= window.end_date`.
-- If no window covers `exam_date`, creation/update is rejected (`ExamAnalysisWindowNotFound`).
-- If total exams taken by the student within `[window.start_date, window.end_date]` has reached `window.max_exams`, the request is rejected (`ExamAnalysisQuotaExceeded`).
-
-### 3. PROCESSING State
-- Aggregate is undergoing background data aggregation and report generation (e.g., external LLM calls).
-- State mutations are locked during processing.
-
-### 4. COMPLETED State (Content Immutable)
-- Represents a verified, complete dataset with an active report projection.
+### 3. COMPLETED State (Content Immutable)
 - Completion requires:
-  - At least one subject result.
-  - Strict equality for every subject:
+  - At least one subject result (`>= 1` subject from the scheduled exam).
+  - Strict equality for every recorded subject:
     - `count(WRONG questions) == SubjectResult.wrong`
     - `count(UNANSWERED questions) == SubjectResult.unanswered`
     - `count(CORRECT_UNCERTAIN questions) == SubjectResult.uncertain_correct`
   - All question numbers unique and within `1 <= question_number <= total_questions`.
-- **Content immutability**: Once completed, exam content cannot be updated or deleted
-  (`ExamAnalysisCannotBeModified`). The sole permitted state transition is setting
-  `counselor_read_at` once through `mark_read_by_counselor`; it does not change the
-  aggregate version or ordinary `updated_at`.
-
-### 5. FAILED State
-- Background report generation or external processing encountered a failure.
-- Failure details are preserved in the event delivery records.
-- Allows retry of processing or reverting back to DRAFT for corrections.
+- **Content immutability**: Once completed, exam content cannot be updated or deleted (`ExamAnalysisCannotBeModified`). The sole permitted state transition is setting `counselor_read_at` once on the first assigned counselor/admin report read.
 
 ## Scoring Policy
 
@@ -129,112 +136,51 @@ Scoring arithmetic is encapsulated in `NegativeMarkingScoringPolicy`:
 
 ## Read Projection (`exam_analysis_reports`)
 
-To provide ultra-fast reads without repeated joins, groupings, and scoring recalculations, completed analyses maintain a denormalized read projection:
-- `exam_analysis_id`: Primary key.
-- `student_id`: Indexed for student filtering.
-- `exam_date`: Exam date.
-- `report_data`: JSONB containing subject-level and exam-level percentage, counts, and reason/topic distributions.
+Completed analyses maintain a lean denormalized read projection joined by PK with `exam_analyses` and `scheduled_exams`:
+- `exam_analysis_id`: Primary key (`FK -> exam_analyses.id ON DELETE CASCADE`).
+- `report_data`: JSONB containing `provider`, derived `title`, exam-level `summary`, per-subject percentages/counts, and `reason_distribution`, `category_distribution`, and `section_distribution` (plus `most_frequent_reason` and `most_frequent_section_id` per subject).
+- `created_at` / `updated_at`: UTC tracking timestamps.
 
 ## Outbox and Cross-Module Integration
 
 - Events:
-  - `ExamAnalysisCompleted(exam_analysis_id=..., student_id=..., exam_title=..., exam_date=...)`: Emitted on `DRAFT -> COMPLETED`.
-  - `ExamAnalysisReadByCounselor(exam_analysis_id=...)`: Emitted only when
-    `counselor_read_at` changes from `None` on the first assigned counselor/admin
-    report read.
-- `ExamAnalysisCompleted` carries the analysis ID and the owning student ID; consuming
-  modules retrieve additional authoritative state in-process via `ExamAnalysisReader` / application query services.
-- Exam Analysis is explicitly approved to call Identity's application-owned
-  `StudentCurriculumLookup` and Learning Directory's application-owned
-  `CurriculumLookup` in the caller's transaction. It receives UUIDs and relevant
-  catalog records only, stores no cross-context foreign keys, and never reads either
-  module's tables directly.
-- Exam Analysis is explicitly approved to call CounselorRelations'
-  application-owned `CounselorAssignmentLookup` in the caller's transaction when
-  authorizing completed-report reads, completed-analysis list reads, and completed
-  exam comparisons. The owning student may list all of their analyses, read their
-  reports, and compare their completed analyses; counselors and administrators may
-  list completed analyses, read reports, or compare completed analyses only while
-  currently assigned to that student.
-- Curriculum changes do not alter completed analyses. Completed analyses and their
-  report projections remain immutable and readable without a historical curriculum
-  snapshot.
+  - `ExamAnalysisCompleted(exam_analysis_id=..., student_id=..., exam_title=..., exam_date=..., subjects=...)`: Emitted on `DRAFT -> COMPLETED`. Each subject payload carries `sections: tuple[ExamSectionReasonsPayload, ...]` keyed by `section_id`.
+  - `ExamAnalysisReadByCounselor(exam_analysis_id=...)`: Defined for first counselor report read notifications.
+- Exam Analysis is explicitly approved to call:
+  - Identity's `StudentCurriculumLookup` (to resolve the student's active curriculum when listing available scheduled exams, reading scheduled exam details, and creating a draft).
+  - Learning Directory's `CurriculumLookup` (`is_selectable` and `validate_subject_sections` when administrators create or update scheduled exams).
+  - CounselorRelations' `CounselorAssignmentLookup` (when authorizing counselor/admin reads, unread-status checks, and comparisons).
+- Stores no cross-context foreign keys and never queries another context's tables directly.
 
-## Exam Analysis List Reads
+## HTTP API
 
-- `GET /v1/exam-analyses` lists the authenticated student's analyses in
-  `(exam_date DESC, id DESC)` order. It supports an optional lifecycle status and
-  up to 12 inclusive exam-date ranges with cursor pagination. Ranges are supplied
-  by repeating `period=YYYY-MM-DD,YYYY-MM-DD`; an analysis is included when its
-  exam date belongs to any supplied range.
-- Student-facing lifecycle statuses are limited to `DRAFT`, `PROCESSING`, and
-  `COMPLETED`. The internal `FAILED` state is represented as `PROCESSING` in all
-  student responses. Filtering by `PROCESSING` includes analyses whose internal
-  state is either `PROCESSING` or `FAILED`; `FAILED` is not an accepted public
-  filter value.
-- `GET /v1/exam-analyses/students/{student_id}` lists only `COMPLETED` analyses for
-  a student currently assigned to the calling counselor or administrator. It
-  supports the same repeated date ranges and cursor pagination but no
-  caller-selected lifecycle status. It supports an optional `read_filter` query
-  parameter accepting `all`, `read`, `unread`, or `unassigned` (defaulting to `all`).
-  When omitted or set to `all`, completed exams across all read statuses are returned.
-- Student list items contain only the analysis ID, title, lifecycle status, and exam
-  date. Assigned-student list items also contain `read_status`, which reports
-  `READ` (report retrieved by an assigned counselor), `UNREAD` (completed during
-  the calling counselor's assignment and unread), or `UNASSIGNED` (completed prior to
-  the calling counselor's assignment and unread).
+### Admin Exam Season Endpoints
+- `POST /v1/exam-analyses/admin/exam-seasons` (`201`): Create an exam season (`kind`, `jalali_year`, optional `is_active`; when `true`, atomically deactivates any previously active season).
+- `GET /v1/exam-analyses/admin/exam-seasons` (`200`): List all exam seasons ordered by `is_active DESC, jalali_year DESC, kind ASC`.
+- `POST /v1/exam-analyses/admin/exam-seasons/{exam_season_id}/activate` (`200`): Atomically activate the target exam season.
+- `DELETE /v1/exam-analyses/admin/exam-seasons/{exam_season_id}` (`200`): Delete an inactive, unreferenced exam season.
 
-## Counselor Report Read State
+### Admin Scheduled Exam Endpoints
+- `POST /v1/exam-analyses/admin/scheduled-exams` (`201`): Create a scheduled exam bound to an `exam_season_id` with its subjects, fixed `total_questions`, `display_order`, and allowed `section_ids`.
+- `GET /v1/exam-analyses/admin/scheduled-exams` (`200`): Cursor-paginated list of scheduled exams with optional `provider`, `curriculum_id`, and `exam_season_id` filters.
+- `PUT /v1/exam-analyses/admin/scheduled-exams/{scheduled_exam_id}` (`200`): Replace a strictly future (`exam_date > today`), unreferenced scheduled exam.
+- `DELETE /v1/exam-analyses/admin/scheduled-exams/{scheduled_exam_id}` (`200`): Delete a strictly future (`exam_date > today`), unreferenced scheduled exam.
 
-- `counselor_read_at` is a one-way, nullable aggregate timestamp. Completed exam
-  content remains immutable, while this domain-owned interaction state may change
-  once from `None` to the UTC time of the first successful report read by the
-  currently assigned counselor or administrator.
-- The first transition records `ExamAnalysisReadByCounselor` with only the analysis
-  ID and persists it through the transactional Outbox. Student reads, denied reads,
-  failed reads, and later counselor reads do not change the timestamp or emit the
-  event.
-- Read state remains set after counselor reassignment. When a newly assigned counselor
-  views completed exams, unread exams completed prior to their assignment timestamp
-  (`completed_at < assigned_at`) are reported with `read_status: UNASSIGNED`. Reading
-  an `UNASSIGNED` exam report sets `counselor_read_at` and transitions it to `READ`.
-  Filtering by counselor read status is supported via `read_filter` (`all`, `read`,
-  `unread`, `unassigned`) on the student list endpoint. Notification consumption of the event
-  is outside the current scope.
-- `POST /v1/exam-analyses/students/unread-status/query` accepts 1–100 unique
-  student IDs and returns one ordered boolean status per submitted ID. A status is
-  true when that student has at least one `COMPLETED` analysis whose
-  `counselor_read_at` is null and which was completed during the calling counselor's
-  assignment (`completed_at >= assigned_at`). Draft, processing, failed, and pre-assignment
-  analyses do not count toward this unread status.
-  The batch read never marks reports read or emits events. Every requested student
-  must currently be assigned to the counselor or administrator caller, otherwise
-  the entire request is forbidden.
+### Scheduled Exam Discovery Endpoints
+- `GET /v1/exam-analyses/scheduled-exams?provider=maze|ghalamchi` (`200`): Student dropdown endpoint returning lightweight available scheduled exams (`id`, `provider`, `exam_season_id`, `exam_season_title`, `exam_date`, `title`) from the currently active `ExamSeason` for the student's active curriculum where `exam_date <= today` (`Asia/Tehran`) and the student has no existing analysis.
+- `GET /v1/exam-analyses/scheduled-exams/{scheduled_exam_id}` (`200`): Full scheduled exam detail including subjects, fixed `total_questions`, `display_order`, and allowed `section_ids` (accessible by admins, counselors, and students for their curriculum or existing analyses).
 
-## Subject Question Detail Reads
-
-- `GET /v1/exam-analyses/{exam_analysis_id}/subjects/{subject_id}` returns one
-  subject result and its question analyses ordered by question number without
-  loading unrelated subjects.
-- The owning student may read this detail while the analysis is `DRAFT`,
-  `PROCESSING`, `COMPLETED`, or `FAILED`.
-- A counselor or administrator may read it only when the analysis is `COMPLETED`
-  and they are currently assigned to the owning student.
-- A staff subject-detail read does not set `counselor_read_at` and does not emit
-  `ExamAnalysisReadByCounselor`; only the completed-report endpoint has that
-  interaction side effect.
-
-## Completed Exam Comparisons
-
-- `POST /v1/exam-analyses/comparison` compares between two and five distinct
-  completed analyses belonging to one student.
-- The caller selects at least two distinct subjects. Every selected subject must
-  be present in every selected analysis; subjects outside that intersection are
-  rejected.
-- Students may compare only their own analyses. Counselors and administrators may
-  compare analyses only for a student currently assigned to them.
-- Results are series-oriented for chart rendering. Exams are ordered by
-  `(exam_date ASC, id ASC)`, subject series preserve request order, and each point
-  contains the exam analysis ID and stored completed-report percentage.
-- The response exposes subject identifiers rather than current Learning Directory
-  display names. Clients resolve display names from their Learning Directory data.
+### Exam Analysis Endpoints
+- `POST /v1/exam-analyses` (`201`): Create a draft for `{ "scheduled_exam_id": UUID }`.
+- `GET /v1/exam-analyses` (`200`): List the authenticated student's analyses in `(exam_date DESC, id DESC)` order with optional `status`, repeated `period=YYYY-MM-DD,YYYY-MM-DD`, and cursor pagination.
+- `GET /v1/exam-analyses/students/{student_id}` (`200`): List `COMPLETED` analyses for an assigned student with `read_filter` (`all`, `read`, `unread`, `unassigned`), repeated `period`, and cursor pagination.
+- `POST /v1/exam-analyses/students/unread-status/query` (`200`): Batch query unread status for 1–100 assigned students.
+- `GET /v1/exam-analyses/{exam_analysis_id}` (`200`): Retrieve/resume own exam analysis detail.
+- `DELETE /v1/exam-analyses/{exam_analysis_id}` (`200`): Hard-delete a draft analysis.
+- `PUT /v1/exam-analyses/{exam_analysis_id}/subjects/{subject_id}` (`200`): Upsert a subject result (`correct`, `wrong`, `unanswered`, `uncertain_correct`, `version`; `total_questions` derived from `scheduled_exam_subjects`).
+- `DELETE /v1/exam-analyses/{exam_analysis_id}/subjects/{subject_id}?version=N` (`200`): Delete a subject result from a draft.
+- `GET /v1/exam-analyses/{exam_analysis_id}/subjects/{subject_id}` (`200`): Retrieve one subject result and its question analyses ordered by `question_number`.
+- `PUT /v1/exam-analyses/{exam_analysis_id}/subjects/{subject_id}/questions` (`200`): Batch upsert question analyses (`question_number`, `section_id`, `response_status`, `reason`, `solution_understanding`).
+- `POST /v1/exam-analyses/{exam_analysis_id}/complete` (`200`): Validate and complete a draft, generate `exam_analysis_reports`, and record `ExamAnalysisCompleted`.
+- `GET /v1/exam-analyses/{exam_analysis_id}/report` (`200`): Retrieve completed report projection (first assigned counselor/admin read sets `counselor_read_at`).
+- `POST /v1/exam-analyses/comparison` (`200`): Compare 2–5 distinct completed analyses of one student across `>= 2` common subjects.

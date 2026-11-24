@@ -124,7 +124,9 @@ soft-retired curricula that may still be held by existing students.
 
 Study Planning calls `validate_section_leaves` in batch when planning sessions,
 enforcing leaf-level section selections within the student's allowed curriculum tree.
-Exam Analysis calls `validate_course_topics` for batch course and topic analysis validation.
+Exam Analysis calls `validate_subject_sections` for batch subject-to-section
+validation (`SUBJECT -> COURSE -> CHAPTER -> SECTION`) within the curriculum's
+selectable courses.
 
 Learning Directory also exposes a narrow application-owned reference lookup for
 bulk active resource IDs and bulk active instructor IDs. Study Planning uses at

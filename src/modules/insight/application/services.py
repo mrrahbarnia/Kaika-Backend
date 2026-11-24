@@ -455,10 +455,10 @@ class InsightWorkerService:
                 try:
                     parent_id = domain.CatalogId(UUID(str(s["subject_id"])))
                     catalog_to_parent_course[parent_id] = parent_id
-                    for top in s.get("topics", []):
+                    for sec in s.get("sections", []):
                         try:
-                            topic_id = domain.CatalogId(UUID(str(top["topic_id"])))
-                            catalog_to_parent_course[topic_id] = parent_id
+                            section_id = domain.CatalogId(UUID(str(sec["section_id"])))
+                            catalog_to_parent_course[section_id] = parent_id
                         except (ValueError, TypeError):
                             pass
                 except (ValueError, TypeError):

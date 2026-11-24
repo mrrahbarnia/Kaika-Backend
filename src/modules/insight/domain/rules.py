@@ -1222,24 +1222,24 @@ def normalize_exam_subjects(
             if reason_key in types.ReasonsCountDict.__annotations__:
                 reasons_dict[reason_key] = v  # type: ignore[literal-required]
 
-        topics_list: list[types.CompletedExamTopicDict] = []
-        raw_topics = getattr(s, "topics", ())
-        if raw_topics:
-            for top in raw_topics:
-                top_reasons: types.ReasonsCountDict = {}
-                for tk, tv in top.reasons_count.items():
-                    top_reason_key = (
-                        tk.name if hasattr(tk, "name") else str(tk)
+        sections_list: list[types.CompletedExamSectionDict] = []
+        raw_sections = getattr(s, "sections", ())
+        if raw_sections:
+            for sec in raw_sections:
+                sec_reasons: types.ReasonsCountDict = {}
+                for sk, sv in sec.reasons_count.items():
+                    sec_reason_key = (
+                        sk.name if hasattr(sk, "name") else str(sk)
                     ).upper()
-                    if top_reason_key in types.ReasonsCountDict.__annotations__:
-                        top_reasons[top_reason_key] = tv  # type: ignore[literal-required]
-                topics_list.append(
+                    if sec_reason_key in types.ReasonsCountDict.__annotations__:
+                        sec_reasons[sec_reason_key] = sv  # type: ignore[literal-required]
+                sections_list.append(
                     {
-                        "topic_id": str(top.topic_id),
-                        "wrong_count": top.wrong_count,
-                        "unanswered_count": top.unanswered_count,
-                        "uncertain_correct_count": top.uncertain_correct_count,
-                        "reasons_count": top_reasons,
+                        "section_id": str(sec.section_id),
+                        "wrong_count": sec.wrong_count,
+                        "unanswered_count": sec.unanswered_count,
+                        "uncertain_correct_count": sec.uncertain_correct_count,
+                        "reasons_count": sec_reasons,
                     }
                 )
 
@@ -1252,7 +1252,7 @@ def normalize_exam_subjects(
                 "wrong_count": s.wrong_count,
                 "unanswered_count": s.unanswered_count,
                 "reasons_count": reasons_dict,
-                "topics": topics_list,
+                "sections": sections_list,
             }
         )
 
@@ -1291,26 +1291,26 @@ def aggregate_catalog_exam_stats(
                 stats["poor_time"] += int(rc.get("POOR_TIME_MANAGEMENT", 0))
                 stats["forgotten"] += int(rc.get("FORGOTTEN", 0))
 
-            for top in s.get("topics", []):
+            for sec in s.get("sections", []):
                 try:
-                    topic_id = types.CatalogId(UUID(str(top["topic_id"])))
+                    section_id = types.CatalogId(UUID(str(sec["section_id"])))
                 except (ValueError, TypeError):
-                    topic_id = None
+                    section_id = None
 
-                if topic_id is not None:
-                    t_stats = accum.setdefault(
-                        topic_id,
+                if section_id is not None:
+                    s_stats = accum.setdefault(
+                        section_id,
                         {"total": 0, "poor_time": 0, "forgotten": 0},
                     )
-                    t_total = (
-                        int(top.get("wrong_count", 0))
-                        + int(top.get("unanswered_count", 0))
-                        + int(top.get("uncertain_correct_count", 0))
+                    s_total = (
+                        int(sec.get("wrong_count", 0))
+                        + int(sec.get("unanswered_count", 0))
+                        + int(sec.get("uncertain_correct_count", 0))
                     )
-                    t_stats["total"] += t_total
-                    top_rc = top.get("reasons_count") or {}
-                    t_stats["poor_time"] += int(top_rc.get("POOR_TIME_MANAGEMENT", 0))
-                    t_stats["forgotten"] += int(top_rc.get("FORGOTTEN", 0))
+                    s_stats["total"] += s_total
+                    sec_rc = sec.get("reasons_count") or {}
+                    s_stats["poor_time"] += int(sec_rc.get("POOR_TIME_MANAGEMENT", 0))
+                    s_stats["forgotten"] += int(sec_rc.get("FORGOTTEN", 0))
 
     result: dict[types.CatalogId, types.AggregatedCatalogExamStats] = {}
     for cat_id, data in accum.items():
@@ -1362,10 +1362,10 @@ def evaluate_period_clinical_outcomes(
             except (ValueError, TypeError):
                 pass
 
-            for top in s.get("topics", []):
+            for sec in s.get("sections", []):
                 try:
-                    topic_id = types.CatalogId(UUID(str(top["topic_id"])))
-                    tested_dates_by_catalog.setdefault(topic_id, []).append(ex_date)
+                    section_id = types.CatalogId(UUID(str(sec["section_id"])))
+                    tested_dates_by_catalog.setdefault(section_id, []).append(ex_date)
                 except (ValueError, TypeError):
                     pass
 

@@ -7,8 +7,8 @@ from . import types
 
 
 @dataclass(frozen=True, kw_only=True)
-class ExamTopicReasonsPayload:
-    topic_id: types.TopicId
+class ExamSectionReasonsPayload:
+    section_id: types.SectionId
     wrong_count: int
     unanswered_count: int
     uncertain_correct_count: int
@@ -24,7 +24,7 @@ class ExamSubjectScorePayload:
     wrong_count: int
     unanswered_count: int
     reasons_count: dict[types.QuestionReason, int]
-    topics: tuple[ExamTopicReasonsPayload, ...] = ()
+    sections: tuple[ExamSectionReasonsPayload, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)

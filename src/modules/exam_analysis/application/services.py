@@ -1,6 +1,4 @@
-import base64
-import binascii
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -14,20 +12,26 @@ from .. import domain
 from ..infra import ExamAnalysisRepo
 from . import errors
 from .models import (
+    ActivateExamSeasonCommand,
     ActorContext,
     CompleteExamAnalysisCommand,
     CreateExamAnalysisCommand,
-    CreatePeriodWindowCommand,
-    CursorPage,
+    CreateExamSeasonCommand,
+    CreateScheduledExamCommand,
     DeleteExamAnalysisDraftCommand,
+    DeleteExamSeasonCommand,
+    DeleteScheduledExamCommand,
     DeleteSubjectResultCommand,
     ExamAnalysisDetailView,
-    PeriodWindowView,
-    UpdateExamAnalysisDraftCommand,
+    ExamSeasonView,
+    ScheduledExamDetailView,
+    ScheduledExamSubjectInput,
+    UpdateScheduledExamCommand,
     UpsertQuestionAnalysesCommand,
     UpsertSubjectResultCommand,
     to_exam_analysis_detail_view,
-    to_period_window_view,
+    to_exam_season_view,
+    to_scheduled_exam_detail_view,
 )
 
 
@@ -35,24 +39,33 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _encode_cursor(start_date: date, identifier: domain.PeriodWindowId) -> str:
-    raw = f"{start_date.isoformat()}|{identifier}".encode()
-    return base64.urlsafe_b64encode(raw).decode()
+def _build_scheduled_exam_subjects(
+    scheduled_exam_id: domain.ScheduledExamId,
+    subject_inputs: tuple[ScheduledExamSubjectInput, ...],
+) -> tuple[domain.ScheduledExamSubject, ...]:
+    built: list[domain.ScheduledExamSubject] = []
+    for item in subject_inputs:
+        scheduled_subject_id = domain.ScheduledExamSubjectId(uuid7())
+        sections = tuple(
+            domain.ScheduledExamSubjectSection(
+                id=domain.ScheduledExamSubjectSectionId(uuid7()),
+                scheduled_exam_subject_id=scheduled_subject_id,
+                section_id=section_id,
+            )
+            for section_id in item.section_ids
+        )
+        built.append(
+            domain.ScheduledExamSubject(
+                id=scheduled_subject_id,
+                scheduled_exam_id=scheduled_exam_id,
+                subject_id=item.subject_id,
+                total_questions=item.total_questions,
+                display_order=item.display_order,
+                sections=sections,
+            )
+        )
 
-
-def _decode_cursor(
-    value: str | None,
-) -> tuple[date, domain.PeriodWindowId] | None:
-    if value is None:
-        return None
-    try:
-        raw = base64.urlsafe_b64decode(value.encode()).decode()
-        date_text, identifier_text = raw.split("|", maxsplit=1)
-        start_date = date.fromisoformat(date_text)
-        identifier = domain.PeriodWindowId(UUID(identifier_text))
-    except (binascii.Error, ValueError, UnicodeDecodeError) as error:
-        raise ValueError("invalid period window pagination cursor") from error
-    return start_date, identifier
+    return tuple(built)
 
 
 class ExamAnalysisService:
@@ -71,6 +84,225 @@ class ExamAnalysisService:
         self._curriculum_lookup = curriculum_lookup
         self._student_curriculum_lookup = student_curriculum_lookup
 
+    # ============================== Admin Exam Seasons ==============================
+
+    async def create_exam_season(
+        self,
+        actor: ActorContext,
+        command: CreateExamSeasonCommand,
+    ) -> ExamSeasonView:
+        if not actor.is_platform_admin:
+            raise errors.ExamAnalysisAccessDenied("administrator privileges required")
+
+        now = _now()
+        season = domain.ExamSeason.create(
+            id=domain.ExamSeasonId(uuid7()),
+            kind=command.kind,
+            jalali_year=command.jalali_year,
+            is_active=command.is_active,
+            at=now,
+        )
+        async with self._session_maker.begin() as session:
+            await self._repo.add_exam_season(session, season)
+
+        return to_exam_season_view(season)
+
+    async def activate_exam_season(
+        self,
+        actor: ActorContext,
+        command: ActivateExamSeasonCommand,
+    ) -> ExamSeasonView:
+        if not actor.is_platform_admin:
+            raise errors.ExamAnalysisAccessDenied("administrator privileges required")
+
+        now = _now()
+        async with self._session_maker.begin() as session:
+            season = await self._repo.activate_exam_season(
+                session, command.exam_season_id, at=now
+            )
+            if season is None:
+                raise errors.ExamSeasonNotFound(
+                    f"exam season {command.exam_season_id} not found"
+                )
+
+        return to_exam_season_view(season)
+
+    async def delete_exam_season(
+        self,
+        actor: ActorContext,
+        command: DeleteExamSeasonCommand,
+    ) -> None:
+        if not actor.is_platform_admin:
+            raise errors.ExamAnalysisAccessDenied("administrator privileges required")
+
+        async with self._session_maker.begin() as session:
+            season = await self._repo.get_exam_season_by_id(
+                session, command.exam_season_id
+            )
+            if season is None:
+                raise errors.ExamSeasonNotFound(
+                    f"exam season {command.exam_season_id} not found"
+                )
+
+            season.assert_deletable()
+            deleted = await self._repo.delete_exam_season(
+                session, command.exam_season_id
+            )
+            if not deleted:
+                raise errors.ExamSeasonNotFound(
+                    f"exam season {command.exam_season_id} not found"
+                )
+
+    # ============================== Admin Scheduled Exams ==============================
+
+    async def create_scheduled_exam(
+        self,
+        actor: ActorContext,
+        command: CreateScheduledExamCommand,
+    ) -> ScheduledExamDetailView:
+        if not actor.is_platform_admin:
+            raise errors.ExamAnalysisAccessDenied("administrator privileges required")
+
+        now = _now()
+        scheduled_exam_id = domain.ScheduledExamId(uuid7())
+        subjects = _build_scheduled_exam_subjects(scheduled_exam_id, command.subjects)
+        scheduled_exam = domain.ScheduledExam.create(
+            id=scheduled_exam_id,
+            provider=command.provider,
+            curriculum_id=command.curriculum_id,
+            exam_season_id=command.exam_season_id,
+            exam_date=command.exam_date,
+            subjects=subjects,
+            at=now,
+        )
+
+        if not await self._curriculum_lookup.is_selectable(command.curriculum_id):
+            raise errors.ExamAnalysisCatalogItemNotFound(
+                f"learning directory curriculum {command.curriculum_id} is unavailable"
+            )
+
+        subject_sections: dict[UUID, frozenset[UUID]] = {
+            subject.subject_id: frozenset(sec.section_id for sec in subject.sections)
+            for subject in scheduled_exam.subjects
+        }
+        async with self._session_maker.begin() as session:
+            season = await self._repo.get_exam_season_by_id(
+                session, command.exam_season_id
+            )
+            if season is None:
+                raise errors.ExamSeasonNotFound(
+                    f"exam season {command.exam_season_id} not found"
+                )
+
+            if not await self._curriculum_lookup.validate_subject_sections(
+                session,
+                command.curriculum_id,
+                subject_sections=subject_sections,
+            ):
+                raise errors.ExamAnalysisCatalogItemNotFound(
+                    "one or more subjects or sections are invalid for the selected curriculum"
+                )
+
+            await self._repo.add_scheduled_exam(session, scheduled_exam)
+
+        return to_scheduled_exam_detail_view(scheduled_exam, season)
+
+    async def update_scheduled_exam(
+        self,
+        actor: ActorContext,
+        command: UpdateScheduledExamCommand,
+    ) -> ScheduledExamDetailView:
+        if not actor.is_platform_admin:
+            raise errors.ExamAnalysisAccessDenied("administrator privileges required")
+
+        if not await self._curriculum_lookup.is_selectable(command.curriculum_id):
+            raise errors.ExamAnalysisCatalogItemNotFound(
+                f"learning directory curriculum {command.curriculum_id} is unavailable"
+            )
+
+        async with self._session_maker.begin() as session:
+            now = _now()
+            existing = await self._repo.get_scheduled_exam_by_id(
+                session, command.scheduled_exam_id
+            )
+            if existing is None:
+                raise errors.ScheduledExamNotFound(
+                    f"scheduled exam {command.scheduled_exam_id} not found"
+                )
+
+            today = domain.tehran_today(now)
+            existing.assert_mutable(today=today)
+
+            if await self._repo.has_analyses_for_scheduled_exam(session, existing.id):
+                raise domain.ScheduledExamInUse()
+
+            season = await self._repo.get_exam_season_by_id(
+                session, command.exam_season_id
+            )
+            if season is None:
+                raise errors.ExamSeasonNotFound(
+                    f"exam season {command.exam_season_id} not found"
+                )
+
+            new_subjects = _build_scheduled_exam_subjects(existing.id, command.subjects)
+            existing.update(
+                provider=command.provider,
+                curriculum_id=command.curriculum_id,
+                exam_season_id=command.exam_season_id,
+                exam_date=command.exam_date,
+                subjects=new_subjects,
+                today=today,
+                at=now,
+            )
+
+            subject_sections: dict[UUID, frozenset[UUID]] = {
+                subject.subject_id: frozenset(
+                    sec.section_id for sec in subject.sections
+                )
+                for subject in existing.subjects
+            }
+            if not await self._curriculum_lookup.validate_subject_sections(
+                session,
+                command.curriculum_id,
+                subject_sections=subject_sections,
+            ):
+                raise errors.ExamAnalysisCatalogItemNotFound(
+                    "one or more subjects or sections are invalid for the selected curriculum"
+                )
+
+            await self._repo.update_scheduled_exam(session, existing)
+
+            return to_scheduled_exam_detail_view(existing, season)
+
+    async def delete_scheduled_exam(
+        self,
+        actor: ActorContext,
+        command: DeleteScheduledExamCommand,
+    ) -> None:
+        if not actor.is_platform_admin:
+            raise errors.ExamAnalysisAccessDenied("administrator privileges required")
+
+        async with self._session_maker.begin() as session:
+            now = _now()
+            existing = await self._repo.get_scheduled_exam_by_id(
+                session, command.scheduled_exam_id
+            )
+            if existing is None:
+                raise errors.ScheduledExamNotFound(
+                    f"scheduled exam {command.scheduled_exam_id} not found"
+                )
+
+            existing.assert_mutable(today=domain.tehran_today(now))
+            deleted = await self._repo.delete_scheduled_exam(
+                session, command.scheduled_exam_id
+            )
+            if not deleted:
+                raise errors.ScheduledExamNotFound(
+                    f"scheduled exam {command.scheduled_exam_id} not found"
+                )
+
+    # ============================== Student Exam Analyses ==============================
+
     async def create_draft(
         self,
         actor: ActorContext,
@@ -83,88 +315,37 @@ class ExamAnalysisService:
 
         async with self._session_maker.begin() as session:
             now = _now()
-            window = await self._repo.find_window_for_date(session, command.exam_date)
-            if window is None:
-                raise domain.ExamAnalysisWindowNotFound(
-                    f"no active period window configured for exam date {command.exam_date}"
+            curriculum_id = (
+                await self._student_curriculum_lookup.get_active_student_curriculum_id(
+                    session, actor.user_id
+                )
+            )
+            if curriculum_id is None:
+                raise errors.ExamAnalysisCatalogItemNotFound(
+                    "student has no active curriculum"
                 )
 
-            # Quota enforcement relies on every analysis starting as a draft and
-            # the database constraint allowing only one active draft per student.
-            count = await self._repo.count_exams_for_student_in_date_range(
-                session,
-                actor.user_id,
-                start_date=window.start_date,
-                end_date=window.end_date,
+            record = await self._repo.get_scheduled_exam_with_season(
+                session, command.scheduled_exam_id
             )
-            window.assert_has_capacity(existing_exam_count=count)
+            if record is None:
+                raise errors.ScheduledExamNotFound(
+                    f"scheduled exam {command.scheduled_exam_id} not found"
+                )
+
+            scheduled_exam = record.scheduled_exam
+            if scheduled_exam.curriculum_id != domain.CurriculumId(curriculum_id):
+                raise domain.ScheduledExamCurriculumMismatch()
 
             analysis_id = domain.ExamAnalysisId(uuid7())
             analysis = domain.ExamAnalysis.create_draft(
                 id=analysis_id,
                 student_id=actor.user_id,
-                title=command.title,
-                exam_date=command.exam_date,
+                scheduled_exam=scheduled_exam,
+                season_is_active=record.season.is_active,
                 at=now,
             )
             await self._repo.add(session, analysis)
-            return to_exam_analysis_detail_view(analysis)
-
-    async def update_draft(
-        self,
-        actor: ActorContext,
-        command: UpdateExamAnalysisDraftCommand,
-    ) -> ExamAnalysisDetailView:
-        async with self._session_maker.begin() as session:
-            now = _now()
-            analysis = await self._repo.get_by_id(session, command.exam_analysis_id)
-            if analysis is None:
-                raise errors.ExamAnalysisNotFound(
-                    f"exam analysis {command.exam_analysis_id} not found"
-                )
-
-            if analysis.student_id != actor.user_id:
-                raise errors.ExamAnalysisAccessDenied("access denied to exam analysis")
-
-            if analysis.status is not domain.ExamAnalysisStatus.DRAFT:
-                raise domain.ExamAnalysisCannotBeModified(
-                    "only draft exam analyses can be updated"
-                )
-
-            if analysis.version != command.version:
-                raise errors.ExamAnalysisVersionConflict(
-                    f"version conflict: expected {command.version}, current {analysis.version}"
-                )
-
-            if (
-                command.exam_date is not None
-                and command.exam_date != analysis.exam_date
-            ):
-                window = await self._repo.find_window_for_date(
-                    session, command.exam_date
-                )
-                if window is None:
-                    raise domain.ExamAnalysisWindowNotFound(
-                        f"no active period window configured for exam date {command.exam_date}"
-                    )
-                count = await self._repo.count_exams_for_student_in_date_range(
-                    session,
-                    actor.user_id,
-                    start_date=window.start_date,
-                    end_date=window.end_date,
-                    exclude_id=analysis.id,
-                )
-                window.assert_has_capacity(existing_exam_count=count)
-
-            expected_version = analysis.version
-            analysis.update_header(
-                title=command.title,
-                exam_date=command.exam_date,
-                at=now,
-            )
-            await self._repo.update(
-                session, analysis, expected_version=expected_version
-            )
             return to_exam_analysis_detail_view(analysis)
 
     async def delete_draft(
@@ -215,27 +396,17 @@ class ExamAnalysisService:
                     f"version conflict: expected {command.version}, current {analysis.version}"
                 )
 
-            curriculum_id = (
-                await self._student_curriculum_lookup.get_active_student_curriculum_id(
-                    session, actor.user_id
-                )
+            scheduled_subject = await self._repo.get_scheduled_exam_subject(
+                session, analysis.scheduled_exam_id, command.subject_id
             )
-            if (
-                curriculum_id is None
-                or not await self._curriculum_lookup.validate_course_topics(
-                    session,
-                    curriculum_id,
-                    course_topics={command.subject_id: frozenset()},
-                )
-            ):
-                raise errors.ExamAnalysisCatalogItemNotFound(
-                    f"learning directory subject course {command.subject_id} is unavailable"
+            if scheduled_subject is None:
+                raise domain.SubjectNotInScheduledExam(
+                    f"subject {command.subject_id} is not configured for scheduled exam {analysis.scheduled_exam_id}"
                 )
 
             expected_version = analysis.version
             subject = analysis.upsert_subject(
-                subject_id=command.subject_id,
-                total_questions=command.total_questions,
+                scheduled_subject=scheduled_subject,
                 correct=command.correct,
                 wrong=command.wrong,
                 unanswered=command.unanswered,
@@ -300,7 +471,7 @@ class ExamAnalysisService:
             deleted = await self._repo.delete_subject_result(
                 session,
                 analysis_id=analysis.id,
-                subject_id=command.subject_id,
+                scheduled_exam_subject_id=removed_subject.scheduled_exam_subject_id,
             )
             if not deleted:
                 raise errors.SubjectResultNotFound(
@@ -345,37 +516,16 @@ class ExamAnalysisService:
                     f"subject result {command.subject_id} not found in this exam analysis"
                 )
 
-            curriculum_id = (
-                await self._student_curriculum_lookup.get_active_student_curriculum_id(
-                    session, actor.user_id
-                )
+            allowed_sections = await self._repo.get_scheduled_exam_subject_sections_map(
+                session, subject.scheduled_exam_subject_id
             )
-            if curriculum_id is None:
-                raise errors.ExamAnalysisCatalogItemNotFound(
-                    "student has no active curriculum"
-                )
-
-            course_topics: dict[UUID, frozenset[UUID]] = {
-                command.subject_id: frozenset(q.topic_id for q in command.questions)
-            }
-            if not await self._curriculum_lookup.validate_course_topics(
-                session, curriculum_id, course_topics=course_topics
-            ):
-                raise errors.ExamAnalysisCatalogItemNotFound(
-                    f"learning directory topics are unavailable or do not belong to course {command.subject_id}"
-                )
-
             incoming_questions = [
-                domain.QuestionAnalysis(
-                    id=domain.QuestionAnalysisId(uuid7()),
-                    exam_subject_result_id=subject.id,
+                domain.IncomingQuestionAnalysis(
                     question_number=q.question_number,
-                    topic_id=q.topic_id,
+                    section_id=q.section_id,
                     response_status=q.response_status,
                     reason=q.reason,
                     solution_understanding=q.solution_understanding,
-                    created_at=now,
-                    updated_at=now,
                 )
                 for q in command.questions
             ]
@@ -384,6 +534,7 @@ class ExamAnalysisService:
             saved_questions = analysis.upsert_questions(
                 subject_id=command.subject_id,
                 incoming_questions=incoming_questions,
+                allowed_sections=allowed_sections,
                 at=now,
             )
 
@@ -426,35 +577,12 @@ class ExamAnalysisService:
                     f"version conflict: expected {command.version}, current {analysis.version}"
                 )
 
-            curriculum_id = (
-                await self._student_curriculum_lookup.get_active_student_curriculum_id(
-                    session, actor.user_id
-                )
-            )
-            if curriculum_id is None:
-                raise errors.ExamAnalysisCatalogItemNotFound(
-                    "student has no active curriculum"
-                )
-
-            course_topics: dict[UUID, frozenset[UUID]] = {
-                subject_id: frozenset(q.topic_id for q in subject.questions.values())
-                for subject_id, subject in analysis.subjects.items()
-            }
-            if not await self._curriculum_lookup.validate_course_topics(
-                session, curriculum_id, course_topics=course_topics
-            ):
-                raise errors.ExamAnalysisCatalogItemNotFound(
-                    "learning directory subject course or topic items are unavailable"
-                )
-
             expected_version = analysis.version
             report_data = analysis.complete(at=now)
 
             await self._repo.save_report_projection(
                 session,
                 analysis_id=analysis.id,
-                student_id=analysis.student_id,
-                exam_date=analysis.exam_date,
                 report_data=report_data,
                 now=now,
             )
@@ -469,69 +597,3 @@ class ExamAnalysisService:
             )
 
             return to_exam_analysis_detail_view(analysis)
-
-    async def create_period_window(
-        self,
-        actor: ActorContext,
-        command: CreatePeriodWindowCommand,
-    ) -> PeriodWindowView:
-        if not actor.is_platform_admin:
-            raise errors.ExamAnalysisAccessDenied("administrator privileges required")
-
-        now = _now()
-        window_id = domain.PeriodWindowId(uuid7())
-        async with self._session_maker.begin() as session:
-            window = domain.PeriodWindow(
-                id=window_id,
-                start_date=command.start_date,
-                end_date=command.end_date,
-                max_exams=command.max_exams,
-                created_at=now,
-                updated_at=now,
-            )
-
-            await self._repo.add_period_window(session, window)
-            return to_period_window_view(window)
-
-    async def list_period_windows(
-        self,
-        actor: ActorContext,
-        *,
-        cursor: str | None = None,
-        limit: int = 20,
-    ) -> CursorPage[PeriodWindowView]:
-        if not actor.is_platform_admin:
-            raise errors.ExamAnalysisAccessDenied("administrator privileges required")
-        if limit < 1:
-            raise ValueError("limit must be greater than 0")
-
-        decoded = _decode_cursor(cursor)
-        async with self._session_maker.begin() as session:
-            windows = await self._repo.list_period_windows(
-                session,
-                cursor=decoded,
-                limit=limit + 1,
-            )
-
-        has_more = len(windows) > limit
-        visible = windows[:limit]
-        items = tuple(to_period_window_view(w) for w in visible)
-        next_cursor = (
-            _encode_cursor(visible[-1].start_date, visible[-1].id) if has_more else None
-        )
-        return CursorPage(items=items, next_cursor=next_cursor)
-
-    async def delete_period_window(
-        self,
-        actor: ActorContext,
-        window_id: domain.PeriodWindowId,
-    ) -> None:
-        if not actor.is_platform_admin:
-            raise errors.ExamAnalysisAccessDenied("administrator privileges required")
-
-        async with self._session_maker.begin() as session:
-            deleted = await self._repo.delete_period_window(session, window_id)
-            if not deleted:
-                raise errors.PeriodWindowNotFound(
-                    f"period window {window_id} not found"
-                )

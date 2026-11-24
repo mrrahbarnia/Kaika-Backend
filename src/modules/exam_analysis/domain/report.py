@@ -22,9 +22,9 @@ class SubjectReportData:
     questions_requiring_analysis: int
     reason_distribution: dict[types.QuestionReason, int]
     category_distribution: dict[str, int]
-    topic_distribution: dict[str, int]
+    section_distribution: dict[str, int]
     most_frequent_reason: str | None
-    most_frequent_topic_id: str | None
+    most_frequent_section_id: str | None
 
     def to_dict(self) -> types.SubjectReportDict:
         return {
@@ -38,9 +38,9 @@ class SubjectReportData:
             "questions_requiring_analysis": self.questions_requiring_analysis,
             "reason_distribution": self.reason_distribution,
             "category_distribution": self.category_distribution,
-            "topic_distribution": self.topic_distribution,
+            "section_distribution": self.section_distribution,
             "most_frequent_reason": self.most_frequent_reason,
-            "most_frequent_topic_id": self.most_frequent_topic_id,
+            "most_frequent_section_id": self.most_frequent_section_id,
         }
 
 
@@ -66,21 +66,21 @@ def build_subject_report(
 
     reason_counter: Counter[types.QuestionReason] = Counter()
     category_counter: Counter[str] = Counter()
-    topic_counter: Counter[str] = Counter()
+    section_counter: Counter[str] = Counter()
 
     for q in subject.questions.values():
         category_val = q.reason.category.value
-        topic_val = str(q.topic_id)
+        section_val = str(q.section_id)
 
         reason_counter[q.reason] += 1
         category_counter[category_val] += 1
-        topic_counter[topic_val] += 1
+        section_counter[section_val] += 1
 
     reason_dist: dict[types.QuestionReason, int] = dict(
         sorted(reason_counter.items(), key=lambda item: item[0].value)
     )
     category_dist: dict[str, int] = dict(sorted(category_counter.items()))
-    topic_dist: dict[str, int] = dict(sorted(topic_counter.items()))
+    section_dist: dict[str, int] = dict(sorted(section_counter.items()))
 
     return SubjectReportData(
         subject_id=str(subject.subject_id),
@@ -95,9 +95,9 @@ def build_subject_report(
         + subject.uncertain_correct,
         reason_distribution=reason_dist,
         category_distribution=category_dist,
-        topic_distribution=topic_dist,
+        section_distribution=section_dist,
         most_frequent_reason=_most_frequent(reason_counter),
-        most_frequent_topic_id=_most_frequent(topic_counter),
+        most_frequent_section_id=_most_frequent(section_counter),
     )
 
 
@@ -109,7 +109,7 @@ def generate_exam_report_data(
     subject_reports: list[SubjectReportData] = []
     overall_reason_counter: Counter[types.QuestionReason] = Counter()
     overall_category_counter: Counter[str] = Counter()
-    overall_topic_counter: Counter[str] = Counter()
+    overall_section_counter: Counter[str] = Counter()
 
     total_questions = 0
     total_correct = 0
@@ -117,7 +117,6 @@ def generate_exam_report_data(
     total_unanswered = 0
     total_uncertain_correct = 0
 
-    # Sort subjects by subject_id string for stable deterministic order
     sorted_subjects = sorted(
         analysis.subjects.values(), key=lambda s: str(s.subject_id)
     )
@@ -136,8 +135,8 @@ def generate_exam_report_data(
             overall_reason_counter[r_k] += r_v
         for c_k, c_v in rep.category_distribution.items():
             overall_category_counter[c_k] += c_v
-        for t_k, t_v in rep.topic_distribution.items():
-            overall_topic_counter[t_k] += t_v
+        for s_k, s_v in rep.section_distribution.items():
+            overall_section_counter[s_k] += s_v
 
     summary: types.ExamReportSummaryDict = {
         "subject_count": len(subject_reports),
@@ -152,6 +151,7 @@ def generate_exam_report_data(
     }
 
     report: types.ExamReportDataDict = {
+        "provider": analysis.provider.value,
         "title": analysis.title,
         "summary": summary,
         "subjects": [s.to_dict() for s in subject_reports],
@@ -159,7 +159,7 @@ def generate_exam_report_data(
             sorted(overall_reason_counter.items(), key=lambda item: item[0].value)
         ),
         "category_distribution": dict(sorted(overall_category_counter.items())),
-        "topic_distribution": dict(sorted(overall_topic_counter.items())),
+        "section_distribution": dict(sorted(overall_section_counter.items())),
     }
 
     return report

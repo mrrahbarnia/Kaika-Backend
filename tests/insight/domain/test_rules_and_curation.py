@@ -358,7 +358,7 @@ class DummyExamSubjectInput:
     wrong_count: int
     unanswered_count: int
     reasons_count: dict[str, int]
-    topics: tuple[domain.ExamTopicScoreInput, ...] = ()
+    sections: tuple[domain.ExamSectionScoreInput, ...] = ()
 
 
 def test_evaluate_student_cadence_tri_state_segmentation() -> None:

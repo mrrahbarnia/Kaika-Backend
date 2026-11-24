@@ -79,29 +79,38 @@ def _raise_http(error: Exception) -> NoReturn:
     if isinstance(
         error,
         (
-            domain.InvalidExamAnalysisTitle,
-            domain.InvalidExamDate,
+            domain.InvalidExamSeason,
+            domain.InvalidScheduledExam,
+            domain.ScheduledExamSeasonInactive,
+            domain.ScheduledExamNotYetAvailable,
+            domain.SubjectNotInScheduledExam,
+            domain.SectionNotInScheduledExam,
             domain.InvalidSubjectResult,
             domain.InvalidQuestionAnalysis,
             domain.TooManyQuestionAnalysesForResponseState,
             domain.ExamAnalysisIncomplete,
-            domain.InvalidPeriodWindow,
-            domain.ExamAnalysisWindowNotFound,
             domain.InvalidExamComparison,
             ValueError,
         ),
     ):
         code = status.HTTP_400_BAD_REQUEST
-    elif isinstance(error, application.ExamAnalysisAccessDenied):
+    elif isinstance(
+        error,
+        (
+            application.ExamAnalysisAccessDenied,
+            domain.ScheduledExamCurriculumMismatch,
+        ),
+    ):
         code = status.HTTP_403_FORBIDDEN
     elif isinstance(
         error,
         (
             application.ExamAnalysisNotFound,
+            application.ExamSeasonNotFound,
+            application.ScheduledExamNotFound,
             application.SubjectResultNotFound,
             application.ExamAnalysisReportNotFound,
             application.ExamAnalysisCatalogItemNotFound,
-            application.PeriodWindowNotFound,
         ),
     ):
         code = status.HTTP_404_NOT_FOUND
@@ -111,10 +120,15 @@ def _raise_http(error: Exception) -> NoReturn:
             application.ExamAnalysisVersionConflict,
             domain.ExamAnalysisCannotBeModified,
             domain.ExamAnalysisDraftAlreadyExists,
-            domain.ExamAnalysisQuotaExceeded,
-            domain.PeriodWindowOverlap,
+            domain.ExamAnalysisAlreadyExistsForScheduledExam,
             domain.ExamAnalysisAlreadyCompleted,
             domain.ExamComparisonRequiresCompletedAnalyses,
+            domain.ExamSeasonAlreadyExists,
+            domain.ExamSeasonCannotBeDeleted,
+            domain.ExamSeasonActivationConflict,
+            domain.ScheduledExamAlreadyExists,
+            domain.ScheduledExamImmutable,
+            domain.ScheduledExamInUse,
             DomainError,
         ),
     ):
@@ -139,121 +153,169 @@ def _actor(identity: TokenIdentity) -> application.ActorContext:
     )
 
 
-# ============================== Admin Period Window Endpoints ==============================
+def _to_subject_inputs(
+    subjects: list[dtos.ScheduledExamSubjectIn],
+) -> tuple[application.ScheduledExamSubjectInput, ...]:
+    return tuple(
+        application.ScheduledExamSubjectInput(
+            subject_id=item.subject_id,
+            total_questions=item.total_questions,
+            display_order=item.display_order,
+            section_ids=tuple(item.section_ids),
+        )
+        for item in subjects
+    )
+
+
+# ============================== Admin Exam Season Endpoints ==============================
 
 
 @router.post(
-    "/windows",
+    "/admin/exam-seasons",
     status_code=status.HTTP_201_CREATED,
-    response_model=HTTPResponse[dtos.PeriodWindowOut],
-    response_description="Exam period window created.",
-    summary="Create exam period window (admin)",
+    response_model=HTTPResponse[dtos.ExamSeasonOut],
+    response_description="Exam season created.",
+    summary="Create exam season (admin)",
     responses=documented_errors(
         {
-            status.HTTP_400_BAD_REQUEST: "The period window dates or quota are invalid.",
+            status.HTTP_400_BAD_REQUEST: "Exam season fields are invalid.",
             status.HTTP_401_UNAUTHORIZED: "Authentication credentials were not provided.",
-            status.HTTP_403_FORBIDDEN: "Access denied. Only platform administrators can manage period windows.",
-            status.HTTP_409_CONFLICT: "The period window overlaps with an existing window.",
+            status.HTTP_403_FORBIDDEN: "Access denied. Only platform administrators can manage exam seasons.",
+            status.HTTP_409_CONFLICT: (
+                "An exam season already exists for this kind and Jalali year, "
+                "or a concurrent activation conflict occurred."
+            ),
+            status.HTTP_422_UNPROCESSABLE_CONTENT: "The request body is invalid.",
         }
     ),
 )
-async def create_period_window(
+async def create_exam_season(
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
-    payload: dtos.CreatePeriodWindowIn,
+    payload: dtos.CreateExamSeasonIn,
     service: Annotated[
         application.ExamAnalysisService,
         Depends(dependencies.get_exam_analysis_service),
     ],
-) -> HTTPResponse[dtos.PeriodWindowOut]:
+) -> HTTPResponse[dtos.ExamSeasonOut]:
     actor = _actor(identity)
     try:
-        result = await service.create_period_window(
+        result = await service.create_exam_season(
             actor,
-            application.CreatePeriodWindowCommand(
-                start_date=payload.start_date,
-                end_date=payload.end_date,
-                max_exams=payload.max_exams,
+            application.CreateExamSeasonCommand(
+                kind=payload.kind,
+                jalali_year=payload.jalali_year,
+                is_active=payload.is_active,
             ),
         )
     except Exception as error:
         _raise_http(error)
 
-    return HTTPResponse[dtos.PeriodWindowOut](
+    return HTTPResponse[dtos.ExamSeasonOut](
         success=True,
-        message="Exam period window created.",
-        data=dtos.PeriodWindowOut.model_validate(result, from_attributes=True),
+        message="Exam season created.",
+        data=dtos.ExamSeasonOut.model_validate(result, from_attributes=True),
     )
 
 
 @router.get(
-    "/windows",
+    "/admin/exam-seasons",
     status_code=status.HTTP_200_OK,
-    response_model=HTTPResponse[dtos.PeriodWindowPageOut],
-    response_description="Exam period windows retrieved.",
-    summary="List exam period windows (admin)",
+    response_model=HTTPResponse[dtos.ExamSeasonListOut],
+    response_description="Exam seasons retrieved.",
+    summary="List exam seasons (admin)",
     responses=documented_errors(
         {
-            status.HTTP_400_BAD_REQUEST: "The pagination cursor is invalid.",
             status.HTTP_401_UNAUTHORIZED: "Authentication credentials were not provided.",
-            status.HTTP_403_FORBIDDEN: "Access denied. Only platform administrators can manage period windows.",
+            status.HTTP_403_FORBIDDEN: "Access denied. Only platform administrators can list exam seasons.",
         }
     ),
 )
-async def list_period_windows(
+async def list_exam_seasons(
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
-    service: Annotated[
-        application.ExamAnalysisService,
-        Depends(dependencies.get_exam_analysis_service),
+    query_service: Annotated[
+        application.ExamAnalysisQueryService,
+        Depends(dependencies.get_exam_analysis_query_service),
     ],
-    cursor: Annotated[
-        str | None,
-        Query(description="Opaque cursor for pagination from previous response."),
-    ] = None,
-    limit: Annotated[
-        int,
-        Query(ge=1, le=100, description="Maximum number of windows to return."),
-    ] = 20,
-) -> HTTPResponse[dtos.PeriodWindowPageOut]:
+) -> HTTPResponse[dtos.ExamSeasonListOut]:
     actor = _actor(identity)
     try:
-        page = await service.list_period_windows(
-            actor,
-            cursor=cursor,
-            limit=limit,
-        )
+        items = await query_service.list_exam_seasons(actor)
     except Exception as error:
         _raise_http(error)
 
-    return HTTPResponse[dtos.PeriodWindowPageOut](
+    return HTTPResponse[dtos.ExamSeasonListOut](
         success=True,
-        message="Exam period windows retrieved.",
-        data=dtos.PeriodWindowPageOut(
+        message="Exam seasons retrieved.",
+        data=dtos.ExamSeasonListOut(
             items=tuple(
-                dtos.PeriodWindowOut.model_validate(item, from_attributes=True)
-                for item in page.items
-            ),
-            next_cursor=page.next_cursor,
+                dtos.ExamSeasonOut.model_validate(item, from_attributes=True)
+                for item in items
+            )
         ),
     )
 
 
-@router.delete(
-    "/windows/{window_id}",
+@router.post(
+    "/admin/exam-seasons/{exam_season_id}/activate",
     status_code=status.HTTP_200_OK,
-    response_model=HTTPResponse[None],
-    response_description="Exam period window deleted.",
-    summary="Delete exam period window (admin)",
+    response_model=HTTPResponse[dtos.ExamSeasonOut],
+    response_description="Exam season activated.",
+    summary="Activate exam season (admin)",
     responses=documented_errors(
         {
             status.HTTP_401_UNAUTHORIZED: "Authentication credentials were not provided.",
-            status.HTTP_403_FORBIDDEN: "Access denied. Only platform administrators can manage period windows.",
-            status.HTTP_404_NOT_FOUND: "Period window not found.",
+            status.HTTP_403_FORBIDDEN: "Access denied. Only platform administrators can manage exam seasons.",
+            status.HTTP_404_NOT_FOUND: "Exam season not found.",
+            status.HTTP_409_CONFLICT: "Concurrent exam season activation conflict; please retry.",
+            status.HTTP_422_UNPROCESSABLE_CONTENT: "The path parameter is invalid.",
         }
     ),
 )
-async def delete_period_window(
+async def activate_exam_season(
     identity: Annotated[TokenIdentity, Depends(get_token_payload)],
-    window_id: domain.PeriodWindowId,
+    exam_season_id: domain.ExamSeasonId,
+    service: Annotated[
+        application.ExamAnalysisService,
+        Depends(dependencies.get_exam_analysis_service),
+    ],
+) -> HTTPResponse[dtos.ExamSeasonOut]:
+    actor = _actor(identity)
+    try:
+        result = await service.activate_exam_season(
+            actor,
+            application.ActivateExamSeasonCommand(exam_season_id=exam_season_id),
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse[dtos.ExamSeasonOut](
+        success=True,
+        message="Exam season activated.",
+        data=dtos.ExamSeasonOut.model_validate(result, from_attributes=True),
+    )
+
+
+@router.delete(
+    "/admin/exam-seasons/{exam_season_id}",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[None],
+    response_description="Exam season deleted.",
+    summary="Delete unused inactive exam season (admin)",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "Authentication credentials were not provided.",
+            status.HTTP_403_FORBIDDEN: "Access denied. Only platform administrators can manage exam seasons.",
+            status.HTTP_404_NOT_FOUND: "Exam season not found.",
+            status.HTTP_409_CONFLICT: (
+                "Exam season is currently active or referenced by scheduled exams."
+            ),
+            status.HTTP_422_UNPROCESSABLE_CONTENT: "The path parameter is invalid.",
+        }
+    ),
+)
+async def delete_exam_season(
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    exam_season_id: domain.ExamSeasonId,
     service: Annotated[
         application.ExamAnalysisService,
         Depends(dependencies.get_exam_analysis_service),
@@ -261,14 +323,321 @@ async def delete_period_window(
 ) -> HTTPResponse[None]:
     actor = _actor(identity)
     try:
-        await service.delete_period_window(actor, window_id)
+        await service.delete_exam_season(
+            actor,
+            application.DeleteExamSeasonCommand(exam_season_id=exam_season_id),
+        )
     except Exception as error:
         _raise_http(error)
 
     return HTTPResponse[None](
         success=True,
-        message="Exam period window deleted.",
+        message="Exam season deleted.",
         data=None,
+    )
+
+
+# ============================== Admin Scheduled Exam Endpoints ==============================
+
+
+@router.post(
+    "/admin/scheduled-exams",
+    status_code=status.HTTP_201_CREATED,
+    response_model=HTTPResponse[dtos.ScheduledExamDetailOut],
+    response_description="Scheduled exam created.",
+    summary="Create scheduled exam (admin)",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "Scheduled exam fields, subjects, or sections are invalid.",
+            status.HTTP_401_UNAUTHORIZED: "Authentication credentials were not provided.",
+            status.HTTP_403_FORBIDDEN: "Access denied. Only platform administrators can manage scheduled exams.",
+            status.HTTP_404_NOT_FOUND: "Referenced exam season, curriculum, subject, or section was not found or is ineligible.",
+            status.HTTP_409_CONFLICT: "A scheduled exam already exists for this provider, curriculum, and date.",
+            status.HTTP_422_UNPROCESSABLE_CONTENT: "The request body is invalid.",
+        }
+    ),
+)
+async def create_scheduled_exam(
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    payload: dtos.CreateScheduledExamIn,
+    service: Annotated[
+        application.ExamAnalysisService,
+        Depends(dependencies.get_exam_analysis_service),
+    ],
+) -> HTTPResponse[dtos.ScheduledExamDetailOut]:
+    actor = _actor(identity)
+    try:
+        result = await service.create_scheduled_exam(
+            actor,
+            application.CreateScheduledExamCommand(
+                provider=payload.provider,
+                curriculum_id=payload.curriculum_id,
+                exam_season_id=payload.exam_season_id,
+                exam_date=payload.exam_date,
+                subjects=_to_subject_inputs(payload.subjects),
+            ),
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse[dtos.ScheduledExamDetailOut](
+        success=True,
+        message="Scheduled exam created.",
+        data=dtos.ScheduledExamDetailOut.model_validate(result, from_attributes=True),
+    )
+
+
+@router.get(
+    "/admin/scheduled-exams",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.ScheduledExamPageOut],
+    response_description="Scheduled exams retrieved.",
+    summary="List scheduled exams (admin)",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "The pagination cursor or query parameters are invalid.",
+            status.HTTP_401_UNAUTHORIZED: "Authentication credentials were not provided.",
+            status.HTTP_403_FORBIDDEN: "Access denied. Only platform administrators can list all scheduled exams.",
+            status.HTTP_422_UNPROCESSABLE_CONTENT: "The query parameters are invalid.",
+        }
+    ),
+)
+async def list_scheduled_exams(
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    query_service: Annotated[
+        application.ExamAnalysisQueryService,
+        Depends(dependencies.get_exam_analysis_query_service),
+    ],
+    provider: Annotated[
+        domain.ExamProvider | None,
+        Query(description="Optional exam provider filter (maze or ghalamchi)."),
+    ] = None,
+    curriculum_id: Annotated[
+        domain.CurriculumId | None,
+        Query(description="Optional Learning Directory curriculum identifier filter."),
+    ] = None,
+    exam_season_id: Annotated[
+        domain.ExamSeasonId | None,
+        Query(description="Optional exam season identifier filter."),
+    ] = None,
+    cursor: Annotated[
+        str | None,
+        Query(description="Opaque cursor for pagination from previous response."),
+    ] = None,
+    limit: Annotated[
+        int,
+        Query(ge=1, le=100, description="Maximum number of scheduled exams to return."),
+    ] = 20,
+) -> HTTPResponse[dtos.ScheduledExamPageOut]:
+    actor = _actor(identity)
+    try:
+        page = await query_service.list_scheduled_exams(
+            actor,
+            provider=provider,
+            curriculum_id=curriculum_id,
+            exam_season_id=exam_season_id,
+            cursor=cursor,
+            limit=limit,
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse[dtos.ScheduledExamPageOut](
+        success=True,
+        message="Scheduled exams retrieved.",
+        data=dtos.ScheduledExamPageOut(
+            items=tuple(
+                dtos.ScheduledExamSummaryOut.model_validate(item, from_attributes=True)
+                for item in page.items
+            ),
+            next_cursor=page.next_cursor,
+        ),
+    )
+
+
+@router.put(
+    "/admin/scheduled-exams/{scheduled_exam_id}",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.ScheduledExamDetailOut],
+    response_description="Scheduled exam updated.",
+    summary="Update future scheduled exam (admin)",
+    responses=documented_errors(
+        {
+            status.HTTP_400_BAD_REQUEST: "Scheduled exam fields, subjects, or sections are invalid.",
+            status.HTTP_401_UNAUTHORIZED: "Authentication credentials were not provided.",
+            status.HTTP_403_FORBIDDEN: "Access denied. Only platform administrators can manage scheduled exams.",
+            status.HTTP_404_NOT_FOUND: "Scheduled exam or referenced catalog items were not found.",
+            status.HTTP_409_CONFLICT: (
+                "Scheduled exam date has already arrived/passed, student analyses "
+                "exist for it, or another exam exists for the same provider, curriculum, and date."
+            ),
+            status.HTTP_422_UNPROCESSABLE_CONTENT: "The path or request body is invalid.",
+        }
+    ),
+)
+async def update_scheduled_exam(
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    scheduled_exam_id: domain.ScheduledExamId,
+    payload: dtos.UpdateScheduledExamIn,
+    service: Annotated[
+        application.ExamAnalysisService,
+        Depends(dependencies.get_exam_analysis_service),
+    ],
+) -> HTTPResponse[dtos.ScheduledExamDetailOut]:
+    actor = _actor(identity)
+    try:
+        result = await service.update_scheduled_exam(
+            actor,
+            application.UpdateScheduledExamCommand(
+                scheduled_exam_id=scheduled_exam_id,
+                provider=payload.provider,
+                curriculum_id=payload.curriculum_id,
+                exam_season_id=payload.exam_season_id,
+                exam_date=payload.exam_date,
+                subjects=_to_subject_inputs(payload.subjects),
+            ),
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse[dtos.ScheduledExamDetailOut](
+        success=True,
+        message="Scheduled exam updated.",
+        data=dtos.ScheduledExamDetailOut.model_validate(result, from_attributes=True),
+    )
+
+
+@router.delete(
+    "/admin/scheduled-exams/{scheduled_exam_id}",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[None],
+    response_description="Scheduled exam deleted.",
+    summary="Delete future scheduled exam (admin)",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "Authentication credentials were not provided.",
+            status.HTTP_403_FORBIDDEN: "Access denied. Only platform administrators can manage scheduled exams.",
+            status.HTTP_404_NOT_FOUND: "Scheduled exam not found.",
+            status.HTTP_409_CONFLICT: (
+                "Scheduled exam date has already arrived/passed or student analyses exist for it."
+            ),
+            status.HTTP_422_UNPROCESSABLE_CONTENT: "The path parameter is invalid.",
+        }
+    ),
+)
+async def delete_scheduled_exam(
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    scheduled_exam_id: domain.ScheduledExamId,
+    service: Annotated[
+        application.ExamAnalysisService,
+        Depends(dependencies.get_exam_analysis_service),
+    ],
+) -> HTTPResponse[None]:
+    actor = _actor(identity)
+    try:
+        await service.delete_scheduled_exam(
+            actor,
+            application.DeleteScheduledExamCommand(
+                scheduled_exam_id=scheduled_exam_id,
+            ),
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse[None](
+        success=True,
+        message="Scheduled exam deleted.",
+        data=None,
+    )
+
+
+# ============================== Scheduled Exam Discovery Endpoints ==============================
+
+
+@router.get(
+    "/scheduled-exams",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.AvailableScheduledExamListOut],
+    response_description="Available scheduled exam dates retrieved.",
+    summary="List available scheduled exam dates for student dropdown",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "Authentication credentials were not provided.",
+            status.HTTP_403_FORBIDDEN: "A student account is required.",
+            status.HTTP_404_NOT_FOUND: "Student has no active curriculum.",
+            status.HTTP_422_UNPROCESSABLE_CONTENT: "The query parameters are invalid.",
+        }
+    ),
+)
+async def list_available_scheduled_exams(
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    provider: Annotated[
+        domain.ExamProvider,
+        Query(
+            description="Exam provider selected in the first dropdown (maze or ghalamchi)."
+        ),
+    ],
+    query_service: Annotated[
+        application.ExamAnalysisQueryService,
+        Depends(dependencies.get_exam_analysis_query_service),
+    ],
+) -> HTTPResponse[dtos.AvailableScheduledExamListOut]:
+    actor = _actor(identity)
+    try:
+        items = await query_service.list_available_scheduled_exams(
+            actor,
+            provider=provider,
+        )
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse[dtos.AvailableScheduledExamListOut](
+        success=True,
+        message="Available scheduled exams retrieved.",
+        data=dtos.AvailableScheduledExamListOut(
+            items=tuple(
+                dtos.AvailableScheduledExamOut.model_validate(
+                    item, from_attributes=True
+                )
+                for item in items
+            )
+        ),
+    )
+
+
+@router.get(
+    "/scheduled-exams/{scheduled_exam_id}",
+    status_code=status.HTTP_200_OK,
+    response_model=HTTPResponse[dtos.ScheduledExamDetailOut],
+    response_description="Scheduled exam detail retrieved.",
+    summary="Get scheduled exam subjects, question totals, and allowed sections",
+    responses=documented_errors(
+        {
+            status.HTTP_401_UNAUTHORIZED: "Authentication credentials were not provided.",
+            status.HTTP_403_FORBIDDEN: "Access denied to scheduled exam.",
+            status.HTTP_404_NOT_FOUND: "Scheduled exam not found.",
+            status.HTTP_422_UNPROCESSABLE_CONTENT: "The path parameter is invalid.",
+        }
+    ),
+)
+async def get_scheduled_exam(
+    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
+    scheduled_exam_id: domain.ScheduledExamId,
+    query_service: Annotated[
+        application.ExamAnalysisQueryService,
+        Depends(dependencies.get_exam_analysis_query_service),
+    ],
+) -> HTTPResponse[dtos.ScheduledExamDetailOut]:
+    actor = _actor(identity)
+    try:
+        result = await query_service.get_scheduled_exam(actor, scheduled_exam_id)
+    except Exception as error:
+        _raise_http(error)
+
+    return HTTPResponse[dtos.ScheduledExamDetailOut](
+        success=True,
+        message="Scheduled exam retrieved.",
+        data=dtos.ScheduledExamDetailOut.model_validate(result, from_attributes=True),
     )
 
 
@@ -456,6 +825,7 @@ async def list_student_exam_analyses(
                 "A counselor or administrator assigned to every requested student "
                 "is required."
             ),
+            status.HTTP_422_UNPROCESSABLE_CONTENT: "The request body is invalid.",
         }
     ),
 )
@@ -493,13 +863,23 @@ async def query_student_unread_exam_analysis_statuses(
     status_code=status.HTTP_201_CREATED,
     response_model=HTTPResponse[dtos.ExamAnalysisDetailOut],
     response_description="Exam analysis draft created.",
-    summary="Create draft exam analysis",
+    summary="Create draft exam analysis for a scheduled exam",
     responses=documented_errors(
         {
-            status.HTTP_400_BAD_REQUEST: "The title or exam date is invalid, or no window covers the date.",
+            status.HTTP_400_BAD_REQUEST: (
+                "The scheduled exam belongs to an inactive season or its date has not arrived yet."
+            ),
             status.HTTP_401_UNAUTHORIZED: "Authentication credentials were not provided.",
-            status.HTTP_403_FORBIDDEN: "Access denied. Only students can create exam analyses.",
-            status.HTTP_409_CONFLICT: "A draft exam already exists or period quota was reached.",
+            status.HTTP_403_FORBIDDEN: (
+                "Access denied. Only students can create exam analyses, and the "
+                "scheduled exam must belong to the student's active curriculum."
+            ),
+            status.HTTP_404_NOT_FOUND: "Scheduled exam or active student curriculum was not found.",
+            status.HTTP_409_CONFLICT: (
+                "A draft exam already exists or the student already has an analysis "
+                "for this scheduled exam."
+            ),
+            status.HTTP_422_UNPROCESSABLE_CONTENT: "The request body is invalid.",
         }
     ),
 )
@@ -516,8 +896,7 @@ async def create_exam_analysis(
         result = await service.create_draft(
             actor,
             application.CreateExamAnalysisCommand(
-                title=payload.title,
-                exam_date=payload.exam_date,
+                scheduled_exam_id=payload.scheduled_exam_id,
             ),
         )
     except Exception as error:
@@ -621,52 +1000,6 @@ async def get_exam_analysis(
         data=dtos.ExamAnalysisDetailOut.model_validate(
             detail_result, from_attributes=True
         ),
-    )
-
-
-@router.patch(
-    "/{exam_analysis_id}",
-    status_code=status.HTTP_200_OK,
-    response_model=HTTPResponse[dtos.ExamAnalysisDetailOut],
-    response_description="Exam analysis draft updated.",
-    summary="Update draft exam analysis header",
-    responses=documented_errors(
-        {
-            status.HTTP_400_BAD_REQUEST: "The title or exam date is invalid, or no window covers the date.",
-            status.HTTP_401_UNAUTHORIZED: "Authentication credentials were not provided.",
-            status.HTTP_403_FORBIDDEN: "Access denied to exam analysis.",
-            status.HTTP_404_NOT_FOUND: "Exam analysis not found.",
-            status.HTTP_409_CONFLICT: "Exam analysis cannot be modified, version conflict, or quota exceeded.",
-        }
-    ),
-)
-async def update_exam_analysis_draft(
-    identity: Annotated[TokenIdentity, Depends(get_token_payload)],
-    exam_analysis_id: domain.ExamAnalysisId,
-    payload: dtos.UpdateExamAnalysisDraftIn,
-    service: Annotated[
-        application.ExamAnalysisService,
-        Depends(dependencies.get_exam_analysis_service),
-    ],
-) -> HTTPResponse[dtos.ExamAnalysisDetailOut]:
-    actor = _actor(identity)
-    try:
-        result = await service.update_draft(
-            actor,
-            application.UpdateExamAnalysisDraftCommand(
-                exam_analysis_id=exam_analysis_id,
-                version=payload.version,
-                title=payload.title,
-                exam_date=payload.exam_date,
-            ),
-        )
-    except Exception as error:
-        _raise_http(error)
-
-    return HTTPResponse[dtos.ExamAnalysisDetailOut](
-        success=True,
-        message="Exam analysis draft updated.",
-        data=dtos.ExamAnalysisDetailOut.model_validate(result, from_attributes=True),
     )
 
 
@@ -804,11 +1137,15 @@ async def get_subject_question_detail(
     summary="Upsert subject result",
     responses=documented_errors(
         {
-            status.HTTP_400_BAD_REQUEST: "Subject result counts are invalid.",
+            status.HTTP_400_BAD_REQUEST: (
+                "Subject result counts are invalid or the subject is not part of "
+                "this scheduled exam."
+            ),
             status.HTTP_401_UNAUTHORIZED: "Authentication credentials were not provided.",
             status.HTTP_403_FORBIDDEN: "Access denied to exam analysis.",
-            status.HTTP_404_NOT_FOUND: "Exam analysis or catalog subject not found.",
+            status.HTTP_404_NOT_FOUND: "Exam analysis not found.",
             status.HTTP_409_CONFLICT: "Only draft exam analyses can be updated, or the version conflicts.",
+            status.HTTP_422_UNPROCESSABLE_CONTENT: "The request body or path parameters are invalid.",
         }
     ),
 )
@@ -829,7 +1166,6 @@ async def upsert_subject_result(
             application.UpsertSubjectResultCommand(
                 exam_analysis_id=exam_analysis_id,
                 subject_id=subject_id,
-                total_questions=payload.total_questions,
                 correct=payload.correct,
                 wrong=payload.wrong,
                 unanswered=payload.unanswered,
@@ -903,11 +1239,15 @@ async def delete_subject_result(
     summary="Batch upsert question analyses",
     responses=documented_errors(
         {
-            status.HTTP_400_BAD_REQUEST: "Question analyses exceed allowed limits or are invalid.",
+            status.HTTP_400_BAD_REQUEST: (
+                "Question analyses exceed allowed limits, have invalid question "
+                "numbers, or reference sections outside this scheduled exam subject."
+            ),
             status.HTTP_401_UNAUTHORIZED: "Authentication credentials were not provided.",
             status.HTTP_403_FORBIDDEN: "Access denied to exam analysis.",
-            status.HTTP_404_NOT_FOUND: "Exam analysis, subject result, or topic not found.",
+            status.HTTP_404_NOT_FOUND: "Exam analysis or subject result not found.",
             status.HTTP_409_CONFLICT: "Only draft exam analyses can be updated, or the version conflicts.",
+            status.HTTP_422_UNPROCESSABLE_CONTENT: "The request body or path parameters are invalid.",
         }
     ),
 )
@@ -926,7 +1266,7 @@ async def batch_upsert_questions(
         questions_input = [
             application.QuestionAnalysisInput(
                 question_number=q.question_number,
-                topic_id=q.topic_id,
+                section_id=q.section_id,
                 response_status=q.response_status,
                 reason=q.reason,
                 solution_understanding=q.solution_understanding,

@@ -127,50 +127,58 @@ def is_valid_section_leaf(
     )
 
 
-def is_valid_course(
+def is_valid_subject(
     nodes_by_id: dict[types.CatalogItemId, CatalogItemNode],
     *,
-    course_id: types.CatalogItemId,
+    subject_id: types.CatalogItemId,
     allowed_ids: frozenset[types.CatalogItemId],
 ) -> bool:
-    course = nodes_by_id.get(course_id)
+    subject = nodes_by_id.get(subject_id)
     return (
-        course is not None
-        and course.item_id in allowed_ids
-        and course.item_type is types.CatalogItemType.COURSE
+        subject is not None
+        and subject.item_id in allowed_ids
+        and subject.item_type is types.CatalogItemType.SUBJECT
     )
 
 
-def is_valid_question_topic(
+def is_valid_subject_section(
     nodes_by_id: dict[types.CatalogItemId, CatalogItemNode],
     *,
-    course_id: types.CatalogItemId,
-    topic_id: types.CatalogItemId,
+    subject_id: types.CatalogItemId,
+    section_id: types.CatalogItemId,
     allowed_ids: frozenset[types.CatalogItemId],
 ) -> bool:
-    topic = nodes_by_id.get(topic_id)
+    section = nodes_by_id.get(section_id)
     if (
-        topic is None
-        or topic.item_id not in allowed_ids
-        or topic.item_type is not types.CatalogItemType.SECTION
-        or topic.parent_id is None
+        section is None
+        or section.item_id not in allowed_ids
+        or section.item_type is not types.CatalogItemType.SECTION
+        or section.parent_id is None
     ):
         return False
 
-    chapter = nodes_by_id.get(topic.parent_id)
+    chapter = nodes_by_id.get(section.parent_id)
     if (
         chapter is None
         or chapter.item_id not in allowed_ids
         or chapter.item_type is not types.CatalogItemType.CHAPTER
-        or chapter.parent_id != course_id
+        or chapter.parent_id is None
     ):
         return False
 
-    course = nodes_by_id.get(course_id)
-    return (
-        course is not None
-        and course.item_id in allowed_ids
-        and course.item_type is types.CatalogItemType.COURSE
+    course = nodes_by_id.get(chapter.parent_id)
+    if (
+        course is None
+        or course.item_id not in allowed_ids
+        or course.item_type is not types.CatalogItemType.COURSE
+        or course.parent_id != subject_id
+    ):
+        return False
+
+    return is_valid_subject(
+        nodes_by_id,
+        subject_id=subject_id,
+        allowed_ids=allowed_ids,
     )
 
 

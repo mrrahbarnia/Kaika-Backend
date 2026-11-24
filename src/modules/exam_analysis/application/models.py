@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum, auto
-from typing import Any, Generic, TypeVar
+from typing import Generic, TypeVar
 
 from .. import domain
 
@@ -18,16 +18,63 @@ class ActorContext:
 
 
 @dataclass(frozen=True, kw_only=True)
-class CreateExamAnalysisCommand:
-    title: str
+class CreateExamSeasonCommand:
+    kind: domain.ExamSeasonKind
+    jalali_year: int
+    is_active: bool = False
+
+
+@dataclass(frozen=True, kw_only=True)
+class ActivateExamSeasonCommand:
+    exam_season_id: domain.ExamSeasonId
+
+
+@dataclass(frozen=True, kw_only=True)
+class DeleteExamSeasonCommand:
+    exam_season_id: domain.ExamSeasonId
+
+
+@dataclass(frozen=True, kw_only=True)
+class ScheduledExamSubjectInput:
+    subject_id: domain.SubjectId
+    total_questions: int
+    display_order: int
+    section_ids: tuple[domain.SectionId, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class CreateScheduledExamCommand:
+    provider: domain.ExamProvider
+    curriculum_id: domain.CurriculumId
+    exam_season_id: domain.ExamSeasonId
     exam_date: date
+    subjects: tuple[ScheduledExamSubjectInput, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class UpdateScheduledExamCommand:
+    scheduled_exam_id: domain.ScheduledExamId
+    provider: domain.ExamProvider
+    curriculum_id: domain.CurriculumId
+    exam_season_id: domain.ExamSeasonId
+    exam_date: date
+    subjects: tuple[ScheduledExamSubjectInput, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class DeleteScheduledExamCommand:
+    scheduled_exam_id: domain.ScheduledExamId
+
+
+@dataclass(frozen=True, kw_only=True)
+class CreateExamAnalysisCommand:
+    scheduled_exam_id: domain.ScheduledExamId
 
 
 @dataclass(frozen=True, kw_only=True)
 class UpsertSubjectResultCommand:
     exam_analysis_id: domain.ExamAnalysisId
     subject_id: domain.SubjectId
-    total_questions: int
     correct: int
     wrong: int
     unanswered: int
@@ -45,7 +92,7 @@ class DeleteSubjectResultCommand:
 @dataclass(frozen=True, kw_only=True)
 class QuestionAnalysisInput:
     question_number: int
-    topic_id: domain.TopicId
+    section_id: domain.SectionId
     response_status: domain.ResponseStatus
     reason: domain.QuestionReason
     solution_understanding: domain.SolutionUnderstanding
@@ -66,23 +113,8 @@ class CompleteExamAnalysisCommand:
 
 
 @dataclass(frozen=True, kw_only=True)
-class UpdateExamAnalysisDraftCommand:
-    exam_analysis_id: domain.ExamAnalysisId
-    version: int
-    title: str | None = None
-    exam_date: date | None = None
-
-
-@dataclass(frozen=True, kw_only=True)
 class DeleteExamAnalysisDraftCommand:
     exam_analysis_id: domain.ExamAnalysisId
-
-
-@dataclass(frozen=True, kw_only=True)
-class CreatePeriodWindowCommand:
-    start_date: date
-    end_date: date
-    max_exams: int
 
 
 class StudentExamAnalysisStatus(StrEnum):
@@ -120,10 +152,67 @@ def to_student_exam_analysis_status(
 
 
 @dataclass(frozen=True, kw_only=True)
+class ExamSeasonView:
+    id: domain.ExamSeasonId
+    kind: domain.ExamSeasonKind
+    jalali_year: int
+    title: str
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, kw_only=True)
+class AvailableScheduledExamView:
+    id: domain.ScheduledExamId
+    provider: domain.ExamProvider
+    exam_season_id: domain.ExamSeasonId
+    exam_season_title: str
+    exam_date: date
+    title: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class ScheduledExamSubjectView:
+    id: domain.ScheduledExamSubjectId
+    subject_id: domain.SubjectId
+    total_questions: int
+    display_order: int
+    section_ids: tuple[domain.SectionId, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class ScheduledExamDetailView:
+    id: domain.ScheduledExamId
+    provider: domain.ExamProvider
+    curriculum_id: domain.CurriculumId
+    exam_season_id: domain.ExamSeasonId
+    exam_season_title: str
+    exam_date: date
+    title: str
+    subjects: tuple[ScheduledExamSubjectView, ...]
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, kw_only=True)
+class ScheduledExamSummaryView:
+    id: domain.ScheduledExamId
+    provider: domain.ExamProvider
+    curriculum_id: domain.CurriculumId
+    exam_season_id: domain.ExamSeasonId
+    exam_season_title: str
+    exam_date: date
+    title: str
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, kw_only=True)
 class QuestionAnalysisView:
     id: domain.QuestionAnalysisId
     question_number: int
-    topic_id: domain.TopicId
+    section_id: domain.SectionId
     response_status: domain.ResponseStatus
     reason: domain.QuestionReason
     solution_understanding: domain.SolutionUnderstanding
@@ -149,7 +238,7 @@ class SubjectResultView:
 class SubjectQuestionView:
     id: domain.QuestionAnalysisId
     question_number: int
-    topic_id: domain.TopicId
+    section_id: domain.SectionId
     response_status: domain.ResponseStatus
     reason: domain.QuestionReason
     solution_understanding: domain.SolutionUnderstanding
@@ -171,6 +260,8 @@ class SubjectQuestionDetailView:
 class ExamAnalysisDetailView:
     id: domain.ExamAnalysisId
     student_id: domain.UserId
+    scheduled_exam_id: domain.ScheduledExamId
+    provider: domain.ExamProvider
     title: str
     exam_date: date
     status: StudentExamAnalysisStatus
@@ -184,6 +275,8 @@ class ExamAnalysisDetailView:
 @dataclass(frozen=True, kw_only=True)
 class ExamAnalysisSummaryView:
     id: domain.ExamAnalysisId
+    scheduled_exam_id: domain.ScheduledExamId
+    provider: domain.ExamProvider
     title: str
     status: StudentExamAnalysisStatus
     exam_date: date
@@ -192,6 +285,8 @@ class ExamAnalysisSummaryView:
 @dataclass(frozen=True, kw_only=True)
 class CounselorExamAnalysisSummaryView:
     id: domain.ExamAnalysisId
+    scheduled_exam_id: domain.ScheduledExamId
+    provider: domain.ExamProvider
     title: str
     status: StudentExamAnalysisStatus
     exam_date: date
@@ -208,8 +303,10 @@ class StudentUnreadExamAnalysisStatusView:
 class ExamAnalysisReportView:
     exam_analysis_id: domain.ExamAnalysisId
     student_id: domain.UserId
+    scheduled_exam_id: domain.ScheduledExamId
+    provider: domain.ExamProvider
     exam_date: date
-    report_data: dict[str, Any]
+    report_data: domain.ExamReportDataDict
     created_at: datetime
     updated_at: datetime
 
@@ -217,6 +314,8 @@ class ExamAnalysisReportView:
 @dataclass(frozen=True, kw_only=True)
 class ExamComparisonExamView:
     exam_analysis_id: domain.ExamAnalysisId
+    scheduled_exam_id: domain.ScheduledExamId
+    provider: domain.ExamProvider
     title: str
     exam_date: date
 
@@ -240,11 +339,50 @@ class ExamComparisonView:
     series: tuple[ExamComparisonSeriesView, ...]
 
 
+def to_exam_season_view(season: domain.ExamSeason) -> ExamSeasonView:
+    return ExamSeasonView(
+        id=season.id,
+        kind=season.kind,
+        jalali_year=season.jalali_year,
+        title=season.title,
+        is_active=season.is_active,
+        created_at=season.created_at,
+        updated_at=season.updated_at,
+    )
+
+
+def to_scheduled_exam_detail_view(
+    scheduled_exam: domain.ScheduledExam,
+    season: domain.ExamSeason,
+) -> ScheduledExamDetailView:
+    subject_views = tuple(
+        ScheduledExamSubjectView(
+            id=subject.id,
+            subject_id=subject.subject_id,
+            total_questions=subject.total_questions,
+            display_order=subject.display_order,
+            section_ids=tuple(entry.section_id for entry in subject.sections),
+        )
+        for subject in scheduled_exam.subjects
+    )
+    return ScheduledExamDetailView(
+        id=scheduled_exam.id,
+        provider=scheduled_exam.provider,
+        curriculum_id=scheduled_exam.curriculum_id,
+        exam_season_id=scheduled_exam.exam_season_id,
+        exam_season_title=season.title,
+        exam_date=scheduled_exam.exam_date,
+        title=scheduled_exam.title,
+        subjects=subject_views,
+        created_at=scheduled_exam.created_at,
+        updated_at=scheduled_exam.updated_at,
+    )
+
+
 def to_exam_analysis_detail_view(
     analysis: domain.ExamAnalysis,
 ) -> ExamAnalysisDetailView:
     subject_views: list[SubjectResultView] = []
-    # Deterministic order: sort subjects by subject_id
     sorted_subjects = sorted(
         analysis.subjects.values(), key=lambda s: str(s.subject_id)
     )
@@ -257,7 +395,7 @@ def to_exam_analysis_detail_view(
             QuestionAnalysisView(
                 id=q.id,
                 question_number=q.question_number,
-                topic_id=q.topic_id,
+                section_id=q.section_id,
                 response_status=q.response_status,
                 reason=q.reason,
                 solution_understanding=q.solution_understanding,
@@ -284,6 +422,8 @@ def to_exam_analysis_detail_view(
     return ExamAnalysisDetailView(
         id=analysis.id,
         student_id=analysis.student_id,
+        scheduled_exam_id=analysis.scheduled_exam_id,
+        provider=analysis.provider,
         title=analysis.title,
         exam_date=analysis.exam_date,
         status=to_student_exam_analysis_status(analysis.status),
@@ -292,27 +432,6 @@ def to_exam_analysis_detail_view(
         created_at=analysis.created_at,
         updated_at=analysis.updated_at,
         subjects=subject_views,
-    )
-
-
-@dataclass(frozen=True, kw_only=True)
-class PeriodWindowView:
-    id: domain.PeriodWindowId
-    start_date: date
-    end_date: date
-    max_exams: int
-    created_at: datetime
-    updated_at: datetime
-
-
-def to_period_window_view(window: domain.PeriodWindow) -> PeriodWindowView:
-    return PeriodWindowView(
-        id=window.id,
-        start_date=window.start_date,
-        end_date=window.end_date,
-        max_exams=window.max_exams,
-        created_at=window.created_at,
-        updated_at=window.updated_at,
     )
 
 

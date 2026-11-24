@@ -513,8 +513,8 @@ class ReportContentDict(TypedDict):
     courses: NotRequired[list[ReportCourseGroupDict]]
 
 
-class CompletedExamTopicDict(TypedDict):
-    topic_id: str
+class CompletedExamSectionDict(TypedDict):
+    section_id: str
     wrong_count: int
     unanswered_count: int
     uncertain_correct_count: int
@@ -529,7 +529,7 @@ class CompletedExamSubjectDict(TypedDict):
     wrong_count: int
     unanswered_count: int
     reasons_count: ReasonsCountDict
-    topics: NotRequired[list[CompletedExamTopicDict]]
+    sections: NotRequired[list[CompletedExamSectionDict]]
 
 
 class PlannedBlockProjectionDict(TypedDict):
@@ -540,9 +540,9 @@ class PlannedBlockProjectionDict(TypedDict):
     question_mode: str | None
 
 
-class ExamTopicScoreInput(Protocol):
+class ExamSectionScoreInput(Protocol):
     @property
-    def topic_id(self) -> UUID | str: ...
+    def section_id(self) -> UUID | str: ...
 
     @property
     def wrong_count(self) -> int: ...
@@ -580,7 +580,7 @@ class ExamSubjectScoreInput(Protocol):
     def reasons_count(self) -> Mapping[Any, int]: ...
 
     @property
-    def topics(self) -> Sequence[ExamTopicScoreInput]: ...
+    def sections(self) -> Sequence[ExamSectionScoreInput]: ...
 
 
 class AggregatedCatalogExamStats(TypedDict):

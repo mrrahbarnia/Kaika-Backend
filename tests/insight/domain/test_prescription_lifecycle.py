@@ -714,7 +714,7 @@ def test_evaluate_period_clinical_outcomes() -> None:
                 "POOR_TIME_MANAGEMENT": 6,
                 "FORGOTTEN": 4,
             },
-            "topics": [],
+            "sections": [],
         }
     ]
 
@@ -730,7 +730,7 @@ def test_evaluate_period_clinical_outcomes() -> None:
                 "POOR_TIME_MANAGEMENT": 2,
                 "FORGOTTEN": 1,
             },
-            "topics": [],
+            "sections": [],
         }
     ]
 
@@ -746,7 +746,7 @@ def test_evaluate_period_clinical_outcomes() -> None:
                 "POOR_TIME_MANAGEMENT": 1,
                 "FORGOTTEN": 0,
             },
-            "topics": [],
+            "sections": [],
         }
     ]
 
@@ -815,7 +815,7 @@ def test_evaluate_period_clean_resolution() -> None:
             "reasons_count": {
                 "POOR_TIME_MANAGEMENT": 0,
             },
-            "topics": [],
+            "sections": [],
         }
     ]
 
@@ -886,7 +886,7 @@ def test_evaluate_period_anchor_pre_exam_review_multi_exam_clamped_averaging() -
             "reasons_count": {
                 "FORGOTTEN": 0,
             },
-            "topics": [],
+            "sections": [],
         }
     ]
     fri_subjects: list[domain.CompletedExamSubjectDict] = [
@@ -900,7 +900,7 @@ def test_evaluate_period_anchor_pre_exam_review_multi_exam_clamped_averaging() -
             "reasons_count": {
                 "FORGOTTEN": 0,
             },
-            "topics": [],
+            "sections": [],
         }
     ]
 
@@ -915,7 +915,7 @@ def test_evaluate_period_anchor_pre_exam_review_multi_exam_clamped_averaging() -
             "reasons_count": {
                 "FORGOTTEN": 5,
             },
-            "topics": [],
+            "sections": [],
         }
     ]
 
@@ -987,7 +987,7 @@ def test_evaluate_period_anchor_pre_exam_review_compliance_gated_improvement() -
             "reasons_count": {
                 "FORGOTTEN": 0,
             },
-            "topics": [],
+            "sections": [],
         }
     ]
     fri_subjects: list[domain.CompletedExamSubjectDict] = [
@@ -1001,7 +1001,7 @@ def test_evaluate_period_anchor_pre_exam_review_compliance_gated_improvement() -
             "reasons_count": {
                 "FORGOTTEN": 0,
             },
-            "topics": [],
+            "sections": [],
         }
     ]
 
@@ -1016,7 +1016,7 @@ def test_evaluate_period_anchor_pre_exam_review_compliance_gated_improvement() -
             "reasons_count": {
                 "FORGOTTEN": 4,
             },
-            "topics": [],
+            "sections": [],
         }
     ]
 
@@ -1047,7 +1047,9 @@ def test_evaluate_period_anchor_pre_exam_review_compliance_gated_improvement() -
     assert p_anchor.outcome_status is domain.OutcomeStatus.IMPROVED
 
 
-def test_evaluate_period_anchor_pre_exam_review_non_compliance_unresolved_errors() -> None:
+def test_evaluate_period_anchor_pre_exam_review_non_compliance_unresolved_errors() -> (
+    None
+):
     student_id = domain.UserId(uuid4())
     cat_id = domain.CatalogId(uuid4())
     report_id = domain.InsightReportId(uuid4())
@@ -1084,7 +1086,7 @@ def test_evaluate_period_anchor_pre_exam_review_non_compliance_unresolved_errors
             "reasons_count": {
                 "FORGOTTEN": 5,
             },
-            "topics": [],
+            "sections": [],
         }
     ]
 
@@ -1099,7 +1101,7 @@ def test_evaluate_period_anchor_pre_exam_review_non_compliance_unresolved_errors
             "reasons_count": {
                 "FORGOTTEN": 4,
             },
-            "topics": [],
+            "sections": [],
         }
     ]
 
@@ -1164,7 +1166,7 @@ def test_evaluate_period_anchor_pre_exam_review_same_day_exams() -> None:
             "reasons_count": {
                 "FORGOTTEN": 0,
             },
-            "topics": [],
+            "sections": [],
         }
     ]
     exam2_subjects: list[domain.CompletedExamSubjectDict] = [
@@ -1178,7 +1180,7 @@ def test_evaluate_period_anchor_pre_exam_review_same_day_exams() -> None:
             "reasons_count": {
                 "FORGOTTEN": 0,
             },
-            "topics": [],
+            "sections": [],
         }
     ]
 
@@ -1193,7 +1195,7 @@ def test_evaluate_period_anchor_pre_exam_review_same_day_exams() -> None:
             "reasons_count": {
                 "FORGOTTEN": 3,
             },
-            "topics": [],
+            "sections": [],
         }
     ]
 

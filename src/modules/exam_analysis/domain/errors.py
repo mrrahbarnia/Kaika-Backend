@@ -7,12 +7,70 @@ class ExamAnalysisDomainError(DomainError):
     default_message = "exam analysis domain rule violated"
 
 
-class InvalidExamAnalysisTitle(ExamAnalysisDomainError):
-    default_message = "exam analysis title cannot be blank"
+class InvalidExamSeason(ExamAnalysisDomainError):
+    default_message = "invalid exam season definition"
 
 
-class InvalidExamDate(ExamAnalysisDomainError):
-    default_message = "exam date cannot be in the future"
+class ExamSeasonAlreadyExists(ExamAnalysisDomainError):
+    default_message = "an exam season already exists for this kind and Jalali year"
+
+
+class ExamSeasonCannotBeDeleted(ExamAnalysisDomainError):
+    default_message = (
+        "exam season cannot be deleted while active or referenced by scheduled exams"
+    )
+
+
+class ExamSeasonActivationConflict(ExamAnalysisDomainError):
+    default_message = "concurrent exam season activation conflict; please retry"
+
+
+class ScheduledExamSeasonInactive(ExamAnalysisDomainError):
+    default_message = "exam analysis can only be created for the active exam season"
+
+
+class InvalidScheduledExam(ExamAnalysisDomainError):
+    default_message = "invalid scheduled exam definition"
+
+
+class ScheduledExamAlreadyExists(ExamAnalysisDomainError):
+    default_message = (
+        "a scheduled exam already exists for this provider, curriculum, and date"
+    )
+
+
+class ScheduledExamImmutable(ExamAnalysisDomainError):
+    default_message = (
+        "scheduled exams whose date has already arrived or passed cannot be modified"
+    )
+
+
+class ScheduledExamInUse(ExamAnalysisDomainError):
+    default_message = (
+        "scheduled exam cannot be modified or deleted because student analyses exist"
+    )
+
+
+class ScheduledExamNotYetAvailable(ExamAnalysisDomainError):
+    default_message = "exam analysis cannot be created before the scheduled exam date"
+
+
+class ScheduledExamCurriculumMismatch(ExamAnalysisDomainError):
+    default_message = (
+        "scheduled exam does not belong to the student's active curriculum"
+    )
+
+
+class ExamAnalysisAlreadyExistsForScheduledExam(ExamAnalysisDomainError):
+    default_message = "student already has an exam analysis for this scheduled exam"
+
+
+class SubjectNotInScheduledExam(ExamAnalysisDomainError):
+    default_message = "subject is not part of this scheduled exam"
+
+
+class SectionNotInScheduledExam(ExamAnalysisDomainError):
+    default_message = "section is not allowed for this scheduled exam subject"
 
 
 class InvalidSubjectResult(ExamAnalysisDomainError):
@@ -63,28 +121,9 @@ class ExamAnalysisDraftAlreadyExists(ExamAnalysisDomainError):
     default_message = "student already has an active draft exam analysis"
 
 
-class ExamAnalysisWindowNotFound(ExamAnalysisDomainError):
-    default_message = "no active period window configured for exam date"
-
-
-class ExamAnalysisQuotaExceeded(ExamAnalysisDomainError):
-    default_message = "exam creation limit for period has been reached"
-
-
 class InvalidExamComparison(ExamAnalysisDomainError):
     default_message = "invalid exam comparison selection"
 
 
 class ExamComparisonRequiresCompletedAnalyses(ExamAnalysisDomainError):
     default_message = "only completed exam analyses can be compared"
-
-
-class InvalidPeriodWindow(ExamAnalysisDomainError):
-    default_message = (
-        "period window start_date must be less than or equal to end_date and "
-        "max_exams must be positive"
-    )
-
-
-class PeriodWindowOverlap(ExamAnalysisDomainError):
-    default_message = "period window overlaps with an existing window"

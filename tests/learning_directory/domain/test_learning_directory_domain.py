@@ -501,15 +501,27 @@ def test_dataset_revisions_increment_independently_on_reconciliation(
 
 
 def test_catalog_hierarchy_validation_policies() -> None:
+    subject_id = domain.CatalogItemId(uuid4())
+    other_subject_id = domain.CatalogItemId(uuid4())
     course_id = domain.CatalogItemId(uuid4())
     chapter_id = domain.CatalogItemId(uuid4())
     section_id = domain.CatalogItemId(uuid4())
     other_course_id = domain.CatalogItemId(uuid4())
 
     nodes: dict[domain.CatalogItemId, domain.CatalogItemNode] = {
+        subject_id: domain.CatalogItemNode(
+            item_id=subject_id,
+            parent_id=None,
+            item_type=domain.CatalogItemType.SUBJECT,
+        ),
+        other_subject_id: domain.CatalogItemNode(
+            item_id=other_subject_id,
+            parent_id=None,
+            item_type=domain.CatalogItemType.SUBJECT,
+        ),
         course_id: domain.CatalogItemNode(
             item_id=course_id,
-            parent_id=None,
+            parent_id=subject_id,
             item_type=domain.CatalogItemType.COURSE,
         ),
         chapter_id: domain.CatalogItemNode(
@@ -524,11 +536,11 @@ def test_catalog_hierarchy_validation_policies() -> None:
         ),
         other_course_id: domain.CatalogItemNode(
             item_id=other_course_id,
-            parent_id=None,
+            parent_id=other_subject_id,
             item_type=domain.CatalogItemType.COURSE,
         ),
     }
-    allowed_ids = frozenset({course_id, chapter_id, section_id})
+    allowed_ids = frozenset({subject_id, course_id, chapter_id, section_id})
 
     # is_valid_section_leaf
     assert domain.is_valid_section_leaf(
@@ -544,24 +556,41 @@ def test_catalog_hierarchy_validation_policies() -> None:
         nodes, section_id=section_id, allowed_ids=frozenset({section_id, chapter_id})
     )
 
-    # is_valid_course
-    assert domain.is_valid_course(nodes, course_id=course_id, allowed_ids=allowed_ids)
-    assert not domain.is_valid_course(
-        nodes, course_id=chapter_id, allowed_ids=allowed_ids
+    # is_valid_subject
+    assert domain.is_valid_subject(
+        nodes, subject_id=subject_id, allowed_ids=allowed_ids
     )
-    assert not domain.is_valid_course(
-        nodes, course_id=other_course_id, allowed_ids=allowed_ids
+    assert not domain.is_valid_subject(
+        nodes, subject_id=course_id, allowed_ids=allowed_ids
+    )
+    assert not domain.is_valid_subject(
+        nodes, subject_id=other_subject_id, allowed_ids=allowed_ids
     )
 
-    # is_valid_question_topic
-    assert domain.is_valid_question_topic(
-        nodes, course_id=course_id, topic_id=section_id, allowed_ids=allowed_ids
+    # is_valid_subject_section
+    assert domain.is_valid_subject_section(
+        nodes,
+        subject_id=subject_id,
+        section_id=section_id,
+        allowed_ids=allowed_ids,
     )
-    assert not domain.is_valid_question_topic(
-        nodes, course_id=other_course_id, topic_id=section_id, allowed_ids=allowed_ids
+    assert not domain.is_valid_subject_section(
+        nodes,
+        subject_id=other_subject_id,
+        section_id=section_id,
+        allowed_ids=allowed_ids,
     )
-    assert not domain.is_valid_question_topic(
-        nodes, course_id=course_id, topic_id=chapter_id, allowed_ids=allowed_ids
+    assert not domain.is_valid_subject_section(
+        nodes,
+        subject_id=subject_id,
+        section_id=chapter_id,
+        allowed_ids=allowed_ids,
+    )
+    assert not domain.is_valid_subject_section(
+        nodes,
+        subject_id=subject_id,
+        section_id=section_id,
+        allowed_ids=frozenset({subject_id, chapter_id, section_id}),
     )
 
 
@@ -652,5 +681,3 @@ def test_get_curriculum_ids_for_grades() -> None:
 
     assert domain.get_curriculum_ids_for_grades(frozenset()) == frozenset()
     assert domain.get_curriculum_ids_for_grades(frozenset({uuid4()})) is None
-
-

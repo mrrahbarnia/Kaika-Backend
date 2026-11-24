@@ -5,4 +5,3 @@ from .api.v1 import (
 __all__ = [
     "v1_exam_analysis_router",
 ]
-

@@ -9,6 +9,14 @@ class ExamAnalysisNotFound(ExamAnalysisApplicationError):
     default_message = "exam analysis not found"
 
 
+class ExamSeasonNotFound(ExamAnalysisApplicationError):
+    default_message = "exam season not found"
+
+
+class ScheduledExamNotFound(ExamAnalysisApplicationError):
+    default_message = "scheduled exam not found"
+
+
 class SubjectResultNotFound(ExamAnalysisApplicationError):
     default_message = "subject result not found"
 
@@ -27,8 +35,3 @@ class ExamAnalysisCatalogItemNotFound(ExamAnalysisApplicationError):
 
 class ExamAnalysisReportNotFound(ExamAnalysisApplicationError):
     default_message = "exam analysis report not found"
-
-
-class PeriodWindowNotFound(ExamAnalysisApplicationError):
-    default_message = "period window not found"
-

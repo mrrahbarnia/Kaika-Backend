@@ -1,22 +1,141 @@
 from datetime import date, datetime
-from typing import Any
 
 import sqlalchemy as sa
 import sqlalchemy.orm as so
-from sqlalchemy.dialects.postgresql import JSONB, ExcludeConstraint
+from sqlalchemy.dialects.postgresql import JSONB
 
 from src.shared.infra import BaseModel
 
 from .. import domain
 
 
+class ExamSeasonModel(BaseModel):
+    __tablename__ = "exam_seasons"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "jalali_year >= 1400 AND jalali_year <= 1500",
+            name="ck_exam_seasons_jalali_year_range",
+        ),
+        sa.UniqueConstraint(
+            "kind",
+            "jalali_year",
+            name="uq_exam_seasons_kind_jalali_year",
+        ),
+        sa.Index(
+            "uq_exam_seasons_single_active",
+            "is_active",
+            unique=True,
+            postgresql_where=sa.text("is_active IS TRUE"),
+        ),
+    )
+
+    id: so.Mapped[domain.ExamSeasonId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), primary_key=True
+    )
+    kind: so.Mapped[domain.ExamSeasonKind] = so.mapped_column(
+        sa.Enum(domain.ExamSeasonKind)
+    )
+    jalali_year: so.Mapped[int] = so.mapped_column(sa.SmallInteger())
+    created_at: so.Mapped[datetime]
+    updated_at: so.Mapped[datetime]
+    is_active: so.Mapped[bool] = so.mapped_column(sa.Boolean(), default=False)
+
+
+class ScheduledExamModel(BaseModel):
+    __tablename__ = "scheduled_exams"
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "provider",
+            "curriculum_id",
+            "exam_date",
+            name="uq_scheduled_exams_provider_curriculum_date",
+        ),
+    )
+
+    id: so.Mapped[domain.ScheduledExamId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), primary_key=True
+    )
+    provider: so.Mapped[domain.ExamProvider] = so.mapped_column(
+        sa.Enum(domain.ExamProvider)
+    )
+    curriculum_id: so.Mapped[domain.CurriculumId] = so.mapped_column(
+        sa.Uuid(as_uuid=True)
+    )
+    exam_season_id: so.Mapped[domain.ExamSeasonId] = so.mapped_column(
+        sa.Uuid(as_uuid=True),
+        sa.ForeignKey(f"{ExamSeasonModel.__tablename__}.id", ondelete="RESTRICT"),
+        index=True,
+    )
+    exam_date: so.Mapped[date] = so.mapped_column(sa.Date())
+    created_at: so.Mapped[datetime]
+    updated_at: so.Mapped[datetime]
+
+
+class ScheduledExamSubjectModel(BaseModel):
+    __tablename__ = "scheduled_exam_subjects"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "total_questions > 0",
+            name="ck_scheduled_exam_subjects_total_positive",
+        ),
+        sa.CheckConstraint(
+            "display_order >= 0",
+            name="ck_scheduled_exam_subjects_display_order_non_negative",
+        ),
+        sa.UniqueConstraint(
+            "scheduled_exam_id",
+            "subject_id",
+            name="uq_scheduled_exam_subjects_exam_subject",
+        ),
+        sa.UniqueConstraint(
+            "scheduled_exam_id",
+            "display_order",
+            name="uq_scheduled_exam_subjects_exam_order",
+        ),
+    )
+
+    id: so.Mapped[domain.ScheduledExamSubjectId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), primary_key=True
+    )
+    scheduled_exam_id: so.Mapped[domain.ScheduledExamId] = so.mapped_column(
+        sa.Uuid(as_uuid=True),
+        sa.ForeignKey(f"{ScheduledExamModel.__tablename__}.id", ondelete="CASCADE"),
+        index=True,
+    )
+    subject_id: so.Mapped[domain.SubjectId] = so.mapped_column(sa.Uuid(as_uuid=True))
+    total_questions: so.Mapped[int] = so.mapped_column(sa.Integer())
+    display_order: so.Mapped[int] = so.mapped_column(sa.Integer())
+
+
+class ScheduledExamSubjectSectionModel(BaseModel):
+    __tablename__ = "scheduled_exam_subject_sections"
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "scheduled_exam_subject_id",
+            "section_id",
+            name="uq_scheduled_exam_subject_sections_subject_section",
+        ),
+    )
+
+    id: so.Mapped[domain.ScheduledExamSubjectSectionId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), primary_key=True
+    )
+    scheduled_exam_subject_id: so.Mapped[domain.ScheduledExamSubjectId] = (
+        so.mapped_column(
+            sa.Uuid(as_uuid=True),
+            sa.ForeignKey(
+                f"{ScheduledExamSubjectModel.__tablename__}.id",
+                ondelete="CASCADE",
+            ),
+            index=True,
+        )
+    )
+    section_id: so.Mapped[domain.SectionId] = so.mapped_column(sa.Uuid(as_uuid=True))
+
+
 class ExamAnalysisModel(BaseModel):
     __tablename__ = "exam_analyses"
     __table_args__ = (
-        sa.CheckConstraint(
-            "length(trim(title)) > 0",
-            name="ck_exam_analyses_title_not_empty",
-        ),
         sa.CheckConstraint(
             "version > 0",
             name="ck_exam_analyses_version_positive",
@@ -26,13 +145,12 @@ class ExamAnalysisModel(BaseModel):
             "(status = 'COMPLETED' AND completed_at IS NOT NULL)",
             name="ck_exam_analyses_lifecycle",
         ),
-        sa.Index("ix_exam_analyses_student_status", "student_id", "status"),
-        sa.Index(
-            "ix_exam_analyses_student_exam_date_page",
+        sa.UniqueConstraint(
             "student_id",
-            sa.column("exam_date", sa.Date()).desc(),
-            sa.column("id", sa.Uuid(as_uuid=True)).desc(),
+            "scheduled_exam_id",
+            name="uq_exam_analyses_student_scheduled_exam",
         ),
+        sa.Index("ix_exam_analyses_student_status", "student_id", "status"),
         sa.Index(
             "uq_exam_analyses_student_draft",
             "student_id",
@@ -47,16 +165,19 @@ class ExamAnalysisModel(BaseModel):
     student_id: so.Mapped[domain.UserId] = so.mapped_column(
         sa.Uuid(as_uuid=True), index=True
     )
-    title: so.Mapped[str] = so.mapped_column(sa.String(255))
-    exam_date: so.Mapped[date] = so.mapped_column(sa.Date())
+    scheduled_exam_id: so.Mapped[domain.ScheduledExamId] = so.mapped_column(
+        sa.Uuid(as_uuid=True),
+        sa.ForeignKey(f"{ScheduledExamModel.__tablename__}.id", ondelete="RESTRICT"),
+        index=True,
+    )
     status: so.Mapped[domain.ExamAnalysisStatus] = so.mapped_column(
         sa.Enum(domain.ExamAnalysisStatus)
     )
     version: so.Mapped[int] = so.mapped_column(sa.Integer())
     created_at: so.Mapped[datetime]
     updated_at: so.Mapped[datetime]
-    completed_at: so.Mapped[datetime | None] = so.mapped_column(default=None)
-    counselor_read_at: so.Mapped[datetime | None] = so.mapped_column(default=None)
+    completed_at: so.Mapped[datetime | None]
+    counselor_read_at: so.Mapped[datetime | None]
 
 
 class ExamSubjectResultModel(BaseModel):
@@ -80,8 +201,8 @@ class ExamSubjectResultModel(BaseModel):
         ),
         sa.UniqueConstraint(
             "exam_analysis_id",
-            "subject_id",
-            name="uq_exam_subject_results_analysis_subject",
+            "scheduled_exam_subject_id",
+            name="uq_exam_subject_results_analysis_scheduled_subject",
         ),
     )
 
@@ -93,8 +214,15 @@ class ExamSubjectResultModel(BaseModel):
         sa.ForeignKey(f"{ExamAnalysisModel.__tablename__}.id", ondelete="CASCADE"),
         index=True,
     )
-    subject_id: so.Mapped[domain.SubjectId] = so.mapped_column(
-        sa.Uuid(as_uuid=True), index=True
+    scheduled_exam_subject_id: so.Mapped[domain.ScheduledExamSubjectId] = (
+        so.mapped_column(
+            sa.Uuid(as_uuid=True),
+            sa.ForeignKey(
+                f"{ScheduledExamSubjectModel.__tablename__}.id",
+                ondelete="RESTRICT",
+            ),
+            index=True,
+        )
     )
     total_questions: so.Mapped[int] = so.mapped_column(sa.Integer())
     correct: so.Mapped[int] = so.mapped_column(sa.Integer())
@@ -130,10 +258,17 @@ class ExamQuestionAnalysisModel(BaseModel):
         ),
         index=True,
     )
-    question_number: so.Mapped[int] = so.mapped_column(sa.Integer())
-    topic_id: so.Mapped[domain.TopicId] = so.mapped_column(
-        sa.Uuid(as_uuid=True), index=True
+    scheduled_exam_subject_section_id: so.Mapped[
+        domain.ScheduledExamSubjectSectionId
+    ] = so.mapped_column(
+        sa.Uuid(as_uuid=True),
+        sa.ForeignKey(
+            f"{ScheduledExamSubjectSectionModel.__tablename__}.id",
+            ondelete="RESTRICT",
+        ),
+        index=True,
     )
+    question_number: so.Mapped[int] = so.mapped_column(sa.Integer())
     response_status: so.Mapped[domain.ResponseStatus] = so.mapped_column(
         sa.Enum(domain.ResponseStatus)
     )
@@ -149,49 +284,12 @@ class ExamQuestionAnalysisModel(BaseModel):
 
 class ExamAnalysisReportModel(BaseModel):
     __tablename__ = "exam_analysis_reports"
-    __table_args__ = (sa.Index("ix_exam_analysis_reports_student_id", "student_id"),)
 
     exam_analysis_id: so.Mapped[domain.ExamAnalysisId] = so.mapped_column(
         sa.Uuid(as_uuid=True),
         sa.ForeignKey(f"{ExamAnalysisModel.__tablename__}.id", ondelete="CASCADE"),
         primary_key=True,
     )
-    student_id: so.Mapped[domain.UserId] = so.mapped_column(sa.Uuid(as_uuid=True))
-    exam_date: so.Mapped[date] = so.mapped_column(sa.Date())
-    report_data: so.Mapped[dict[str, Any]] = so.mapped_column(JSONB)
-    created_at: so.Mapped[datetime]
-    updated_at: so.Mapped[datetime]
-
-
-class ExamPeriodWindowModel(BaseModel):
-    __tablename__ = "exam_analysis_period_windows"
-    __table_args__ = (
-        sa.CheckConstraint(
-            "start_date <= end_date",
-            name="ck_exam_period_windows_dates",
-        ),
-        sa.CheckConstraint(
-            "max_exams > 0",
-            name="ck_exam_period_windows_max_positive",
-        ),
-        ExcludeConstraint(
-            (
-                sa.func.daterange(
-                    sa.column("start_date"), sa.column("end_date"), "[]"
-                ),
-                "&&",
-            ),
-            name="exclude_overlapping_period_windows",
-            using="gist",
-        ),
-        sa.Index("ix_exam_period_windows_dates", "start_date", "end_date"),
-    )
-
-    id: so.Mapped[domain.PeriodWindowId] = so.mapped_column(
-        sa.Uuid(as_uuid=True), primary_key=True
-    )
-    start_date: so.Mapped[date] = so.mapped_column(sa.Date())
-    end_date: so.Mapped[date] = so.mapped_column(sa.Date())
-    max_exams: so.Mapped[int] = so.mapped_column(sa.Integer())
+    report_data: so.Mapped[domain.ExamReportDataDict] = so.mapped_column(JSONB)
     created_at: so.Mapped[datetime]
     updated_at: so.Mapped[datetime]

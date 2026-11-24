@@ -75,12 +75,12 @@ class CurriculumLookup(Protocol):
         section_ids: frozenset[UUID],
     ) -> frozenset[UUID]: ...
 
-    async def validate_course_topics(
+    async def validate_subject_sections(
         self,
         session: AsyncSession,
-        student_curriculum_id: UUID,
+        curriculum_id: UUID,
         *,
-        course_topics: Mapping[UUID, frozenset[UUID]],
+        subject_sections: Mapping[UUID, frozenset[UUID]],
     ) -> bool: ...
 
     async def get_academic_context(
