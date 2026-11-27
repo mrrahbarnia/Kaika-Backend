@@ -1,12 +1,18 @@
+from uuid import UUID
+
 from uuid6 import uuid7
 
 from src.modules.counselor_relations.domain import CounselorRelationDisconnected
 from src.modules.events import (
     EventHandlerContext,
+    OutboxWriter,
     register_event,
     register_handler,
 )
+from src.modules.events.infrastructure import PostgresEventRepo
 from src.modules.exam_analysis.domain import ExamAnalysisCompleted
+from src.modules.learning_directory.application import CatalogItemLookup
+from src.modules.learning_directory.infra import PostgresCatalogItemLookup
 from src.modules.study.domain import StudySessionCompleted
 from src.modules.study_planning.domain import (
     PlannedLearningBlockPayload,
@@ -19,7 +25,9 @@ from src.modules.study_planning.domain import (
 
 from .. import domain
 from ..infra import PlannedBlockInput, PostgresInsightRepository
+from .services import InsightSchedulerService
 
+register_event(domain.InsightPeriodGenerationRequested)
 register_event(domain.InsightReportAwaitingCounselor)
 register_event(domain.InsightReportPublished)
 register_event(domain.StudentExamAnalysisNudgeRequested)
@@ -42,6 +50,22 @@ def _translate_planned_blocks(
         )
         for block in blocks
     )
+
+
+@register_handler(domain.InsightPeriodGenerationRequested)
+async def handle_insight_period_generation_requested(
+    event: domain.InsightPeriodGenerationRequested,
+    context: EventHandlerContext,
+) -> None:
+    # Intentionally does NOT pre-record an event receipt before execution finishes:
+    # execute_generation_run persists chunk-level cursor progress (last_processed_student_id)
+    # and is idempotent once COMPLETED, so mid-batch crashes resume cleanly on Outbox retry.
+    service = InsightSchedulerService(
+        repo=PostgresInsightRepository(),
+        session_maker=context.session_maker,
+        outbox_writer=OutboxWriter(PostgresEventRepo()),
+    )
+    await service.execute_generation_run(run_id=event.run_id)
 
 
 @register_handler(StudyPlanCreated)
@@ -148,6 +172,8 @@ async def handle_study_block_session_completed(
         return
 
     handler_name = "insight.handle_study_block_session_completed"
+    catalog_lookup: CatalogItemLookup = PostgresCatalogItemLookup()
+
     async with context.session_maker.begin() as session:
         repo = PostgresInsightRepository()
         if not await repo.record_receipt(
@@ -199,13 +225,25 @@ async def handle_study_block_session_completed(
         )
 
         if prescription_type is not None:
+            # Resolve parent SUBJECT for Shared Compliance Credit across SECTION & SUBJECT
+            raw_cat_uuid = UUID(str(catalog_id))
+            details_map = await catalog_lookup.get_catalog_details_batch(
+                session, frozenset({raw_cat_uuid})
+            )
+            det = details_map.get(raw_cat_uuid)
+            target_catalog_ids: frozenset[domain.CatalogId] = (
+                frozenset({catalog_id, domain.CatalogId(det.subject_id)})
+                if det is not None
+                else frozenset({catalog_id})
+            )
+
             ledger = await repo.get_habit_ledger(
                 session,
                 student_id=student_id,
-                catalog_id=catalog_id,
+                catalog_ids=target_catalog_ids,
             )
             if ledger.increment_prescription_progress(
-                target_catalog_id=catalog_id,
+                target_catalog_ids=target_catalog_ids,
                 minutes=duration,
                 at=event.occurred_at,
                 prescription_type=prescription_type,
@@ -292,14 +330,17 @@ async def handle_exam_analysis_completed(
         ):
             return
 
-        exam_date = event.exam_date or event.occurred_at.date()
         subjects_data = domain.normalize_exam_subjects(event.subjects)
 
         await repo.record_completed_exam(
             session,
             exam_analysis_id=domain.ExamAnalysisId(event.exam_analysis_id),
             student_id=domain.UserId(event.student_id),
+            scheduled_exam_id=domain.ScheduledExamId(event.scheduled_exam_id),
+            provider=domain.InsightExamProvider(event.provider.value),
+            curriculum_id=domain.CurriculumId(event.curriculum_id),
+            exam_season_id=domain.ExamSeasonId(event.exam_season_id),
             exam_title=event.exam_title,
-            exam_date=exam_date,
+            exam_date=event.exam_date,
             subjects=subjects_data,
         )

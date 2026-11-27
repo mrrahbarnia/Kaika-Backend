@@ -14,7 +14,15 @@ class ReportImmutableError(InsightDomainError):
 
 
 class InvalidPeriodWindowError(InsightDomainError):
-    default_message = "period start date must be before or equal to period end date"
+    default_message = (
+        "period dates are invalid or shorter than the minimum allowed window"
+    )
+
+
+class OverlappingGenerationPeriodError(InsightDomainError):
+    default_message = (
+        "a report generation run already exists for an overlapping period"
+    )
 
 
 class EmptyExamAnalysisListError(InsightDomainError):
@@ -31,3 +39,7 @@ class PatternAlreadyResolvedError(InsightDomainError):
 
 class InvalidReportEvidenceError(InsightDomainError):
     default_message = "report evidence payload is invalid"
+
+
+class InvalidPatternScopeSubjectError(InsightDomainError):
+    default_message = "pattern subject identifier is inconsistent with its catalog scope"

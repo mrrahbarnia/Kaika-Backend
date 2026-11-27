@@ -1,7 +1,6 @@
 import asyncio
 import logging
 from collections.abc import Callable
-from contextlib import suppress
 from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID
 
@@ -10,6 +9,7 @@ from uuid6 import uuid7
 
 from src.modules.counselor_relations.application import CounselorAssignmentLookup
 from src.modules.events import OutboxWriter
+from src.modules.exam_analysis.application import ScheduledExamScheduleLookup
 from src.modules.identity.application import ActiveStudentProfileLookup
 from src.modules.learning_directory.application import (
     CatalogItemLookup,
@@ -44,6 +44,46 @@ class InsightApiService:
         self._outbox_writer = outbox_writer
         self._counselor_lookup = counselor_lookup
         self._clock = clock or utc_now
+
+    async def request_period_generation(
+        self,
+        command: models.RequestPeriodGenerationCommand,
+    ) -> models.InsightGenerationRunView:
+        if not command.is_platform_admin:
+            raise errors.InsightAdminAccessDenied()
+
+        now = self._clock()
+        run = domain.InsightGenerationRun.request(
+            id=domain.GenerationRunId(uuid7()),
+            period_start_date=command.period_start_date,
+            period_end_date=command.period_end_date,
+            requested_by_user_id=command.requested_by_user_id,
+            at=now,
+        )
+
+        async with self._session_maker.begin() as session:
+            await self._repo.add_generation_run(session, run=run)
+            events = run.collect_events()
+            if events:
+                await self._outbox_writer.write(
+                    session=session, events=events, schema_version=1
+                )
+
+        return models.InsightGenerationRunView(
+            id=run.id,
+            period_start_date=run.period_start_date,
+            period_end_date=run.period_end_date,
+            requested_by_user_id=run.requested_by_user_id,
+            status=run.status,
+            last_processed_student_id=run.last_processed_student_id,
+            reports_created_count=run.reports_created_count,
+            nudges_emitted_count=run.nudges_emitted_count,
+            error_message=run.error_message,
+            started_at=run.started_at,
+            completed_at=run.completed_at,
+            created_at=run.created_at,
+            updated_at=run.updated_at,
+        )
 
     async def counselor_decide(
         self,
@@ -83,7 +123,7 @@ class InsightApiService:
 
 
 class InsightSchedulerService:
-    """Application command service handling scheduled batch jobs (cadence drafting & SLA auto-release)."""
+    """Application command service handling generation batch execution & SLA auto-release."""
 
     def __init__(
         self,
@@ -98,93 +138,114 @@ class InsightSchedulerService:
         self._outbox_writer = outbox_writer
         self._clock = clock or utc_now
 
-    async def generate_biweekly_reports(
+    async def execute_generation_run(
         self,
-        command: models.GenerateBiweeklyReportsBatchCommand,
+        *,
+        run_id: domain.GenerationRunId,
+        batch_size: int = 50,
     ) -> int:
-        now = self._clock()
-        generated_count = 0
-        after_student_id: domain.UserId | None = None
-        batch_size = max(1, command.batch_size)
+        """Executes or resumes an admin-triggered Insight generation run chunk by chunk.
 
-        while True:
-            # Phase 1: Read Phase (Read session, closes immediately)
-            async with self._session_maker() as read_session:
-                chunk_students = await self._repo.get_eligible_student_ids_chunk(
-                    read_session,
-                    start_date=command.period_start_date,
-                    end_date=command.period_end_date,
-                    after_student_id=after_student_id,
-                    limit=batch_size,
+        Commits each chunk's InsightReports, Segment 2 nudges, and `last_processed_student_id`
+        cursor in one short atomic transaction so mid-batch worker crashes resume cleanly
+        without emitting duplicate Segment 2 nudges.
+        """
+        async with self._session_maker.begin() as session:
+            run = await self._repo.get_generation_run_by_id(session, id=run_id)
+            if run is None:
+                logger.warning(
+                    "Insight generation run not found",
+                    extra={"run_id": str(run_id)},
                 )
-                if not chunk_students:
-                    break
+                return 0
 
-                actual_minutes_map = (
-                    await self._repo.get_students_period_actual_minutes(
+            if run.status in (
+                domain.GenerationRunStatus.COMPLETED,
+                domain.GenerationRunStatus.FAILED,
+            ):
+                return run.reports_created_count
+
+            if run.status is domain.GenerationRunStatus.PENDING:
+                run.mark_running(self._clock())
+                await self._repo.update_generation_run(session, run=run)
+
+            period_start = run.period_start_date
+            period_end = run.period_end_date
+            after_student_id: domain.UserId | None = run.last_processed_student_id
+
+        effective_batch_size = max(1, batch_size)
+
+        try:
+            while True:
+                # Phase 1: Read Phase (Read session, closes immediately)
+                async with self._session_maker() as read_session:
+                    chunk_students = await self._repo.get_eligible_student_ids_chunk(
+                        read_session,
+                        start_date=period_start,
+                        end_date=period_end,
+                        after_student_id=after_student_id,
+                        limit=effective_batch_size,
+                    )
+                    if not chunk_students:
+                        break
+
+                    actual_minutes_map = (
+                        await self._repo.get_students_period_actual_minutes(
+                            read_session,
+                            student_ids=chunk_students,
+                            start_date=period_start,
+                            end_date=period_end,
+                        )
+                    )
+
+                    exam_ids_map = await self._repo.get_completed_exam_ids_for_students(
                         read_session,
                         student_ids=chunk_students,
-                        start_date=command.period_start_date,
-                        end_date=command.period_end_date,
+                        start_date=period_start,
+                        end_date=period_end,
                     )
-                )
 
-                exam_ids_map = await self._repo.get_completed_exam_ids_for_students(
-                    read_session,
-                    student_ids=chunk_students,
-                    start_date=command.period_start_date,
-                    end_date=command.period_end_date,
-                )
+                # Phase 2: In-Memory Phase (Zero DB connection held)
+                now = self._clock()
+                batch_reports: list[domain.InsightReport] = []
+                nudge_events: list[domain.StudentExamAnalysisNudgeRequested] = []
 
-            # Phase 2: In-Memory Phase (Zero DB connection held)
-            # Tri-State Student Segmentation (Invariant #2 in docs/modules/insight.md):
-            # Segment 1: Active WITH Exam (completed exams >= 1) -> generate InsightReport
-            # Segment 2: Active WITHOUT Exam (has telemetry, 0 exams) -> Nudge event to Outbox
-            # Segment 3: Inactive (0 telemetry, 0 exams) -> Skip silently
-            batch_reports: list[domain.InsightReport] = []
-            nudge_events: list[domain.StudentExamAnalysisNudgeRequested] = []
+                for student_id in chunk_students:
+                    exam_analysis_ids = exam_ids_map.get(student_id, ())
+                    study_minutes = actual_minutes_map.get(student_id, 0)
+                    has_habit = study_minutes > 0
 
-            for student_id in chunk_students:
-                exam_analysis_ids = exam_ids_map.get(student_id, ())
-                study_minutes = actual_minutes_map.get(student_id, 0)
-                has_habit = study_minutes > 0
-
-                cadence_action = domain.evaluate_student_cadence(
-                    exam_analysis_count=len(exam_analysis_ids),
-                    has_habit_telemetry=has_habit,
-                )
-
-                if cadence_action is domain.StudentCadenceAction.GENERATE_REPORT:
-                    # Segment 1: Active with completed exam(s)
-                    report = domain.InsightReport.create(
-                        id=domain.InsightReportId(uuid7()),
-                        student_id=student_id,
-                        period_start_date=command.period_start_date,
-                        period_end_date=command.period_end_date,
-                        exam_analysis_ids=exam_analysis_ids,
+                    cadence_action = domain.evaluate_student_cadence(
+                        exam_analysis_count=len(exam_analysis_ids),
                         has_habit_telemetry=has_habit,
-                        at=now,
                     )
-                    batch_reports.append(report)
 
-                elif cadence_action is domain.StudentCadenceAction.SEND_NUDGE:
-                    # Segment 2: Active with study habits but 0 completed exams
-                    nudge = domain.StudentExamAnalysisNudgeRequested(
-                        student_id=student_id,
-                        period_start_date=command.period_start_date,
-                        period_end_date=command.period_end_date,
-                        study_minutes=study_minutes,
-                    )
-                    nudge_events.append(nudge)
+                    if cadence_action is domain.StudentCadenceAction.GENERATE_REPORT:
+                        report = domain.InsightReport.create(
+                            id=domain.InsightReportId(uuid7()),
+                            generation_run_id=run_id,
+                            student_id=student_id,
+                            period_start_date=period_start,
+                            period_end_date=period_end,
+                            exam_analysis_ids=exam_analysis_ids,
+                            has_habit_telemetry=has_habit,
+                            at=now,
+                        )
+                        batch_reports.append(report)
 
-                else:
-                    # Segment 3: Inactive -> skip silently
-                    pass
+                    elif cadence_action is domain.StudentCadenceAction.SEND_NUDGE:
+                        nudge = domain.StudentExamAnalysisNudgeRequested(
+                            student_id=student_id,
+                            period_start_date=period_start,
+                            period_end_date=period_end,
+                            study_minutes=study_minutes,
+                        )
+                        nudge_events.append(nudge)
 
-            # Phase 3: Write Phase (Short write tx, < 5ms)
-            inserted_count = 0
-            if batch_reports or nudge_events:
+                # Phase 3: Atomic chunk write tx (reports + nudges + chunk cursor)
+                last_student_in_chunk = chunk_students[-1]
                 async with self._session_maker.begin() as write_session:
+                    inserted_count = 0
                     if batch_reports:
                         inserted_count = await self._repo.batch_add_reports(
                             write_session, reports=batch_reports
@@ -195,11 +256,39 @@ class InsightSchedulerService:
                             events=nudge_events,
                             schema_version=1,
                         )
+                    await self._repo.advance_generation_run_progress(
+                        write_session,
+                        run_id=run_id,
+                        last_processed_student_id=last_student_in_chunk,
+                        reports_created_delta=inserted_count,
+                        nudges_emitted_delta=len(nudge_events),
+                        updated_at=now,
+                    )
 
-            generated_count += inserted_count
-            after_student_id = chunk_students[-1]
+                after_student_id = last_student_in_chunk
 
-        return generated_count
+            async with self._session_maker.begin() as session:
+                final_run = await self._repo.get_generation_run_by_id(
+                    session, id=run_id
+                )
+                if final_run is None:
+                    return 0
+                final_run.mark_completed(self._clock())
+                await self._repo.update_generation_run(session, run=final_run)
+                return final_run.reports_created_count
+
+        except Exception as exc:
+            async with self._session_maker.begin() as fail_session:
+                failed_run = await self._repo.get_generation_run_by_id(
+                    fail_session, id=run_id
+                )
+                if failed_run is not None:
+                    failed_run.mark_failed(
+                        error_message=str(exc) or exc.__class__.__name__,
+                        at=self._clock(),
+                    )
+                    await self._repo.update_generation_run(fail_session, run=failed_run)
+            raise
 
     async def auto_release_expired_reports(
         self,
@@ -247,6 +336,7 @@ class InsightWorkerService:
         student_lookup: ActiveStudentProfileLookup,
         catalog_lookup: CatalogItemLookup,
         curriculum_lookup: CurriculumLookup,
+        schedule_lookup: ScheduledExamScheduleLookup,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._repo = repo
@@ -257,6 +347,7 @@ class InsightWorkerService:
         self._student_lookup = student_lookup
         self._catalog_lookup = catalog_lookup
         self._curriculum_lookup = curriculum_lookup
+        self._schedule_lookup = schedule_lookup
         self._clock = clock or utc_now
 
     async def process_synthesis_batch(
@@ -307,19 +398,17 @@ class InsightWorkerService:
     ) -> models.PreparedReportSignals:
         now = self._clock()
 
-        # --- Phase 1: Read Transaction (< 5ms) ---
+        # --- Phase 1: Read & Ledger Clinical Evaluation Transaction ---
         async with self._session_maker.begin() as session:
             report = await self._repo.get_by_id(session, id=report_id)
             if report is None:
                 raise errors.ReportNotFound()
 
-            # Hydrate completed exams to get their dates and titles for contextual narratives
             exam_records = await self._repo.get_completed_exams_by_ids(
                 session, exam_ids=report.exam_analysis_ids
             )
             exam_titles = tuple(e.exam_title for e in exam_records if e.exam_title)
 
-            # Hydrate telemetry snapshots for evaluation
             habits = await self._repo.get_period_telemetry(
                 session,
                 student_id=report.student_id,
@@ -343,88 +432,173 @@ class InsightWorkerService:
 
             student_name: str = student_profile.first_name
 
-            # Hydrate habit ledger for pattern history and prescriptions
             ledger = await self._repo.get_habit_ledger(
                 session, student_id=report.student_id
             )
 
-            # Finalize older prescriptions from prior cycles whose observation window has closed.
-            # Event-anchored prescriptions (ANCHOR_PRE_EXAM_REVIEW) have an extended ~30-day horizon (2 cycles)
-            # handled directly within the domain ledger.
-            cutoff_at = datetime.combine(
-                report.period_start_date, time.min, tzinfo=domain.TEHRAN
-            )
-            stale_prescriptions = ledger.close_expired_prescriptions_before(
-                cutoff_at=cutoff_at,
-            )
-
-            # Evaluate period-level clinical outcomes and pattern clean counts
-            baseline_exam_records = (
-                await self._repo.get_preceding_period_completed_exams(
-                    session,
-                    student_id=report.student_id,
-                    period_start_date=report.period_start_date,
-                )
-            )
-
-            anchor_catalog_ids: list[domain.CatalogId] = [
-                p.target_catalog_id
-                for p in ledger.prescriptions
-                if p.prescription_type is domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
-                and p.compliance_status is domain.ComplianceStatus.PENDING
-            ]
-            exam_dates = tuple(e.exam_date for e in exam_records)
-            anchor_review_by_date: dict[date, dict[domain.CatalogId, int]] = {}
-            if anchor_catalog_ids and exam_dates:
-                anchor_review_by_date = (
-                    await self._repo.get_pre_exam_review_minutes_by_date_map(
-                        session,
-                        student_id=report.student_id,
-                        catalog_ids=anchor_catalog_ids,
-                        exam_dates=exam_dates,
-                        window_days=domain.PRE_EXAM_REVIEW_WINDOW_DAYS,
-                    )
-                )
-
-            current_exams_batches = [(e.exam_date, e.subjects) for e in exam_records]
-            baseline_subjects_batches = [e.subjects for e in baseline_exam_records]
-            outcomes_evaluated = domain.evaluate_period_clinical_outcomes(
-                ledger=ledger,
-                current_exams=current_exams_batches,
-                baseline_exams_subjects=baseline_subjects_batches,
-                anchor_review_minutes_by_date=anchor_review_by_date,
-                evaluated_at=now,
-            )
-            if stale_prescriptions or outcomes_evaluated:
-                await self._repo.save_habit_ledger(session, ledger=ledger)
-
-            # Hydrate catalog item details for contextual headlines and LLM grounding
-            catalog_names: dict[domain.CatalogId, tuple[str, str | None]] = {}
+            # Build initial relevant catalog IDs & tested section IDs
             relevant_catalog_ids: set[UUID] = set()
+            tested_section_ids_set: set[domain.CatalogId] = set()
+            section_to_subject: dict[domain.CatalogId, domain.CatalogId] = {}
+
             for exam in exam_records:
                 for s in exam.subjects:
-                    with suppress(ValueError, TypeError):
-                        relevant_catalog_ids.add(UUID(str(s["subject_id"])))
+                    try:
+                        subj_uuid = UUID(str(s["subject_id"]))
+                    except (ValueError, TypeError):
+                        continue
+                    subj_id = domain.CatalogId(subj_uuid)
+                    relevant_catalog_ids.add(subj_uuid)
+                    section_to_subject[subj_id] = subj_id
+
+                    for raw_sid in s["tested_section_ids"]:
+                        try:
+                            sec_uuid = UUID(str(raw_sid))
+                        except (ValueError, TypeError):
+                            continue
+                        sec_id = domain.CatalogId(sec_uuid)
+                        relevant_catalog_ids.add(sec_uuid)
+                        tested_section_ids_set.add(sec_id)
+                        section_to_subject[sec_id] = subj_id
+
+                    for sec in s["sections"]:
+                        try:
+                            sec_uuid = UUID(str(sec["section_id"]))
+                        except (ValueError, TypeError):
+                            continue
+                        sec_id = domain.CatalogId(sec_uuid)
+                        relevant_catalog_ids.add(sec_uuid)
+                        tested_section_ids_set.add(sec_id)
+                        section_to_subject[sec_id] = subj_id
 
             for h in habits:
                 if h.catalog_id is not None:
                     relevant_catalog_ids.add(UUID(str(h.catalog_id)))
 
+            for pat in ledger.patterns.values():
+                relevant_catalog_ids.add(UUID(str(pat.catalog_id)))
+                relevant_catalog_ids.add(UUID(str(pat.subject_id)))
+                section_to_subject.setdefault(pat.catalog_id, pat.subject_id)
+
+            # Query 48h pre-exam review telemetry across all catalogs for pending anchor prescriptions
+            has_pending_anchor = any(
+                p.prescription_type is domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
+                and p.compliance_status is domain.ComplianceStatus.PENDING
+                for p in ledger.prescriptions
+            )
+            exam_dates = tuple(e.exam_date for e in exam_records)
+            raw_anchor_review_by_date: dict[date, dict[domain.CatalogId, int]] = {}
+            if has_pending_anchor and exam_dates:
+                raw_anchor_review_by_date = (
+                    await self._repo.get_pre_exam_review_minutes_by_date_map(
+                        session,
+                        student_id=report.student_id,
+                        catalog_ids=None,
+                        exam_dates=exam_dates,
+                        window_days=domain.PRE_EXAM_REVIEW_WINDOW_DAYS,
+                    )
+                )
+                for date_cat_map in raw_anchor_review_by_date.values():
+                    for cid in date_cat_map:
+                        relevant_catalog_ids.add(UUID(str(cid)))
+
+            # Infer active exam provider(s) & fetch upcoming scheduled exam syllabi
+            upcoming_exams_lists: dict[domain.CatalogId, list[str]] = {}
+            upcoming_dates_map: dict[domain.CatalogId, date] = {}
+
+            if exam_records:
+                latest_exam = max(
+                    exam_records,
+                    key=lambda e: (e.exam_date, str(e.exam_analysis_id)),
+                )
+                recent_providers = await self._repo.get_recent_exam_providers(
+                    session,
+                    student_id=report.student_id,
+                    exam_season_id=latest_exam.exam_season_id,
+                    start_date=report.period_start_date - timedelta(days=30),
+                    end_date=report.period_end_date,
+                )
+                active_providers = recent_providers | frozenset(
+                    e.provider for e in exam_records
+                )
+                upcoming_syllabi = await self._schedule_lookup.get_next_scheduled_exams(
+                    session,
+                    curriculum_id=UUID(str(latest_exam.curriculum_id)),
+                    exam_season_id=UUID(str(latest_exam.exam_season_id)),
+                    providers=frozenset(p.value for p in active_providers),
+                    after_date=report.period_end_date,
+                )
+                for syllabus in sorted(
+                    upcoming_syllabi,
+                    key=lambda sy: (sy.exam_date, sy.provider),
+                ):
+                    for raw_subj_id, raw_sec_ids in syllabus.subject_sections.items():
+                        subj_id = domain.CatalogId(raw_subj_id)
+                        relevant_catalog_ids.add(raw_subj_id)
+                        section_to_subject.setdefault(subj_id, subj_id)
+                        for raw_sec_id in raw_sec_ids:
+                            sec_id = domain.CatalogId(raw_sec_id)
+                            relevant_catalog_ids.add(raw_sec_id)
+                            section_to_subject.setdefault(sec_id, subj_id)
+                            titles_for_sec = upcoming_exams_lists.setdefault(sec_id, [])
+                            if syllabus.title not in titles_for_sec:
+                                titles_for_sec.append(syllabus.title)
+                            existing_dt = upcoming_dates_map.get(sec_id)
+                            if existing_dt is None or syllabus.exam_date < existing_dt:
+                                upcoming_dates_map[sec_id] = syllabus.exam_date
+
+            upcoming_context = domain.UpcomingExamContext(
+                upcoming_exams_by_section={
+                    sec_id: tuple(titles)
+                    for sec_id, titles in upcoming_exams_lists.items()
+                },
+                upcoming_exam_dates_by_section=upcoming_dates_map,
+            )
+
+            # Hydrate catalog item details (names & authoritative root subject_id)
+            catalog_names: dict[domain.CatalogId, tuple[str, str | None]] = {}
             if relevant_catalog_ids:
                 details_map = await self._catalog_lookup.get_catalog_details_batch(
                     session, frozenset(relevant_catalog_ids)
                 )
-                for cid, det in details_map.items():
+                for raw_cid, det in details_map.items():
+                    domain_cid = domain.CatalogId(raw_cid)
+                    domain_subj_id = domain.CatalogId(det.subject_id)
+                    section_to_subject[domain_cid] = domain_subj_id
                     subject_name = det.subject_name or det.name
                     topic_name = (
                         det.name
                         if det.subject_name and det.name != det.subject_name
                         else None
                     )
-                    catalog_names[domain.CatalogId(cid)] = (
-                        subject_name,
-                        topic_name,
-                    )
+                    catalog_names[domain_cid] = (subject_name, topic_name)
+
+            # Roll up SECTION pre-exam review minutes to parent SUBJECTs for anchor compliance
+            anchor_review_by_date = domain.rollup_date_catalog_minutes_to_subjects(
+                raw_anchor_review_by_date, section_to_subject
+            )
+
+            # 1) Evaluate period clinical outcomes FIRST (so woken/dormant ANCHOR_PRE_EXAM_REVIEW
+            #    prescriptions receive pre-exam review credit before expiration check).
+            current_exams_batches = [(e.exam_date, e.subjects) for e in exam_records]
+            outcomes_evaluated = domain.evaluate_period_clinical_outcomes(
+                ledger=ledger,
+                current_exams=current_exams_batches,
+                anchor_review_minutes_by_date=anchor_review_by_date,
+                evaluated_at=now,
+            )
+
+            # 2) Close expired SUBJECT / tested SECTION prescriptions and defer untested SECTIONs
+            cutoff_at = datetime.combine(
+                report.period_start_date, time.min, tzinfo=domain.TEHRAN
+            )
+            stale_prescriptions = ledger.close_expired_prescriptions_before(
+                cutoff_at=cutoff_at,
+                tested_section_ids=frozenset(tested_section_ids_set),
+            )
+
+            if stale_prescriptions or outcomes_evaluated:
+                await self._repo.save_habit_ledger(session, ledger=ledger)
 
             academic_context = await self._curriculum_lookup.get_academic_context(
                 curriculum_id=student_profile.curriculum_id
@@ -438,84 +612,50 @@ class InsightWorkerService:
 
         # End of Phase 1 transaction - connection released back to pool!
 
-        # --- Phase 2: Async Signal Evaluation & Section Construction ---
+        # --- Phase 2: Pure Domain Dual-Track Signal Evaluation ---
         exam_tuples = tuple(
             (e.exam_title, e.exam_analysis_id, e.subjects, e.exam_date)
             for e in exam_records
         )
-        catalog_snapshots = domain.hydrate_catalog_snapshots(exam_tuples)
 
-        # 1. Calculate parent course scores
+        # 1. Roll up leaf SECTION telemetry into parent SUBJECT snapshots for Track 1 & Mastery
+        subject_habits, subject_summaries = domain.rollup_telemetry_to_subjects(
+            habits, question_summaries, section_to_subject
+        )
+
+        # 2. Calculate parent SUBJECT scores & detect Sustained Mastery (>= 80%)
         course_scores = domain.calculate_period_course_scores(exam_tuples)
-
-        # 2. Map topic IDs to their parent course/subject IDs
-        catalog_to_parent_course: dict[domain.CatalogId, domain.CatalogId] = {}
-        for exam in exam_records:
-            for s in exam.subjects:
-                try:
-                    parent_id = domain.CatalogId(UUID(str(s["subject_id"])))
-                    catalog_to_parent_course[parent_id] = parent_id
-                    for sec in s.get("sections", []):
-                        try:
-                            section_id = domain.CatalogId(UUID(str(sec["section_id"])))
-                            catalog_to_parent_course[section_id] = parent_id
-                        except (ValueError, TypeError):
-                            pass
-                except (ValueError, TypeError):
-                    pass
-
-        # 3. Detect sustained mastery (courses with score >= 80%)
         mastery_sections_map = domain.detect_sustained_mastery_sections(
             course_scores,
             catalog_names=catalog_names,
-            habits=habits,
-            habit_summaries=question_summaries,
+            habits=subject_habits,
+            habit_summaries=subject_summaries,
         )
         mastery_course_ids = set(mastery_sections_map.keys())
         suppressed_catalogs: set[domain.CatalogId] = {
             cat_id
-            for cat_id, parent_id in catalog_to_parent_course.items()
+            for cat_id, parent_id in section_to_subject.items()
             if parent_id in mastery_course_ids
         }
         suppressed_catalogs.update(mastery_course_ids)
 
-        # 4. Extract stateful prescription feedback (Milestones & Unresolved Locks)
-        current_exams_batches_subjects = [e.subjects for e in exam_records]
-        baseline_subjects_batches = [e.subjects for e in baseline_exam_records]
-        curr_stats = domain.aggregate_catalog_exam_stats(current_exams_batches_subjects)
-        base_stats = domain.aggregate_catalog_exam_stats(baseline_subjects_batches)
+        # 3. Extract stateful prescription feedback (Milestones & Unresolved Continuity Locks)
+        curr_stats = domain.aggregate_catalog_exam_stats(
+            [e.subjects for e in exam_records]
+        )
         milestone_sections, unresolved_locks = (
             domain.extract_stateful_prescription_signals(
                 ledger,
                 catalog_names=catalog_names,
-                baseline_stats=base_stats,
                 current_stats=curr_stats,
             )
         )
 
-        detected_signals = domain.evaluate_signals(
-            habits=habits,
-            snapshots=catalog_snapshots,
-            habit_summaries=question_summaries,
-            grade_ordinal=grade_ordinal,
-            track_code=track_code,
-            catalog_names=catalog_names,
-        )
-
-        # 5. Curate primary bottlenecks: exactly one bottleneck per catalog with continuity lock & suppression
         active_patterns_by_catalog: dict[domain.CatalogId, domain.PatternType] = {
             p.catalog_id: p.pattern_type
             for p in ledger.patterns.values()
             if p.status is not domain.PatternStatus.RESOLVED
         }
-        curated_signals = domain.curate_primary_bottlenecks_per_catalog(
-            detected_signals,
-            catalog_names=catalog_names,
-            active_patterns_by_catalog=active_patterns_by_catalog,
-            unresolved_locks=unresolved_locks,
-            suppressed_catalogs=suppressed_catalogs,
-        )
-
         pattern_occurrences: dict[tuple[domain.PatternType, domain.CatalogId], int] = {
             k: p.occurrences_count for k, p in ledger.patterns.items()
         }
@@ -523,25 +663,74 @@ class InsightWorkerService:
             tuple[domain.PatternType, domain.CatalogId], domain.PatternTrackerId
         ] = {k: p.id for k, p in ledger.patterns.items()}
 
-        bottleneck_sections = domain.build_report_sections(
-            curated_signals,
+        # 4. Track 1: SUBJECT-level Habit Detection (using rolled-up SECTION -> SUBJECT telemetry)
+        subject_snapshots = domain.hydrate_catalog_snapshots(exam_tuples)
+        detected_subject_signals = domain.evaluate_signals(
+            habits=subject_habits,
+            snapshots=subject_snapshots,
+            habit_summaries=subject_summaries,
+            grade_ordinal=grade_ordinal,
+            track_code=track_code,
+            catalog_names=catalog_names,
+        )
+        curated_subject_signals = domain.curate_primary_bottlenecks_per_catalog(
+            detected_subject_signals,
+            catalog_names=catalog_names,
+            active_patterns_by_catalog=active_patterns_by_catalog,
+            unresolved_locks=unresolved_locks,
+            suppressed_catalogs=suppressed_catalogs,
+        )
+        subject_bottleneck_sections = domain.build_report_sections(
+            curated_subject_signals,
+            pattern_occurrences=pattern_occurrences,
+            catalog_names=catalog_names,
+        )
+        subject_active_prescriptions: dict[
+            domain.CatalogId, domain.PrescriptionType | None
+        ] = {sig.catalog_id: sig.prescription_type for sig in curated_subject_signals}
+
+        # 5. Track 2: SECTION-level Surgical Gap Detection + Backlog Wake-Up + Top-2 Cap
+        section_snapshots = domain.hydrate_section_snapshots(exam_tuples)
+        detected_section_signals = domain.evaluate_signals(
+            habits=habits,
+            snapshots=section_snapshots,
+            habit_summaries=question_summaries,
+            grade_ordinal=grade_ordinal,
+            track_code=track_code,
+            catalog_names=catalog_names,
+        )
+        curated_section_signals = domain.curate_primary_bottlenecks_per_catalog(
+            detected_section_signals,
+            catalog_names=catalog_names,
+            active_patterns_by_catalog=active_patterns_by_catalog,
+            unresolved_locks=unresolved_locks,
+            suppressed_catalogs=suppressed_catalogs,
+        )
+        section_selection = domain.select_active_and_backlogged_sections(
+            curated_section_signals=curated_section_signals,
+            subject_active_prescriptions=subject_active_prescriptions,
+            ledger=ledger,
+            upcoming_context=upcoming_context,
+            suppressed_catalogs=suppressed_catalogs,
+            unresolved_locks=unresolved_locks,
             pattern_occurrences=pattern_occurrences,
             catalog_names=catalog_names,
         )
 
-        # 6. Combine all sections (Mastery + Milestones + Bottlenecks)
+        # 6. Combine all active report sections (Mastery + Milestones + SUBJECT + Top-2 SECTION)
         all_sections: list[domain.InsightReportSection] = (
             list(mastery_sections_map.values())
             + milestone_sections
-            + bottleneck_sections
+            + subject_bottleneck_sections
+            + section_selection.active_sections
         )
 
-        # 7. Group into hierarchical Course Groups with Silent Filter
+        # 7. Group into hierarchical SUBJECT Course Groups with Silent Filter
         courses = domain.build_hierarchical_course_groups(
             sections=all_sections,
             course_scores=course_scores,
             catalog_names=catalog_names,
-            catalog_to_parent_course=catalog_to_parent_course,
+            catalog_to_parent_course=section_to_subject,
         )
 
         return models.PreparedReportSignals(
@@ -549,13 +738,15 @@ class InsightWorkerService:
             student_name=student_name,
             exam_titles=exam_titles,
             catalog_names=catalog_names,
-            detected_signals=detected_signals,
-            curated_signals=curated_signals,
+            detected_signals=detected_subject_signals + detected_section_signals,
+            curated_signals=curated_subject_signals + curated_section_signals,
             sections=all_sections,
             courses=courses,
             course_scores=course_scores,
             existing_pattern_occurrences=pattern_occurrences,
             existing_pattern_ids=pattern_ids,
+            backlogged_section_signals=section_selection.backlogged_signals,
+            woken_prescription_ids=section_selection.woken_prescription_ids,
         )
 
     async def synthesize_report_narrative(
@@ -604,7 +795,6 @@ class InsightWorkerService:
             if re_report is None:
                 raise errors.ReportNotFound()
 
-            # Check counselor assignment
             assigned_counselor_id = (
                 await self._counselor_lookup.find_counselor_for_student(
                     session, student_id=re_report.student_id
@@ -620,17 +810,30 @@ class InsightWorkerService:
 
             await self._repo.update_report(session, report=re_report)
 
-            # Persist pattern occurrences and prescriptions via StudentHabitLedger
+            # Persist pattern occurrences, ACTIVE prescriptions, woken backlog items,
+            # and DORMANT_BACKLOG section debts via StudentHabitLedger
             ledger = await self._repo.get_habit_ledger(
                 session, student_id=re_report.student_id
             )
+
+            for woken_id in prepared.woken_prescription_ids:
+                ledger.wake_up_backlog_prescription(prescription_id=woken_id, at=now)
+
             for sec in structured_payload.sections:
                 if sec.category is not domain.InsightCategory.BOTTLENECK:
                     continue
+                if (
+                    sec.evidence.metrics.diagnostic_facts.get("is_backlog_wakeup")
+                    is True
+                ):
+                    continue
 
+                subject_id = sec.subject_id or sec.catalog_id
                 pat = ledger.register_pattern_occurrence(
                     pattern_type=sec.pattern_type,
                     catalog_id=sec.catalog_id,
+                    catalog_scope=sec.catalog_scope,
+                    subject_id=subject_id,
                     at=now,
                 )
                 if (
@@ -640,12 +843,43 @@ class InsightWorkerService:
                     pat.status = domain.PatternStatus.CONFIRMED
 
                 if sec.recommendation.prescription_type is not None:
+                    baseline_err_count, baseline_err_rate = (
+                        domain.extract_section_baseline_metrics(sec)
+                    )
                     ledger.supersede_pending_prescriptions_for_pattern(pat.id, at=now)
                     ledger.add_prescription(
                         pattern_id=pat.id,
                         prescription_type=sec.recommendation.prescription_type,
                         target_catalog_id=sec.catalog_id,
                         target_minutes=sec.recommendation.target_minutes,
+                        activation_status=domain.PrescriptionActivationStatus.ACTIVE,
+                        baseline_error_count=baseline_err_count,
+                        baseline_error_rate=baseline_err_rate,
+                        at=now,
+                        report_id=re_report.id,
+                    )
+
+            for backlogged in prepared.backlogged_section_signals:
+                sig = backlogged.signal
+                pat = ledger.register_pattern_occurrence(
+                    pattern_type=sig.pattern_type,
+                    catalog_id=sig.catalog_id,
+                    catalog_scope=domain.CatalogScope.SECTION,
+                    subject_id=backlogged.subject_id,
+                    at=now,
+                )
+                if sig.prescription_type is not None:
+                    ledger.supersede_pending_prescriptions_for_pattern(pat.id, at=now)
+                    ledger.add_prescription(
+                        pattern_id=pat.id,
+                        prescription_type=sig.prescription_type,
+                        target_catalog_id=sig.catalog_id,
+                        target_minutes=sig.target_minutes,
+                        activation_status=(
+                            domain.PrescriptionActivationStatus.DORMANT_BACKLOG
+                        ),
+                        baseline_error_count=sig.error_frequency,
+                        baseline_error_rate=sig.computed_error_rate,
                         at=now,
                         report_id=re_report.id,
                     )

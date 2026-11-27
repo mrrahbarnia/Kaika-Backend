@@ -9,18 +9,50 @@ from zoneinfo import ZoneInfo
 TEHRAN_TIMEZONE = "Asia/Tehran"
 TEHRAN = ZoneInfo(TEHRAN_TIMEZONE)
 
+MIN_REPORT_PERIOD_DAYS: int = 3
+MAX_ACTIVE_REPEATING_SECTIONS_PER_SUBJECT: int = 2
+SPEED_DEFICIT_MIN_ERRORS: int = 1
+EBBINGHAUS_DECAY_MIN_ERRORS: int = 2
+
 type AcademicTrack = Literal["mathematics", "experimental_sciences", "humanities"]
 
+GenerationRunId = NewType("GenerationRunId", UUID)
 InsightReportId = NewType("InsightReportId", UUID)
 StudentHabitLedgerId = NewType("StudentHabitLedgerId", UUID)
 PatternTrackerId = NewType("PatternTrackerId", UUID)
 PrescriptionId = NewType("PrescriptionId", UUID)
 DailyTelemetryId = NewType("DailyTelemetryId", UUID)
 ExamAnalysisId = NewType("ExamAnalysisId", UUID)
+ScheduledExamId = NewType("ScheduledExamId", UUID)
+CurriculumId = NewType("CurriculumId", UUID)
+ExamSeasonId = NewType("ExamSeasonId", UUID)
 PlanId = NewType("PlanId", UUID)
 PlanBlockId = NewType("PlanBlockId", UUID)
 CatalogId = NewType("CatalogId", UUID)
 UserId = NewType("UserId", UUID)
+
+
+class GenerationRunStatus(StrEnum):
+    PENDING = auto()
+    RUNNING = auto()
+    COMPLETED = auto()
+    FAILED = auto()
+
+
+class InsightExamProvider(StrEnum):
+    MAZE = auto()
+    GHALAMCHI = auto()
+
+
+class CatalogScope(StrEnum):
+    SUBJECT = auto()
+    SECTION = auto()
+
+
+class PrescriptionActivationStatus(StrEnum):
+    ACTIVE = auto()
+    DORMANT_BACKLOG = auto()
+    AWAITING_RETEST = auto()
 
 
 class InsightReportStatus(StrEnum):
@@ -198,6 +230,12 @@ type ExamReasonKey = Literal[
 ]
 
 
+class SolutionUnderstandingCountsDict(TypedDict, total=False):
+    SELF_UNDERSTOOD: int
+    UNDERSTOOD_WITH_SOLUTION: int
+    STILL_NOT_UNDERSTOOD: int
+
+
 ReasonsCount = ReasonsCountDict
 
 
@@ -214,6 +252,15 @@ class ExamSubjectSnapshot:
     exam_title: str
     exam_date: dt.date
     subject_weight: float = 1.0
+    catalog_scope: CatalogScope = CatalogScope.SUBJECT
+    subject_id: CatalogId | None = None
+    still_not_understood_count: int = 0
+
+
+@dataclass(frozen=True, kw_only=True)
+class UpcomingExamContext:
+    upcoming_exams_by_section: Mapping[CatalogId, tuple[str, ...]]
+    upcoming_exam_dates_by_section: Mapping[CatalogId, dt.date]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -287,9 +334,16 @@ type DiagnosticKey = Literal[
     "current_error_rate",
     "adaptation_reason",
     "intra_period_trend",
+    # Dual-Track SUBJECT / SECTION & upcoming schedule diagnostics
+    "catalog_scope",
+    "upcoming_exam_titles",
+    "still_not_understood_count",
+    "is_backlog_wakeup",
+    "is_dual_provider_repeat",
+    "shared_credit_with_subject",
 ]
 
-type DiagnosticValue = int | float | str | bool | None
+type DiagnosticValue = int | float | str | bool | list[str] | None
 type DiagnosticFacts = Mapping[DiagnosticKey, DiagnosticValue]
 type DiagnosticFactsDict = dict[DiagnosticKey, DiagnosticValue]
 
@@ -311,6 +365,8 @@ class EvaluatedSignal:
     diagnostic_facts: DiagnosticFacts = field(default_factory=dict[DiagnosticKey, Any])
     error_rate: float = 0.0
     total_questions: int = 0
+    catalog_scope: CatalogScope = CatalogScope.SUBJECT
+    subject_id: CatalogId | None = None
 
     @property
     def computed_error_rate(self) -> float:
@@ -375,6 +431,21 @@ class InsightReportSection:
     narrative: str
     evidence: EvidenceCard
     recommendation: RecommendationCard
+    catalog_scope: CatalogScope = CatalogScope.SUBJECT
+    subject_id: CatalogId | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class BackloggedSectionSignal:
+    signal: EvaluatedSignal
+    subject_id: CatalogId
+
+
+@dataclass(frozen=True, kw_only=True)
+class SectionSelectionResult:
+    active_sections: list[InsightReportSection]
+    backlogged_signals: list[BackloggedSectionSignal]
+    woken_prescription_ids: tuple[PrescriptionId, ...]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -484,6 +555,8 @@ class ReportSectionDict(TypedDict):
     category: str
     pattern_type: str
     catalog_id: str
+    catalog_scope: str
+    subject_id: str
     headline: str
     narrative: str
     evidence: EvidenceCardDict
@@ -519,6 +592,7 @@ class CompletedExamSectionDict(TypedDict):
     unanswered_count: int
     uncertain_correct_count: int
     reasons_count: ReasonsCountDict
+    solution_understanding_counts: SolutionUnderstandingCountsDict
 
 
 class CompletedExamSubjectDict(TypedDict):
@@ -529,7 +603,8 @@ class CompletedExamSubjectDict(TypedDict):
     wrong_count: int
     unanswered_count: int
     reasons_count: ReasonsCountDict
-    sections: NotRequired[list[CompletedExamSectionDict]]
+    tested_section_ids: list[str]
+    sections: list[CompletedExamSectionDict]
 
 
 class PlannedBlockProjectionDict(TypedDict):
@@ -556,6 +631,9 @@ class ExamSectionScoreInput(Protocol):
     @property
     def reasons_count(self) -> Mapping[Any, int]: ...
 
+    @property
+    def solution_understanding_counts(self) -> Mapping[Any, int]: ...
+
 
 class ExamSubjectScoreInput(Protocol):
     @property
@@ -578,6 +656,9 @@ class ExamSubjectScoreInput(Protocol):
 
     @property
     def reasons_count(self) -> Mapping[Any, int]: ...
+
+    @property
+    def tested_section_ids(self) -> Sequence[UUID | str]: ...
 
     @property
     def sections(self) -> Sequence[ExamSectionScoreInput]: ...

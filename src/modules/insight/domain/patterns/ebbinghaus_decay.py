@@ -51,7 +51,7 @@ def evaluate_ebbinghaus_decay(
     variance_note: str | None = None,
 ) -> types.EvaluatedSignal | None:
     forgotten_errors = subject.reasons_count.get("FORGOTTEN", 0)
-    if forgotten_errors < 2:
+    if forgotten_errors < types.EBBINGHAUS_DECAY_MIN_ERRORS:
         return None
 
     error_rate = (

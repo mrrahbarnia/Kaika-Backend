@@ -159,7 +159,7 @@ def evaluate_speed_deficit(
     subject_weekly_minutes: int = 0,
 ) -> types.EvaluatedSignal | None:
     time_management_errors = subject.reasons_count.get("POOR_TIME_MANAGEMENT", 0)
-    if time_management_errors <= 0:
+    if time_management_errors < types.SPEED_DEFICIT_MIN_ERRORS:
         return None
 
     error_rate = (

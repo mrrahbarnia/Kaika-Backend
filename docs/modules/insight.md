@@ -10,12 +10,13 @@ The `insight` module is Kaika's diagnostic and prescriptive learning intelligenc
 
 ### The module owns:
 
-1. Lifecycle management of the `InsightReport` aggregate (from event trigger through deterministic rule evaluation, LLM narrative synthesis, counselor review gate, 48-hour SLA auto-release, to student publication).
-2. Longitudinal memory and pattern frequency tracking across a student's entire exam history (`StudentPatternTracker`).
-3. Recommendation efficacy and compliance monitoring (`StudentPrescription`), tracking whether prescribed study adjustments were executed and their measured impact on future exams.
-4. Internal pre-aggregated study habit projections (`insight_daily_telemetry` and `insight_study_plan_projections`) built asynchronously from cross-module events.
-5. Deterministic heuristic diagnostic rules, evidence dossiers, and structured chart payloads for frontend visualization.
-6. Publication of thin transactional Outbox events when reports await counselor review or become visible to students.
+1. Lifecycle management of the `InsightReport` aggregate (from admin-triggered period generation through deterministic Dual-Track rule evaluation, LLM narrative synthesis, counselor review gate, 48-hour SLA auto-release, to student publication).
+2. Controlled period-generation batch orchestration (`InsightGenerationRun` aggregate + `insight_generation_runs` table) enforcing non-overlapping non-failed periods via a PostgreSQL GiST exclusion constraint and chunk-level keyset resume cursor (`last_processed_student_id`).
+3. Longitudinal memory and Dual-Track (`SUBJECT` + `SECTION`) pattern frequency tracking across a student's entire exam history (`StudentHabitLedger` / `StudentPattern`).
+4. Recommendation efficacy, shared compliance credit (`SECTION` + parent `SUBJECT`), activation lifecycle (`ACTIVE`, `DORMANT_BACKLOG`, `AWAITING_RETEST`), frozen baseline metrics, and cross-month deferred retest verification (`StudentPrescription`).
+5. Internal pre-aggregated study habit and exam projections (`insight_daily_telemetry`, `insight_block_question_results`, `insight_study_plan_projections`, and `insight_completed_exams`) built asynchronously from cross-module events.
+6. Deterministic Dual-Track heuristic diagnostic rules, upcoming-exam section prioritization (Top-2 active repeating/woken sections per `SUBJECT`), proactive backlog wake-up, evidence dossiers, and structured chart payloads for frontend visualization.
+7. Publication of thin transactional Outbox events when generation runs are requested, reports await counselor review or become visible to students, or Segment 2 nudges are emitted.
 
 ### The module does not own:
 
@@ -32,12 +33,27 @@ Insight translates foreign identifiers from other contexts at its boundaries and
 
 ## Domain Model and Terminology
 
+### Aggregate Root: `InsightGenerationRun`
+
+Admin-triggered, crash-resumable batch execution record (`insight_generation_runs`) coordinating report drafting and Segment 2 nudges for a concrete date period:
+
+- `id`: Unique domain identifier (`GenerationRunId`).
+- `period_start_date` / `period_end_date`: Inclusive calendar boundaries (`Asia/Tehran`). Invariants: `period_start_date <= period_end_date`, inclusive days `>= 3` (`MIN_REPORT_PERIOD_DAYS = 3`, no upper cap), `period_end_date <= today_tehran`.
+- **Non-Overlapping Non-Failed Periods:** Enforced lock-free in PostgreSQL via a GiST `ExcludeConstraint` on `daterange(period_start_date, period_end_date, '[]')` with `WHERE status <> 'FAILED'` (`ex_insight_generation_runs_no_overlap`). Failed runs release the period so an admin can retry cleanly.
+- `requested_by_user_id`: Platform administrator who triggered the run (`UserId`).
+- `status`: `GenerationRunStatus` (`PENDING`, `RUNNING`, `COMPLETED`, `FAILED`).
+- `last_processed_student_id`: Optional keyset cursor (`UserId | None`) persisted atomically once per 50-student chunk inside the chunk's write transaction alongside `batch_add_reports` and Outbox `StudentExamAnalysisNudgeRequested` rows, preventing duplicate Segment 2 nudges on mid-batch crash retries.
+- `reports_created_count` / `nudges_emitted_count`: Monotonic non-negative counters updated atomically per chunk.
+- `error_message`: Diagnostic summary populated only on `FAILED`.
+- `started_at` / `completed_at` / `created_at` / `updated_at`: UTC tracking timestamps.
+
 ### Aggregate Root: `InsightReport`
 
 - `id`: Unique domain identifier (`InsightReportId`).
+- `generation_run_id`: Non-null originating generation run identifier (`GenerationRunId`, FK -> `insight_generation_runs.id` `ON DELETE RESTRICT`).
 - `student_id`: Owning student user identifier (`UserId`).
-- `period_start_date`: Calendar start date of the 14-day evaluation window (inclusive).
-- `period_end_date`: Calendar end date of the 14-day evaluation window (inclusive).
+- `period_start_date`: Calendar start date of the evaluation window (inclusive).
+- `period_end_date`: Calendar end date of the evaluation window (inclusive).
 - `exam_analysis_ids`: List of completed exam analyses evaluated in this period (`tuple[ExamAnalysisId, ...]`, at least 1).
 - `status`: Lifecycle state (`InsightReportStatus`):
   - `GENERATING`: Background worker is aggregating telemetry and running deterministic heuristic rules.
@@ -89,47 +105,52 @@ Each section card is categorized under one of three explicit top-level categorie
   - `SPEED_DEFICIT`: Pacing or time-management bottleneck.
   - `EBBINGHAUS_DECAY`: Retention decay due to insufficient pre-exam review dosage.
   - `WINNING_FORMULA`: Positive superpower representing a proven balanced prep habit.
-- `catalog_id`: Subject/Topic identifier (`CatalogId`).
+- `catalog_id`: Target identifier (`CatalogId`) — either a `SUBJECT` ID or a leaf `SECTION` ID.
+- `catalog_scope`: Strictly non-null scope (`CatalogScope`: `SUBJECT` or `SECTION`).
+- `subject_id`: Strictly non-null owning `SUBJECT` identifier (`CatalogId`), enforced by both domain validation (`InvalidPatternScopeSubjectError`) and PostgreSQL `CHECK` constraint (`ck_insight_patterns_scope_subject_consistency`: `(catalog_scope = 'SUBJECT' AND subject_id = catalog_id) OR (catalog_scope = 'SECTION' AND subject_id <> catalog_id)`).
 - `status`: Lifecycle state of the pattern (`PatternStatus`):
   - `EMERGING`: Detected once in recent history.
   - `CONFIRMED`: Detected multiple times across the student's lifetime exam history.
-  - `RESOLVED`: Cured by the student; not detected across 2 consecutive clean 14-day periods (0 errors in the subject with $\ge 1$ completed exam).
+  - `RESOLVED`: Cured by the student; not detected across 2 consecutive clean periods where that catalog (`SUBJECT` or tested `SECTION`) had 0 errors with $\ge 1$ exam testing it.
   - `DISMISSED`: Dismissed by counselor intervention.
   - *Relapse Reactivation:* If a previously `RESOLVED` pattern is re-detected in a subsequent exam, the master tracker preserves its stable identity (`PatternTrackerId`), reactivates to `CONFIRMED`, increments cumulative lifetime `occurrences_count`, and resets `resolved_at` to `None`.
-- `occurrences_count`: Total lifetime detections of this pattern for this subject.
+- `occurrences_count`: Total lifetime detections of this pattern for this catalog.
 - `first_detected_at`: UTC timestamp of the first occurrence.
 - `last_detected_at`: UTC timestamp of the most recent occurrence.
-- `last_exam_analysis_id`: Most recent `ExamAnalysisId` where this pattern was confirmed.
 
 #### Child Entity: `StudentPrescription`
 
 - `id`: Unique domain identifier (`PrescriptionId`).
-- `student_id`: Owning student user identifier (`UserId`).
-- `pattern_id`: Parent pattern identifier (`PatternTrackerId`).
-- `report_id`: Source report identifier (`InsightReportId`).
+- `pattern_id`: Parent pattern identifier (`PatternTrackerId`, FK → `insight_student_patterns.id` `ON DELETE CASCADE`, which owns `student_id`).
+- `report_id`: Source report identifier (`InsightReportId`, FK → `insight_reports.id` `ON DELETE CASCADE`).
 - `prescription_type`: Actionable remedy (`PrescriptionType`):
   - `ADD_TIMED_TESTS`: Add timed test-solving blocks.
   - `INCREASE_REVIEW_DOSAGE`: Increase pre-exam review volume/frequency.
   - `STRENGTHEN_FOUNDATIONAL_PRACTICE`: Consolidate conceptual understanding through untimed practice blocks.
   - `ANCHOR_PRE_EXAM_REVIEW`: Shift review study units to the 48-hour window immediately preceding the exam.
-- `target_catalog_id`: Subject identifier (`CatalogId`).
+- `target_catalog_id`: Target `SUBJECT` or leaf `SECTION` identifier (`CatalogId`).
+- `activation_status`: Strictly non-null lifecycle activation state (`PrescriptionActivationStatus`):
+  - `ACTIVE`: Surfaced as an actionable prescription card in the active report (`SUBJECT` habits, Top-2 repeating `SECTION` gaps, and proactively woken backlog sections).
+  - `DORMANT_BACKLOG`: Persisted `SECTION` weakness that does not repeat in the next scheduled exam (or overflowed past the Top-2 active cap per `SUBJECT`). Never expired by cycle close; automatically wakes up (`DORMANT_BACKLOG -> ACTIVE`) when a future scheduled exam includes that section.
+  - `AWAITING_RETEST`: `SECTION` prescription where the student already logged progress / achieved `COMPLIED` before the section was retested (or an active section went untested in a cycle). Preserved until a subsequent exam actually tests that section.
+- `baseline_error_count` (`int >= 0`) and `baseline_error_rate` (`float` in `[0.0, 1.0]`): Strictly non-null baseline metrics frozen at prescription creation so cross-month deferred `SECTION` retests always compare against the exact triggering exam baseline.
 - `prescribed_at`: UTC timestamp of prescription.
 - `compliance_status`: Execution tracking state (`ComplianceStatus`):
   - `PENDING`: Awaiting student's subsequent study plans and sessions.
-  - `COMPLIED`: Student executed $\ge 90\%$ of the prescribed target minutes (`completed_minutes * 10 >= target_minutes * 9`) in the observation window.
+  - `COMPLIED`: Student executed $\ge 90\%$ of the prescribed target minutes (`completed_minutes * 10 >= target_minutes * 9`) in the observation window. **Shared Compliance Credit:** Completing a matching study block on leaf `SECTION` credits both the `SECTION` prescription AND any matching `PENDING` prescription on its parent `SUBJECT` simultaneously. If a `DORMANT_BACKLOG` prescription reaches `COMPLIED` through voluntary student study, it auto-transitions to `AWAITING_RETEST`.
   - `PARTIALLY_COMPLIED`: Student engaged and logged practice toward the prescription but completed $< 90\%$ of the prescribed dosage.
   - `IGNORED`: Student logged 0 practice minutes toward the prescription.
-- `outcome_status`: Measured impact state (`OutcomeStatus`), evaluated at the close of the 14-day cycle against the preceding 14-day baseline rate across all exams in the period:
-  - `PENDING`: Awaiting the 14-day cycle close and evaluation of completed exams.
-  - `IMPROVED`: Aggregated errors for this symptom across the period dropped to 0 (`current_error_count == 0` or `current_error_rate == 0.0`).
-  - `PARTIALLY_IMPROVED`: Aggregated error rate across the period decreased compared to the baseline period rate (`current_error_rate < previous_error_rate`), with raw error count reduction used as fallback when baseline rate is unavailable.
-  - `UNRESOLVED`: Error rate persisted or increased compared to the baseline period.
+- `outcome_status`: Measured impact state (`OutcomeStatus`), evaluated at cycle close against each pending prescription's frozen `(baseline_error_count, baseline_error_rate)` strictly when its `target_catalog_id` was tested in the period:
+  - `PENDING`: Awaiting a period with at least one exam testing that `SUBJECT` or `SECTION`.
+  - `IMPROVED`: Aggregated errors for this symptom across exams testing that catalog dropped to 0 (`current_error_count == 0` or `current_error_rate == 0.0`).
+  - `PARTIALLY_IMPROVED`: Aggregated error rate decreased compared to `baseline_error_rate` (`current_error_rate < baseline_error_rate`), with raw count fallback when `baseline_error_rate == 0.0`.
+  - `UNRESOLVED`: Error rate persisted or increased compared to the frozen baseline.
 
 ---
 
 ## Lifecycle and Invariants
 
-1. **Universal 14-Day Cadence & Period Singularity:** Exactly one `InsightReport` exists per `(student_id, period_start_date, period_end_date)`. The generation cycle is executed every 14 calendar days by a centralized periodic scheduler anchored to universal national mock exam weekends (Tehran timezone).
+1. **Controlled Admin-Triggered Period Generation & Period Singularity:** Period report generation is triggered explicitly by a platform administrator via `POST /v1/insight/admin/reports/generate` (replacing the legacy daily sliding cron job). An `InsightGenerationRun` enforces `period_start_date <= period_end_date`, inclusive length `>= 3` days, `period_end_date <= today_tehran`, and strict non-overlap among non-failed runs, then publishes `InsightPeriodGenerationRequested` to the Outbox for chunk-atomic, cursor-resumable drafting. Exactly one `InsightReport` exists per `(student_id, period_start_date, period_end_date)`. The standalone scheduler retains only `insight-sla-auto-release` (30-minute interval).
 2. **Tri-State Student Segmentation at Period Close:**
    - *Segment 1 (Active with Exam):* If the student has $\ge 1$ completed exam analysis during the 14-day window, the scheduler triggers full bi-weekly report generation.
    - *Segment 2 (Active without Exam):* If the student logged study sessions or completed plans during the 14-day window but has zero completed exams, the scheduler skips report generation and publishes a `StudentExamAnalysisNudgeRequested` event to send an encouraging activation push notification.
@@ -229,9 +250,26 @@ Rather than enforcing an arbitrary global accuracy standard (such as 75%), the e
     > *«علی جان، درصد تو در ریاضی رشد چشمگیری داشت. بررسی عاداتت نشان می‌دهد اضافه کردن ۲ واحد تست زمان‌دار احتمالاً محرک اصلی این جهش بوده است. نظرت چیست در دو هفته آینده هم این روش را تکرار کنیم تا با هم از اثربخشی آن مطمئن شویم؟»*
   - *Multi-Exam Confirmation (Level 2+):* Language escalates confidence once the positive habit-to-outcome link has been proven repeatedly across multiple tests.
 
+### Dual-Track (`SUBJECT` + `SECTION`) Architecture & Maze/Ghalamchi Syllabus Integration
+
+Because students log study blocks at leaf `SECTION` granularity while `exam_analysis` captures both `SUBJECT`-level scores and exact `SECTION`-level errors & `tested_section_ids` from official `ScheduledExam` calendars (`MAZE` / `GHALAMCHI`), the engine runs two complementary tracks in parallel and groups all active cards hierarchically under their parent `SUBJECT`:
+
+1. **Track 1 — `SUBJECT` Habit Diagnosis (`catalog_scope = SUBJECT`):**
+   - Rolls up all child `SECTION` telemetry (`HabitTelemetrySnapshot`, `QuestionBlockTelemetrySummary`, and 48h pre-exam review minutes) into parent `SUBJECT` totals (`rollup_telemetry_to_subjects`, `rollup_date_catalog_minutes_to_subjects`) without double-counting direct `SUBJECT` rows.
+   - Evaluates `SUBJECT` timelines across all completed exams in the period (aggregating shared subjects seamlessly across Maze and Ghalamchi) and curates at most **1 transferable habit prescription per `SUBJECT`** (suppressed if `SUSTAINED_MASTERY >= 80%`).
+2. **Track 2 — `SECTION` Surgical Gap Diagnosis (`catalog_scope = SECTION`):**
+   - Joins each leaf `SECTION` 1:1 with its exact `SECTION`-level telemetry (`habits` and `question_summaries`), using the parent subject's `total_questions` as the error-rate denominator (`section_errors / subject_total_questions`) and centralized thresholds (`SPEED_DEFICIT_MIN_ERRORS = 1`, `EBBINGHAUS_DECAY_MIN_ERRORS = 2`).
+   - **Divergent Maze / Ghalamchi Budget Safety:** Builds each `SECTION`'s exam timeline and period stats **strictly from exams where `section_id in tested_section_ids`** (for subjects the student actually analyzed). Tested sections with 0 errors produce explicit clean snapshots (verifying genuine `IMPROVED` cures and `consecutive_clean_count`), whereas sections absent from an exam's budget are never fabricated as clean exams.
+   - **Active Provider Inference & Upcoming Lookahead:** Infers each student's active provider(s) (`MAZE`, `GHALAMCHI`, or both) from their completed exams in the active `exam_season_id` (current period + 30-day lookback), then queries `exam_analysis`'s approved `ScheduledExamScheduleLookup` for the next `ScheduledExam` (`exam_date > period_end_date`) per active provider and takes the **union** of their syllabi.
+   - **Proactive Backlog Wake-Up & Top-2 Active Cap (`MAX_ACTIVE_REPEATING_SECTIONS_PER_SUBJECT = 2`):**
+     - **Zero Memory Loss:** Every detected weak `SECTION` is persisted in `StudentHabitLedger`. Non-repeating sections are parked as `DORMANT_BACKLOG` (never expired by cycle close).
+     - **Proactive Wake-Up:** Existing `DORMANT_BACKLOG` `SECTION` prescriptions whose `section_id` appears in an upcoming exam wake up (`DORMANT_BACKLOG -> ACTIVE`) alongside newly detected repeating sections.
+     - **Ranking & Top-2 Cap per `SUBJECT`:** Repeating and woken candidates per `SUBJECT` are ranked descending by `(is_dual_provider_repeat, is_locked_or_woken, error_rate)`. At most **2** become `ACTIVE` report cards (enriched with `upcoming_exam_titles`, `is_backlog_wakeup`, `is_dual_provider_repeat`, `still_not_understood_count`, and `shared_credit_with_subject`); overflow rank `3+` newly detected signals park in `DORMANT_BACKLOG`.
+   - **Shared Compliance Credit:** When a student executes a matching study block on leaf `SECTION`, `handle_study_block_session_completed` resolves the owning `subject_id` via `CatalogItemLookup` and credits both the `SECTION` prescription and any matching `PENDING` parent `SUBJECT` prescription simultaneously.
+
 ### Anti-Anxiety & High-Leverage Focus Principle
 To prevent cognitive overload and student defeatism:
-1. **Single High-Leverage Bottleneck:** While multiple weak spots may exist, the engine ranks bottlenecks by net lost marks and elevates **only the Top 1 highest-leverage leak** for remediation in each cycle.
+1. **Bounded Dual-Track Focus:** At most **1 `SUBJECT` habit bottleneck** + **Top 2 repeating/woken `SECTION` surgical cards** per `SUBJECT` in each report, with shared compliance credit preventing double workload whenever both tracks share the same remedy type.
 2. **Proximal Incremental Prescriptions (ZPD):** Prescriptions are calibrated to the student's current baseline rather than unrealistic leaps (e.g., if a student currently logs 0% timed tests, the remedy prescribes adding just *one* 60-minute timed block this week, rather than demanding an unachievable 35% ratio).
 
 ### Cold-Start Handling (Tier 1: Exam-Only Mode)
@@ -327,11 +365,13 @@ Single denormalized projection table tracking plan-level ownership, revision wat
 - `CounselorRelationDisconnected` (from `counselor_relations`): Atomically marks future (`plan_date > tehran_date`, `plan_created_at <= occurred_at`) counselor-authored plan projections deleted and reverses their `planned_minutes` while preserving past/current-day counselor plans and future `SELF` plans.
 
 ### Published Outbound Events:
-- `InsightReportAwaitingCounselor` (schema v1): Published when a bi-weekly report enters `PENDING_COUNSELOR_REVIEW` to trigger counselor push notifications.
+- `InsightPeriodGenerationRequested` (schema v1): Published when an admin triggers a new `InsightGenerationRun` to execute chunk-atomic report drafting & Segment 2 nudging asynchronously via the Outbox worker.
+  - Fields: `run_id`, `period_start_date`, `period_end_date`, `requested_by_user_id`.
+- `InsightReportAwaitingCounselor` (schema v1): Published when a report enters `PENDING_COUNSELOR_REVIEW` to trigger counselor push notifications.
   - Fields: `report_id`, `student_id`, `period_start_date`, `period_end_date`.
-- `InsightReportPublished` (schema v1): Published when a bi-weekly report becomes visible to the student (`PUBLISHED` or `EXPIRED_AUTO_PUBLISHED`) to trigger student push notifications.
+- `InsightReportPublished` (schema v1): Published when a report becomes visible to the student (`PUBLISHED` or `EXPIRED_AUTO_PUBLISHED`) to trigger student push notifications.
   - Fields: `report_id`, `student_id`, `period_start_date`, `period_end_date`, `is_auto_released`.
-- `StudentExamAnalysisNudgeRequested` (schema v1): Published at the end of a 14-day cycle for students who logged actual study minutes (`actual_minutes > 0`) but had zero completed exams, triggering an activation/re-engagement notification.
+- `StudentExamAnalysisNudgeRequested` (schema v1): Published during a generation run for students who logged actual study minutes (`actual_minutes > 0`) but had zero completed exams, triggering an activation/re-engagement notification.
   - Fields: `student_id`, `period_start_date`, `period_end_date`, `study_minutes` (sum of `actual_minutes` logged across the period).
 
 ---
@@ -339,6 +379,11 @@ Single denormalized projection table tracking plan-level ownership, revision wat
 ## HTTP API
 
 All endpoints live under `/v1/insight`.
+
+### Admin Period-Generation Endpoints (Implemented):
+- `POST /v1/insight/admin/reports/generate` (`202 Accepted`): Validates `period_start_date` / `period_end_date`, persists a non-overlapping `InsightGenerationRun`, and records `InsightPeriodGenerationRequested` to the Outbox atomically. Returns `400` on invalid dates, `401`/`403` for non-admins, and `409` on overlapping non-failed runs.
+- `GET /v1/insight/admin/reports/runs/{run_id}` (`200 OK`): Returns the status, chunk resume cursor, and counters for one generation run (`404` if not found).
+- `GET /v1/insight/admin/reports/runs` (`200 OK`): Lists recent generation runs ordered newest-first (`limit` query param `1..100`, default `20`).
 
 ### Student Endpoints:
 - `GET /v1/insight/reports`: Lists published reports for the authenticated student (`status IN (PUBLISHED, EXPIRED_AUTO_PUBLISHED)`). Supports cursor pagination.

@@ -55,8 +55,8 @@ def test_biweekly_scheduler_generation_tri_state_segmentation(
             curriculum_id, math_catalog_id, _ = get_official_curriculum_and_subjects()
 
             now = datetime.now(UTC)
-            start_date = date(2026, 10, 1)
-            end_date = date(2026, 10, 14)
+            start_date = date(2024, 5, 1)
+            end_date = date(2024, 5, 14)
 
             # Student 1: Segment 1 (Active with Exam)
             student_1_id = domain.UserId(uuid4())
@@ -114,8 +114,12 @@ def test_biweekly_scheduler_generation_tri_state_segmentation(
                     session,
                     exam_analysis_id=exam_1_id,
                     student_id=student_1_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون سنجش مهر",
-                    exam_date=date(2026, 10, 8),
+                    exam_date=date(2024, 5, 8),
                     subjects=[
                         {
                             "subject_id": str(math_catalog_id),
@@ -125,6 +129,8 @@ def test_biweekly_scheduler_generation_tri_state_segmentation(
                             "wrong_count": 6,
                             "unanswered_count": 2,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 4},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -134,7 +140,7 @@ def test_biweekly_scheduler_generation_tri_state_segmentation(
                     session,
                     id=domain.DailyTelemetryId(uuid4()),
                     student_id=student_2_id,
-                    date=date(2026, 10, 5),
+                    date=date(2024, 5, 5),
                     catalog_id=math_catalog_id,
                     planned_minutes=0,
                     actual_minutes=120,
@@ -149,25 +155,32 @@ def test_biweekly_scheduler_generation_tri_state_segmentation(
                     session,
                     id=domain.DailyTelemetryId(uuid4()),
                     student_id=student_4_id,
-                    date=date(2026, 10, 6),
+                    date=date(2024, 5, 6),
                     catalog_id=math_catalog_id,
                     planned_minutes=90,
                     actual_minutes=0,
                 )
 
+                run_id = domain.GenerationRunId(uuid4())
+                run = domain.InsightGenerationRun.request(
+                    id=run_id,
+                    period_start_date=start_date,
+                    period_end_date=end_date,
+                    requested_by_user_id=domain.UserId(uuid4()),
+                    at=now,
+                )
+                await repo.add_generation_run(session, run=run)
+
             scheduler_service = make_scheduler_service(session_maker, repo, now)
 
-            # Execute batch generation
-            command = application.GenerateBiweeklyReportsBatchCommand(
-                period_start_date=start_date,
-                period_end_date=end_date,
-                batch_size=10,
+            # Execute batch generation via generation run
+            count = await scheduler_service.execute_generation_run(
+                run_id=run_id, batch_size=10
             )
-            count = await scheduler_service.generate_biweekly_reports(command)
             assert count == 1  # Only Student 1 generated a report
 
             async with session_maker.begin() as session:
-                # Student 1 verification: Report in GENERATING status
+                # Student 1 verification: Report in GENERATING status linked to run_id
                 s1_report = await session.scalar(
                     sa.select(InsightReportModel).where(
                         InsightReportModel.student_id == student_1_id,
@@ -176,6 +189,7 @@ def test_biweekly_scheduler_generation_tri_state_segmentation(
                     )
                 )
                 assert s1_report is not None
+                assert s1_report.generation_run_id == run_id
                 assert s1_report.status is domain.InsightReportStatus.GENERATING
 
                 # Exam association in link table
@@ -239,9 +253,11 @@ def test_biweekly_scheduler_generation_tri_state_segmentation(
                     for e in nudge_events
                 )
 
-            # Period Singularity / Idempotency: Re-running batch generation skips already drafted reports
-            count_rerun = await scheduler_service.generate_biweekly_reports(command)
-            assert count_rerun == 0
+            # Period Singularity / Idempotency: Re-running completed generation run is idempotent
+            count_rerun = await scheduler_service.execute_generation_run(
+                run_id=run_id, batch_size=10
+            )
+            assert count_rerun == 1
 
         finally:
             await engine.dispose()
@@ -301,6 +317,10 @@ def test_worker_synthesis_assigned_counselor_pipeline(
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون آزمایشی ۱",
                     exam_date=date(2026, 10, 10),
                     subjects=[
@@ -312,6 +332,8 @@ def test_worker_synthesis_assigned_counselor_pipeline(
                             "wrong_count": 8,
                             "unanswered_count": 2,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 5},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -384,7 +406,6 @@ def test_worker_synthesis_assigned_counselor_pipeline(
                 # 4. Prescription persisted in DB
                 presc = await session.scalar(
                     sa.select(StudentPrescriptionModel).where(
-                        StudentPrescriptionModel.student_id == student_id,
                         StudentPrescriptionModel.pattern_id == pat.id,
                         StudentPrescriptionModel.prescription_type
                         == domain.PrescriptionType.ADD_TIMED_TESTS,
@@ -443,6 +464,10 @@ def test_worker_synthesis_independent_student_pipeline(
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون مستقل ۱",
                     exam_date=date(2026, 10, 10),
                     subjects=[
@@ -454,6 +479,8 @@ def test_worker_synthesis_independent_student_pipeline(
                             "wrong_count": 8,
                             "unanswered_count": 2,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 5},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )

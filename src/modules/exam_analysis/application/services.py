@@ -577,8 +577,16 @@ class ExamAnalysisService:
                     f"version conflict: expected {command.version}, current {analysis.version}"
                 )
 
+            scheduled_exam = await self._repo.get_scheduled_exam_by_id(
+                session, analysis.scheduled_exam_id
+            )
+            if scheduled_exam is None:
+                raise errors.ScheduledExamNotFound(
+                    f"scheduled exam {analysis.scheduled_exam_id} not found"
+                )
+
             expected_version = analysis.version
-            report_data = analysis.complete(at=now)
+            report_data = analysis.complete(scheduled_exam=scheduled_exam, at=now)
 
             await self._repo.save_report_projection(
                 session,

@@ -144,8 +144,11 @@ Completed analyses maintain a lean denormalized read projection joined by PK wit
 ## Outbox and Cross-Module Integration
 
 - Events:
-  - `ExamAnalysisCompleted(exam_analysis_id=..., student_id=..., exam_title=..., exam_date=..., subjects=...)`: Emitted on `DRAFT -> COMPLETED`. Each subject payload carries `sections: tuple[ExamSectionReasonsPayload, ...]` keyed by `section_id`.
+  - `ExamAnalysisCompleted(exam_analysis_id=..., student_id=..., scheduled_exam_id=..., provider=..., curriculum_id=..., exam_season_id=..., exam_title=..., exam_date=..., subjects=...)`: Emitted on `DRAFT -> COMPLETED` (all header fields strictly non-null). Each `ExamSubjectScorePayload` carries `tested_section_ids: tuple[SectionId, ...]` (all configured sections on that `ScheduledExamSubject`, including 0-error sections) and `sections: tuple[ExamSectionReasonsPayload, ...]` keyed by `section_id`, where each section payload includes both `reasons_count` and `solution_understanding_counts` across all `SolutionUnderstanding` values (`SELF_UNDERSTOOD`, `UNDERSTOOD_WITH_SOLUTION`, `STILL_NOT_UNDERSTOOD`).
   - `ExamAnalysisReadByCounselor(exam_analysis_id=...)`: Defined for first counselor report read notifications.
+- Public Application Contract (`ScheduledExamScheduleLookup`):
+  - Exam Analysis exposes an explicitly approved narrow read-only `ScheduledExamScheduleLookup` Protocol (implemented by `PostgresScheduledExamScheduleLookup`) returning `UpcomingScheduledExamSyllabus` records using stdlib/UUID primitives only (`scheduled_exam_id`, `provider`, `curriculum_id`, `exam_season_id`, `exam_date`, `title`, `subject_sections`).
+  - `get_next_scheduled_exams(session, *, curriculum_id, exam_season_id, providers, after_date)` returns at most one next upcoming `ScheduledExam` per requested provider (`DISTINCT ON (provider)` ordered by `exam_date ASC`) so `insight` can determine repeating sections and trigger proactive backlog wake-ups without reading `exam_analysis` tables directly.
 - Exam Analysis is explicitly approved to call:
   - Identity's `StudentCurriculumLookup` (to resolve the student's active curriculum when listing available scheduled exams, reading scheduled exam details, and creating a draft).
   - Learning Directory's `CurriculumLookup` (`is_selectable` and `validate_subject_sections` when administrators create or update scheduled exams).

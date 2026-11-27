@@ -91,6 +91,8 @@ def test_concurrent_study_block_session_completed_idempotency(
                 pat = ledger.register_pattern_occurrence(
                     pattern_type=domain.PatternType.SPEED_DEFICIT,
                     catalog_id=math_catalog_id,
+                    catalog_scope=domain.CatalogScope.SUBJECT,
+                    subject_id=math_catalog_id,
                     at=now,
                 )
                 pat.id = pattern_id
@@ -100,6 +102,9 @@ def test_concurrent_study_block_session_completed_idempotency(
                     prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
                     target_catalog_id=math_catalog_id,
                     target_minutes=60,
+                    activation_status=domain.PrescriptionActivationStatus.ACTIVE,
+                    baseline_error_count=4,
+                    baseline_error_rate=0.20,
                     at=now,
                     id=prescription_id,
                 )
@@ -410,6 +415,8 @@ def test_anchor_pre_exam_review_compliance_pre_exam_window(
                 pat = ledger.register_pattern_occurrence(
                     pattern_type=domain.PatternType.EBBINGHAUS_DECAY,
                     catalog_id=math_catalog_id,
+                    catalog_scope=domain.CatalogScope.SUBJECT,
+                    subject_id=math_catalog_id,
                     at=now,
                 )
                 pat.id = pattern_id
@@ -419,6 +426,9 @@ def test_anchor_pre_exam_review_compliance_pre_exam_window(
                     prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
                     target_catalog_id=math_catalog_id,
                     target_minutes=60,
+                    activation_status=domain.PrescriptionActivationStatus.ACTIVE,
+                    baseline_error_count=3,
+                    baseline_error_rate=0.15,
                     at=now,
                     id=prescription_id,
                 )
@@ -446,10 +456,15 @@ def test_anchor_pre_exam_review_compliance_pre_exam_window(
                 wrong_count=4,
                 unanswered_count=2,
                 reasons_count={exam_domain.QuestionReason.FORGOTTEN: 1},
+                tested_section_ids=(),
             )
             exam_event = exam_domain.ExamAnalysisCompleted(
                 exam_analysis_id=exam_analysis_id,
                 student_id=exam_domain.UserId(student_id),
+                scheduled_exam_id=exam_domain.ScheduledExamId(uuid4()),
+                provider=exam_domain.ExamProvider.MAZE,
+                curriculum_id=exam_domain.CurriculumId(curriculum_id),
+                exam_season_id=exam_domain.ExamSeasonId(uuid4()),
                 exam_title="آزمون آزمایشی تثبیت مرور",
                 exam_date=exam_date,
                 subjects=(exam_subject,),

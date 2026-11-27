@@ -16,6 +16,8 @@ class StudentPattern:
     student_id: types.UserId
     pattern_type: types.PatternType
     catalog_id: types.CatalogId
+    catalog_scope: types.CatalogScope
+    subject_id: types.CatalogId
     status: types.PatternStatus
     occurrences_count: int
     consecutive_clean_count: int
@@ -30,6 +32,8 @@ class StudentPattern:
         student_id: types.UserId,
         pattern_type: types.PatternType,
         catalog_id: types.CatalogId,
+        catalog_scope: types.CatalogScope,
+        subject_id: types.CatalogId,
         status: types.PatternStatus,
         occurrences_count: int,
         consecutive_clean_count: int,
@@ -37,10 +41,17 @@ class StudentPattern:
         last_detected_at: datetime,
         resolved_at: datetime | None = None,
     ) -> None:
+        if catalog_scope is types.CatalogScope.SUBJECT and subject_id != catalog_id:
+            raise errors.InvalidPatternScopeSubjectError()
+        if catalog_scope is types.CatalogScope.SECTION and subject_id == catalog_id:
+            raise errors.InvalidPatternScopeSubjectError()
+
         self.id = id
         self.student_id = student_id
         self.pattern_type = pattern_type
         self.catalog_id = catalog_id
+        self.catalog_scope = catalog_scope
+        self.subject_id = subject_id
         self.status = status
         self.occurrences_count = occurrences_count
         self.consecutive_clean_count = consecutive_clean_count
@@ -84,7 +95,6 @@ class StudentPattern:
 
 class StudentPrescription:
     id: types.PrescriptionId
-    student_id: types.UserId
     pattern_id: types.PatternTrackerId
     report_id: types.InsightReportId
     prescription_type: types.PrescriptionType
@@ -93,6 +103,9 @@ class StudentPrescription:
     current_completed_minutes: int
     compliance_status: types.ComplianceStatus
     outcome_status: types.OutcomeStatus
+    activation_status: types.PrescriptionActivationStatus
+    baseline_error_count: int
+    baseline_error_rate: float
     created_at: datetime
     updated_at: datetime
     evaluated_at: datetime | None
@@ -101,7 +114,6 @@ class StudentPrescription:
         self,
         *,
         id: types.PrescriptionId,
-        student_id: types.UserId,
         pattern_id: types.PatternTrackerId,
         report_id: types.InsightReportId,
         prescription_type: types.PrescriptionType,
@@ -110,6 +122,9 @@ class StudentPrescription:
         current_completed_minutes: int,
         compliance_status: types.ComplianceStatus,
         outcome_status: types.OutcomeStatus,
+        activation_status: types.PrescriptionActivationStatus,
+        baseline_error_count: int,
+        baseline_error_rate: float,
         created_at: datetime,
         updated_at: datetime,
         evaluated_at: datetime | None = None,
@@ -118,7 +133,6 @@ class StudentPrescription:
             raise errors.InvalidPrescriptionTargetError()
 
         self.id = id
-        self.student_id = student_id
         self.pattern_id = pattern_id
         self.report_id = report_id
         self.prescription_type = prescription_type
@@ -127,6 +141,9 @@ class StudentPrescription:
         self.current_completed_minutes = current_completed_minutes
         self.compliance_status = compliance_status
         self.outcome_status = outcome_status
+        self.activation_status = activation_status
+        self.baseline_error_count = max(0, baseline_error_count)
+        self.baseline_error_rate = max(0.0, min(1.0, baseline_error_rate))
         self.created_at = created_at
         self.updated_at = updated_at
         self.evaluated_at = evaluated_at
@@ -144,6 +161,13 @@ class StudentPrescription:
         ):
             self.compliance_status = types.ComplianceStatus.COMPLIED
             self.evaluated_at = at
+            if (
+                self.activation_status
+                is types.PrescriptionActivationStatus.DORMANT_BACKLOG
+            ):
+                self.activation_status = (
+                    types.PrescriptionActivationStatus.AWAITING_RETEST
+                )
 
     def evaluate_compliance(self, at: datetime) -> None:
         if self.compliance_status is not types.ComplianceStatus.PENDING:
@@ -169,6 +193,23 @@ class StudentPrescription:
         self.evaluated_at = at
         self.updated_at = at
 
+    def activate_from_backlog(self, at: datetime) -> None:
+        if (
+            self.activation_status
+            is types.PrescriptionActivationStatus.DORMANT_BACKLOG
+        ):
+            self.activation_status = types.PrescriptionActivationStatus.ACTIVE
+            self.updated_at = at
+
+    def defer_untested(self, at: datetime) -> None:
+        if self.activation_status is not types.PrescriptionActivationStatus.ACTIVE:
+            return
+        if self.current_completed_minutes > 0:
+            self.activation_status = types.PrescriptionActivationStatus.AWAITING_RETEST
+        else:
+            self.activation_status = types.PrescriptionActivationStatus.DORMANT_BACKLOG
+        self.updated_at = at
+
     def cancel(self, at: datetime) -> None:
         if self.compliance_status is types.ComplianceStatus.PENDING:
             self.compliance_status = types.ComplianceStatus.IGNORED
@@ -182,15 +223,14 @@ class StudentHabitLedger(AggregateRoot):
         *,
         id: types.StudentHabitLedgerId,
         student_id: types.UserId,
-        patterns: dict[tuple[types.PatternType, types.CatalogId], StudentPattern]
-        | None = None,
-        prescriptions: list[StudentPrescription] | None = None,
+        patterns: dict[tuple[types.PatternType, types.CatalogId], StudentPattern],
+        prescriptions: list[StudentPrescription],
     ) -> None:
         super().__init__()
         self.id = id
         self.student_id = student_id
-        self._patterns = patterns if patterns is not None else {}
-        self._prescriptions = prescriptions if prescriptions is not None else []
+        self._patterns = patterns
+        self._prescriptions = prescriptions
 
     @property
     def patterns(
@@ -202,11 +242,19 @@ class StudentHabitLedger(AggregateRoot):
     def prescriptions(self) -> list[StudentPrescription]:
         return self._prescriptions
 
+    def pattern_by_id(self, pattern_id: types.PatternTrackerId) -> StudentPattern | None:
+        for pat in self._patterns.values():
+            if pat.id == pattern_id:
+                return pat
+        return None
+
     def register_pattern_occurrence(
         self,
         *,
         pattern_type: types.PatternType,
         catalog_id: types.CatalogId,
+        catalog_scope: types.CatalogScope,
+        subject_id: types.CatalogId,
         at: datetime,
     ) -> StudentPattern:
         key = (pattern_type, catalog_id)
@@ -220,6 +268,8 @@ class StudentHabitLedger(AggregateRoot):
             student_id=self.student_id,
             pattern_type=pattern_type,
             catalog_id=catalog_id,
+            catalog_scope=catalog_scope,
+            subject_id=subject_id,
             status=types.PatternStatus.EMERGING,
             occurrences_count=1,
             consecutive_clean_count=0,
@@ -265,12 +315,14 @@ class StudentHabitLedger(AggregateRoot):
         prescription_type: types.PrescriptionType,
         target_catalog_id: types.CatalogId,
         target_minutes: int,
+        activation_status: types.PrescriptionActivationStatus,
+        baseline_error_count: int,
+        baseline_error_rate: float,
         at: datetime,
         id: types.PrescriptionId | None = None,
     ) -> StudentPrescription:
         prescription = StudentPrescription(
             id=id if id is not None else types.PrescriptionId(uuid7()),
-            student_id=self.student_id,
             pattern_id=pattern_id,
             report_id=report_id,
             prescription_type=prescription_type,
@@ -279,6 +331,9 @@ class StudentHabitLedger(AggregateRoot):
             current_completed_minutes=0,
             compliance_status=types.ComplianceStatus.PENDING,
             outcome_status=types.OutcomeStatus.PENDING,
+            activation_status=activation_status,
+            baseline_error_count=baseline_error_count,
+            baseline_error_rate=baseline_error_rate,
             created_at=at,
             updated_at=at,
         )
@@ -289,16 +344,17 @@ class StudentHabitLedger(AggregateRoot):
     def increment_prescription_progress(
         self,
         *,
-        target_catalog_id: types.CatalogId,
+        target_catalog_ids: frozenset[types.CatalogId],
         prescription_type: types.PrescriptionType,
         minutes: int,
         at: datetime,
     ) -> bool:
+        """Applies shared compliance credit to all matching PENDING prescriptions across target catalogs."""
         updated = False
         for p in self._prescriptions:
             if (
-                p.target_catalog_id == target_catalog_id
-                and p.prescription_type == prescription_type
+                p.target_catalog_id in target_catalog_ids
+                and p.prescription_type is prescription_type
                 and p.compliance_status is types.ComplianceStatus.PENDING
             ):
                 p.increment_progress(minutes, at)
@@ -318,7 +374,7 @@ class StudentHabitLedger(AggregateRoot):
         for p in self._prescriptions:
             if (
                 p.target_catalog_id == target_catalog_id
-                and p.prescription_type == prescription_type
+                and p.prescription_type is prescription_type
                 and p.outcome_status is types.OutcomeStatus.PENDING
             ):
                 p.evaluate_outcome(status=outcome_status, at=at)
@@ -326,29 +382,73 @@ class StudentHabitLedger(AggregateRoot):
 
         return updated
 
+    def wake_up_backlog_prescription(
+        self,
+        *,
+        prescription_id: types.PrescriptionId,
+        at: datetime,
+    ) -> bool:
+        for p in self._prescriptions:
+            if (
+                p.id == prescription_id
+                and p.activation_status
+                is types.PrescriptionActivationStatus.DORMANT_BACKLOG
+            ):
+                p.activate_from_backlog(at)
+                return True
+        return False
+
     def close_expired_prescriptions_before(
         self,
         cutoff_at: datetime,
+        *,
+        tested_section_ids: frozenset[types.CatalogId],
     ) -> list[StudentPrescription]:
-        expired: list[StudentPrescription] = []
+        """Finalizes or defers older PENDING-compliance prescriptions at cycle close.
+
+        - SUBJECT-level prescriptions expire normally when created before effective_cutoff.
+        - SECTION-level prescriptions that were tested in this period finalize compliance
+          (even if previously DORMANT_BACKLOG or AWAITING_RETEST) so outcome evaluation
+          uses accurate compliance.
+        - SECTION-level prescriptions NOT tested in this period are never falsely expired:
+          ACTIVE ones defer to AWAITING_RETEST/DORMANT_BACKLOG, while already dormant/awaiting
+          ones remain untouched until a future exam tests that section.
+        """
+        changed: list[StudentPrescription] = []
         anchor_cutoff = cutoff_at - ANCHOR_PRE_EXAM_REVIEW_EXTRA_HORIZON
+        patterns_by_id: dict[types.PatternTrackerId, StudentPattern] = {
+            pat.id: pat for pat in self._patterns.values()
+        }
+
         for p in self._prescriptions:
             if p.compliance_status is not types.ComplianceStatus.PENDING:
                 continue
 
-            # Event-anchored prescriptions (ANCHOR_PRE_EXAM_REVIEW) have an extended ~30-day horizon (2 cycles)
-            # to accommodate national mock exam calendar gaps and midterm pauses
             effective_cutoff = (
                 anchor_cutoff
                 if p.prescription_type is types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
                 else cutoff_at
             )
+            if p.created_at >= effective_cutoff:
+                continue
 
-            if p.created_at < effective_cutoff:
-                p.evaluate_compliance(effective_cutoff)
-                expired.append(p)
+            pat = patterns_by_id.get(p.pattern_id)
+            is_section_scope = (
+                pat is not None and pat.catalog_scope is types.CatalogScope.SECTION
+            )
+            if is_section_scope:
+                if p.target_catalog_id in tested_section_ids:
+                    p.evaluate_compliance(effective_cutoff)
+                    changed.append(p)
+                elif p.activation_status is types.PrescriptionActivationStatus.ACTIVE:
+                    p.defer_untested(cutoff_at)
+                    changed.append(p)
+                continue
 
-        return expired
+            p.evaluate_compliance(effective_cutoff)
+            changed.append(p)
+
+        return changed
 
     def supersede_pending_prescriptions_for_pattern(
         self,
@@ -399,19 +499,19 @@ def classify_prescription_outcome(
     *,
     current_error_count: int,
     current_error_rate: float,
-    previous_error_count: int | None = None,
-    previous_error_rate: float | None = None,
+    previous_error_count: int,
+    previous_error_rate: float,
 ) -> types.OutcomeStatus:
     if current_error_count == 0 or current_error_rate == 0.0:
         return types.OutcomeStatus.IMPROVED
 
-    if previous_error_rate is not None:
-        if current_error_rate < previous_error_rate:
-            return types.OutcomeStatus.PARTIALLY_IMPROVED
+    if current_error_rate < previous_error_rate:
+        return types.OutcomeStatus.PARTIALLY_IMPROVED
 
-        return types.OutcomeStatus.UNRESOLVED
-
-    if previous_error_count is not None and current_error_count < previous_error_count:
+    if (
+        previous_error_rate == 0.0
+        and current_error_count < previous_error_count
+    ):
         return types.OutcomeStatus.PARTIALLY_IMPROVED
 
     return types.OutcomeStatus.UNRESOLVED

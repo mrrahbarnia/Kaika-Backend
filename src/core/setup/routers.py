@@ -8,6 +8,7 @@ from src.modules.exam_analysis.entrypoint import v1_exam_analysis_router
 from src.modules.feedback.entrypoint import v1_feedback_router
 from src.modules.gamification.entrypoint import v1_gamification_router
 from src.modules.identity.entrypoint import v1_auth_router, v1_user_router
+from src.modules.insight.entrypoint import v1_insight_router
 from src.modules.learning_directory.entrypoint import v1_learning_directory_router
 from src.modules.notifications.entrypoint import v1_notifications_router
 from src.modules.ranking.entrypoint import v1_ranking_router
@@ -28,4 +29,5 @@ router.include_router(router=v1_ranking_router)
 router.include_router(router=v1_study_router)
 router.include_router(router=v1_study_planning_router)
 router.include_router(router=v1_exam_analysis_router)
+router.include_router(router=v1_insight_router)
 

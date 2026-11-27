@@ -9,7 +9,7 @@ from .db_models import (
     ScheduledExamSubjectModel,
     ScheduledExamSubjectSectionModel,
 )
-from .repository import ExamAnalysisRepo
+from .repository import ExamAnalysisRepo, PostgresScheduledExamScheduleLookup
 
 __all__ = [
     "ExamAnalysisModel",
@@ -18,6 +18,7 @@ __all__ = [
     "ExamQuestionAnalysisModel",
     "ExamSeasonModel",
     "ExamSubjectResultModel",
+    "PostgresScheduledExamScheduleLookup",
     "ScheduledExamModel",
     "ScheduledExamSubjectModel",
     "ScheduledExamSubjectSectionModel",

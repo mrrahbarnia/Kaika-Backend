@@ -15,6 +15,8 @@ from .patterns import (
 )
 from .tracker import (
     StudentHabitLedger,
+    StudentPattern,
+    StudentPrescription,
     classify_prescription_compliance,
     classify_prescription_outcome,
 )
@@ -182,7 +184,9 @@ def curate_primary_bottlenecks_per_catalog(
     # Group candidate bottlenecks by catalog_id, excluding suppressed catalogs
     by_catalog: dict[types.CatalogId, list[EvaluatedSignal]] = {}
     for sig in bottlenecks:
-        if sig.catalog_id in suppressed_catalogs:
+        if sig.catalog_id in suppressed_catalogs or (
+            sig.subject_id is not None and sig.subject_id in suppressed_catalogs
+        ):
             continue
 
         by_catalog.setdefault(sig.catalog_id, []).append(sig)
@@ -191,6 +195,8 @@ def curate_primary_bottlenecks_per_catalog(
 
     for cat_id, candidates in by_catalog.items():
         cat_info = catalog_names.get(cat_id)
+        if cat_info is None and candidates[0].subject_id is not None:
+            cat_info = catalog_names.get(candidates[0].subject_id)
         subject_name = cat_info[0] if cat_info else None
 
         # Step 0: Clinical Continuity Lock (for UNRESOLVED prior prescriptions)
@@ -233,6 +239,8 @@ def curate_primary_bottlenecks_per_catalog(
                     subject_name=subject_name,
                 )
                 facts_dict["adaptation_reason"] = adapted.adaptation_reason
+                if "prescribed_target_minutes" in facts_dict:
+                    facts_dict["prescribed_target_minutes"] = adapted.target_minutes
 
                 enhanced_match = replace(
                     locked_match,
@@ -293,6 +301,186 @@ def curate_primary_bottlenecks_per_catalog(
     return curated
 
 
+class _RolledUpHabitAccumulatorDict(TypedDict):
+    planned_minutes: int
+    actual_minutes: int
+    unplanned_minutes: int
+    study_minutes: int
+    review_minutes: int
+    video_minutes: int
+    timed_question_minutes: int
+    practice_question_minutes: int
+    educational_question_minutes: int
+    exam_question_minutes: int
+    review_question_minutes: int
+    question_blocks_executed_count: int
+    pre_exam_review_minutes: int
+    daily_review_minutes: dict[dt.date, int]
+    daily_study_minutes: dict[dt.date, int]
+
+
+class _RolledUpQuestionSummaryAccumulatorDict(TypedDict):
+    total_executed_blocks: int
+    reported_blocks_count: int
+    educational_attempted: int
+    educational_correct: int
+    relevant_attempted: int
+    relevant_correct: int
+    relevant_seconds: int
+    total_attempted: int
+    total_correct: int
+
+
+def rollup_telemetry_to_subjects(
+    habits: Sequence[types.HabitTelemetrySnapshot],
+    question_summaries: Mapping[types.CatalogId, types.QuestionBlockTelemetrySummary],
+    section_to_subject: Mapping[types.CatalogId, types.CatalogId],
+) -> tuple[
+    list[types.HabitTelemetrySnapshot],
+    dict[types.CatalogId, types.QuestionBlockTelemetrySummary],
+]:
+    """Rolls up child SECTION telemetry snapshots & question summaries into parent SUBJECT totals.
+
+    Each telemetry row is attributed to a single catalog_id (either a leaf SECTION or directly a SUBJECT),
+    so mapping every non-null catalog_id via section_to_subject.get(cid, cid) aggregates child sections
+    into their parent subject without double-counting direct subject rows.
+    """
+    habit_accum: dict[types.CatalogId, _RolledUpHabitAccumulatorDict] = {}
+    for h in habits:
+        if h.catalog_id is None:
+            continue
+        target_subject_id = section_to_subject.get(h.catalog_id, h.catalog_id)
+        entry = habit_accum.get(target_subject_id)
+        if entry is None:
+            daily_rev: dict[dt.date, int] = {}
+            daily_stu: dict[dt.date, int] = {}
+            entry = {
+                "planned_minutes": 0,
+                "actual_minutes": 0,
+                "unplanned_minutes": 0,
+                "study_minutes": 0,
+                "review_minutes": 0,
+                "video_minutes": 0,
+                "timed_question_minutes": 0,
+                "practice_question_minutes": 0,
+                "educational_question_minutes": 0,
+                "exam_question_minutes": 0,
+                "review_question_minutes": 0,
+                "question_blocks_executed_count": 0,
+                "pre_exam_review_minutes": 0,
+                "daily_review_minutes": daily_rev,
+                "daily_study_minutes": daily_stu,
+            }
+            habit_accum[target_subject_id] = entry
+
+        entry["planned_minutes"] += h.planned_minutes
+        entry["actual_minutes"] += h.actual_minutes
+        entry["unplanned_minutes"] += h.unplanned_minutes
+        entry["study_minutes"] += h.study_minutes
+        entry["review_minutes"] += h.review_minutes
+        entry["video_minutes"] += h.video_minutes
+        entry["timed_question_minutes"] += h.timed_question_minutes
+        entry["practice_question_minutes"] += h.practice_question_minutes
+        entry["educational_question_minutes"] += h.educational_question_minutes
+        entry["exam_question_minutes"] += h.exam_question_minutes
+        entry["review_question_minutes"] += h.review_question_minutes
+        entry["question_blocks_executed_count"] += h.question_blocks_executed_count
+        entry["pre_exam_review_minutes"] += h.pre_exam_review_minutes
+        for d, mins in h.daily_review_minutes.items():
+            entry["daily_review_minutes"][d] = (
+                entry["daily_review_minutes"].get(d, 0) + mins
+            )
+        for d, mins in h.daily_study_minutes.items():
+            entry["daily_study_minutes"][d] = (
+                entry["daily_study_minutes"].get(d, 0) + mins
+            )
+
+    subject_habits: list[types.HabitTelemetrySnapshot] = [
+        types.HabitTelemetrySnapshot(
+            catalog_id=subj_id,
+            planned_minutes=acc["planned_minutes"],
+            actual_minutes=acc["actual_minutes"],
+            unplanned_minutes=acc["unplanned_minutes"],
+            study_minutes=acc["study_minutes"],
+            review_minutes=acc["review_minutes"],
+            video_minutes=acc["video_minutes"],
+            timed_question_minutes=acc["timed_question_minutes"],
+            practice_question_minutes=acc["practice_question_minutes"],
+            educational_question_minutes=acc["educational_question_minutes"],
+            exam_question_minutes=acc["exam_question_minutes"],
+            review_question_minutes=acc["review_question_minutes"],
+            question_blocks_executed_count=acc["question_blocks_executed_count"],
+            pre_exam_review_minutes=acc["pre_exam_review_minutes"],
+            daily_review_minutes=acc["daily_review_minutes"],
+            daily_study_minutes=acc["daily_study_minutes"],
+        )
+        for subj_id, acc in habit_accum.items()
+    ]
+
+    summary_accum: dict[types.CatalogId, _RolledUpQuestionSummaryAccumulatorDict] = {}
+    for cat_id, qs in question_summaries.items():
+        target_subject_id = section_to_subject.get(cat_id, cat_id)
+        q_entry = summary_accum.get(target_subject_id)
+        if q_entry is None:
+            q_entry = {
+                "total_executed_blocks": 0,
+                "reported_blocks_count": 0,
+                "educational_attempted": 0,
+                "educational_correct": 0,
+                "relevant_attempted": 0,
+                "relevant_correct": 0,
+                "relevant_seconds": 0,
+                "total_attempted": 0,
+                "total_correct": 0,
+            }
+            summary_accum[target_subject_id] = q_entry
+
+        q_entry["total_executed_blocks"] += qs.total_executed_blocks
+        q_entry["reported_blocks_count"] += qs.reported_blocks_count
+        q_entry["educational_attempted"] += qs.educational_attempted
+        q_entry["educational_correct"] += qs.educational_correct
+        q_entry["relevant_attempted"] += qs.relevant_attempted
+        q_entry["relevant_correct"] += qs.relevant_correct
+        q_entry["relevant_seconds"] += qs.relevant_seconds
+        q_entry["total_attempted"] += qs.total_attempted
+        q_entry["total_correct"] += qs.total_correct
+
+    subject_summaries: dict[types.CatalogId, types.QuestionBlockTelemetrySummary] = {
+        subj_id: types.QuestionBlockTelemetrySummary(
+            catalog_id=subj_id,
+            total_executed_blocks=acc["total_executed_blocks"],
+            reported_blocks_count=acc["reported_blocks_count"],
+            educational_attempted=acc["educational_attempted"],
+            educational_correct=acc["educational_correct"],
+            relevant_attempted=acc["relevant_attempted"],
+            relevant_correct=acc["relevant_correct"],
+            relevant_seconds=acc["relevant_seconds"],
+            total_attempted=acc["total_attempted"],
+            total_correct=acc["total_correct"],
+        )
+        for subj_id, acc in summary_accum.items()
+    }
+
+    return subject_habits, subject_summaries
+
+
+def rollup_date_catalog_minutes_to_subjects(
+    minutes_by_date: Mapping[dt.date, Mapping[types.CatalogId, int]],
+    section_to_subject: Mapping[types.CatalogId, types.CatalogId],
+) -> dict[dt.date, dict[types.CatalogId, int]]:
+    """Preserves exact leaf SECTION pre-exam review minutes while also rolling them up to parent SUBJECTs."""
+    result: dict[dt.date, dict[types.CatalogId, int]] = {}
+    for exam_date, cat_map in minutes_by_date.items():
+        rolled: dict[types.CatalogId, int] = dict(cat_map)
+        for cat_id, mins in cat_map.items():
+            parent_id = section_to_subject.get(cat_id)
+            if parent_id is not None and parent_id != cat_id:
+                rolled[parent_id] = rolled.get(parent_id, 0) + mins
+        result[exam_date] = rolled
+
+    return result
+
+
 def hydrate_catalog_snapshots(
     exam_records: Iterable[
         tuple[
@@ -303,7 +491,7 @@ def hydrate_catalog_snapshots(
         ]
     ],
 ) -> dict[types.CatalogId, list[types.ExamSubjectSnapshot]]:
-    """Hydrates all exam subject snapshots grouped by catalog item preserving exam attribution."""
+    """Hydrates all exam subject snapshots grouped by SUBJECT catalog item preserving exam attribution."""
     snapshots: dict[types.CatalogId, list[types.ExamSubjectSnapshot]] = {}
 
     for record in exam_records:
@@ -316,6 +504,10 @@ def hydrate_catalog_snapshots(
                 continue
 
             accuracy_rate = round(float(s_dict["score_percentage"]) / 100.0, 4)
+            still_not_understood = sum(
+                int(sec["solution_understanding_counts"].get("STILL_NOT_UNDERSTOOD", 0))
+                for sec in s_dict["sections"]
+            )
             snap = types.ExamSubjectSnapshot(
                 catalog_id=catalog_id,
                 total_questions=int(s_dict["total_questions"]),
@@ -327,8 +519,104 @@ def hydrate_catalog_snapshots(
                 exam_analysis_id=exam_id,
                 exam_title=exam_title,
                 exam_date=exam_date,
+                catalog_scope=types.CatalogScope.SUBJECT,
+                subject_id=catalog_id,
+                still_not_understood_count=still_not_understood,
             )
             snapshots.setdefault(catalog_id, []).append(snap)
+
+    return snapshots
+
+
+def hydrate_section_snapshots(
+    exam_records: Iterable[
+        tuple[
+            str,
+            types.ExamAnalysisId,
+            Iterable[types.CompletedExamSubjectDict],
+            dt.date,
+        ]
+    ],
+) -> dict[types.CatalogId, list[types.ExamSubjectSnapshot]]:
+    """Hydrates exam snapshots grouped by leaf SECTION strictly for exams where that section was tested.
+
+    Uses each analyzed subject's total_questions as the error-rate denominator so every section's
+    error rate reflects its true weight on the parent subject. Tested sections with zero logged
+    errors receive an explicit clean snapshot so intra-period improvement trajectories are accurate,
+    while sections absent from an exam's tested_section_ids (e.g. divergent Maze vs Ghalamchi
+    budgets) are omitted and never fabricated as clean exams.
+    """
+    snapshots: dict[types.CatalogId, list[types.ExamSubjectSnapshot]] = {}
+
+    for exam_title, exam_id, subjects, exam_date in exam_records:
+        for s_dict in subjects:
+            try:
+                subject_id = types.CatalogId(UUID(str(s_dict["subject_id"])))
+            except (ValueError, TypeError):
+                continue
+
+            subject_total_q = int(s_dict["total_questions"])
+            subject_accuracy_rate = round(float(s_dict["score_percentage"]) / 100.0, 4)
+
+            sections_by_id: dict[types.CatalogId, types.CompletedExamSectionDict] = {}
+            for sec in s_dict["sections"]:
+                try:
+                    sec_id = types.CatalogId(UUID(str(sec["section_id"])))
+                except (ValueError, TypeError):
+                    continue
+                sections_by_id[sec_id] = sec
+
+            tested_ids_ordered: list[types.CatalogId] = []
+            seen_tested: set[types.CatalogId] = set()
+            for raw_sid in s_dict["tested_section_ids"]:
+                try:
+                    sid = types.CatalogId(UUID(str(raw_sid)))
+                except (ValueError, TypeError):
+                    continue
+                if sid not in seen_tested:
+                    seen_tested.add(sid)
+                    tested_ids_ordered.append(sid)
+
+            for sec_id in sections_by_id:
+                if sec_id not in seen_tested:
+                    seen_tested.add(sec_id)
+                    tested_ids_ordered.append(sec_id)
+
+            for section_id in tested_ids_ordered:
+                sec_dict = sections_by_id.get(section_id)
+                if sec_dict is not None:
+                    wrong_count = int(sec_dict["wrong_count"])
+                    unanswered_count = int(sec_dict["unanswered_count"])
+                    reasons_count: types.ReasonsCountDict = sec_dict["reasons_count"]
+                    still_not_understood = int(
+                        sec_dict["solution_understanding_counts"].get(
+                            "STILL_NOT_UNDERSTOOD", 0
+                        )
+                    )
+                else:
+                    wrong_count = 0
+                    unanswered_count = 0
+                    reasons_count = {}
+                    still_not_understood = 0
+
+                snap = types.ExamSubjectSnapshot(
+                    catalog_id=section_id,
+                    total_questions=subject_total_q,
+                    correct_count=max(
+                        0, subject_total_q - wrong_count - unanswered_count
+                    ),
+                    wrong_count=wrong_count,
+                    unanswered_count=unanswered_count,
+                    accuracy_rate=subject_accuracy_rate,
+                    reasons_count=reasons_count,
+                    exam_analysis_id=exam_id,
+                    exam_title=exam_title,
+                    exam_date=exam_date,
+                    catalog_scope=types.CatalogScope.SECTION,
+                    subject_id=subject_id,
+                    still_not_understood_count=still_not_understood,
+                )
+                snapshots.setdefault(section_id, []).append(snap)
 
     return snapshots
 
@@ -485,8 +773,21 @@ def evaluate_pattern_timeline(
         else best_sig
     )
 
+    catalog_scope = chronological_snaps[0].catalog_scope
+    subject_id = (
+        chronological_snaps[0].subject_id or chronological_snaps[0].catalog_id
+    )
+    total_still_not_understood = sum(
+        s.still_not_understood_count for s in chronological_snaps
+    )
+
     facts_dict: types.DiagnosticFactsDict = dict(representative_sig.diagnostic_facts)
     facts_dict["intra_period_trend"] = intra_period_trend.value
+    facts_dict["catalog_scope"] = catalog_scope.value
+    facts_dict["error_rate"] = round(representative_sig.computed_error_rate, 4)
+    facts_dict["total_questions"] = representative_sig.total_questions
+    if total_still_not_understood > 0:
+        facts_dict["still_not_understood_count"] = total_still_not_understood
 
     target_minutes = representative_sig.target_minutes
     action_text = representative_sig.action_text
@@ -513,6 +814,8 @@ def evaluate_pattern_timeline(
         stability=stability,
         triggered_exams=tuple(triggered_exams),
         clean_exams=tuple(clean_exams),
+        catalog_scope=catalog_scope,
+        subject_id=subject_id,
     )
 
 
@@ -571,6 +874,8 @@ def evaluate_signals(
         # Extract granular telemetry (e.g. block reporting counts and accuracy) and catalog metadata
         h_summary = habit_summaries.get(cat_id)
         cat_info = catalog_names.get(cat_id)
+        if cat_info is None and subject_snaps[0].subject_id is not None:
+            cat_info = catalog_names.get(subject_snaps[0].subject_id)
         subject_name = cat_info[0] if cat_info is not None else None
 
         total_study_mins = (
@@ -657,6 +962,8 @@ def build_report_sections(
         )
 
         cat_info = catalog_names.get(sig.catalog_id)
+        if cat_info is None and sig.subject_id is not None:
+            cat_info = catalog_names.get(sig.subject_id)
         if cat_info is not None:
             subject_name, topic_name = cat_info
             if topic_name and topic_name != subject_name:
@@ -666,12 +973,21 @@ def build_report_sections(
         else:
             headline = sig.headline
 
+        section_id = (
+            f"section_sec_{sig.catalog_id}_{sig.pattern_type.value}"
+            if sig.catalog_scope is types.CatalogScope.SECTION
+            else f"section_{idx + 1}_{sig.pattern_type.value}"
+        )
+        subject_id = sig.subject_id or sig.catalog_id
+
         sections.append(
             types.InsightReportSection(
-                section_id=f"section_{idx + 1}_{sig.pattern_type.value}",
+                section_id=section_id,
                 category=sig.category,
                 pattern_type=sig.pattern_type,
                 catalog_id=sig.catalog_id,
+                catalog_scope=sig.catalog_scope,
+                subject_id=subject_id,
                 headline=headline,
                 narrative="",  # To be filled by synthesizer
                 evidence=evidence,
@@ -700,6 +1016,8 @@ def assemble_structured_report(
                 category=sec.category,
                 pattern_type=sec.pattern_type,
                 catalog_id=sec.catalog_id,
+                catalog_scope=sec.catalog_scope,
+                subject_id=sec.subject_id or sec.catalog_id,
                 headline=sec.headline,
                 narrative=sec_narrative,
                 evidence=sec.evidence,
@@ -867,6 +1185,7 @@ def detect_sustained_mastery_sections(
         total_questions = summary.total_attempted if summary is not None else 0
 
         mastery_facts: types.DiagnosticFactsDict = {
+            "catalog_scope": types.CatalogScope.SUBJECT.value,
             "accuracy_rate": score,
             "total_study_minutes": total_study_minutes,
             "weekly_study_minutes": weekly_study_minutes,
@@ -886,6 +1205,8 @@ def detect_sustained_mastery_sections(
             category=types.InsightCategory.SUSTAINED_MASTERY,
             pattern_type=types.PatternType.WINNING_FORMULA,
             catalog_id=course_id,
+            catalog_scope=types.CatalogScope.SUBJECT,
+            subject_id=course_id,
             headline=f"تسلط و پایداری در نقطه مطلوب ({subject_name})",
             narrative="",
             evidence=types.EvidenceCard(
@@ -925,7 +1246,6 @@ def extract_stateful_prescription_signals(
     ledger: StudentHabitLedger,
     *,
     catalog_names: Mapping[types.CatalogId, tuple[str, str | None]],
-    baseline_stats: Mapping[types.CatalogId, types.AggregatedCatalogExamStats],
     current_stats: Mapping[types.CatalogId, types.AggregatedCatalogExamStats],
 ) -> tuple[
     list[types.InsightReportSection],  # Milestone sections
@@ -937,6 +1257,9 @@ def extract_stateful_prescription_signals(
     Inspects recent evaluated prescriptions in the ledger to:
     1. Emit PRESCRIPTION_MILESTONE sections when adherence and outcome were positive (liberating the catalog).
     2. Enforce Clinical Continuity Lock when outcome was UNRESOLVED (locking the catalog to that pattern).
+
+    Uses each prescription's frozen (baseline_error_count, baseline_error_rate) so multi-month
+    deferred SECTION retests have exact prior error rates without a preceding-period exam query.
     """
     milestone_sections: list[types.InsightReportSection] = []
     unresolved_locks: dict[
@@ -961,13 +1284,13 @@ def extract_stateful_prescription_signals(
             continue
 
         seen_catalogs.add(p.target_catalog_id)
-        pat = next(
-            (pt for pt in ledger.patterns.values() if pt.id == p.pattern_id), None
-        )
+        pat = ledger.pattern_by_id(p.pattern_id)
         if pat is None:
             continue
 
         cat_info = catalog_names.get(p.target_catalog_id)
+        if cat_info is None:
+            cat_info = catalog_names.get(pat.subject_id)
         subject_name = cat_info[0] if cat_info else "این درس"
         topic_name = cat_info[1] if cat_info else None
         target_label = (
@@ -976,26 +1299,20 @@ def extract_stateful_prescription_signals(
             else subject_name
         )
 
-        prev_stat = baseline_stats.get(p.target_catalog_id)
         curr_stat = current_stats.get(p.target_catalog_id)
-
-        prev_rate = None
-        curr_rate = None
-        prev_errors = None
-        curr_errors = None
+        prev_errors: int = p.baseline_error_count
+        prev_rate: float = p.baseline_error_rate
+        curr_rate: float | None
+        curr_errors: int | None
         # TODO - Later when we add other patterns we have to extract related erros count and rate for it.
         if p.prescription_type in (
             types.PrescriptionType.ADD_TIMED_TESTS,
             types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
         ):
-            prev_rate = prev_stat["poor_time_rate"] if prev_stat else None
             curr_rate = curr_stat["poor_time_rate"] if curr_stat else None
-            prev_errors = prev_stat["poor_time_count"] if prev_stat else None
             curr_errors = curr_stat["poor_time_count"] if curr_stat else None
         else:
-            prev_rate = prev_stat["forgotten_rate"] if prev_stat else None
             curr_rate = curr_stat["forgotten_rate"] if curr_stat else None
-            prev_errors = prev_stat["forgotten_count"] if prev_stat else None
             curr_errors = curr_stat["forgotten_count"] if curr_stat else None
 
         follow_up = types.ClinicalFollowUpData(
@@ -1021,21 +1338,28 @@ def extract_stateful_prescription_signals(
 
         if is_complied and is_improved:
             curr_val = round(curr_rate * 100.0, 1) if curr_rate is not None else 0.0
-            labels: tuple[str, ...]
-            data_points: tuple[float, ...]
-            if prev_rate is not None:
-                prev_val = round(prev_rate * 100.0, 1)
-                labels = ("نرخ خطای آزمون جدید", "نرخ خطای دوره قبل")
-                data_points = (curr_val, prev_val)
-            else:
-                labels = ("نرخ خطای آزمون جدید",)
-                data_points = (curr_val,)
+            prev_val = round(prev_rate * 100.0, 1)
+            labels: tuple[str, ...] = ("نرخ خطای آزمون جدید", "نرخ خطای دوره قبل")
+            data_points: tuple[float, ...] = (curr_val, prev_val)
+
+            milestone_facts: types.DiagnosticFactsDict = {
+                "catalog_scope": pat.catalog_scope.value,
+                "prior_prescription_type": p.prescription_type.value,
+                "prior_target_minutes": p.target_minutes,
+                "prior_completed_minutes": p.current_completed_minutes,
+                "prior_compliance_status": p.compliance_status.value,
+                "prior_outcome_status": p.outcome_status.value,
+                "prior_error_rate": prev_rate,
+                "current_error_rate": curr_rate,
+            }
 
             milestone_sec = types.InsightReportSection(
                 section_id=f"milestone_{p.target_catalog_id}_{p.id}",
                 category=types.InsightCategory.PRESCRIPTION_MILESTONE,
                 pattern_type=pat.pattern_type,
                 catalog_id=p.target_catalog_id,
+                catalog_scope=pat.catalog_scope,
+                subject_id=pat.subject_id,
                 headline=f"دست‌آورد مهار خطا با اجرای نسخه مطالعاتی در {target_label}",
                 narrative="",
                 evidence=types.EvidenceCard(
@@ -1054,15 +1378,7 @@ def extract_stateful_prescription_signals(
                         stability=types.PatternStability.PERSISTENT,
                         triggered_exams=(),
                         clean_exams=(),
-                        diagnostic_facts={
-                            "prior_prescription_type": p.prescription_type.value,
-                            "prior_target_minutes": p.target_minutes,
-                            "prior_completed_minutes": p.current_completed_minutes,
-                            "prior_compliance_status": p.compliance_status.value,
-                            "prior_outcome_status": p.outcome_status.value,
-                            "prior_error_rate": prev_rate,
-                            "current_error_rate": curr_rate,
-                        },
+                        diagnostic_facts=milestone_facts,
                     ),
                     historical_comparison=f"کاهش محسوس خطاها پس از اجرای {p.current_completed_minutes} دقیقه تمرین هدفمند.",
                 ),
@@ -1081,6 +1397,329 @@ def extract_stateful_prescription_signals(
     return milestone_sections, unresolved_locks
 
 
+def _format_wakeup_action_text(
+    prescription_type: types.PrescriptionType,
+    target_minutes: int,
+) -> str:
+    target_text = format_prescription_target_text(target_minutes)
+    if prescription_type is types.PrescriptionType.ADD_TIMED_TESTS:
+        return f"اجرای تست‌های زمان‌دار هدفمند در این مبحث پیش از آزمون آینده ({target_text})"
+    if prescription_type is types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE:
+        return f"حل تست‌های آموزشی و تمرینی بدون فشار زمان برای رفع ضعف پایه‌ای این مبحث پیش از آزمون آینده ({target_text})"
+    if prescription_type is types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW:
+        return f"لنگر انداختن مرور این مبحث در بازه ۴۸ ساعت پیش از آزمون آینده ({target_text})"
+    return (
+        f"مرور هدفمند نکات و تست‌های نشان‌دار این مبحث پیش از آزمون آینده ({target_text})"
+    )
+
+
+def select_active_and_backlogged_sections(
+    *,
+    curated_section_signals: Sequence[EvaluatedSignal],
+    subject_active_prescriptions: Mapping[
+        types.CatalogId, types.PrescriptionType | None
+    ],
+    ledger: StudentHabitLedger,
+    upcoming_context: types.UpcomingExamContext,
+    suppressed_catalogs: set[types.CatalogId],
+    unresolved_locks: Mapping[
+        types.CatalogId, tuple[types.PatternType, types.ClinicalFollowUpData]
+    ],
+    pattern_occurrences: Mapping[tuple[types.PatternType, types.CatalogId], int],
+    catalog_names: Mapping[types.CatalogId, tuple[str, str | None]],
+    max_active_per_subject: int = types.MAX_ACTIVE_REPEATING_SECTIONS_PER_SUBJECT,
+) -> types.SectionSelectionResult:
+    """Partitions Track 2 SECTION bottlenecks and wakes up dormant backlog debts for upcoming exams.
+
+    Per SUBJECT:
+    - Non-repeating newly detected SECTION bottlenecks go directly to DORMANT_BACKLOG (zero memory loss).
+    - Repeating newly detected SECTION bottlenecks + eligible DORMANT_BACKLOG prescriptions whose
+      section_id appears in the student's upcoming scheduled exam(s) are ranked descending by:
+        (is_dual_provider_repeat, is_locked_or_woken, error_rate)
+    - Top `max_active_per_subject` (default 2) per SUBJECT become ACTIVE report cards enriched with
+      upcoming_exam_titles, is_backlog_wakeup, is_dual_provider_repeat, and shared_credit_with_subject.
+    - Overflow newly detected signals (rank 3+) park in DORMANT_BACKLOG; overflow dormant items stay dormant.
+    """
+    current_detected_section_ids: set[types.CatalogId] = set()
+    backlogged_signals: list[types.BackloggedSectionSignal] = []
+
+    class _RepeatingCandidate(TypedDict):
+        kind: Literal["new", "wakeup"]
+        section_id: types.CatalogId
+        subject_id: types.CatalogId
+        upcoming_titles: tuple[str, ...]
+        is_locked_or_woken: bool
+        priority_error_rate: float
+        signal: EvaluatedSignal | None
+        prescription: StudentPrescription | None
+        pattern: StudentPattern | None
+
+    candidates_by_subject: dict[types.CatalogId, list[_RepeatingCandidate]] = {}
+
+    for sig in curated_section_signals:
+        subject_id = sig.subject_id or sig.catalog_id
+        if sig.catalog_id in suppressed_catalogs or (
+            subject_id in suppressed_catalogs
+        ):
+            continue
+
+        current_detected_section_ids.add(sig.catalog_id)
+        upcoming_titles = upcoming_context.upcoming_exams_by_section.get(
+            sig.catalog_id, ()
+        )
+        if not upcoming_titles:
+            backlogged_signals.append(
+                types.BackloggedSectionSignal(
+                    signal=sig,
+                    subject_id=subject_id,
+                )
+            )
+            continue
+
+        cand: _RepeatingCandidate = {
+            "kind": "new",
+            "section_id": sig.catalog_id,
+            "subject_id": subject_id,
+            "upcoming_titles": upcoming_titles,
+            "is_locked_or_woken": sig.catalog_id in unresolved_locks,
+            "priority_error_rate": sig.computed_error_rate,
+            "signal": sig,
+            "prescription": None,
+            "pattern": None,
+        }
+        candidates_by_subject.setdefault(subject_id, []).append(cand)
+
+    # Proactive Backlog Wake-Up: find eligible DORMANT_BACKLOG SECTION prescriptions entering upcoming exams
+    sorted_prescriptions = sorted(
+        ledger.prescriptions,
+        key=lambda pr: pr.created_at,
+        reverse=True,
+    )
+    seen_dormant_sections: set[types.CatalogId] = set()
+    for p in sorted_prescriptions:
+        if (
+            p.activation_status
+            is not types.PrescriptionActivationStatus.DORMANT_BACKLOG
+            or p.compliance_status is not types.ComplianceStatus.PENDING
+            or p.outcome_status is not types.OutcomeStatus.PENDING
+        ):
+            continue
+        if (
+            p.target_catalog_id in current_detected_section_ids
+            or p.target_catalog_id in seen_dormant_sections
+        ):
+            continue
+
+        pat = ledger.pattern_by_id(p.pattern_id)
+        if pat is None or pat.catalog_scope is not types.CatalogScope.SECTION:
+            continue
+        if pat.status in (
+            types.PatternStatus.RESOLVED,
+            types.PatternStatus.DISMISSED,
+        ):
+            continue
+        if (
+            pat.catalog_id in suppressed_catalogs
+            or pat.subject_id in suppressed_catalogs
+        ):
+            continue
+
+        upcoming_titles = upcoming_context.upcoming_exams_by_section.get(
+            p.target_catalog_id, ()
+        )
+        if not upcoming_titles:
+            continue
+
+        seen_dormant_sections.add(p.target_catalog_id)
+        wakeup_cand: _RepeatingCandidate = {
+            "kind": "wakeup",
+            "section_id": p.target_catalog_id,
+            "subject_id": pat.subject_id,
+            "upcoming_titles": upcoming_titles,
+            "is_locked_or_woken": True,
+            "priority_error_rate": p.baseline_error_rate,
+            "signal": None,
+            "prescription": p,
+            "pattern": pat,
+        }
+        candidates_by_subject.setdefault(pat.subject_id, []).append(wakeup_cand)
+
+    active_sections: list[types.InsightReportSection] = []
+    woken_ids: list[types.PrescriptionId] = []
+
+    for subject_id in sorted(candidates_by_subject.keys(), key=str):
+        cands = candidates_by_subject[subject_id]
+        cands.sort(
+            key=lambda c: (
+                1 if len(c["upcoming_titles"]) >= 2 else 0,
+                1 if c["is_locked_or_woken"] else 0,
+                c["priority_error_rate"],
+                str(c["section_id"]),
+            ),
+            reverse=True,
+        )
+
+        selected = cands[:max_active_per_subject]
+        overflow = cands[max_active_per_subject:]
+
+        for ov in overflow:
+            if ov["kind"] == "new" and ov["signal"] is not None:
+                backlogged_signals.append(
+                    types.BackloggedSectionSignal(
+                        signal=ov["signal"],
+                        subject_id=subject_id,
+                    )
+                )
+
+        subject_remedy = subject_active_prescriptions.get(subject_id)
+
+        for sel in selected:
+            is_dual_provider = len(sel["upcoming_titles"]) >= 2
+            if sel["kind"] == "new" and sel["signal"] is not None:
+                sig = sel["signal"]
+                shared_credit = (
+                    sig.prescription_type is not None
+                    and subject_remedy is sig.prescription_type
+                )
+                enriched_facts: types.DiagnosticFactsDict = dict(sig.diagnostic_facts)
+                enriched_facts["catalog_scope"] = types.CatalogScope.SECTION.value
+                enriched_facts["upcoming_exam_titles"] = list(sel["upcoming_titles"])
+                enriched_facts["is_backlog_wakeup"] = False
+                enriched_facts["is_dual_provider_repeat"] = is_dual_provider
+                enriched_facts["shared_credit_with_subject"] = shared_credit
+
+                enriched_sig = replace(sig, diagnostic_facts=enriched_facts)
+                built = build_report_sections(
+                    [enriched_sig],
+                    pattern_occurrences=pattern_occurrences,
+                    catalog_names=catalog_names,
+                )
+                active_sections.extend(built)
+            else:
+                p_wake = sel["prescription"]
+                pat_wake = sel["pattern"]
+                if p_wake is None or pat_wake is None:
+                    continue
+                woken_ids.append(p_wake.id)
+
+                shared_credit = subject_remedy is p_wake.prescription_type
+                cat_info = catalog_names.get(p_wake.target_catalog_id)
+                if cat_info is None:
+                    cat_info = catalog_names.get(pat_wake.subject_id)
+                subject_name = cat_info[0] if cat_info else "این درس"
+                topic_name = cat_info[1] if cat_info else None
+                if topic_name and topic_name != subject_name:
+                    headline = (
+                        f"یادآوری پیشگیرانه مبحث {topic_name} در درس {subject_name} "
+                        "پیش از آزمون آینده"
+                    )
+                else:
+                    headline = (
+                        f"یادآوری پیشگیرانه در درس {subject_name} پیش از آزمون آینده"
+                    )
+
+                baseline_pct = round(p_wake.baseline_error_rate * 100.0, 1)
+                wakeup_facts: types.DiagnosticFactsDict = {
+                    "catalog_scope": types.CatalogScope.SECTION.value,
+                    "error_rate": round(p_wake.baseline_error_rate, 4),
+                    "prescribed_target_minutes": p_wake.target_minutes,
+                    "upcoming_exam_titles": list(sel["upcoming_titles"]),
+                    "is_backlog_wakeup": True,
+                    "is_dual_provider_repeat": is_dual_provider,
+                    "shared_credit_with_subject": shared_credit,
+                }
+                if pat_wake.pattern_type is types.PatternType.SPEED_DEFICIT:
+                    wakeup_facts["time_management_errors"] = p_wake.baseline_error_count
+                elif pat_wake.pattern_type is types.PatternType.EBBINGHAUS_DECAY:
+                    wakeup_facts["forgotten_errors"] = p_wake.baseline_error_count
+
+                confidence = (
+                    types.ConfidenceLevel.CONFIRMED
+                    if pat_wake.occurrences_count >= 2
+                    else types.ConfidenceLevel.EMERGING
+                )
+                wakeup_section = types.InsightReportSection(
+                    section_id=f"wakeup_sec_{p_wake.target_catalog_id}_{p_wake.id}",
+                    category=types.InsightCategory.BOTTLENECK,
+                    pattern_type=pat_wake.pattern_type,
+                    catalog_id=p_wake.target_catalog_id,
+                    catalog_scope=types.CatalogScope.SECTION,
+                    subject_id=pat_wake.subject_id,
+                    headline=headline,
+                    narrative="",
+                    evidence=types.EvidenceCard(
+                        chart=types.ChartPayload(
+                            chart_type=types.ChartType.RATIO_COMPARISON,
+                            student_value=baseline_pct,
+                            recommended_value=0.0,
+                            unit="PERCENT",
+                            labels=("نرخ خطای ثبت‌شده قبلی در این مبحث", "هدف مطلوب"),
+                            data_points=(baseline_pct, 0.0),
+                        ),
+                        metrics=types.EvidenceMetrics(
+                            student_value=baseline_pct,
+                            recommended_value=0.0,
+                            mark_impact=float(p_wake.baseline_error_count),
+                            stability=types.PatternStability.ISOLATED,
+                            triggered_exams=(),
+                            clean_exams=(),
+                            diagnostic_facts=wakeup_facts,
+                        ),
+                        historical_comparison=(
+                            f"این مبحث با {p_wake.baseline_error_count} خطا در آزمون‌های قبلی "
+                            "در فهرست پیگیری بود و اکنون دوباره در بودجه‌بندی آزمون پیشِ‌رو قرار گرفته است."
+                        ),
+                    ),
+                    recommendation=types.RecommendationCard(
+                        prescription_type=p_wake.prescription_type,
+                        confidence_level=confidence,
+                        repetition_count=pat_wake.occurrences_count,
+                        action_text=_format_wakeup_action_text(
+                            p_wake.prescription_type, p_wake.target_minutes
+                        ),
+                        target_minutes=p_wake.target_minutes,
+                    ),
+                )
+                active_sections.append(wakeup_section)
+
+    return types.SectionSelectionResult(
+        active_sections=active_sections,
+        backlogged_signals=backlogged_signals,
+        woken_prescription_ids=tuple(woken_ids),
+    )
+
+
+def extract_section_baseline_metrics(
+    section: types.InsightReportSection,
+) -> tuple[int, float]:
+    """Extracts (baseline_error_count, baseline_error_rate) from a bottleneck report section."""
+    facts = section.evidence.metrics.diagnostic_facts
+    time_err = facts.get("time_management_errors")
+    forgotten_err = facts.get("forgotten_errors")
+    if isinstance(time_err, int) and not isinstance(time_err, bool):
+        error_count = max(0, time_err)
+    elif isinstance(forgotten_err, int) and not isinstance(forgotten_err, bool):
+        error_count = max(0, forgotten_err)
+    else:
+        error_count = max(0, round(section.evidence.metrics.mark_impact))
+
+    raw_rate = facts.get("error_rate")
+    if isinstance(raw_rate, (int, float)) and not isinstance(raw_rate, bool):
+        error_rate = max(0.0, min(1.0, float(raw_rate)))
+    else:
+        raw_total = facts.get("total_questions")
+        if (
+            isinstance(raw_total, int)
+            and not isinstance(raw_total, bool)
+            and raw_total > 0
+        ):
+            error_rate = max(0.0, min(1.0, round(error_count / raw_total, 4)))
+        else:
+            error_rate = 0.0
+
+    return error_count, error_rate
+
+
 def build_hierarchical_course_groups(
     *,
     sections: Sequence[types.InsightReportSection],
@@ -1089,7 +1728,7 @@ def build_hierarchical_course_groups(
     catalog_to_parent_course: Mapping[types.CatalogId, types.CatalogId] | None = None,
 ) -> tuple[types.InsightCourseGroup, ...]:
     """
-    Groups sections under their parent CourseGroup and applies the Silent Filter.
+    Groups sections under their parent CourseGroup (SUBJECT) and applies the Silent Filter.
 
     Courses with zero active sections (neither Sustained Mastery, nor Milestone, nor Bottleneck)
     are completely omitted from the resulting tuple.
@@ -1097,11 +1736,23 @@ def build_hierarchical_course_groups(
     sections_by_course: dict[types.CatalogId, list[types.InsightReportSection]] = {}
 
     for sec in sections:
-        parent_id = sec.catalog_id
-        if catalog_to_parent_course is not None:
+        if sec.subject_id is not None:
+            parent_id = sec.subject_id
+        elif catalog_to_parent_course is not None:
             parent_id = catalog_to_parent_course.get(sec.catalog_id, sec.catalog_id)
+        else:
+            parent_id = sec.catalog_id
 
         sections_by_course.setdefault(parent_id, []).append(sec)
+
+    def _section_order_key(sec: types.InsightReportSection) -> tuple[int, int]:
+        if sec.category is types.InsightCategory.SUSTAINED_MASTERY:
+            return (0, 0)
+        if sec.category is types.InsightCategory.PRESCRIPTION_MILESTONE:
+            return (1, 0 if sec.catalog_scope is types.CatalogScope.SUBJECT else 1)
+        if sec.catalog_scope is types.CatalogScope.SUBJECT:
+            return (2, 0)
+        return (3, 0)
 
     course_groups: list[types.InsightCourseGroup] = []
 
@@ -1109,6 +1760,7 @@ def build_hierarchical_course_groups(
         cat_info = catalog_names.get(course_id)
         course_name = cat_info[0] if cat_info else "درس"
         score = course_scores.get(course_id)
+        ordered_sections = sorted(course_sections, key=_section_order_key)
 
         course_groups.append(
             types.InsightCourseGroup(
@@ -1116,7 +1768,7 @@ def build_hierarchical_course_groups(
                 course_name=course_name,
                 score_percentage=score,
                 overview_narrative="",
-                sections=tuple(course_sections),
+                sections=tuple(ordered_sections),
             )
         )
     course_groups.sort(key=lambda cg: cg.course_name)
@@ -1222,26 +1874,32 @@ def normalize_exam_subjects(
             if reason_key in types.ReasonsCountDict.__annotations__:
                 reasons_dict[reason_key] = v  # type: ignore[literal-required]
 
+        tested_section_ids: list[str] = [str(sid) for sid in s.tested_section_ids]
+
         sections_list: list[types.CompletedExamSectionDict] = []
-        raw_sections = getattr(s, "sections", ())
-        if raw_sections:
-            for sec in raw_sections:
-                sec_reasons: types.ReasonsCountDict = {}
-                for sk, sv in sec.reasons_count.items():
-                    sec_reason_key = (
-                        sk.name if hasattr(sk, "name") else str(sk)
-                    ).upper()
-                    if sec_reason_key in types.ReasonsCountDict.__annotations__:
-                        sec_reasons[sec_reason_key] = sv  # type: ignore[literal-required]
-                sections_list.append(
-                    {
-                        "section_id": str(sec.section_id),
-                        "wrong_count": sec.wrong_count,
-                        "unanswered_count": sec.unanswered_count,
-                        "uncertain_correct_count": sec.uncertain_correct_count,
-                        "reasons_count": sec_reasons,
-                    }
-                )
+        for sec in s.sections:
+            sec_reasons: types.ReasonsCountDict = {}
+            for sk, sv in sec.reasons_count.items():
+                sec_reason_key = (sk.name if hasattr(sk, "name") else str(sk)).upper()
+                if sec_reason_key in types.ReasonsCountDict.__annotations__:
+                    sec_reasons[sec_reason_key] = sv  # type: ignore[literal-required]
+
+            sec_understanding: types.SolutionUnderstandingCountsDict = {}
+            for uk, uv in sec.solution_understanding_counts.items():
+                u_key = (uk.name if hasattr(uk, "name") else str(uk)).upper()
+                if u_key in types.SolutionUnderstandingCountsDict.__annotations__:
+                    sec_understanding[u_key] = uv  # type: ignore[literal-required]
+
+            sections_list.append(
+                {
+                    "section_id": str(sec.section_id),
+                    "wrong_count": sec.wrong_count,
+                    "unanswered_count": sec.unanswered_count,
+                    "uncertain_correct_count": sec.uncertain_correct_count,
+                    "reasons_count": sec_reasons,
+                    "solution_understanding_counts": sec_understanding,
+                }
+            )
 
         subjects_data.append(
             {
@@ -1252,6 +1910,7 @@ def normalize_exam_subjects(
                 "wrong_count": s.wrong_count,
                 "unanswered_count": s.unanswered_count,
                 "reasons_count": reasons_dict,
+                "tested_section_ids": tested_section_ids,
                 "sections": sections_list,
             }
         )
@@ -1264,7 +1923,13 @@ def aggregate_catalog_exam_stats(
 ) -> dict[types.CatalogId, types.AggregatedCatalogExamStats]:
     """Aggregates question volume and reason counts across multiple exams in a period.
 
-    Normalizes subjects and topic-level breakdowns into a unified CatalogId mapping.
+    Normalizes both SUBJECT and tested leaf SECTION breakdowns into a unified CatalogId mapping:
+    - Each SUBJECT sums total_questions across exams containing that subject.
+    - Each tested SECTION sums its parent subject's total_questions STRICTLY across exams
+      where that section_id was in tested_section_ids (or had logged section errors).
+      Tested sections with zero logged errors receive poor_time=0, forgotten=0 so outcome
+      evaluation verifies genuine clinical cures without fabricating clean exams for
+      divergent Maze/Ghalamchi budgets.
     """
 
     class _CatalogExamStatsAccumulatorDict(TypedDict):
@@ -1276,6 +1941,7 @@ def aggregate_catalog_exam_stats(
 
     for subjects in exam_subjects_batch:
         for s in subjects:
+            subject_total_q = int(s["total_questions"])
             try:
                 subject_id = types.CatalogId(UUID(str(s["subject_id"])))
             except (ValueError, TypeError):
@@ -1286,29 +1952,35 @@ def aggregate_catalog_exam_stats(
                     subject_id,
                     {"total": 0, "poor_time": 0, "forgotten": 0},
                 )
-                stats["total"] += int(s.get("total_questions", 0))
-                rc = s.get("reasons_count") or {}
+                stats["total"] += subject_total_q
+                rc = s["reasons_count"]
                 stats["poor_time"] += int(rc.get("POOR_TIME_MANAGEMENT", 0))
                 stats["forgotten"] += int(rc.get("FORGOTTEN", 0))
 
-            for sec in s.get("sections", []):
+            sections_by_id: dict[types.CatalogId, types.CompletedExamSectionDict] = {}
+            for sec in s["sections"]:
                 try:
-                    section_id = types.CatalogId(UUID(str(sec["section_id"])))
+                    sec_id = types.CatalogId(UUID(str(sec["section_id"])))
                 except (ValueError, TypeError):
-                    section_id = None
+                    continue
+                sections_by_id[sec_id] = sec
 
-                if section_id is not None:
-                    s_stats = accum.setdefault(
-                        section_id,
-                        {"total": 0, "poor_time": 0, "forgotten": 0},
-                    )
-                    s_total = (
-                        int(sec.get("wrong_count", 0))
-                        + int(sec.get("unanswered_count", 0))
-                        + int(sec.get("uncertain_correct_count", 0))
-                    )
-                    s_stats["total"] += s_total
-                    sec_rc = sec.get("reasons_count") or {}
+            tested_sec_ids: set[types.CatalogId] = set(sections_by_id.keys())
+            for raw_sid in s["tested_section_ids"]:
+                try:
+                    tested_sec_ids.add(types.CatalogId(UUID(str(raw_sid))))
+                except (ValueError, TypeError):
+                    continue
+
+            for section_id in tested_sec_ids:
+                s_stats = accum.setdefault(
+                    section_id,
+                    {"total": 0, "poor_time": 0, "forgotten": 0},
+                )
+                s_stats["total"] += subject_total_q
+                sec_dict = sections_by_id.get(section_id)
+                if sec_dict is not None:
+                    sec_rc = sec_dict["reasons_count"]
                     s_stats["poor_time"] += int(sec_rc.get("POOR_TIME_MANAGEMENT", 0))
                     s_stats["forgotten"] += int(sec_rc.get("FORGOTTEN", 0))
 
@@ -1334,14 +2006,13 @@ def evaluate_period_clinical_outcomes(
     *,
     ledger: StudentHabitLedger,
     current_exams: Sequence[tuple[dt.date, Iterable[types.CompletedExamSubjectDict]]],
-    baseline_exams_subjects: Sequence[Iterable[types.CompletedExamSubjectDict]],
     anchor_review_minutes_by_date: Mapping[dt.date, Mapping[types.CatalogId, int]],
     evaluated_at: dt.datetime,
 ) -> bool:
-    """Evaluates clinical outcomes and pattern resolution across the 14-day cycle.
+    """Evaluates clinical outcomes and pattern resolution across the reporting period.
 
-    Compares the current period's aggregated error rates against the baseline period's rates.
-    For each tested catalog item (subject/topic):
+    Compares each pending prescription against its own frozen (baseline_error_count, baseline_error_rate)
+    strictly when its target_catalog_id (SUBJECT or tested SECTION) was tested in current_exams:
     - Updates prescription outcome status (IMPROVED if 0 errors, PARTIALLY_IMPROVED if rate decreased, UNRESOLVED otherwise).
     - Advances pattern consecutive_clean_count if the period has 0 errors for that symptom (2 clean periods = RESOLVED).
     - Increments ANCHOR_PRE_EXAM_REVIEW progress using clamped per-exam averaging across tested dates.
@@ -1349,25 +2020,35 @@ def evaluate_period_clinical_outcomes(
     """
     updated = False
 
-    # Extract exam subjects and map tested dates per catalog item
     exams_subjects_list: list[Iterable[types.CompletedExamSubjectDict]] = []
     tested_dates_by_catalog: dict[types.CatalogId, list[dt.date]] = {}
 
     for ex_date, subjects in current_exams:
-        exams_subjects_list.append(subjects)
-        for s in subjects:
+        subjects_tuple = tuple(subjects)
+        exams_subjects_list.append(subjects_tuple)
+        for s in subjects_tuple:
             try:
                 subject_id = types.CatalogId(UUID(str(s["subject_id"])))
                 tested_dates_by_catalog.setdefault(subject_id, []).append(ex_date)
             except (ValueError, TypeError):
                 pass
 
-            for sec in s.get("sections", []):
+            exam_tested_sections: set[types.CatalogId] = set()
+            for raw_sid in s["tested_section_ids"]:
                 try:
-                    section_id = types.CatalogId(UUID(str(sec["section_id"])))
-                    tested_dates_by_catalog.setdefault(section_id, []).append(ex_date)
+                    exam_tested_sections.add(types.CatalogId(UUID(str(raw_sid))))
                 except (ValueError, TypeError):
                     pass
+            for sec in s["sections"]:
+                try:
+                    exam_tested_sections.add(
+                        types.CatalogId(UUID(str(sec["section_id"])))
+                    )
+                except (ValueError, TypeError):
+                    pass
+
+            for sec_id in exam_tested_sections:
+                tested_dates_by_catalog.setdefault(sec_id, []).append(ex_date)
 
     if not exams_subjects_list:
         return False
@@ -1376,41 +2057,70 @@ def evaluate_period_clinical_outcomes(
     if not curr_stats:
         return False
 
-    base_stats = aggregate_catalog_exam_stats(baseline_exams_subjects)
+    # 1. Evaluate every pending prescription against its own frozen baseline
+    for p in ledger.prescriptions:
+        if p.outcome_status is not types.OutcomeStatus.PENDING:
+            continue
 
+        current = curr_stats.get(p.target_catalog_id)
+        if current is None:
+            continue
+
+        if p.prescription_type in (
+            types.PrescriptionType.ADD_TIMED_TESTS,
+            types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
+        ):
+            curr_err_count = current["poor_time_count"]
+            curr_err_rate = current["poor_time_rate"]
+        else:
+            curr_err_count = current["forgotten_count"]
+            curr_err_rate = current["forgotten_rate"]
+
+        outcome = classify_prescription_outcome(
+            previous_error_count=p.baseline_error_count,
+            previous_error_rate=p.baseline_error_rate,
+            current_error_count=curr_err_count,
+            current_error_rate=curr_err_rate,
+        )
+
+        if p.prescription_type is types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW:
+            if p.compliance_status is types.ComplianceStatus.PENDING:
+                rep_pre_exam_mins = 0
+                dates_tested = tested_dates_by_catalog.get(p.target_catalog_id, [])
+                if dates_tested:
+                    exam_minutes_list: list[int] = [
+                        min(
+                            anchor_review_minutes_by_date.get(ed, {}).get(
+                                p.target_catalog_id, 0
+                            ),
+                            p.target_minutes,
+                        )
+                        for ed in dates_tested
+                    ]
+                    if exam_minutes_list:
+                        rep_pre_exam_mins = round(
+                            sum(exam_minutes_list) / len(exam_minutes_list)
+                        )
+
+                if rep_pre_exam_mins > 0:
+                    p.increment_progress(rep_pre_exam_mins, evaluated_at)
+                    updated = True
+
+            # Pedagogical Invariant: Compliance-Gated Clinical Outcome Evaluation
+            if p.compliance_status is types.ComplianceStatus.COMPLIED:
+                p.evaluate_outcome(status=outcome, at=evaluated_at)
+                updated = True
+            elif outcome is types.OutcomeStatus.UNRESOLVED:
+                p.evaluate_outcome(
+                    status=types.OutcomeStatus.UNRESOLVED, at=evaluated_at
+                )
+                updated = True
+        else:
+            p.evaluate_outcome(status=outcome, at=evaluated_at)
+            updated = True
+
+    # 2. Update consecutive clean period counters for every tested catalog (SUBJECT & SECTION)
     for cat_id, current in curr_stats.items():
-        baseline = base_stats.get(cat_id)
-        prev_poor_time_count = (
-            baseline["poor_time_count"] if baseline is not None else None
-        )
-        prev_poor_time_rate = (
-            baseline["poor_time_rate"] if baseline is not None else None
-        )
-
-        time_outcome = classify_prescription_outcome(
-            previous_error_count=prev_poor_time_count,
-            current_error_count=current["poor_time_count"],
-            previous_error_rate=prev_poor_time_rate,
-            current_error_rate=current["poor_time_rate"],
-        )
-
-        if ledger.evaluate_prescription_outcome(
-            target_catalog_id=cat_id,
-            prescription_type=types.PrescriptionType.ADD_TIMED_TESTS,
-            outcome_status=time_outcome,
-            at=evaluated_at,
-        ):
-            updated = True
-
-        if ledger.evaluate_prescription_outcome(
-            target_catalog_id=cat_id,
-            prescription_type=types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
-            outcome_status=time_outcome,
-            at=evaluated_at,
-        ):
-            updated = True
-
-        # Clean period check for SPEED_DEFICIT (1 clean count per period with 0 errors)
         if current["poor_time_count"] == 0:
             speed_pattern = ledger.patterns.get(
                 (types.PatternType.SPEED_DEFICIT, cat_id)
@@ -1432,104 +2142,6 @@ def evaluate_period_clinical_outcomes(
             ):
                 updated = True
 
-        prev_forgotten_count = (
-            baseline["forgotten_count"] if baseline is not None else None
-        )
-        prev_forgotten_rate = (
-            baseline["forgotten_rate"] if baseline is not None else None
-        )
-
-        review_outcome = classify_prescription_outcome(
-            previous_error_count=prev_forgotten_count,
-            current_error_count=current["forgotten_count"],
-            previous_error_rate=prev_forgotten_rate,
-            current_error_rate=current["forgotten_rate"],
-        )
-
-        if ledger.evaluate_prescription_outcome(
-            target_catalog_id=cat_id,
-            prescription_type=types.PrescriptionType.INCREASE_REVIEW_DOSAGE,
-            outcome_status=review_outcome,
-            at=evaluated_at,
-        ):
-            updated = True
-
-        # -------------------------------------------------------------------------
-        # ANCHOR_PRE_EXAM_REVIEW: Temporal Compliance & Gated Outcome Evaluation
-        # -------------------------------------------------------------------------
-        # Find active/pending ANCHOR_PRE_EXAM_REVIEW prescription for this catalog
-        anchor_prescription = next(
-            (
-                p
-                for p in ledger.prescriptions
-                if p.target_catalog_id == cat_id
-                and p.prescription_type is types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
-                and p.compliance_status is types.ComplianceStatus.PENDING
-            ),
-            None,
-        )
-
-        if anchor_prescription is not None:
-            # 1. Clamped Per-Exam Averaging:
-            # When multiple exams are taken in the cycle, each exam has its own distinct pre-exam window.
-            # Review done in overlapping windows (or for exams on the same day) naturally prepares the student
-            # for both exams, while reviews done on non-overlapping days remain isolated to their respective exam.
-            # To avoid cross-exam leakage (e.g. studying 10h before exam 1 covering up 0h before exam 2),
-            # each exam's pre-exam minutes is clamped to at most the prescription target, and we evaluate the average.
-            rep_pre_exam_mins = 0
-            target_mins = anchor_prescription.target_minutes
-            dates_tested = tested_dates_by_catalog.get(cat_id, [])
-
-            if dates_tested:
-                exam_minutes_list: list[int] = []
-                for ed in dates_tested:
-                    raw_mins = anchor_review_minutes_by_date.get(ed, {}).get(cat_id, 0)
-                    clamped_mins = min(raw_mins, target_mins)
-                    exam_minutes_list.append(clamped_mins)
-
-                if exam_minutes_list:
-                    rep_pre_exam_mins = round(
-                        sum(exam_minutes_list) / len(exam_minutes_list)
-                    )
-
-            # 2. Increment Compliance Progress:
-            # Increment progress first so compliance status is determined before evaluating clinical outcome.
-            if rep_pre_exam_mins > 0 and ledger.increment_prescription_progress(
-                target_catalog_id=cat_id,
-                prescription_type=types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
-                minutes=rep_pre_exam_mins,
-                at=evaluated_at,
-            ):
-                updated = True
-
-            # 3. Compliance-Gated Clinical Outcome Evaluation:
-            # Pedagogical Invariant: An intervention cannot be credited with a clinical cure if the student
-            # never actually complied with the intervention ("unearned cure" fallacy).
-            # For ANCHOR_PRE_EXAM_REVIEW, the student was asked to anchor review within 48h of the exam:
-            # - If COMPLIED and FORGOTTEN errors reduced/zeroed -> IMPROVED / PARTIALLY_IMPROVED.
-            # - If COMPLIED but errors persisted -> UNRESOLVED.
-            # - If NOT COMPLIED and errors persisted -> UNRESOLVED.
-            # - If NOT COMPLIED but errors dropped coincidentally -> Leave outcome PENDING (not cured by anchor).
-            is_complied = (
-                anchor_prescription.compliance_status is types.ComplianceStatus.COMPLIED
-            )
-            if is_complied:
-                anchor_outcome: types.OutcomeStatus | None = review_outcome
-            else:
-                if review_outcome is types.OutcomeStatus.UNRESOLVED:
-                    anchor_outcome = types.OutcomeStatus.UNRESOLVED
-                else:
-                    anchor_outcome = None
-
-            if anchor_outcome is not None and ledger.evaluate_prescription_outcome(
-                target_catalog_id=cat_id,
-                prescription_type=types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
-                outcome_status=anchor_outcome,
-                at=evaluated_at,
-            ):
-                updated = True
-
-        # Clean period check for EBBINGHAUS_DECAY (1 clean count per period with 0 errors)
         if current["forgotten_count"] == 0:
             ebbinghaus_pattern = ledger.patterns.get(
                 (types.PatternType.EBBINGHAUS_DECAY, cat_id)

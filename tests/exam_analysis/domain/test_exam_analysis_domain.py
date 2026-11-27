@@ -558,7 +558,7 @@ def test_complete_allows_subset_of_subjects_and_emits_section_payloads() -> None
 
     # Cannot complete empty draft
     with pytest.raises(domain.ExamAnalysisIncomplete):
-        analysis.complete(DEFAULT_POLICY, at=NOW)
+        analysis.complete(DEFAULT_POLICY, scheduled_exam=scheduled, at=NOW)
 
     # Analyze only sub_1 (subset of scheduled exam's 2 subjects)
     analysis.upsert_subject(
@@ -577,37 +577,42 @@ def test_complete_allows_subset_of_subjects_and_emits_section_payloads() -> None
                 section_id=sec_1,
                 response_status=domain.ResponseStatus.WRONG,
                 reason=domain.QuestionReason.FORGOTTEN,
+                understanding=domain.SolutionUnderstanding.STILL_NOT_UNDERSTOOD,
             ),
             _incoming_question(
                 question_number=2,
                 section_id=sec_1,
                 response_status=domain.ResponseStatus.WRONG,
                 reason=domain.QuestionReason.FORGOTTEN,
+                understanding=domain.SolutionUnderstanding.UNDERSTOOD_WITH_SOLUTION,
             ),
             _incoming_question(
                 question_number=3,
                 section_id=sec_2,
                 response_status=domain.ResponseStatus.UNANSWERED,
                 reason=domain.QuestionReason.POOR_TIME_MANAGEMENT,
+                understanding=domain.SolutionUnderstanding.SELF_UNDERSTOOD,
             ),
             _incoming_question(
                 question_number=4,
                 section_id=sec_1,
                 response_status=domain.ResponseStatus.UNANSWERED,
                 reason=domain.QuestionReason.NOT_STUDIED,
+                understanding=domain.SolutionUnderstanding.STILL_NOT_UNDERSTOOD,
             ),
             _incoming_question(
                 question_number=5,
                 section_id=sec_2,
                 response_status=domain.ResponseStatus.CORRECT_UNCERTAIN,
                 reason=domain.QuestionReason.HESITATION_BETWEEN_OPTIONS,
+                understanding=domain.SolutionUnderstanding.SELF_UNDERSTOOD,
             ),
         ],
         allowed_sections=sub_1.section_mapping(),
         at=NOW,
     )
 
-    report = analysis.complete(DEFAULT_POLICY, at=NOW)
+    report = analysis.complete(DEFAULT_POLICY, scheduled_exam=scheduled, at=NOW)
     assert analysis.status is domain.ExamAnalysisStatus.COMPLETED
     assert analysis.completed_at == NOW
     assert report["provider"] == "maze"
@@ -623,19 +628,33 @@ def test_complete_allows_subset_of_subjects_and_emits_section_payloads() -> None
     assert len(events) == 1
     completed = events[0]
     assert isinstance(completed, domain.ExamAnalysisCompleted)
+    assert completed.scheduled_exam_id == scheduled.id
+    assert completed.provider is domain.ExamProvider.MAZE
+    assert completed.curriculum_id == scheduled.curriculum_id
+    assert completed.exam_season_id == scheduled.exam_season_id
     assert completed.exam_title == "ماز ۱۷ مهر"
     assert completed.exam_date == YESTERDAY
     assert len(completed.subjects) == 1
-    sections_by_id = {s.section_id: s for s in completed.subjects[0].sections}
+    assert set(completed.subjects[0].tested_section_ids) == {sec_1, sec_2}
+    sections_by_id: dict[domain.SectionId, domain.ExamSectionReasonsPayload] = {
+        s.section_id: s for s in completed.subjects[0].sections
+    }
     assert sections_by_id[sec_1].wrong_count == 2
     assert sections_by_id[sec_1].unanswered_count == 1
+    assert sections_by_id[sec_1].solution_understanding_counts == {
+        domain.SolutionUnderstanding.STILL_NOT_UNDERSTOOD: 2,
+        domain.SolutionUnderstanding.UNDERSTOOD_WITH_SOLUTION: 1,
+    }
     assert sections_by_id[sec_2].uncertain_correct_count == 1
+    assert sections_by_id[sec_2].solution_understanding_counts == {
+        domain.SolutionUnderstanding.SELF_UNDERSTOOD: 2,
+    }
 
     # Completed analysis is immutable
     with pytest.raises(domain.ExamAnalysisCannotBeModified):
         analysis.remove_subject(subject_id=sub_1.subject_id, at=NOW)
     with pytest.raises(domain.ExamAnalysisAlreadyCompleted):
-        analysis.complete(DEFAULT_POLICY, at=NOW)
+        analysis.complete(DEFAULT_POLICY, scheduled_exam=scheduled, at=NOW)
 
 
 @pytest.mark.domain
@@ -660,7 +679,7 @@ def test_mark_read_by_counselor_transitions_once() -> None:
         uncertain_correct=0,
         at=NOW,
     )
-    analysis.complete(DEFAULT_POLICY, at=NOW)
+    analysis.complete(DEFAULT_POLICY, scheduled_exam=scheduled, at=NOW)
     assert analysis.mark_read_by_counselor(at=NOW) is True
     assert analysis.counselor_read_at == NOW
     assert analysis.mark_read_by_counselor(at=NOW + timedelta(minutes=5)) is False

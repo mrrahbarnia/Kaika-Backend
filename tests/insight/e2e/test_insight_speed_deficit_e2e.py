@@ -124,6 +124,10 @@ def test_speed_deficit_fallback_claim_lifecycle(
                     session,
                     exam_analysis_id=exam_id_1,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون ماز ۵ مهر",
                     exam_date=date(2026, 10, 5),
                     subjects=[
@@ -135,6 +139,8 @@ def test_speed_deficit_fallback_claim_lifecycle(
                             "wrong_count": 7,
                             "unanswered_count": 3,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 4},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -144,6 +150,10 @@ def test_speed_deficit_fallback_claim_lifecycle(
                     session,
                     exam_analysis_id=exam_id_2,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.GHALAMCHI,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون قلم‌چی ۱۹ مهر",
                     exam_date=date(2026, 10, 12),
                     subjects=[
@@ -155,6 +165,8 @@ def test_speed_deficit_fallback_claim_lifecycle(
                             "wrong_count": 6,
                             "unanswered_count": 2,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 3},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -325,6 +337,10 @@ def test_speed_deficit_foundational_mastery_gate(
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون سنجش ریاضی",
                     exam_date=date(2026, 10, 8),
                     subjects=[
@@ -336,6 +352,8 @@ def test_speed_deficit_foundational_mastery_gate(
                             "wrong_count": 11,
                             "unanswered_count": 2,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 4},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -483,6 +501,10 @@ def test_speed_deficit_tier1_minor_pace_deficit(
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون گزینه دو ۲۳ مهر",
                     exam_date=date(2026, 10, 12),
                     subjects=[
@@ -494,6 +516,8 @@ def test_speed_deficit_tier1_minor_pace_deficit(
                             "wrong_count": 5,
                             "unanswered_count": 1,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 3},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -636,6 +660,10 @@ def test_speed_deficit_tier2_moderate_pace_deficit(
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون گاج ۲۴ مهر",
                     exam_date=date(2026, 10, 12),
                     subjects=[
@@ -647,6 +675,8 @@ def test_speed_deficit_tier2_moderate_pace_deficit(
                             "wrong_count": 5,
                             "unanswered_count": 2,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 4},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -791,6 +821,10 @@ def test_speed_deficit_tier3_severe_pace_deficit(
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.GHALAMCHI,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون قلم‌چی ۲۶ مهر",
                     exam_date=date(2026, 10, 13),
                     subjects=[
@@ -802,6 +836,8 @@ def test_speed_deficit_tier3_severe_pace_deficit(
                             "wrong_count": 6,
                             "unanswered_count": 3,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 5},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -947,6 +983,10 @@ def test_speed_deficit_unreported_blocks_encouragement_policy(
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون سنجش ۲۷ مهر",
                     exam_date=date(2026, 10, 13),
                     subjects=[
@@ -958,6 +998,8 @@ def test_speed_deficit_unreported_blocks_encouragement_policy(
                             "wrong_count": 6,
                             "unanswered_count": 2,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 3},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -1091,7 +1133,6 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
                 await seed_student_prescription(
                     session,
                     id=domain.PrescriptionId(uuid4()),
-                    student_id=student_id,
                     pattern_id=pattern_id,
                     report_id=prev_report_id,
                     prescription_type=domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
@@ -1145,6 +1186,10 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون سنجش پیشرفته",
                     exam_date=date(2026, 10, 13),
                     subjects=[
@@ -1156,6 +1201,8 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
                             "wrong_count": 6,
                             "unanswered_count": 2,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 3},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -1267,6 +1314,10 @@ def test_speed_deficit_excludes_slow_educational_blocks_from_pace(
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.GHALAMCHI,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون قلم‌چی ۲۰ مهر",
                     exam_date=date(2026, 10, 12),
                     subjects=[
@@ -1278,6 +1329,8 @@ def test_speed_deficit_excludes_slow_educational_blocks_from_pace(
                             "wrong_count": 5,
                             "unanswered_count": 2,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 4},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -1378,6 +1431,10 @@ def test_speed_deficit_difficulty_gap_fast_home_pace_with_exam_time_loss(
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون ماز ۲۰ مهر",
                     exam_date=date(2026, 10, 12),
                     subjects=[
@@ -1389,6 +1446,8 @@ def test_speed_deficit_difficulty_gap_fast_home_pace_with_exam_time_loss(
                             "wrong_count": 6,
                             "unanswered_count": 2,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 4},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )

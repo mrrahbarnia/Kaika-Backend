@@ -1,12 +1,10 @@
 import asyncio
 import logging
 import signal
-from datetime import UTC, datetime, timedelta
 
 from apscheduler.schedulers.asyncio import (  # type: ignore[import-untyped]
     AsyncIOScheduler,
 )
-from apscheduler.triggers.cron import CronTrigger  # type: ignore[import-untyped]
 from apscheduler.triggers.interval import (  # type: ignore[import-untyped]
     IntervalTrigger,
 )
@@ -18,7 +16,6 @@ from src.shared.infra import SESSION_MAKER
 
 from ..application import (
     AutoReleaseExpiredReportsCommand,
-    GenerateBiweeklyReportsBatchCommand,
     InsightSchedulerService,
 )
 from ..domain import TEHRAN_TIMEZONE
@@ -42,45 +39,12 @@ build_insight_service = build_insight_scheduler_service
 def register_insight_jobs(
     scheduler: AsyncIOScheduler, service: InsightSchedulerService
 ) -> None:
-    async def run_biweekly_cycle() -> None:
-        today = datetime.now(UTC).date()
-        period_end = today
-        period_start = today - timedelta(days=14)
-        logger.info(
-            "Starting bi-weekly insight generation job",
-            extra={"start": str(period_start), "end": str(period_end)},
-        )
-        count = await service.generate_biweekly_reports(
-            GenerateBiweeklyReportsBatchCommand(
-                period_start_date=period_start,
-                period_end_date=period_end,
-                batch_size=50,
-            )
-        )
-        logger.info(
-            "Completed bi-weekly insight generation", extra={"generated": count}
-        )
-
     async def run_sla_auto_release() -> None:
         count = await service.auto_release_expired_reports(
             AutoReleaseExpiredReportsCommand(sla_hours=48)
         )
         if count > 0:
             logger.info("Auto-released expired insight reports", extra={"count": count})
-
-    scheduler.add_job(  # # type: ignore
-        run_biweekly_cycle,
-        CronTrigger(
-            hour=2,
-            minute=0,
-            timezone=TEHRAN_TIMEZONE,
-        ),
-        id="insight-biweekly-cycle",
-        replace_existing=True,
-        coalesce=True,
-        max_instances=1,
-        misfire_grace_time=86_400,
-    )
 
     scheduler.add_job(  # # type: ignore
         run_sla_auto_release,

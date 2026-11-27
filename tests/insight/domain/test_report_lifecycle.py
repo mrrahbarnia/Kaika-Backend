@@ -18,11 +18,13 @@ from .support import (
 def test_create_report_validates_invariants() -> None:
     student_id = domain.UserId(uuid4())
     report_id = domain.InsightReportId(uuid4())
+    run_id = domain.GenerationRunId(uuid4())
     exam_id = domain.ExamAnalysisId(uuid4())
 
     with pytest.raises(domain.InvalidPeriodWindowError):
         domain.InsightReport.create(
             id=report_id,
+            generation_run_id=run_id,
             student_id=student_id,
             period_start_date=END_DATE,
             period_end_date=START_DATE,
@@ -34,6 +36,7 @@ def test_create_report_validates_invariants() -> None:
     with pytest.raises(domain.EmptyExamAnalysisListError):
         domain.InsightReport.create(
             id=report_id,
+            generation_run_id=run_id,
             student_id=student_id,
             period_start_date=START_DATE,
             period_end_date=END_DATE,
@@ -46,10 +49,12 @@ def test_create_report_validates_invariants() -> None:
 def test_report_lifecycle_attach_narrative_with_counselor() -> None:
     student_id = domain.UserId(uuid4())
     report_id = domain.InsightReportId(uuid4())
+    run_id = domain.GenerationRunId(uuid4())
     exam_id = domain.ExamAnalysisId(uuid4())
 
     report = domain.InsightReport.create(
         id=report_id,
+        generation_run_id=run_id,
         student_id=student_id,
         period_start_date=START_DATE,
         period_end_date=END_DATE,
@@ -74,10 +79,12 @@ def test_report_lifecycle_attach_narrative_with_counselor() -> None:
 def test_report_lifecycle_attach_narrative_unassigned_student() -> None:
     student_id = domain.UserId(uuid4())
     report_id = domain.InsightReportId(uuid4())
+    run_id = domain.GenerationRunId(uuid4())
     exam_id = domain.ExamAnalysisId(uuid4())
 
     report = domain.InsightReport.create(
         id=report_id,
+        generation_run_id=run_id,
         student_id=student_id,
         period_start_date=START_DATE,
         period_end_date=END_DATE,
@@ -102,10 +109,12 @@ def test_report_counselor_approve() -> None:
     student_id = domain.UserId(uuid4())
     counselor_id = domain.UserId(uuid4())
     report_id = domain.InsightReportId(uuid4())
+    run_id = domain.GenerationRunId(uuid4())
     exam_id = domain.ExamAnalysisId(uuid4())
 
     report = domain.InsightReport(
         id=report_id,
+        generation_run_id=run_id,
         student_id=student_id,
         period_start_date=START_DATE,
         period_end_date=END_DATE,
@@ -135,10 +144,12 @@ def test_report_counselor_reject() -> None:
     student_id = domain.UserId(uuid4())
     counselor_id = domain.UserId(uuid4())
     report_id = domain.InsightReportId(uuid4())
+    run_id = domain.GenerationRunId(uuid4())
     exam_id = domain.ExamAnalysisId(uuid4())
 
     report = domain.InsightReport(
         id=report_id,
+        generation_run_id=run_id,
         student_id=student_id,
         period_start_date=START_DATE,
         period_end_date=END_DATE,
@@ -163,10 +174,12 @@ def test_report_counselor_reject() -> None:
 def test_report_auto_release_sla() -> None:
     student_id = domain.UserId(uuid4())
     report_id = domain.InsightReportId(uuid4())
+    run_id = domain.GenerationRunId(uuid4())
     exam_id = domain.ExamAnalysisId(uuid4())
 
     report = domain.InsightReport(
         id=report_id,
+        generation_run_id=run_id,
         student_id=student_id,
         period_start_date=START_DATE,
         period_end_date=END_DATE,
@@ -195,10 +208,12 @@ def test_report_immutability_guards() -> None:
     student_id = domain.UserId(uuid4())
     counselor_id = domain.UserId(uuid4())
     report_id = domain.InsightReportId(uuid4())
+    run_id = domain.GenerationRunId(uuid4())
     exam_id = domain.ExamAnalysisId(uuid4())
 
     report = domain.InsightReport(
         id=report_id,
+        generation_run_id=run_id,
         student_id=student_id,
         period_start_date=START_DATE,
         period_end_date=END_DATE,

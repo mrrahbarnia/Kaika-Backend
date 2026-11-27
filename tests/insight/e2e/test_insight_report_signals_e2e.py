@@ -120,7 +120,6 @@ def test_anchor_pre_exam_review_multi_exam_clamped_averaging_e2e(
                 await seed_student_prescription(
                     session,
                     id=prescription_id,
-                    student_id=student_id,
                     pattern_id=pattern_id,
                     report_id=baseline_report_id,
                     prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
@@ -131,6 +130,10 @@ def test_anchor_pre_exam_review_multi_exam_clamped_averaging_e2e(
             baseline_exam_ev = exam_domain.ExamAnalysisCompleted(
                 exam_analysis_id=exam_domain.ExamAnalysisId(uuid4()),
                 student_id=exam_domain.UserId(student_id),
+                scheduled_exam_id=exam_domain.ScheduledExamId(uuid4()),
+                provider=exam_domain.ExamProvider.MAZE,
+                curriculum_id=exam_domain.CurriculumId(curriculum_id),
+                exam_season_id=exam_domain.ExamSeasonId(uuid4()),
                 exam_title="آزمون پایه فیزیک",
                 exam_date=c1_start - timedelta(days=7),
                 subjects=(
@@ -144,6 +147,7 @@ def test_anchor_pre_exam_review_multi_exam_clamped_averaging_e2e(
                         reasons_count={
                             exam_domain.QuestionReason.FORGOTTEN: 4,
                         },
+                        tested_section_ids=(),
                     ),
                 ),
             )
@@ -185,6 +189,10 @@ def test_anchor_pre_exam_review_multi_exam_clamped_averaging_e2e(
             wed_ev = exam_domain.ExamAnalysisCompleted(
                 exam_analysis_id=wed_exam_id,
                 student_id=exam_domain.UserId(student_id),
+                scheduled_exam_id=exam_domain.ScheduledExamId(uuid4()),
+                provider=exam_domain.ExamProvider.MAZE,
+                curriculum_id=exam_domain.CurriculumId(curriculum_id),
+                exam_season_id=exam_domain.ExamSeasonId(uuid4()),
                 exam_title="آزمون فیزیک چهارشنبه",
                 exam_date=wed_exam_date,
                 subjects=(
@@ -196,6 +204,7 @@ def test_anchor_pre_exam_review_multi_exam_clamped_averaging_e2e(
                         wrong_count=2,
                         unanswered_count=1,
                         reasons_count={},  # Clean of forgotten errors
+                        tested_section_ids=(),
                     ),
                 ),
             )
@@ -205,6 +214,10 @@ def test_anchor_pre_exam_review_multi_exam_clamped_averaging_e2e(
             fri_ev = exam_domain.ExamAnalysisCompleted(
                 exam_analysis_id=fri_exam_id,
                 student_id=exam_domain.UserId(student_id),
+                scheduled_exam_id=exam_domain.ScheduledExamId(uuid4()),
+                provider=exam_domain.ExamProvider.GHALAMCHI,
+                curriculum_id=exam_domain.CurriculumId(curriculum_id),
+                exam_season_id=exam_domain.ExamSeasonId(uuid4()),
                 exam_title="آزمون فیزیک جمعه",
                 exam_date=fri_exam_date,
                 subjects=(
@@ -216,6 +229,7 @@ def test_anchor_pre_exam_review_multi_exam_clamped_averaging_e2e(
                         wrong_count=1,
                         unanswered_count=1,
                         reasons_count={},  # Clean of forgotten errors
+                        tested_section_ids=(),
                     ),
                 ),
             )
@@ -349,7 +363,6 @@ def test_anchor_pre_exam_review_same_day_exams_e2e(
                 await seed_student_prescription(
                     session,
                     id=prescription_id,
-                    student_id=student_id,
                     pattern_id=pattern_id,
                     report_id=baseline_report_id,
                     prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
@@ -360,6 +373,10 @@ def test_anchor_pre_exam_review_same_day_exams_e2e(
             baseline_exam_ev = exam_domain.ExamAnalysisCompleted(
                 exam_analysis_id=exam_domain.ExamAnalysisId(uuid4()),
                 student_id=exam_domain.UserId(student_id),
+                scheduled_exam_id=exam_domain.ScheduledExamId(uuid4()),
+                provider=exam_domain.ExamProvider.MAZE,
+                curriculum_id=exam_domain.CurriculumId(curriculum_id),
+                exam_season_id=exam_domain.ExamSeasonId(uuid4()),
                 exam_title="آزمون پایه فیزیک",
                 exam_date=c1_start - timedelta(days=7),
                 subjects=(
@@ -373,6 +390,7 @@ def test_anchor_pre_exam_review_same_day_exams_e2e(
                         reasons_count={
                             exam_domain.QuestionReason.FORGOTTEN: 4,
                         },
+                        tested_section_ids=(),
                     ),
                 ),
             )
@@ -398,6 +416,10 @@ def test_anchor_pre_exam_review_same_day_exams_e2e(
             exam1_ev = exam_domain.ExamAnalysisCompleted(
                 exam_analysis_id=exam1_id,
                 student_id=exam_domain.UserId(student_id),
+                scheduled_exam_id=exam_domain.ScheduledExamId(uuid4()),
+                provider=exam_domain.ExamProvider.MAZE,
+                curriculum_id=exam_domain.CurriculumId(curriculum_id),
+                exam_season_id=exam_domain.ExamSeasonId(uuid4()),
                 exam_title="آزمون فیزیک نوبت صبح",
                 exam_date=fri_exam_date,
                 subjects=(
@@ -409,6 +431,7 @@ def test_anchor_pre_exam_review_same_day_exams_e2e(
                         wrong_count=2,
                         unanswered_count=1,
                         reasons_count={},
+                        tested_section_ids=(),
                     ),
                 ),
             )
@@ -418,6 +441,10 @@ def test_anchor_pre_exam_review_same_day_exams_e2e(
             exam2_ev = exam_domain.ExamAnalysisCompleted(
                 exam_analysis_id=exam2_id,
                 student_id=exam_domain.UserId(student_id),
+                scheduled_exam_id=exam_domain.ScheduledExamId(uuid4()),
+                provider=exam_domain.ExamProvider.GHALAMCHI,
+                curriculum_id=exam_domain.CurriculumId(curriculum_id),
+                exam_season_id=exam_domain.ExamSeasonId(uuid4()),
                 exam_title="آزمون فیزیک نوبت عصر",
                 exam_date=fri_exam_date,
                 subjects=(
@@ -429,6 +456,7 @@ def test_anchor_pre_exam_review_same_day_exams_e2e(
                         wrong_count=1,
                         unanswered_count=1,
                         reasons_count={},
+                        tested_section_ids=(),
                     ),
                 ),
             )
@@ -553,17 +581,22 @@ def test_anchor_pre_exam_review_compliance_gated_outcomes_e2e(
                 await seed_student_prescription(
                     session,
                     id=prescription_id,
-                    student_id=student_id,
                     pattern_id=pattern_id,
                     report_id=baseline_report_id,
                     prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
                     target_minutes=60,
+                    baseline_error_count=3,
+                    baseline_error_rate=0.15,
                 )
 
             # Baseline preceding exam with 3 forgotten errors (3/20 = 15%)
             baseline_exam_ev = exam_domain.ExamAnalysisCompleted(
                 exam_analysis_id=exam_domain.ExamAnalysisId(uuid4()),
                 student_id=exam_domain.UserId(student_id),
+                scheduled_exam_id=exam_domain.ScheduledExamId(uuid4()),
+                provider=exam_domain.ExamProvider.MAZE,
+                curriculum_id=exam_domain.CurriculumId(curriculum_id),
+                exam_season_id=exam_domain.ExamSeasonId(uuid4()),
                 exam_title="آزمون پایه فیزیک",
                 exam_date=c1_start - timedelta(days=7),
                 subjects=(
@@ -577,6 +610,7 @@ def test_anchor_pre_exam_review_compliance_gated_outcomes_e2e(
                         reasons_count={
                             exam_domain.QuestionReason.FORGOTTEN: 3,
                         },
+                        tested_section_ids=(),
                     ),
                 ),
             )
@@ -602,6 +636,10 @@ def test_anchor_pre_exam_review_compliance_gated_outcomes_e2e(
             exam_ev = exam_domain.ExamAnalysisCompleted(
                 exam_analysis_id=exam_id,
                 student_id=exam_domain.UserId(student_id),
+                scheduled_exam_id=exam_domain.ScheduledExamId(uuid4()),
+                provider=exam_domain.ExamProvider.MAZE,
+                curriculum_id=exam_domain.CurriculumId(curriculum_id),
+                exam_season_id=exam_domain.ExamSeasonId(uuid4()),
                 exam_title="آزمون فیزیک اصلی",
                 exam_date=exam_date,
                 subjects=(
@@ -615,6 +653,7 @@ def test_anchor_pre_exam_review_compliance_gated_outcomes_e2e(
                         reasons_count={
                             exam_domain.QuestionReason.FORGOTTEN: 4,
                         },
+                        tested_section_ids=(),
                     ),
                 ),
             )
@@ -791,10 +830,15 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
                 await event_handlers.handle_study_block_session_completed(phys_ev, context)
 
             # 3. Ingest Cycle 1 Exams (Wed 2026-10-12 & Fri 2026-10-14)
+            season_id = exam_domain.ExamSeasonId(uuid4())
             c1_wed_id = exam_domain.ExamAnalysisId(uuid4())
             c1_wed_ev = exam_domain.ExamAnalysisCompleted(
                 exam_analysis_id=c1_wed_id,
                 student_id=exam_domain.UserId(student_id),
+                scheduled_exam_id=exam_domain.ScheduledExamId(uuid4()),
+                provider=exam_domain.ExamProvider.MAZE,
+                curriculum_id=exam_domain.CurriculumId(curriculum_id),
+                exam_season_id=season_id,
                 exam_title="آزمون جامع ۱ مهر",
                 exam_date=date(2026, 10, 12),
                 subjects=(
@@ -808,6 +852,7 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
                         reasons_count={
                             exam_domain.QuestionReason.POOR_TIME_MANAGEMENT: 6,
                         },
+                        tested_section_ids=(),
                     ),
                     exam_domain.ExamSubjectScorePayload(
                         subject_id=exam_domain.SubjectId(physics_catalog_id),
@@ -819,6 +864,7 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
                         reasons_count={
                             exam_domain.QuestionReason.FORGOTTEN: 5,
                         },
+                        tested_section_ids=(),
                     ),
                 ),
             )
@@ -828,6 +874,10 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
             c1_fri_ev = exam_domain.ExamAnalysisCompleted(
                 exam_analysis_id=c1_fri_id,
                 student_id=exam_domain.UserId(student_id),
+                scheduled_exam_id=exam_domain.ScheduledExamId(uuid4()),
+                provider=exam_domain.ExamProvider.GHALAMCHI,
+                curriculum_id=exam_domain.CurriculumId(curriculum_id),
+                exam_season_id=season_id,
                 exam_title="آزمون جامع ۲ مهر",
                 exam_date=date(2026, 10, 14),
                 subjects=(
@@ -841,6 +891,7 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
                         reasons_count={
                             exam_domain.QuestionReason.POOR_TIME_MANAGEMENT: 6,
                         },
+                        tested_section_ids=(),
                     ),
                     exam_domain.ExamSubjectScorePayload(
                         subject_id=exam_domain.SubjectId(physics_catalog_id),
@@ -852,6 +903,7 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
                         reasons_count={
                             exam_domain.QuestionReason.FORGOTTEN: 5,
                         },
+                        tested_section_ids=(),
                     ),
                 ),
             )
@@ -905,11 +957,15 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
                 pat_math = ledger_c1.register_pattern_occurrence(
                     pattern_type=domain.PatternType.SPEED_DEFICIT,
                     catalog_id=math_catalog_id,
+                    catalog_scope=domain.CatalogScope.SUBJECT,
+                    subject_id=math_catalog_id,
                     at=now_c1,
                 )
                 pat_phys = ledger_c1.register_pattern_occurrence(
                     pattern_type=domain.PatternType.EBBINGHAUS_DECAY,
                     catalog_id=physics_catalog_id,
+                    catalog_scope=domain.CatalogScope.SUBJECT,
+                    subject_id=physics_catalog_id,
                     at=now_c1,
                 )
                 p_m = ledger_c1.add_prescription(
@@ -918,6 +974,9 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
                     prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
                     target_catalog_id=math_catalog_id,
                     target_minutes=60,
+                    activation_status=domain.PrescriptionActivationStatus.ACTIVE,
+                    baseline_error_count=6,
+                    baseline_error_rate=0.20,
                     at=now_c1,
                 )
                 p_m.id = math_pr_id
@@ -927,6 +986,9 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
                     prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
                     target_catalog_id=physics_catalog_id,
                     target_minutes=60,
+                    activation_status=domain.PrescriptionActivationStatus.ACTIVE,
+                    baseline_error_count=5,
+                    baseline_error_rate=0.20,
                     at=now_c1,
                 )
                 p_p.id = phys_pr_id
@@ -987,6 +1049,10 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
             c2_wed_ev = exam_domain.ExamAnalysisCompleted(
                 exam_analysis_id=c2_wed_id,
                 student_id=exam_domain.UserId(student_id),
+                scheduled_exam_id=exam_domain.ScheduledExamId(uuid4()),
+                provider=exam_domain.ExamProvider.MAZE,
+                curriculum_id=exam_domain.CurriculumId(curriculum_id),
+                exam_season_id=season_id,
                 exam_title="آزمون جامع ۳ آبان",
                 exam_date=date(2026, 10, 26),
                 subjects=(
@@ -998,6 +1064,7 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
                         wrong_count=3,
                         unanswered_count=0,
                         reasons_count={},  # Clean of time errors!
+                        tested_section_ids=(),
                     ),
                     exam_domain.ExamSubjectScorePayload(
                         subject_id=exam_domain.SubjectId(physics_catalog_id),
@@ -1007,6 +1074,7 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
                         wrong_count=3,
                         unanswered_count=1,
                         reasons_count={},  # Clean of forgotten errors!
+                        tested_section_ids=(),
                     ),
                 ),
             )
@@ -1016,6 +1084,10 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
             c2_fri_ev = exam_domain.ExamAnalysisCompleted(
                 exam_analysis_id=c2_fri_id,
                 student_id=exam_domain.UserId(student_id),
+                scheduled_exam_id=exam_domain.ScheduledExamId(uuid4()),
+                provider=exam_domain.ExamProvider.GHALAMCHI,
+                curriculum_id=exam_domain.CurriculumId(curriculum_id),
+                exam_season_id=season_id,
                 exam_title="آزمون جامع ۴ آبان",
                 exam_date=date(2026, 10, 28),
                 subjects=(
@@ -1027,6 +1099,7 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
                         wrong_count=2,
                         unanswered_count=0,
                         reasons_count={},  # Clean of time errors!
+                        tested_section_ids=(),
                     ),
                     exam_domain.ExamSubjectScorePayload(
                         subject_id=exam_domain.SubjectId(physics_catalog_id),
@@ -1036,6 +1109,7 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
                         wrong_count=2,
                         unanswered_count=1,
                         reasons_count={},  # Clean of forgotten errors!
+                        tested_section_ids=(),
                     ),
                 ),
             )

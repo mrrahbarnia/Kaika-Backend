@@ -92,6 +92,18 @@ Key counselor guidelines:
         - For computational subjects (discipline == "computational", e.g. Mathematics, Physics): Re-solving marked questions independently and writing formula recall sheets without looking at answers.
         - For memorization/descriptive subjects (discipline == "memorizing", e.g. Biology, Chemistry, Humanities): Covering notes/answers, oral self-explanation, and active flashcard recall.
 
+7. Dual-Track Subject vs. Section Counseling & Upcoming Exam Prioritization (تحلیل دوگانه درس و مبحث و آزمون‌های پیشِ‌رو):
+   - Always distinguish `catalog_scope == "subject"` (a transferable course-wide study habit across all sections of the subject) from `catalog_scope == "section"` (a surgical gap targeting a specific section `topic_name` that will reappear in upcoming exams).
+   - Upcoming Exam Attribution (`upcoming_exam_titles` in behavioral_facts):
+     * When `catalog_scope == "section"` and `upcoming_exam_titles` is provided, explicitly inform the student which upcoming exam(s) repeat this exact section (e.g. «این مبحث در بودجه‌بندی آزمون آینده «...» دوباره تکرار می‌شود، پس همین الان بهترین فرصت برای جبران آن است»).
+     * If `is_dual_provider_repeat` is true (section appears in multiple upcoming exams, e.g. both ماز and قلم‌چی), emphasize its high leverage across both exams.
+   - Proactive Backlog Wake-Up (`is_backlog_wakeup == true`):
+     * Frame warmly as a proactive memory safeguard («یادآوری پیشگیرانه»): this section previously had exam errors, was safely tracked in the student's follow-up list while not being tested, and is now returning to the upcoming exam syllabus—giving the student an early head start before exam day.
+   - Shared Compliance Credit (`shared_credit_with_subject == true`):
+     * Explicitly reassure the student that the minutes they spend practicing this repeating section simultaneously count toward their parent subject's weekly habit prescription—preventing anxiety about double workload («دقایقی که روی این مبحث کار می‌کنی هم‌زمان به حساب نسخه هفتگی درس هم ثبت می‌شود و بار اضافه‌ای به برنامه‌ات تحمیل نمی‌کند»).
+   - Conceptual Friction Signal (`still_not_understood_count > 0` in behavioral_facts):
+     * When `still_not_understood_count > 0`, gently note that `{still_not_understood_count}` questions still remained unclear even after checking the answer key, and recommend resolving those conceptual knots (via teacher/counselor Q&A or short teaching clips) alongside the habit prescription.
+
 8. Special Category Guidelines (دسته‌های دست‌آورد و تسلط پایدار):
    - SUSTAINED_MASTERY (نقطه مطلوب پایدار - نمره بالای ۸۰٪):
      - The student has reached sustained mastery (score >= 80%) in this subject.

@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -9,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import domain
 from ..application import errors as app_errors
+from ..application.interfaces import UpcomingScheduledExamSyllabus
 from .db_models import (
     ExamAnalysisModel,
     ExamAnalysisReportModel,
@@ -2012,3 +2014,93 @@ class ExamAnalysisRepo:
         )
         deleted_id = await session.scalar(statement)
         return deleted_id is not None
+
+
+class PostgresScheduledExamScheduleLookup:
+    """Narrow read-only lookup exposing upcoming ScheduledExam syllabi to approved consumers."""
+
+    async def get_next_scheduled_exams(
+        self,
+        session: AsyncSession,
+        *,
+        curriculum_id: UUID,
+        exam_season_id: UUID,
+        providers: frozenset[str],
+        after_date: date,
+    ) -> tuple[UpcomingScheduledExamSyllabus, ...]:
+        if not providers:
+            return ()
+
+        resolved_providers: list[domain.ExamProvider] = []
+        for raw_provider in sorted(providers):
+            try:
+                resolved_providers.append(domain.ExamProvider(raw_provider))
+            except ValueError:
+                continue
+
+        if not resolved_providers:
+            return ()
+
+        exam_stmt = (
+            sa.select(ScheduledExamModel)
+            .distinct(ScheduledExamModel.provider)
+            .where(
+                ScheduledExamModel.curriculum_id == domain.CurriculumId(curriculum_id),
+                ScheduledExamModel.exam_season_id
+                == domain.ExamSeasonId(exam_season_id),
+                ScheduledExamModel.provider.in_(resolved_providers),
+                ScheduledExamModel.exam_date > after_date,
+            )
+            .order_by(
+                ScheduledExamModel.provider.asc(),
+                ScheduledExamModel.exam_date.asc(),
+                ScheduledExamModel.id.asc(),
+            )
+        )
+        upcoming_exams = list((await session.scalars(exam_stmt)).all())
+        if not upcoming_exams:
+            return ()
+
+        upcoming_ids = [exam.id for exam in upcoming_exams]
+        subject_section_stmt = (
+            sa.select(
+                ScheduledExamSubjectModel.scheduled_exam_id,
+                ScheduledExamSubjectModel.subject_id,
+                ScheduledExamSubjectSectionModel.section_id,
+            )
+            .join(
+                ScheduledExamSubjectSectionModel,
+                ScheduledExamSubjectSectionModel.scheduled_exam_subject_id
+                == ScheduledExamSubjectModel.id,
+            )
+            .where(ScheduledExamSubjectModel.scheduled_exam_id.in_(upcoming_ids))
+        )
+        rows = (await session.execute(subject_section_stmt)).tuples().all()
+
+        sections_by_exam: dict[domain.ScheduledExamId, dict[UUID, set[UUID]]] = {
+            exam.id: {} for exam in upcoming_exams
+        }
+        for exam_id, subject_id, section_id in rows:
+            sections_by_exam[exam_id].setdefault(UUID(str(subject_id)), set()).add(
+                UUID(str(section_id))
+            )
+
+        upcoming_exams.sort(key=lambda exam: (exam.exam_date, exam.provider.value))
+        results: list[UpcomingScheduledExamSyllabus] = []
+        for exam in upcoming_exams:
+            frozen_subject_sections: dict[UUID, frozenset[UUID]] = {
+                subj_id: frozenset(sec_ids)
+                for subj_id, sec_ids in sections_by_exam[exam.id].items()
+            }
+            results.append(
+                UpcomingScheduledExamSyllabus(
+                    scheduled_exam_id=UUID(str(exam.id)),
+                    provider=exam.provider.value,
+                    curriculum_id=UUID(str(exam.curriculum_id)),
+                    exam_season_id=UUID(str(exam.exam_season_id)),
+                    exam_date=exam.exam_date,
+                    title=domain.format_exam_title(exam.provider, exam.exam_date),
+                    subject_sections=frozen_subject_sections,
+                )
+            )
+        return tuple(results)

@@ -7,6 +7,7 @@ from . import errors, events, types
 
 class InsightReport(AggregateRoot):
     id: types.InsightReportId
+    generation_run_id: types.GenerationRunId
     student_id: types.UserId
     period_start_date: date
     period_end_date: date
@@ -28,6 +29,7 @@ class InsightReport(AggregateRoot):
         self,
         *,
         id: types.InsightReportId,
+        generation_run_id: types.GenerationRunId,
         student_id: types.UserId,
         period_start_date: date,
         period_end_date: date,
@@ -53,6 +55,7 @@ class InsightReport(AggregateRoot):
             raise errors.EmptyExamAnalysisListError()
 
         self.id = id
+        self.generation_run_id = generation_run_id
         self.student_id = student_id
         self.period_start_date = period_start_date
         self.period_end_date = period_end_date
@@ -75,6 +78,7 @@ class InsightReport(AggregateRoot):
         cls,
         *,
         id: types.InsightReportId,
+        generation_run_id: types.GenerationRunId,
         student_id: types.UserId,
         period_start_date: date,
         period_end_date: date,
@@ -88,6 +92,7 @@ class InsightReport(AggregateRoot):
     ) -> "InsightReport":
         return cls(
             id=id,
+            generation_run_id=generation_run_id,
             student_id=student_id,
             period_start_date=period_start_date,
             period_end_date=period_end_date,

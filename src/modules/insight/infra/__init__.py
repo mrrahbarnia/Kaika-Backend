@@ -9,6 +9,7 @@ from .db_models import (
     CompletedExamProjectionModel,
     DailyTelemetryModel,
     EventReceiptModel,
+    InsightGenerationRunModel,
     InsightReportExamModel,
     InsightReportModel,
     StudentPatternModel,
@@ -20,6 +21,7 @@ from .llm_adapter import (
 )
 from .repository import (
     CompletedExamRecord,
+    InsightGenerationRunRecord,
     InsightReportRecord,
     InsightReportSummaryRecord,
     PlannedBlockInput,
@@ -38,6 +40,8 @@ __all__ = [
     "CompletedExamRecord",
     "DailyTelemetryModel",
     "EventReceiptModel",
+    "InsightGenerationRunModel",
+    "InsightGenerationRunRecord",
     "InsightReportExamModel",
     "InsightReportModel",
     "InsightReportRecord",

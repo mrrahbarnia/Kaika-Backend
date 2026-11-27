@@ -208,6 +208,7 @@ def build_narrative_user_prompt(
 
         sec_entry: dict[str, object] = {
             "section_id": s.section_id,
+            "catalog_scope": s.catalog_scope.value,
             "category": s.category.value,
             "pattern_type": s.pattern_type.value,
             "subject_name": subject_name,
@@ -254,11 +255,15 @@ def build_narrative_user_prompt(
 
         sections_data.append(sec_entry)
 
+    period_days = (period_end - period_start).days + 1
+    time_window = (
+        "دو هفته اخیر" if period_days in (14, 15) else f"{period_days} روز اخیر"
+    )
     payload_dict: dict[str, object] = {
         "student_name": student_name,
         "period_start": str(period_start),
         "period_end": str(period_end),
-        "time_window": "دو هفته اخیر",
+        "time_window": time_window,
         "has_habit_telemetry": has_habit_telemetry,
         "courses": courses_data,
         "sections": sections_data,

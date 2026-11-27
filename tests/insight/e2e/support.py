@@ -4,7 +4,7 @@ import asyncio
 import json
 from contextlib import suppress
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, cast
 from uuid import uuid4
 
@@ -23,12 +23,14 @@ from src.core.config import ENVS
 from src.modules.counselor_relations.infra import PostgresCounselorAssignmentLookup
 from src.modules.events import OutboxWriter
 from src.modules.events.infrastructure import PostgresEventRepo
+from src.modules.exam_analysis.infra import PostgresScheduledExamScheduleLookup
 from src.modules.identity import domain as identity_domain
 from src.modules.identity.infra import PostgresActiveStudentProfileLookup
 from src.modules.identity.infra.db_models import AccountModel, ProfileModel
 from src.modules.insight import application, domain
 from src.modules.insight.infra import PostgresInsightRepository
 from src.modules.insight.infra.db_models import (
+    InsightGenerationRunModel,
     InsightReportExamModel,
     InsightReportModel,
     StudentPatternModel,
@@ -243,6 +245,7 @@ def make_worker_service(
         student_lookup=PostgresActiveStudentProfileLookup(),
         catalog_lookup=PostgresCatalogItemLookup(),
         curriculum_lookup=CurriculumLookupService(),
+        schedule_lookup=PostgresScheduledExamScheduleLookup(),
         clock=lambda: clock,
     )
 
@@ -339,12 +342,58 @@ async def seed_insight_report(
     report_content: domain.ReportContentDict,
     has_habit_telemetry: bool,
     exam_analysis_ids: tuple[domain.ExamAnalysisId, ...],
+    generation_run_id: domain.GenerationRunId | None = None,
     reviewed_by_user_id: domain.UserId | None = None,
     counselor_reviewed_at: datetime | None = None,
     published_at: datetime | None = None,
 ) -> None:
+    resolved_run_id = generation_run_id
+    if resolved_run_id is None:
+        run_end = max(period_end_date, period_start_date + timedelta(days=2))
+        existing_run_id = await session.scalar(
+            sa.select(InsightGenerationRunModel.id)
+            .where(
+                InsightGenerationRunModel.period_start_date == period_start_date,
+                InsightGenerationRunModel.period_end_date == run_end,
+            )
+            .limit(1)
+        )
+        if existing_run_id is not None:
+            resolved_run_id = existing_run_id
+        else:
+            overlapping_id = await session.scalar(
+                sa.select(InsightGenerationRunModel.id)
+                .where(
+                    InsightGenerationRunModel.status
+                    != domain.GenerationRunStatus.FAILED,
+                    sa.func.daterange(
+                        InsightGenerationRunModel.period_start_date,
+                        InsightGenerationRunModel.period_end_date,
+                        "[]",
+                    ).op("&&")(sa.func.daterange(period_start_date, run_end, "[]")),
+                )
+                .limit(1)
+            )
+            resolved_run_id = domain.GenerationRunId(uuid4())
+            seed_run_status = (
+                domain.GenerationRunStatus.FAILED
+                if overlapping_id is not None
+                else domain.GenerationRunStatus.COMPLETED
+            )
+            run_values: dict[Any, Any] = {
+                InsightGenerationRunModel.id: resolved_run_id,
+                InsightGenerationRunModel.period_start_date: period_start_date,
+                InsightGenerationRunModel.period_end_date: run_end,
+                InsightGenerationRunModel.requested_by_user_id: domain.UserId(uuid4()),
+                InsightGenerationRunModel.status: seed_run_status,
+                InsightGenerationRunModel.reports_created_count: 1,
+                InsightGenerationRunModel.nudges_emitted_count: 0,
+            }
+            await session.execute(sa.insert(InsightGenerationRunModel).values(run_values))
+
     report_values: dict[Any, Any] = {
         InsightReportModel.id: id,
+        InsightReportModel.generation_run_id: resolved_run_id,
         InsightReportModel.student_id: student_id,
         InsightReportModel.period_start_date: period_start_date,
         InsightReportModel.period_end_date: period_end_date,
@@ -377,12 +426,16 @@ async def seed_student_pattern(
     catalog_id: domain.CatalogId,
     status: domain.PatternStatus,
     detected_at: datetime,
+    catalog_scope: domain.CatalogScope = domain.CatalogScope.SUBJECT,
+    subject_id: domain.CatalogId | None = None,
 ) -> None:
     pattern_values: dict[Any, Any] = {
         StudentPatternModel.id: id,
         StudentPatternModel.student_id: student_id,
         StudentPatternModel.pattern_type: pattern_type,
         StudentPatternModel.catalog_id: catalog_id,
+        StudentPatternModel.catalog_scope: catalog_scope,
+        StudentPatternModel.subject_id: subject_id or catalog_id,
         StudentPatternModel.status: status,
         StudentPatternModel.occurrences_count: 1,
         StudentPatternModel.consecutive_clean_count: 0,
@@ -413,15 +466,18 @@ async def seed_student_prescription(
     session: AsyncSession,
     *,
     id: domain.PrescriptionId,
-    student_id: domain.UserId,
     pattern_id: domain.PatternTrackerId,
     report_id: domain.InsightReportId,
     prescription_type: domain.PrescriptionType,
     target_minutes: int,
+    activation_status: domain.PrescriptionActivationStatus = (
+        domain.PrescriptionActivationStatus.ACTIVE
+    ),
+    baseline_error_count: int = 4,
+    baseline_error_rate: float = 0.20,
 ) -> None:
     presc_values: dict[Any, Any] = {
         StudentPrescriptionModel.id: id,
-        StudentPrescriptionModel.student_id: student_id,
         StudentPrescriptionModel.pattern_id: pattern_id,
         StudentPrescriptionModel.report_id: report_id,
         StudentPrescriptionModel.prescription_type: prescription_type,
@@ -429,6 +485,9 @@ async def seed_student_prescription(
         StudentPrescriptionModel.current_completed_minutes: 0,
         StudentPrescriptionModel.compliance_status: domain.ComplianceStatus.PENDING,
         StudentPrescriptionModel.outcome_status: domain.OutcomeStatus.PENDING,
+        StudentPrescriptionModel.activation_status: activation_status,
+        StudentPrescriptionModel.baseline_error_count: baseline_error_count,
+        StudentPrescriptionModel.baseline_error_rate: baseline_error_rate,
     }
     await session.execute(pg_insert(StudentPrescriptionModel).values(presc_values))
 
@@ -461,7 +520,7 @@ async def fetch_active_prescriptions(
             StudentPrescriptionModel.report_id == InsightReportModel.id,
         )
         .where(
-            StudentPrescriptionModel.student_id == student_id,
+            StudentPatternModel.student_id == student_id,
             StudentPrescriptionModel.compliance_status
             == domain.ComplianceStatus.PENDING,
             StudentPatternModel.status != domain.PatternStatus.RESOLVED,

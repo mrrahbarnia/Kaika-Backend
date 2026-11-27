@@ -5,6 +5,16 @@ class InsightApplicationError(MessageError):
     default_message = "an insight application error occurred"
 
 
+class InsightAdminAccessDenied(InsightApplicationError):
+    default_message = (
+        "only platform administrators can manage insight report generation runs"
+    )
+
+
+class GenerationRunNotFound(InsightApplicationError):
+    default_message = "the requested insight generation run was not found"
+
+
 class ReportNotFound(InsightApplicationError):
     default_message = "the requested insight report was not found"
 

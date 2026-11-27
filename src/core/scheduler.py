@@ -26,7 +26,7 @@ async def run_unified_scheduler() -> None:
     # 1. Register Gamification maintenance jobs
     register_gamification_jobs(scheduler)
 
-    # 2. Register Insight bi-weekly generation & SLA auto-release jobs
+    # 2. Register Insight SLA auto-release job (period generation is admin-triggered via API)
     insight_service = build_insight_scheduler_service()
     register_insight_jobs(scheduler, insight_service)
 

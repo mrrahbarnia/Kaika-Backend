@@ -34,6 +34,8 @@ def test_calculate_period_course_scores_single_and_multi_exam() -> None:
                     "wrong_count": 2,
                     "unanswered_count": 0,
                     "reasons_count": {},
+                    "tested_section_ids": [],
+                    "sections": [],
                 },
                 {
                     "subject_id": str(cat_phys),
@@ -43,6 +45,8 @@ def test_calculate_period_course_scores_single_and_multi_exam() -> None:
                     "wrong_count": 3,
                     "unanswered_count": 0,
                     "reasons_count": {},
+                    "tested_section_ids": [],
+                    "sections": [],
                 },
             ],
             EXAM_DATE_1,
@@ -59,6 +63,8 @@ def test_calculate_period_course_scores_single_and_multi_exam() -> None:
                     "wrong_count": 4,
                     "unanswered_count": 0,
                     "reasons_count": {},
+                    "tested_section_ids": [],
+                    "sections": [],
                 },
             ],
             EXAM_DATE_2,
@@ -256,12 +262,12 @@ def test_rate_based_outcome_evaluation_in_tracker() -> None:
     )
     assert outcome_zero_errors is domain.OutcomeStatus.IMPROVED
 
-    # 4. Fallback when baseline error rate is unavailable
+    # 4. Fallback when baseline error rate is 0.0 uses raw count reduction
     outcome_count_fallback = domain.classify_prescription_outcome(
         previous_error_count=8,
         current_error_count=3,
         current_error_rate=0.15,
-        previous_error_rate=None,
+        previous_error_rate=0.0,
     )
     assert outcome_count_fallback is domain.OutcomeStatus.PARTIALLY_IMPROVED
 
@@ -269,19 +275,29 @@ def test_rate_based_outcome_evaluation_in_tracker() -> None:
 def test_extract_stateful_prescription_signals_milestone_liberation() -> None:
     student_id = domain.UserId(uuid4())
     ledger_id = domain.StudentHabitLedgerId(uuid4())
-    ledger = domain.StudentHabitLedger(id=ledger_id, student_id=student_id)
+    empty_patterns: dict[
+        tuple[domain.PatternType, domain.CatalogId], domain.StudentPattern
+    ] = {}
+    empty_prescriptions: list[domain.StudentPrescription] = []
+    ledger = domain.StudentHabitLedger(
+        id=ledger_id,
+        student_id=student_id,
+        patterns=empty_patterns,
+        prescriptions=empty_prescriptions,
+    )
 
     cat_math = domain.CatalogId(uuid4())
     pat = ledger.register_pattern_occurrence(
         pattern_type=domain.PatternType.SPEED_DEFICIT,
         catalog_id=cat_math,
+        catalog_scope=domain.CatalogScope.SUBJECT,
+        subject_id=cat_math,
         at=NOW,
     )
 
     # Completed prescription with successful adherence and improved outcome
     p = domain.StudentPrescription(
         id=domain.PrescriptionId(uuid4()),
-        student_id=student_id,
         pattern_id=pat.id,
         report_id=domain.InsightReportId(uuid4()),
         prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
@@ -290,6 +306,9 @@ def test_extract_stateful_prescription_signals_milestone_liberation() -> None:
         current_completed_minutes=90,
         compliance_status=domain.ComplianceStatus.COMPLIED,
         outcome_status=domain.OutcomeStatus.IMPROVED,
+        activation_status=domain.PrescriptionActivationStatus.ACTIVE,
+        baseline_error_count=6,
+        baseline_error_rate=0.30,
         created_at=NOW,
         updated_at=NOW,
     )
@@ -297,15 +316,6 @@ def test_extract_stateful_prescription_signals_milestone_liberation() -> None:
 
     catalog_names: dict[domain.CatalogId, tuple[str, str | None]] = {
         cat_math: ("حسابان ۱", "توابع مثلثاتی")
-    }
-    baseline_stats: dict[domain.CatalogId, domain.AggregatedCatalogExamStats] = {
-        cat_math: {
-            "total_questions": 20,
-            "poor_time_count": 6,
-            "forgotten_count": 1,
-            "poor_time_rate": 0.30,
-            "forgotten_rate": 0.05,
-        }
     }
     current_stats: dict[domain.CatalogId, domain.AggregatedCatalogExamStats] = {
         cat_math: {
@@ -320,7 +330,6 @@ def test_extract_stateful_prescription_signals_milestone_liberation() -> None:
     milestones, unresolved_locks = domain.extract_stateful_prescription_signals(
         ledger,
         catalog_names=catalog_names,
-        baseline_stats=baseline_stats,
         current_stats=current_stats,
     )
 
@@ -342,19 +351,29 @@ def test_extract_stateful_prescription_signals_continuity_lock_and_ignored_adjus
 ):
     student_id = domain.UserId(uuid4())
     ledger_id = domain.StudentHabitLedgerId(uuid4())
-    ledger = domain.StudentHabitLedger(id=ledger_id, student_id=student_id)
+    empty_patterns: dict[
+        tuple[domain.PatternType, domain.CatalogId], domain.StudentPattern
+    ] = {}
+    empty_prescriptions: list[domain.StudentPrescription] = []
+    ledger = domain.StudentHabitLedger(
+        id=ledger_id,
+        student_id=student_id,
+        patterns=empty_patterns,
+        prescriptions=empty_prescriptions,
+    )
 
     cat_bio = domain.CatalogId(uuid4())
     pat = ledger.register_pattern_occurrence(
         pattern_type=domain.PatternType.EBBINGHAUS_DECAY,
         catalog_id=cat_bio,
+        catalog_scope=domain.CatalogScope.SUBJECT,
+        subject_id=cat_bio,
         at=NOW,
     )
 
     # Case: Prescription was IGNORED (0 minutes completed) and remained UNRESOLVED
     p = domain.StudentPrescription(
         id=domain.PrescriptionId(uuid4()),
-        student_id=student_id,
         pattern_id=pat.id,
         report_id=domain.InsightReportId(uuid4()),
         prescription_type=domain.PrescriptionType.INCREASE_REVIEW_DOSAGE,
@@ -363,6 +382,9 @@ def test_extract_stateful_prescription_signals_continuity_lock_and_ignored_adjus
         current_completed_minutes=0,
         compliance_status=domain.ComplianceStatus.IGNORED,
         outcome_status=domain.OutcomeStatus.UNRESOLVED,
+        activation_status=domain.PrescriptionActivationStatus.ACTIVE,
+        baseline_error_count=3,
+        baseline_error_rate=0.15,
         created_at=NOW,
         updated_at=NOW,
     )
@@ -372,13 +394,11 @@ def test_extract_stateful_prescription_signals_continuity_lock_and_ignored_adjus
         cat_bio: ("زیست‌شناسی ۳", "گوارش")
     }
 
-    empty_baseline_stats: dict[domain.CatalogId, domain.AggregatedCatalogExamStats] = {}
     empty_current_stats: dict[domain.CatalogId, domain.AggregatedCatalogExamStats] = {}
 
     milestones, unresolved_locks = domain.extract_stateful_prescription_signals(
         ledger,
         catalog_names=catalog_names,
-        baseline_stats=empty_baseline_stats,
         current_stats=empty_current_stats,
     )
 

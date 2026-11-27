@@ -9,6 +9,10 @@ from .errors import (
     ScheduledExamNotFound,
     SubjectResultNotFound,
 )
+from .interfaces import (
+    ScheduledExamScheduleLookup,
+    UpcomingScheduledExamSyllabus,
+)
 from .models import (
     ActivateExamSeasonCommand,
     ActorContext,
@@ -91,6 +95,7 @@ __all__ = [
     "QuestionAnalysisView",
     "ScheduledExamDetailView",
     "ScheduledExamNotFound",
+    "ScheduledExamScheduleLookup",
     "ScheduledExamSubjectInput",
     "ScheduledExamSubjectView",
     "ScheduledExamSummaryView",
@@ -100,6 +105,7 @@ __all__ = [
     "SubjectQuestionView",
     "SubjectResultNotFound",
     "SubjectResultView",
+    "UpcomingScheduledExamSyllabus",
     "UpdateScheduledExamCommand",
     "UpsertQuestionAnalysesCommand",
     "UpsertSubjectResultCommand",

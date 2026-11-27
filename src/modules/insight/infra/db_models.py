@@ -3,11 +3,76 @@ from uuid import UUID
 
 import sqlalchemy as sa
 import sqlalchemy.orm as so
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, ExcludeConstraint
 
 from src.shared.infra import BaseModel
 
 from .. import domain
+
+
+class InsightGenerationRunModel(BaseModel):
+    __tablename__ = "insight_generation_runs"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "period_start_date <= period_end_date",
+            name="ck_insight_generation_runs_period_dates",
+        ),
+        sa.CheckConstraint(
+            "(period_end_date - period_start_date) >= 2",
+            name="ck_insight_generation_runs_min_duration",
+        ),
+        sa.CheckConstraint(
+            "reports_created_count >= 0 AND nudges_emitted_count >= 0",
+            name="ck_insight_generation_runs_counts_nonnegative",
+        ),
+        ExcludeConstraint(
+            (
+                sa.func.daterange(
+                    sa.column("period_start_date"),
+                    sa.column("period_end_date"),
+                    "[]",
+                ),
+                "&&",
+            ),
+            where=sa.text("status <> 'FAILED'"),
+            name="ex_insight_generation_runs_no_overlap",
+            using="gist",
+        ),
+    )
+
+    id: so.Mapped[domain.GenerationRunId] = so.mapped_column(
+        sa.Uuid(as_uuid=True), primary_key=True
+    )
+    period_start_date: so.Mapped[dt.date] = so.mapped_column(sa.Date)
+    period_end_date: so.Mapped[dt.date] = so.mapped_column(sa.Date)
+    requested_by_user_id: so.Mapped[domain.UserId] = so.mapped_column(
+        sa.Uuid(as_uuid=True)
+    )
+    created_at: so.Mapped[dt.datetime] = so.mapped_column(
+        sa.DateTime(timezone=True),
+        server_default=sa.func.now(),
+    )
+    updated_at: so.Mapped[dt.datetime] = so.mapped_column(
+        sa.DateTime(timezone=True),
+        server_default=sa.func.now(),
+        onupdate=sa.func.now(),
+    )
+    last_processed_student_id: so.Mapped[domain.UserId | None] = so.mapped_column(
+        sa.Uuid(as_uuid=True)
+    )
+    error_message: so.Mapped[str | None] = so.mapped_column(sa.Text)
+    started_at: so.Mapped[dt.datetime | None] = so.mapped_column(
+        sa.DateTime(timezone=True)
+    )
+    completed_at: so.Mapped[dt.datetime | None] = so.mapped_column(
+        sa.DateTime(timezone=True)
+    )
+    status: so.Mapped[domain.GenerationRunStatus] = so.mapped_column(
+        sa.Enum(domain.GenerationRunStatus),
+        default=domain.GenerationRunStatus.PENDING,
+    )
+    reports_created_count: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
+    nudges_emitted_count: so.Mapped[int] = so.mapped_column(sa.Integer, default=0)
 
 
 class InsightReportModel(BaseModel):
@@ -41,10 +106,18 @@ class InsightReportModel(BaseModel):
             "id",
             postgresql_where=sa.text("status IN ('GENERATING', 'SYNTHESIZING')"),
         ),
+        sa.Index(
+            "ix_insight_reports_generation_run_id",
+            "generation_run_id",
+        ),
     )
 
     id: so.Mapped[domain.InsightReportId] = so.mapped_column(
         sa.Uuid(as_uuid=True), primary_key=True
+    )
+    generation_run_id: so.Mapped[domain.GenerationRunId] = so.mapped_column(
+        sa.Uuid(as_uuid=True),
+        sa.ForeignKey("insight_generation_runs.id", ondelete="RESTRICT"),
     )
     student_id: so.Mapped[domain.UserId] = so.mapped_column(sa.Uuid(as_uuid=True))
     period_start_date: so.Mapped[dt.date] = so.mapped_column(sa.Date)
@@ -119,6 +192,11 @@ class StudentPatternModel(BaseModel):
             "consecutive_clean_count >= 0",
             name="ck_insight_patterns_clean_nonnegative",
         ),
+        sa.CheckConstraint(
+            "(catalog_scope = 'SUBJECT' AND subject_id = catalog_id) "
+            "OR (catalog_scope = 'SECTION' AND subject_id <> catalog_id)",
+            name="ck_insight_patterns_scope_subject_consistency",
+        ),
     )
 
     id: so.Mapped[domain.PatternTrackerId] = so.mapped_column(
@@ -129,6 +207,10 @@ class StudentPatternModel(BaseModel):
         sa.Enum(domain.PatternType)
     )
     catalog_id: so.Mapped[domain.CatalogId] = so.mapped_column(sa.Uuid(as_uuid=True))
+    subject_id: so.Mapped[domain.CatalogId] = so.mapped_column(sa.Uuid(as_uuid=True))
+    catalog_scope: so.Mapped[domain.CatalogScope] = so.mapped_column(
+        sa.Enum(domain.CatalogScope)
+    )
     status: so.Mapped[domain.PatternStatus] = so.mapped_column(
         sa.Enum(domain.PatternStatus)
     )
@@ -165,6 +247,10 @@ class StudentPrescriptionModel(BaseModel):
             "current_completed_minutes >= 0",
             name="ck_insight_prescriptions_completed_nonnegative",
         ),
+        sa.CheckConstraint(
+            "baseline_error_count >= 0 AND baseline_error_rate >= 0.0 AND baseline_error_rate <= 1.0",
+            name="ck_insight_prescriptions_baseline_nonnegative",
+        ),
         sa.Index(
             "ix_insight_prescriptions_pattern_id",
             "pattern_id",
@@ -178,7 +264,6 @@ class StudentPrescriptionModel(BaseModel):
     id: so.Mapped[domain.PrescriptionId] = so.mapped_column(
         sa.Uuid(as_uuid=True), primary_key=True
     )
-    student_id: so.Mapped[domain.UserId] = so.mapped_column(sa.Uuid(as_uuid=True))
     pattern_id: so.Mapped[domain.PatternTrackerId] = so.mapped_column(
         sa.Uuid(as_uuid=True),
         sa.ForeignKey("insight_student_patterns.id", ondelete="CASCADE"),
@@ -187,6 +272,8 @@ class StudentPrescriptionModel(BaseModel):
         sa.Enum(domain.PrescriptionType)
     )
     target_minutes: so.Mapped[int] = so.mapped_column(sa.Integer)
+    baseline_error_count: so.Mapped[int] = so.mapped_column(sa.Integer)
+    baseline_error_rate: so.Mapped[float] = so.mapped_column(sa.Float)
     prescribed_at: so.Mapped[dt.datetime] = so.mapped_column(
         sa.DateTime(timezone=True),
         server_default=sa.func.now(),
@@ -206,6 +293,12 @@ class StudentPrescriptionModel(BaseModel):
     outcome_status: so.Mapped[domain.OutcomeStatus] = so.mapped_column(
         sa.Enum(domain.OutcomeStatus),
         default=domain.OutcomeStatus.PENDING,
+    )
+    activation_status: so.Mapped[domain.PrescriptionActivationStatus] = (
+        so.mapped_column(
+            sa.Enum(domain.PrescriptionActivationStatus),
+            default=domain.PrescriptionActivationStatus.ACTIVE,
+        )
     )
 
 
@@ -321,12 +414,30 @@ class CompletedExamProjectionModel(BaseModel):
             sa.text("exam_date DESC"),
             sa.text("exam_analysis_id DESC"),
         ),
+        sa.Index(
+            "ix_insight_completed_exams_student_season_date",
+            "student_id",
+            "exam_season_id",
+            sa.text("exam_date DESC"),
+        ),
     )
 
     exam_analysis_id: so.Mapped[domain.ExamAnalysisId] = so.mapped_column(
         sa.Uuid(as_uuid=True), primary_key=True
     )
     student_id: so.Mapped[domain.UserId] = so.mapped_column(sa.Uuid(as_uuid=True))
+    scheduled_exam_id: so.Mapped[domain.ScheduledExamId] = so.mapped_column(
+        sa.Uuid(as_uuid=True)
+    )
+    provider: so.Mapped[domain.InsightExamProvider] = so.mapped_column(
+        sa.Enum(domain.InsightExamProvider)
+    )
+    curriculum_id: so.Mapped[domain.CurriculumId] = so.mapped_column(
+        sa.Uuid(as_uuid=True)
+    )
+    exam_season_id: so.Mapped[domain.ExamSeasonId] = so.mapped_column(
+        sa.Uuid(as_uuid=True)
+    )
     exam_title: so.Mapped[str] = so.mapped_column(sa.String(128))
     exam_date: so.Mapped[dt.date] = so.mapped_column(sa.Date)
     subjects: so.Mapped[list[domain.CompletedExamSubjectDict]] = so.mapped_column(

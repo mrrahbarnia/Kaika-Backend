@@ -196,6 +196,7 @@ class _SectionAggregationDict(TypedDict):
     unanswered_count: int
     uncertain_correct_count: int
     reasons_count: dict[types.QuestionReason, int]
+    solution_understanding_counts: dict[types.SolutionUnderstanding, int]
 
 
 def _build_subject_section_payloads(
@@ -209,6 +210,7 @@ def _build_subject_section_payloads(
                 "unanswered_count": 0,
                 "uncertain_correct_count": 0,
                 "reasons_count": {},
+                "solution_understanding_counts": {},
             }
             sections_map[q.section_id] = initial_entry
 
@@ -223,6 +225,13 @@ def _build_subject_section_payloads(
         current_reason_count: int = entry["reasons_count"].get(q.reason, 0)
         entry["reasons_count"][q.reason] = current_reason_count + 1
 
+        current_understanding_count: int = entry["solution_understanding_counts"].get(
+            q.solution_understanding, 0
+        )
+        entry["solution_understanding_counts"][q.solution_understanding] = (
+            current_understanding_count + 1
+        )
+
     section_payloads: list[events.ExamSectionReasonsPayload] = [
         events.ExamSectionReasonsPayload(
             section_id=s_id,
@@ -230,9 +239,11 @@ def _build_subject_section_payloads(
             unanswered_count=agg["unanswered_count"],
             uncertain_correct_count=agg["uncertain_correct_count"],
             reasons_count=dict(agg["reasons_count"]),
+            solution_understanding_counts=dict(agg["solution_understanding_counts"]),
         )
         for s_id, agg in sorted(sections_map.items(), key=lambda item: str(item[0]))
     ]
+
     return tuple(section_payloads)
 
 
@@ -571,10 +582,16 @@ class ExamAnalysis(AggregateRoot):
         self,
         scoring_policy: NegativeMarkingScoringPolicy | None = None,
         *,
+        scheduled_exam: ScheduledExam,
         at: datetime | None = None,
     ) -> types.ExamReportDataDict:
         now = at or _now()
         self.assert_can_complete()
+
+        if scheduled_exam.id != self.scheduled_exam_id:
+            raise errors.InvalidScheduledExam(
+                f"scheduled exam {scheduled_exam.id} does not match exam analysis {self.scheduled_exam_id}"
+            )
 
         if not self.subjects:
             raise errors.ExamAnalysisIncomplete(
@@ -601,6 +618,15 @@ class ExamAnalysis(AggregateRoot):
         subj_by_id: dict[str, SubjectResult] = {
             str(subj.subject_id): subj for subj in self.subjects.values()
         }
+        tested_sections_by_subject_id: dict[str, tuple[types.SectionId, ...]] = {
+            str(scheduled_subj.subject_id): tuple(
+                sorted(
+                    (sec.section_id for sec in scheduled_subj.sections),
+                    key=str,
+                )
+            )
+            for scheduled_subj in scheduled_exam.subjects
+        }
         subjects_payload: list[events.ExamSubjectScorePayload] = [
             events.ExamSubjectScorePayload(
                 subject_id=types.SubjectId(UUID(s["subject_id"])),
@@ -610,6 +636,9 @@ class ExamAnalysis(AggregateRoot):
                 wrong_count=s["wrong"],
                 unanswered_count=s["unanswered"],
                 reasons_count=dict(s["reason_distribution"]),
+                tested_section_ids=tested_sections_by_subject_id.get(
+                    s["subject_id"], ()
+                ),
                 sections=(
                     _build_subject_section_payloads(subj_by_id[s["subject_id"]])
                     if s["subject_id"] in subj_by_id
@@ -623,6 +652,10 @@ class ExamAnalysis(AggregateRoot):
             events.ExamAnalysisCompleted(
                 exam_analysis_id=self.id,
                 student_id=self.student_id,
+                scheduled_exam_id=scheduled_exam.id,
+                provider=scheduled_exam.provider,
+                curriculum_id=scheduled_exam.curriculum_id,
+                exam_season_id=scheduled_exam.exam_season_id,
                 exam_title=self.title,
                 exam_date=self.exam_date,
                 subjects=tuple(subjects_payload),

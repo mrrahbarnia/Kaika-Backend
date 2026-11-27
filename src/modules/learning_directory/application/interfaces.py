@@ -18,6 +18,7 @@ class AcademicContextRecord:
 class CatalogItemDetails:
     catalog_id: UUID
     name: str
+    subject_id: UUID
     subject_name: str | None
     item_type: str
     course_id: UUID | None = None

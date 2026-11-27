@@ -963,9 +963,11 @@ class PostgresCatalogItemLookup:
 
             course_id: UUID | None = None
             course_name: str | None = None
+            subject_id: UUID | None = None
             subject_name: str | None = None
 
             if item.item_type is domain.CatalogItemType.SUBJECT:
+                subject_id = item.id
                 subject_name = item.name
             elif item.item_type is domain.CatalogItemType.COURSE:
                 course_id = item.id
@@ -973,6 +975,7 @@ class PostgresCatalogItemLookup:
                 if item.parent_id and item.parent_id in items_map:
                     parent_subj = items_map[item.parent_id]
                     if parent_subj.item_type is domain.CatalogItemType.SUBJECT:
+                        subject_id = parent_subj.id
                         subject_name = parent_subj.name
             else:
                 curr: CatalogItemModel | None = item
@@ -986,12 +989,14 @@ class PostgresCatalogItemLookup:
                             course_id = curr.id
                             course_name = curr.name
                         elif curr.item_type is domain.CatalogItemType.SUBJECT:
+                            subject_id = curr.id
                             subject_name = curr.name
                             break
 
             result[req_id] = CatalogItemDetails(
                 catalog_id=req_id,
                 name=item.name,
+                subject_id=subject_id if subject_id is not None else item.id,
                 subject_name=subject_name,
                 item_type=item.item_type.value,
                 course_id=course_id,

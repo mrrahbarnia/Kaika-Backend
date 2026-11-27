@@ -119,7 +119,6 @@ def test_prescription_becomes_inactive_when_target_minutes_complied(
                 await seed_student_prescription(
                     session,
                     id=prescription_id,
-                    student_id=student_id,
                     pattern_id=pattern_id,
                     report_id=report_id,
                     prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
@@ -299,7 +298,6 @@ def test_prescription_becomes_inactive_ignored_on_cycle_expiration_zero_study(
                 await seed_student_prescription(
                     session,
                     id=prescription_id,
-                    student_id=student_id,
                     pattern_id=pattern_id,
                     report_id=report_1_id,
                     prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
@@ -326,6 +324,10 @@ def test_prescription_becomes_inactive_ignored_on_cycle_expiration_zero_study(
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون سنجش ۲",
                     exam_date=date(2026, 10, 20),
                     subjects=[
@@ -337,6 +339,8 @@ def test_prescription_becomes_inactive_ignored_on_cycle_expiration_zero_study(
                             "wrong_count": 8,
                             "unanswered_count": 0,
                             "reasons_count": {},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -445,7 +449,6 @@ def test_prescription_becomes_inactive_partially_complied_on_cycle_expiration(
                 await seed_student_prescription(
                     session,
                     id=prescription_id,
-                    student_id=student_id,
                     pattern_id=pattern_id,
                     report_id=report_1_id,
                     prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
@@ -472,6 +475,10 @@ def test_prescription_becomes_inactive_partially_complied_on_cycle_expiration(
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون سنجش ۳",
                     exam_date=date(2026, 10, 20),
                     subjects=[
@@ -483,6 +490,8 @@ def test_prescription_becomes_inactive_partially_complied_on_cycle_expiration(
                             "wrong_count": 8,
                             "unanswered_count": 0,
                             "reasons_count": {},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -597,7 +606,6 @@ def test_prescription_becomes_inactive_superseded_by_new_cycle_prescription(
                 await seed_student_prescription(
                     session,
                     id=presc_a_id,
-                    student_id=student_id,
                     pattern_id=pattern_id,
                     report_id=report_a_id,
                     prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
@@ -634,7 +642,6 @@ def test_prescription_becomes_inactive_superseded_by_new_cycle_prescription(
                 await seed_student_prescription(
                     session,
                     id=presc_b_id,
-                    student_id=student_id,
                     pattern_id=pattern_id,
                     report_id=report_b_id,
                     prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
@@ -739,7 +746,6 @@ def test_prescription_becomes_inactive_when_parent_pattern_resolved(
                 await seed_student_prescription(
                     session,
                     id=prescription_id,
-                    student_id=student_id,
                     pattern_id=pattern_id,
                     report_id=report_id,
                     prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
@@ -841,6 +847,10 @@ def test_prescription_becomes_inactive_when_counselor_rejects_report(
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون سنجش ۶",
                     exam_date=date(2026, 10, 5),
                     subjects=[
@@ -852,6 +862,8 @@ def test_prescription_becomes_inactive_when_counselor_rejects_report(
                             "wrong_count": 8,
                             "unanswered_count": 0,
                             "reasons_count": {},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -869,7 +881,6 @@ def test_prescription_becomes_inactive_when_counselor_rejects_report(
                 await seed_student_prescription(
                     session,
                     id=prescription_id,
-                    student_id=student_id,
                     pattern_id=pattern_id,
                     report_id=report_id,
                     prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
@@ -992,6 +1003,10 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
                     session,
                     exam_analysis_id=baseline_exam_id,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون پایه مرحله ۱",
                     exam_date=baseline_exam_date,
                     subjects=[
@@ -1003,6 +1018,8 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
                             "wrong_count": 8,
                             "unanswered_count": 2,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 5},
+                            "tested_section_ids": [],
+                            "sections": [],
                         },
                         {
                             "subject_id": str(chem_catalog_id),
@@ -1012,6 +1029,8 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
                             "wrong_count": 9,
                             "unanswered_count": 2,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 7},
+                            "tested_section_ids": [],
+                            "sections": [],
                         },
                         {
                             "subject_id": str(physics_catalog_id),
@@ -1021,6 +1040,8 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
                             "wrong_count": 6,
                             "unanswered_count": 3,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 3},
+                            "tested_section_ids": [],
+                            "sections": [],
                         },
                     ],
                 )
@@ -1038,10 +1059,10 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
                     has_habit_telemetry=False,
                     exam_analysis_ids=(),
                 )
-                for pat_id, presc_id, cat_id in [
-                    (math_pat_id, math_presc_id, math_catalog_id),
-                    (chem_pat_id, chem_presc_id, chem_catalog_id),
-                    (phys_pat_id, phys_presc_id, physics_catalog_id),
+                for pat_id, presc_id, cat_id, b_cnt, b_rate in [
+                    (math_pat_id, math_presc_id, math_catalog_id, 5, 0.25),
+                    (chem_pat_id, chem_presc_id, chem_catalog_id, 7, 0.35),
+                    (phys_pat_id, phys_presc_id, physics_catalog_id, 3, 0.15),
                 ]:
                     await seed_student_pattern(
                         session,
@@ -1055,11 +1076,12 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
                     await seed_student_prescription(
                         session,
                         id=presc_id,
-                        student_id=student_id,
                         pattern_id=pat_id,
                         report_id=report_id,
                         prescription_type=domain.PrescriptionType.ADD_TIMED_TESTS,
                         target_minutes=60,
+                        baseline_error_count=b_cnt,
+                        baseline_error_rate=b_rate,
                     )
 
                 # All prescriptions were complied with by student
@@ -1067,7 +1089,7 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
                     sa.text(
                         "UPDATE insight_student_prescriptions "
                         "SET compliance_status = 'COMPLIED', current_completed_minutes = 60 "
-                        f"WHERE student_id = '{student_id}'"
+                        f"WHERE report_id = '{report_id}'"
                     )
                 )
 
@@ -1083,6 +1105,10 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
             ev = exam_domain.ExamAnalysisCompleted(
                 exam_analysis_id=exam_domain.ExamAnalysisId(uuid4()),
                 student_id=exam_domain.UserId(student_id),
+                scheduled_exam_id=exam_domain.ScheduledExamId(uuid4()),
+                provider=exam_domain.ExamProvider.MAZE,
+                curriculum_id=exam_domain.CurriculumId(curriculum_id),
+                exam_season_id=exam_domain.ExamSeasonId(uuid4()),
                 exam_title="آزمون جامع سنجش مرحله ۲",
                 exam_date=exam_occurred_at.date(),
                 subjects=(
@@ -1094,6 +1120,7 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
                         wrong_count=4,
                         unanswered_count=1,
                         reasons_count={},  # Clean of time errors -> IMPROVED!
+                        tested_section_ids=(),
                     ),
                     exam_domain.ExamSubjectScorePayload(
                         subject_id=exam_domain.SubjectId(chem_catalog_id),
@@ -1105,6 +1132,7 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
                         reasons_count={
                             exam_domain.QuestionReason.POOR_TIME_MANAGEMENT: 2
                         },  # 7 -> 2: Significant reduction -> PARTIALLY_IMPROVED!
+                        tested_section_ids=(),
                     ),
                     exam_domain.ExamSubjectScorePayload(
                         subject_id=exam_domain.SubjectId(physics_catalog_id),
@@ -1116,6 +1144,7 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
                         reasons_count={
                             exam_domain.QuestionReason.POOR_TIME_MANAGEMENT: 3
                         },  # 3 -> 3: Error persisted -> UNRESOLVED!
+                        tested_section_ids=(),
                     ),
                 ),
                 occurred_at=exam_occurred_at,

@@ -350,6 +350,16 @@ def test_get_subject_konkur_weight() -> None:
 
 
 @dataclass(frozen=True)
+class DummyExamSectionInput:
+    section_id: UUID | str
+    wrong_count: int
+    unanswered_count: int
+    uncertain_correct_count: int
+    reasons_count: dict[str, int]
+    solution_understanding_counts: dict[str, int]
+
+
+@dataclass(frozen=True)
 class DummyExamSubjectInput:
     subject_id: UUID | str
     score_percentage: float
@@ -358,6 +368,7 @@ class DummyExamSubjectInput:
     wrong_count: int
     unanswered_count: int
     reasons_count: dict[str, int]
+    tested_section_ids: tuple[UUID | str, ...] = ()
     sections: tuple[domain.ExamSectionScoreInput, ...] = ()
 
 
@@ -474,10 +485,17 @@ def test_classify_block_telemetry_breakdowns() -> None:
 
 def test_normalize_exam_subjects_mapping() -> None:
     sub_id = uuid4()
+    sec_1 = uuid4()
+    sec_2 = uuid4()
     raw_reasons: dict[str, int] = {
         "poor_time_management": 4,
         "FORGOTTEN": 3,
         "INVALID_UNKNOWN_REASON": 10,
+    }
+    sec_reasons: dict[str, int] = {"POOR_TIME_MANAGEMENT": 2}
+    sec_understanding: dict[str, int] = {
+        "still_not_understood": 1,
+        "SELF_UNDERSTOOD": 1,
     }
     input_item = DummyExamSubjectInput(
         subject_id=sub_id,
@@ -487,6 +505,17 @@ def test_normalize_exam_subjects_mapping() -> None:
         wrong_count=5,
         unanswered_count=2,
         reasons_count=raw_reasons,
+        tested_section_ids=(sec_1, sec_2),
+        sections=(
+            DummyExamSectionInput(
+                section_id=sec_1,
+                wrong_count=2,
+                unanswered_count=0,
+                uncertain_correct_count=0,
+                reasons_count=sec_reasons,
+                solution_understanding_counts=sec_understanding,
+            ),
+        ),
     )
 
     normalized: list[domain.CompletedExamSubjectDict] = domain.normalize_exam_subjects(
@@ -499,6 +528,12 @@ def test_normalize_exam_subjects_mapping() -> None:
     assert item["reasons_count"].get("POOR_TIME_MANAGEMENT") == 4
     assert item["reasons_count"].get("FORGOTTEN") == 3
     assert "INVALID_UNKNOWN_REASON" not in item["reasons_count"]
+    assert item["tested_section_ids"] == [str(sec_1), str(sec_2)]
+    assert len(item["sections"]) == 1
+    assert item["sections"][0]["solution_understanding_counts"] == {
+        "STILL_NOT_UNDERSTOOD": 1,
+        "SELF_UNDERSTOOD": 1,
+    }
 
 
 def test_build_report_sections_and_assemble_structured_report() -> None:

@@ -12,7 +12,7 @@ def test_evaluate_ebbinghaus_decay_triggered() -> None:
     subject = make_subject_snapshot(reasons_count={"FORGOTTEN": 4}, subject_weight=1.5)
     habit = make_habit_snapshot(review_minutes=15)  # < 45 min
 
-    signal = domain.evaluate_ebbinghaus_decay(subject, habit)
+    signal = domain.evaluate_ebbinghaus_decay(subject, habit, weekly_study_minutes=0)
     assert signal is not None
     assert signal.category is domain.InsightCategory.BOTTLENECK
     assert signal.pattern_type is domain.PatternType.EBBINGHAUS_DECAY
@@ -24,7 +24,10 @@ def test_evaluate_ebbinghaus_decay_minimum_threshold() -> None:
     # 1 error is below the >= 2 noise floor threshold
     subject_minor = make_subject_snapshot(reasons_count={"FORGOTTEN": 1})
     habit = make_habit_snapshot(review_minutes=15)
-    assert domain.evaluate_ebbinghaus_decay(subject_minor, habit) is None
+    assert (
+        domain.evaluate_ebbinghaus_decay(subject_minor, habit, weekly_study_minutes=0)
+        is None
+    )
 
     # >= 2 FORGOTTEN errors still triggers regardless of other mistake counts;
     # cross-pattern prioritization is delegated to curate_primary_bottlenecks_per_catalog
@@ -35,7 +38,9 @@ def test_evaluate_ebbinghaus_decay_minimum_threshold() -> None:
             "FORGOTTEN": 2,
         }
     )
-    sig = domain.evaluate_ebbinghaus_decay(subject_with_other_causes, habit)
+    sig = domain.evaluate_ebbinghaus_decay(
+        subject_with_other_causes, habit, weekly_study_minutes=0
+    )
     assert sig is not None
     assert sig.pattern_type is domain.PatternType.EBBINGHAUS_DECAY
     assert sig.mark_impact == 2.0
@@ -71,7 +76,9 @@ def test_evaluate_ebbinghaus_decay_scenario_b_premature_decay() -> None:
         pre_exam_review_minutes=10,
     )
 
-    signal = domain.evaluate_ebbinghaus_decay(subject, habit, subject_name="حسابان")
+    signal = domain.evaluate_ebbinghaus_decay(
+        subject, habit, subject_name="حسابان", weekly_study_minutes=0
+    )
     assert signal is not None
     assert signal.prescription_type is domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
     assert signal.headline == "فاصله زمانی زیاد آخرین مرور تا روز آزمون و محو الگوها"
@@ -102,7 +109,7 @@ def test_evaluate_ebbinghaus_decay_scenario_c_passive_re_reading() -> None:
 
     # Computational discipline
     signal_math = domain.evaluate_ebbinghaus_decay(
-        subject, habit, subject_name="ریاضی دوازدهم"
+        subject, habit, subject_name="ریاضی دوازدهم", weekly_study_minutes=0
     )
     assert signal_math is not None
     assert signal_math.headline == "نیاز به تغییر روش مرور از روخوانی به بازیابی فعال"
@@ -110,7 +117,7 @@ def test_evaluate_ebbinghaus_decay_scenario_c_passive_re_reading() -> None:
 
     # Memorizing discipline
     signal_bio = domain.evaluate_ebbinghaus_decay(
-        subject, habit, subject_name="زیست‌شناسی"
+        subject, habit, subject_name="زیست‌شناسی", weekly_study_minutes=0
     )
     assert signal_bio is not None
     assert signal_bio.headline == "نیاز به تغییر روش مرور از روخوانی به بازیابی فعال"

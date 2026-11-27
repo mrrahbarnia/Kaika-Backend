@@ -7,6 +7,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from uuid6 import uuid7
 
@@ -18,6 +19,7 @@ from .db_models import (
     CompletedExamProjectionModel,
     DailyTelemetryModel,
     EventReceiptModel,
+    InsightGenerationRunModel,
     InsightReportExamModel,
     InsightReportModel,
     StudentPatternModel,
@@ -73,6 +75,8 @@ def serialize_report_content(
             "category": s.category.value,
             "pattern_type": s.pattern_type.value,
             "catalog_id": str(s.catalog_id),
+            "catalog_scope": s.catalog_scope.value,
+            "subject_id": str(s.subject_id or s.catalog_id),
             "headline": s.headline,
             "narrative": s.narrative,
             "evidence": evidence_dict,
@@ -181,11 +185,14 @@ def deserialize_report_content(
             action_text=str(rec_data.get("action_text", "")),
             target_minutes=int(rec_data.get("target_minutes", 0)),
         )
+        catalog_id_val = domain.CatalogId(UUID(str(s["catalog_id"])))
         section = domain.InsightReportSection(
             section_id=str(s["section_id"]),
             category=domain.InsightCategory(s["category"]),
             pattern_type=domain.PatternType(s["pattern_type"]),
-            catalog_id=domain.CatalogId(UUID(str(s["catalog_id"]))),
+            catalog_id=catalog_id_val,
+            catalog_scope=domain.CatalogScope(s["catalog_scope"]),
+            subject_id=domain.CatalogId(UUID(str(s["subject_id"]))),
             headline=str(s["headline"]),
             narrative=str(s["narrative"]),
             evidence=evidence,
@@ -224,6 +231,7 @@ def deserialize_report_content(
 @dataclass(frozen=True, kw_only=True)
 class InsightReportRecord:
     id: domain.InsightReportId
+    generation_run_id: domain.GenerationRunId
     student_id: domain.UserId
     period_start_date: date
     period_end_date: date
@@ -251,11 +259,30 @@ class InsightReportSummaryRecord:
 
 
 @dataclass(frozen=True, kw_only=True)
+class InsightGenerationRunRecord:
+    id: domain.GenerationRunId
+    period_start_date: date
+    period_end_date: date
+    requested_by_user_id: domain.UserId
+    status: domain.GenerationRunStatus
+    last_processed_student_id: domain.UserId | None
+    reports_created_count: int
+    nudges_emitted_count: int
+    error_message: str | None
+    started_at: datetime | None
+    completed_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, kw_only=True)
 class StudentPatternRecord:
     id: domain.PatternTrackerId
     student_id: domain.UserId
     pattern_type: domain.PatternType
     catalog_id: domain.CatalogId
+    catalog_scope: domain.CatalogScope
+    subject_id: domain.CatalogId
     status: domain.PatternStatus
     occurrences_count: int
     consecutive_clean_count: int
@@ -277,6 +304,10 @@ class PlannedBlockInput:
 class CompletedExamRecord:
     exam_analysis_id: domain.ExamAnalysisId
     student_id: domain.UserId
+    scheduled_exam_id: domain.ScheduledExamId
+    provider: domain.InsightExamProvider
+    curriculum_id: domain.CurriculumId
+    exam_season_id: domain.ExamSeasonId
     exam_title: str
     exam_date: date
     subjects: list[domain.CompletedExamSubjectDict]
@@ -350,7 +381,6 @@ def _map_to_domain_prescription(
 ) -> domain.StudentPrescription:
     return domain.StudentPrescription(
         id=model.id,
-        student_id=model.student_id,
         pattern_id=model.pattern_id,
         report_id=model.report_id,
         prescription_type=model.prescription_type,
@@ -359,6 +389,9 @@ def _map_to_domain_prescription(
         current_completed_minutes=model.current_completed_minutes,
         compliance_status=model.compliance_status,
         outcome_status=model.outcome_status,
+        activation_status=model.activation_status,
+        baseline_error_count=model.baseline_error_count,
+        baseline_error_rate=model.baseline_error_rate,
         created_at=model.prescribed_at,
         updated_at=model.prescribed_at,
         evaluated_at=model.evaluated_at,
@@ -373,6 +406,8 @@ def _map_to_domain_pattern(
         student_id=model.student_id,
         pattern_type=model.pattern_type,
         catalog_id=model.catalog_id,
+        catalog_scope=model.catalog_scope,
+        subject_id=model.subject_id,
         status=model.status,
         occurrences_count=model.occurrences_count,
         consecutive_clean_count=model.consecutive_clean_count,
@@ -382,7 +417,188 @@ def _map_to_domain_pattern(
     )
 
 
+def _map_to_domain_generation_run(
+    model: InsightGenerationRunModel,
+) -> domain.InsightGenerationRun:
+    return domain.InsightGenerationRun(
+        id=model.id,
+        period_start_date=model.period_start_date,
+        period_end_date=model.period_end_date,
+        requested_by_user_id=model.requested_by_user_id,
+        status=model.status,
+        last_processed_student_id=model.last_processed_student_id,
+        reports_created_count=model.reports_created_count,
+        nudges_emitted_count=model.nudges_emitted_count,
+        error_message=model.error_message,
+        started_at=model.started_at,
+        completed_at=model.completed_at,
+        created_at=model.created_at,
+        updated_at=model.updated_at,
+    )
+
+
+def _map_to_generation_run_record(
+    model: InsightGenerationRunModel,
+) -> InsightGenerationRunRecord:
+    return InsightGenerationRunRecord(
+        id=model.id,
+        period_start_date=model.period_start_date,
+        period_end_date=model.period_end_date,
+        requested_by_user_id=model.requested_by_user_id,
+        status=model.status,
+        last_processed_student_id=model.last_processed_student_id,
+        reports_created_count=model.reports_created_count,
+        nudges_emitted_count=model.nudges_emitted_count,
+        error_message=model.error_message,
+        started_at=model.started_at,
+        completed_at=model.completed_at,
+        created_at=model.created_at,
+        updated_at=model.updated_at,
+    )
+
+
 class PostgresInsightRepository:
+    async def add_generation_run(
+        self,
+        session: AsyncSession,
+        *,
+        run: domain.InsightGenerationRun,
+    ) -> None:
+        values_dict: dict[Any, Any] = {
+            InsightGenerationRunModel.id: run.id,
+            InsightGenerationRunModel.period_start_date: run.period_start_date,
+            InsightGenerationRunModel.period_end_date: run.period_end_date,
+            InsightGenerationRunModel.requested_by_user_id: run.requested_by_user_id,
+            InsightGenerationRunModel.status: run.status,
+            InsightGenerationRunModel.last_processed_student_id: (
+                run.last_processed_student_id
+            ),
+            InsightGenerationRunModel.reports_created_count: run.reports_created_count,
+            InsightGenerationRunModel.nudges_emitted_count: run.nudges_emitted_count,
+            InsightGenerationRunModel.error_message: run.error_message,
+            InsightGenerationRunModel.started_at: run.started_at,
+            InsightGenerationRunModel.completed_at: run.completed_at,
+            InsightGenerationRunModel.created_at: run.created_at,
+            InsightGenerationRunModel.updated_at: run.updated_at,
+        }
+        stmt = sa.insert(InsightGenerationRunModel).values(values_dict)
+        try:
+            await session.execute(stmt)
+        except IntegrityError as exc:
+            orig = exc.orig
+            cause = getattr(orig, "__cause__", None)
+            pgcode = (
+                getattr(orig, "pgcode", None)
+                or getattr(orig, "sqlstate", None)
+                or getattr(cause, "sqlstate", None)
+            )
+            if (
+                pgcode == "23P01"
+                or "ex_insight_generation_runs_no_overlap" in str(exc)
+            ):
+                raise domain.OverlappingGenerationPeriodError() from exc
+            raise
+
+    async def get_generation_run_by_id(
+        self,
+        session: AsyncSession,
+        *,
+        id: domain.GenerationRunId,
+    ) -> domain.InsightGenerationRun | None:
+        stmt = sa.select(InsightGenerationRunModel).where(
+            InsightGenerationRunModel.id == id
+        )
+        model = await session.scalar(stmt)
+        if model is None:
+            return None
+        return _map_to_domain_generation_run(model)
+
+    async def get_generation_run_record_by_id(
+        self,
+        session: AsyncSession,
+        *,
+        id: domain.GenerationRunId,
+    ) -> InsightGenerationRunRecord | None:
+        stmt = sa.select(InsightGenerationRunModel).where(
+            InsightGenerationRunModel.id == id
+        )
+        model = await session.scalar(stmt)
+        if model is None:
+            return None
+        return _map_to_generation_run_record(model)
+
+    async def list_generation_runs(
+        self,
+        session: AsyncSession,
+        *,
+        limit: int = 20,
+    ) -> list[InsightGenerationRunRecord]:
+        stmt = (
+            sa.select(InsightGenerationRunModel)
+            .order_by(
+                InsightGenerationRunModel.created_at.desc(),
+                InsightGenerationRunModel.id.desc(),
+            )
+            .limit(limit)
+        )
+        models = (await session.execute(stmt)).scalars().all()
+        return [_map_to_generation_run_record(m) for m in models]
+
+    async def update_generation_run(
+        self,
+        session: AsyncSession,
+        *,
+        run: domain.InsightGenerationRun,
+    ) -> None:
+        values_dict: dict[Any, Any] = {
+            InsightGenerationRunModel.status: run.status,
+            InsightGenerationRunModel.last_processed_student_id: (
+                run.last_processed_student_id
+            ),
+            InsightGenerationRunModel.reports_created_count: run.reports_created_count,
+            InsightGenerationRunModel.nudges_emitted_count: run.nudges_emitted_count,
+            InsightGenerationRunModel.error_message: run.error_message,
+            InsightGenerationRunModel.started_at: run.started_at,
+            InsightGenerationRunModel.completed_at: run.completed_at,
+            InsightGenerationRunModel.updated_at: run.updated_at,
+        }
+        stmt = (
+            sa.update(InsightGenerationRunModel)
+            .where(InsightGenerationRunModel.id == run.id)
+            .values(values_dict)
+        )
+        await session.execute(stmt)
+
+    async def advance_generation_run_progress(
+        self,
+        session: AsyncSession,
+        *,
+        run_id: domain.GenerationRunId,
+        last_processed_student_id: domain.UserId,
+        reports_created_delta: int,
+        nudges_emitted_delta: int,
+        updated_at: datetime,
+    ) -> None:
+        values_dict: dict[Any, Any] = {
+            InsightGenerationRunModel.last_processed_student_id: (
+                last_processed_student_id
+            ),
+            InsightGenerationRunModel.reports_created_count: (
+                InsightGenerationRunModel.reports_created_count
+                + max(0, reports_created_delta)
+            ),
+            InsightGenerationRunModel.nudges_emitted_count: (
+                InsightGenerationRunModel.nudges_emitted_count
+                + max(0, nudges_emitted_delta)
+            ),
+            InsightGenerationRunModel.updated_at: updated_at,
+        }
+        stmt = (
+            sa.update(InsightGenerationRunModel)
+            .where(InsightGenerationRunModel.id == run_id)
+            .values(values_dict)
+        )
+        await session.execute(stmt)
     async def record_receipt(
         self,
         session: AsyncSession,
@@ -465,6 +681,7 @@ class PostgresInsightRepository:
         )
         return domain.InsightReport(
             id=model.id,
+            generation_run_id=model.generation_run_id,
             student_id=model.student_id,
             period_start_date=model.period_start_date,
             period_end_date=model.period_end_date,
@@ -496,6 +713,7 @@ class PostgresInsightRepository:
 
         return InsightReportRecord(
             id=model.id,
+            generation_run_id=model.generation_run_id,
             student_id=model.student_id,
             period_start_date=model.period_start_date,
             period_end_date=model.period_end_date,
@@ -648,6 +866,8 @@ class PostgresInsightRepository:
                 student_id=m.student_id,
                 pattern_type=m.pattern_type,
                 catalog_id=m.catalog_id,
+                catalog_scope=m.catalog_scope,
+                subject_id=m.subject_id,
                 status=m.status,
                 occurrences_count=m.occurrences_count,
                 consecutive_clean_count=m.consecutive_clean_count,
@@ -663,7 +883,7 @@ class PostgresInsightRepository:
         session: AsyncSession,
         *,
         student_id: domain.UserId,
-        catalog_id: domain.CatalogId | None = None,
+        catalog_ids: frozenset[domain.CatalogId] | None = None,
     ) -> domain.StudentHabitLedger:
         stmt = (
             sa.select(StudentPatternModel, sa.Nullable(StudentPrescriptionModel))
@@ -672,7 +892,6 @@ class PostgresInsightRepository:
                 StudentPrescriptionModel,
                 sa.and_(
                     StudentPrescriptionModel.pattern_id == StudentPatternModel.id,
-                    StudentPrescriptionModel.student_id == student_id,
                     sa.or_(
                         StudentPrescriptionModel.compliance_status
                         == domain.ComplianceStatus.PENDING,
@@ -683,8 +902,8 @@ class PostgresInsightRepository:
             )
             .where(StudentPatternModel.student_id == student_id)
         )
-        if catalog_id is not None:
-            stmt = stmt.where(StudentPatternModel.catalog_id == catalog_id)
+        if catalog_ids is not None:
+            stmt = stmt.where(StudentPatternModel.catalog_id.in_(catalog_ids))
 
         result = await session.execute(stmt)
         rows = result.tuples().all()
@@ -732,6 +951,8 @@ class PostgresInsightRepository:
                     StudentPatternModel.student_id: p.student_id,
                     StudentPatternModel.pattern_type: p.pattern_type,
                     StudentPatternModel.catalog_id: p.catalog_id,
+                    StudentPatternModel.catalog_scope: p.catalog_scope,
+                    StudentPatternModel.subject_id: p.subject_id,
                     StudentPatternModel.status: p.status,
                     StudentPatternModel.occurrences_count: p.occurrences_count,
                     StudentPatternModel.consecutive_clean_count: (
@@ -770,7 +991,6 @@ class PostgresInsightRepository:
             presc_rows: list[dict[Any, Any]] = [
                 {
                     StudentPrescriptionModel.id: pr.id,
-                    StudentPrescriptionModel.student_id: pr.student_id,
                     StudentPrescriptionModel.pattern_id: pr.pattern_id,
                     StudentPrescriptionModel.report_id: pr.report_id,
                     StudentPrescriptionModel.prescription_type: pr.prescription_type,
@@ -780,6 +1000,13 @@ class PostgresInsightRepository:
                     ),
                     StudentPrescriptionModel.compliance_status: pr.compliance_status,
                     StudentPrescriptionModel.outcome_status: pr.outcome_status,
+                    StudentPrescriptionModel.activation_status: pr.activation_status,
+                    StudentPrescriptionModel.baseline_error_count: (
+                        pr.baseline_error_count
+                    ),
+                    StudentPrescriptionModel.baseline_error_rate: (
+                        pr.baseline_error_rate
+                    ),
                     StudentPrescriptionModel.prescribed_at: pr.created_at,
                     StudentPrescriptionModel.evaluated_at: pr.evaluated_at,
                 }
@@ -798,6 +1025,9 @@ class PostgresInsightRepository:
                     StudentPrescriptionModel.outcome_status: (
                         presc_insert.excluded.outcome_status
                     ),
+                    StudentPrescriptionModel.activation_status: (
+                        presc_insert.excluded.activation_status
+                    ),
                     StudentPrescriptionModel.evaluated_at: (
                         presc_insert.excluded.evaluated_at
                     ),
@@ -810,11 +1040,11 @@ class PostgresInsightRepository:
         session: AsyncSession,
         *,
         student_id: domain.UserId,
-        catalog_ids: Sequence[domain.CatalogId],
+        catalog_ids: Sequence[domain.CatalogId] | None,
         exam_dates: Sequence[date],
         window_days: int,
     ) -> dict[date, dict[domain.CatalogId, int]]:
-        if not catalog_ids or not exam_dates:
+        if not exam_dates or (catalog_ids is not None and not catalog_ids):
             empty_by_date: dict[date, dict[domain.CatalogId, int]] = {}
             return empty_by_date
 
@@ -832,10 +1062,14 @@ class PostgresInsightRepository:
             ),
         ).where(
             DailyTelemetryModel.student_id == student_id,
-            DailyTelemetryModel.catalog_id.in_(catalog_ids),
             DailyTelemetryModel.date >= min_date,
             DailyTelemetryModel.date <= max_date,
         )
+        if catalog_ids is not None:
+            stmt = stmt.where(DailyTelemetryModel.catalog_id.in_(catalog_ids))
+        else:
+            stmt = stmt.where(DailyTelemetryModel.catalog_id.is_not(None))
+
         rows = (await session.execute(stmt)).tuples().all()
 
         daily_by_cat: dict[domain.CatalogId, dict[date, int]] = {}
@@ -843,13 +1077,17 @@ class PostgresInsightRepository:
             if cat_id is not None:
                 daily_by_cat.setdefault(cat_id, {})[d] = int(mins or 0)
 
+        target_catalogs: Sequence[domain.CatalogId] = (
+            catalog_ids if catalog_ids is not None else tuple(daily_by_cat.keys())
+        )
+
         result: dict[date, dict[domain.CatalogId, int]] = {}
         for ed in unique_exam_dates:
             window_dates = [
                 ed - timedelta(days=offset) for offset in range(window_days + 1)
             ]
             date_map: dict[domain.CatalogId, int] = {}
-            for cat_id in catalog_ids:
+            for cat_id in target_catalogs:
                 cat_daily = daily_by_cat.get(cat_id, {})
                 date_map[cat_id] = sum(cat_daily.get(d, 0) for d in window_dates)
             result[ed] = date_map
@@ -862,7 +1100,6 @@ class PostgresInsightRepository:
         *,
         student_id: domain.UserId,
         period_start_date: date,
-        # TODO - Recieve this from application layer later. because this is a business rule that should be configurable.
         window_days: int = 14,
     ) -> list[CompletedExamRecord]:
         primary_start = period_start_date - timedelta(days=window_days)
@@ -895,6 +1132,10 @@ class PostgresInsightRepository:
             CompletedExamRecord(
                 exam_analysis_id=m.exam_analysis_id,
                 student_id=m.student_id,
+                scheduled_exam_id=m.scheduled_exam_id,
+                provider=m.provider,
+                curriculum_id=m.curriculum_id,
+                exam_season_id=m.exam_season_id,
                 exam_title=m.exam_title,
                 exam_date=m.exam_date,
                 subjects=list(m.subjects or []),
@@ -1707,16 +1948,24 @@ class PostgresInsightRepository:
         *,
         exam_analysis_id: domain.ExamAnalysisId,
         student_id: domain.UserId,
+        scheduled_exam_id: domain.ScheduledExamId,
+        provider: domain.InsightExamProvider,
+        curriculum_id: domain.CurriculumId,
+        exam_season_id: domain.ExamSeasonId,
         exam_title: str,
         exam_date: date,
-        subjects: list[domain.CompletedExamSubjectDict] | None = None,
+        subjects: list[domain.CompletedExamSubjectDict],
     ) -> None:
         values_dict: dict[Any, Any] = {
             CompletedExamProjectionModel.exam_analysis_id: exam_analysis_id,
             CompletedExamProjectionModel.student_id: student_id,
+            CompletedExamProjectionModel.scheduled_exam_id: scheduled_exam_id,
+            CompletedExamProjectionModel.provider: provider,
+            CompletedExamProjectionModel.curriculum_id: curriculum_id,
+            CompletedExamProjectionModel.exam_season_id: exam_season_id,
             CompletedExamProjectionModel.exam_title: exam_title,
             CompletedExamProjectionModel.exam_date: exam_date,
-            CompletedExamProjectionModel.subjects: subjects or [],
+            CompletedExamProjectionModel.subjects: subjects,
         }
         stmt = (
             pg_insert(CompletedExamProjectionModel)
@@ -1724,13 +1973,35 @@ class PostgresInsightRepository:
             .on_conflict_do_update(
                 index_elements=[CompletedExamProjectionModel.exam_analysis_id],
                 set_={
+                    CompletedExamProjectionModel.scheduled_exam_id: scheduled_exam_id,
+                    CompletedExamProjectionModel.provider: provider,
+                    CompletedExamProjectionModel.curriculum_id: curriculum_id,
+                    CompletedExamProjectionModel.exam_season_id: exam_season_id,
                     CompletedExamProjectionModel.exam_title: exam_title,
                     CompletedExamProjectionModel.exam_date: exam_date,
-                    CompletedExamProjectionModel.subjects: subjects or [],
+                    CompletedExamProjectionModel.subjects: subjects,
                 },
             )
         )
         await session.execute(stmt)
+
+    async def get_recent_exam_providers(
+        self,
+        session: AsyncSession,
+        *,
+        student_id: domain.UserId,
+        exam_season_id: domain.ExamSeasonId,
+        start_date: date,
+        end_date: date,
+    ) -> frozenset[domain.InsightExamProvider]:
+        stmt = sa.select(sa.distinct(CompletedExamProjectionModel.provider)).where(
+            CompletedExamProjectionModel.student_id == student_id,
+            CompletedExamProjectionModel.exam_season_id == exam_season_id,
+            CompletedExamProjectionModel.exam_date >= start_date,
+            CompletedExamProjectionModel.exam_date <= end_date,
+        )
+        rows = (await session.execute(stmt)).scalars().all()
+        return frozenset(rows)
 
     async def get_completed_exam_ids_for_students(
         self,
@@ -1790,6 +2061,10 @@ class PostgresInsightRepository:
             CompletedExamRecord(
                 exam_analysis_id=m.exam_analysis_id,
                 student_id=m.student_id,
+                scheduled_exam_id=m.scheduled_exam_id,
+                provider=m.provider,
+                curriculum_id=m.curriculum_id,
+                exam_season_id=m.exam_season_id,
                 exam_title=m.exam_title,
                 exam_date=m.exam_date,
                 subjects=list(m.subjects or []),
@@ -1810,6 +2085,7 @@ class PostgresInsightRepository:
         report_rows: list[dict[Any, Any]] = [
             {
                 InsightReportModel.id: r.id,
+                InsightReportModel.generation_run_id: r.generation_run_id,
                 InsightReportModel.student_id: r.student_id,
                 InsightReportModel.period_start_date: r.period_start_date,
                 InsightReportModel.period_end_date: r.period_end_date,

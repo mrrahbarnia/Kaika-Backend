@@ -28,10 +28,28 @@ class SynthesizedReportPayload(BaseModel):
 
 
 @dataclass(frozen=True, kw_only=True)
-class GenerateBiweeklyReportsBatchCommand:
+class RequestPeriodGenerationCommand:
     period_start_date: date
     period_end_date: date
-    batch_size: int = 50
+    requested_by_user_id: domain.UserId
+    is_platform_admin: bool
+
+
+@dataclass(frozen=True, kw_only=True)
+class InsightGenerationRunView:
+    id: domain.GenerationRunId
+    period_start_date: date
+    period_end_date: date
+    requested_by_user_id: domain.UserId
+    status: domain.GenerationRunStatus
+    last_processed_student_id: domain.UserId | None
+    reports_created_count: int
+    nudges_emitted_count: int
+    error_message: str | None
+    started_at: datetime | None
+    completed_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -56,6 +74,10 @@ class PreparedReportSignals:
     existing_pattern_ids: dict[
         tuple[domain.PatternType, domain.CatalogId], domain.PatternTrackerId
     ]
+    backlogged_section_signals: list[domain.BackloggedSectionSignal] = field(
+        default_factory=list[domain.BackloggedSectionSignal]
+    )
+    woken_prescription_ids: tuple[domain.PrescriptionId, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -114,6 +136,8 @@ class StudentPatternSummaryView:
     id: domain.PatternTrackerId
     pattern_type: domain.PatternType
     catalog_id: domain.CatalogId
+    catalog_scope: domain.CatalogScope
+    subject_id: domain.CatalogId
     status: domain.PatternStatus
     occurrences_count: int
     consecutive_clean_count: int

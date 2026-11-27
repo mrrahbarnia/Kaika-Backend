@@ -123,6 +123,10 @@ def test_ebbinghaus_decay_severe_deficit_claim_lifecycle(
                     session,
                     exam_analysis_id=exam_id_1,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون ماز ۵ مهر",
                     exam_date=date(2026, 10, 5),
                     subjects=[
@@ -134,6 +138,8 @@ def test_ebbinghaus_decay_severe_deficit_claim_lifecycle(
                             "wrong_count": 7,
                             "unanswered_count": 3,
                             "reasons_count": {"FORGOTTEN": 4},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -143,6 +149,10 @@ def test_ebbinghaus_decay_severe_deficit_claim_lifecycle(
                     session,
                     exam_analysis_id=exam_id_2,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.GHALAMCHI,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون قلم‌چی ۱۹ مهر",
                     exam_date=date(2026, 10, 12),
                     subjects=[
@@ -154,6 +164,8 @@ def test_ebbinghaus_decay_severe_deficit_claim_lifecycle(
                             "wrong_count": 6,
                             "unanswered_count": 2,
                             "reasons_count": {"FORGOTTEN": 3},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -358,6 +370,10 @@ def test_ebbinghaus_decay_premature_review_temporal_decay(
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون جامع سنجش",
                     exam_date=date(2026, 10, 10),
                     subjects=[
@@ -369,6 +385,8 @@ def test_ebbinghaus_decay_premature_review_temporal_decay(
                             "wrong_count": 5,
                             "unanswered_count": 3,
                             "reasons_count": {"FORGOTTEN": 3},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -533,6 +551,10 @@ def test_ebbinghaus_decay_passive_review_competence_illusion(
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.GHALAMCHI,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون جامع قلم‌چی",
                     exam_date=date(2026, 10, 10),
                     subjects=[
@@ -544,6 +566,8 @@ def test_ebbinghaus_decay_passive_review_competence_illusion(
                             "wrong_count": 6,
                             "unanswered_count": 3,
                             "reasons_count": {"FORGOTTEN": 3},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -712,6 +736,10 @@ def test_ebbinghaus_decay_discipline_specific_action_texts(
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون آزمایشی سنجش",
                     exam_date=date(2026, 10, 8),
                     subjects=[
@@ -723,6 +751,8 @@ def test_ebbinghaus_decay_discipline_specific_action_texts(
                             "wrong_count": 7,
                             "unanswered_count": 3,
                             "reasons_count": {"FORGOTTEN": 3},
+                            "tested_section_ids": [],
+                            "sections": [],
                         },
                         {
                             "subject_id": str(biology_catalog_id),
@@ -732,6 +762,8 @@ def test_ebbinghaus_decay_discipline_specific_action_texts(
                             "wrong_count": 6,
                             "unanswered_count": 3,
                             "reasons_count": {"FORGOTTEN": 3},
+                            "tested_section_ids": [],
+                            "sections": [],
                         },
                     ],
                 )
@@ -866,6 +898,10 @@ def test_ebbinghaus_decay_multi_exam_timeline_independent_windows(
                     session,
                     exam_analysis_id=exam_id_1,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون مرحله اول",
                     exam_date=date(2026, 10, 6),
                     subjects=[
@@ -877,6 +913,8 @@ def test_ebbinghaus_decay_multi_exam_timeline_independent_windows(
                             "wrong_count": 6,
                             "unanswered_count": 4,
                             "reasons_count": {"FORGOTTEN": 3},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -886,6 +924,10 @@ def test_ebbinghaus_decay_multi_exam_timeline_independent_windows(
                     session,
                     exam_analysis_id=exam_id_2,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.GHALAMCHI,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون مرحله دوم",
                     exam_date=date(2026, 10, 13),
                     subjects=[
@@ -897,6 +939,8 @@ def test_ebbinghaus_decay_multi_exam_timeline_independent_windows(
                             "wrong_count": 4,
                             "unanswered_count": 2,
                             "reasons_count": {"SOLVING_OR_CALCULATION_ERROR": 2},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -1023,6 +1067,10 @@ def test_ebbinghaus_decay_two_week_variance_handling(
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون نهایی دوره",
                     exam_date=date(2026, 10, 14),
                     subjects=[
@@ -1034,6 +1082,8 @@ def test_ebbinghaus_decay_two_week_variance_handling(
                             "wrong_count": 7,
                             "unanswered_count": 3,
                             "reasons_count": {"FORGOTTEN": 4},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -1136,6 +1186,10 @@ def test_ebbinghaus_decay_minimum_threshold_non_trigger(
                     session,
                     exam_analysis_id=exam_id,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون جامع سنجش",
                     exam_date=date(2026, 10, 8),
                     subjects=[
@@ -1151,6 +1205,8 @@ def test_ebbinghaus_decay_minimum_threshold_non_trigger(
                                 "QUESTION_READING_OR_COMPREHENSION_ERROR": 5,
                                 "SOLVING_OR_CALCULATION_ERROR": 4,
                             },
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -1244,6 +1300,10 @@ def test_regressing_bottleneck_beats_improving_bottleneck_in_curation(
                     session,
                     exam_analysis_id=exam_id_1,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون مرحله اول",
                     exam_date=date(2026, 10, 6),
                     subjects=[
@@ -1255,6 +1315,8 @@ def test_regressing_bottleneck_beats_improving_bottleneck_in_curation(
                             "wrong_count": 9,
                             "unanswered_count": 3,
                             "reasons_count": {"FORGOTTEN": 5},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -1265,6 +1327,10 @@ def test_regressing_bottleneck_beats_improving_bottleneck_in_curation(
                     session,
                     exam_analysis_id=exam_id_2,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.GHALAMCHI,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون مرحله دوم",
                     exam_date=date(2026, 10, 13),
                     subjects=[
@@ -1276,6 +1342,8 @@ def test_regressing_bottleneck_beats_improving_bottleneck_in_curation(
                             "wrong_count": 7,
                             "unanswered_count": 3,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 4},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )

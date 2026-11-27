@@ -105,8 +105,9 @@ Outbox rows in the same transaction.
 ## Public Application Contract
 
 Learning Directory exposes an application-owned `CatalogItemLookup` that reports
-active catalog IDs and details in bulk. Approved consumers translate UUIDs into
-their own domain identifiers, persist no cross-context foreign keys, and never
+active catalog IDs and details in bulk (`CatalogItemDetails`, including each node's
+non-null root `subject_id` and `subject_name`). Approved consumers translate UUIDs
+into their own domain identifiers, persist no cross-context foreign keys, and never
 import directory domain objects, repositories, or ORM mappings.
 
 It also exposes an application-owned `CurriculumLookup` for explicitly approved,
