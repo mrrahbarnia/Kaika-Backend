@@ -349,6 +349,7 @@ def rollup_telemetry_to_subjects(
     for h in habits:
         if h.catalog_id is None:
             continue
+
         target_subject_id = section_to_subject.get(h.catalog_id, h.catalog_id)
         entry = habit_accum.get(target_subject_id)
         if entry is None:
@@ -774,9 +775,7 @@ def evaluate_pattern_timeline(
     )
 
     catalog_scope = chronological_snaps[0].catalog_scope
-    subject_id = (
-        chronological_snaps[0].subject_id or chronological_snaps[0].catalog_id
-    )
+    subject_id = chronological_snaps[0].subject_id or chronological_snaps[0].catalog_id
     total_still_not_understood = sum(
         s.still_not_understood_count for s in chronological_snaps
     )
@@ -1458,9 +1457,7 @@ def select_active_and_backlogged_sections(
 
     for sig in curated_section_signals:
         subject_id = sig.subject_id or sig.catalog_id
-        if sig.catalog_id in suppressed_catalogs or (
-            subject_id in suppressed_catalogs
-        ):
+        if sig.catalog_id in suppressed_catalogs or (subject_id in suppressed_catalogs):
             continue
 
         current_detected_section_ids.add(sig.catalog_id)

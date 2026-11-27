@@ -50,6 +50,16 @@ class CatalogScope(StrEnum):
 
 
 class PrescriptionActivationStatus(StrEnum):
+    """
+    Activation lifecycle state of a student prescription.
+
+    - ACTIVE: Surfaced as an active prescription card in the current report.
+    - DORMANT_BACKLOG: Parked unworked SECTION weakness (non-repeating or past Top-2 cap);
+      never expired at cycle close and wakes up to ACTIVE when the section enters an upcoming exam.
+    - AWAITING_RETEST: SECTION prescription the student already worked on (COMPLIED or >0 mins);
+      does not wake up as a reminder card, held solely to grade clinical outcome on the next retest.
+    """
+
     ACTIVE = auto()
     DORMANT_BACKLOG = auto()
     AWAITING_RETEST = auto()
