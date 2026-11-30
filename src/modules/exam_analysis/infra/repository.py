@@ -2017,7 +2017,65 @@ class ExamAnalysisRepo:
 
 
 class PostgresScheduledExamScheduleLookup:
-    """Narrow read-only lookup exposing upcoming ScheduledExam syllabi to approved consumers."""
+    """Narrow read-only lookup exposing ScheduledExam schedule metadata to approved consumers."""
+
+    async def get_recent_scheduled_exam_ids_per_provider(
+        self,
+        session: AsyncSession,
+        *,
+        curriculum_id: UUID,
+        exam_season_id: UUID,
+        up_to_date: date,
+        limit_per_provider: int,
+    ) -> dict[str, frozenset[UUID]]:
+        if limit_per_provider <= 0:
+            empty_map: dict[str, frozenset[UUID]] = {}
+            return empty_map
+
+        ranked_subquery = (
+            sa.select(
+                ScheduledExamModel.provider.label("provider"),
+                ScheduledExamModel.id.label("scheduled_exam_id"),
+                sa.func.row_number()
+                .over(
+                    partition_by=ScheduledExamModel.provider,
+                    order_by=(
+                        ScheduledExamModel.exam_date.desc(),
+                        ScheduledExamModel.id.desc(),
+                    ),
+                )
+                .label("rn"),
+            )
+            .where(
+                ScheduledExamModel.curriculum_id == domain.CurriculumId(curriculum_id),
+                ScheduledExamModel.exam_season_id
+                == domain.ExamSeasonId(exam_season_id),
+                ScheduledExamModel.exam_date <= up_to_date,
+            )
+            .subquery()
+        )
+        stmt = sa.select(
+            ranked_subquery.c.provider,
+            ranked_subquery.c.scheduled_exam_id,
+        ).where(ranked_subquery.c.rn <= limit_per_provider)
+        rows = (await session.execute(stmt)).tuples().all()
+
+        ids_by_provider: dict[str, set[UUID]] = {}
+        for provider, scheduled_exam_id in rows:
+            provider_key = (
+                provider.value
+                if isinstance(provider, domain.ExamProvider)
+                else str(provider)
+            )
+            ids_by_provider.setdefault(provider_key, set()).add(
+                UUID(str(scheduled_exam_id))
+            )
+
+        result: dict[str, frozenset[UUID]] = {
+            provider_key: frozenset(exam_ids)
+            for provider_key, exam_ids in ids_by_provider.items()
+        }
+        return result
 
     async def get_next_scheduled_exams(
         self,

@@ -351,11 +351,10 @@ def rollup_telemetry_to_subjects(
             continue
 
         target_subject_id = section_to_subject.get(h.catalog_id, h.catalog_id)
-        entry = habit_accum.get(target_subject_id)
-        if entry is None:
+        if target_subject_id not in habit_accum:
             daily_rev: dict[dt.date, int] = {}
             daily_stu: dict[dt.date, int] = {}
-            entry = {
+            new_entry: _RolledUpHabitAccumulatorDict = {
                 "planned_minutes": 0,
                 "actual_minutes": 0,
                 "unplanned_minutes": 0,
@@ -372,8 +371,9 @@ def rollup_telemetry_to_subjects(
                 "daily_review_minutes": daily_rev,
                 "daily_study_minutes": daily_stu,
             }
-            habit_accum[target_subject_id] = entry
+            habit_accum[target_subject_id] = new_entry
 
+        entry: _RolledUpHabitAccumulatorDict = habit_accum[target_subject_id]
         entry["planned_minutes"] += h.planned_minutes
         entry["actual_minutes"] += h.actual_minutes
         entry["unplanned_minutes"] += h.unplanned_minutes
@@ -387,14 +387,12 @@ def rollup_telemetry_to_subjects(
         entry["review_question_minutes"] += h.review_question_minutes
         entry["question_blocks_executed_count"] += h.question_blocks_executed_count
         entry["pre_exam_review_minutes"] += h.pre_exam_review_minutes
+        daily_review_minutes: dict[dt.date, int] = entry["daily_review_minutes"]
         for d, mins in h.daily_review_minutes.items():
-            entry["daily_review_minutes"][d] = (
-                entry["daily_review_minutes"].get(d, 0) + mins
-            )
+            daily_review_minutes[d] = daily_review_minutes.get(d, 0) + mins
+        daily_study_minutes: dict[dt.date, int] = entry["daily_study_minutes"]
         for d, mins in h.daily_study_minutes.items():
-            entry["daily_study_minutes"][d] = (
-                entry["daily_study_minutes"].get(d, 0) + mins
-            )
+            daily_study_minutes[d] = daily_study_minutes.get(d, 0) + mins
 
     subject_habits: list[types.HabitTelemetrySnapshot] = [
         types.HabitTelemetrySnapshot(
@@ -421,9 +419,8 @@ def rollup_telemetry_to_subjects(
     summary_accum: dict[types.CatalogId, _RolledUpQuestionSummaryAccumulatorDict] = {}
     for cat_id, qs in question_summaries.items():
         target_subject_id = section_to_subject.get(cat_id, cat_id)
-        q_entry = summary_accum.get(target_subject_id)
-        if q_entry is None:
-            q_entry = {
+        if target_subject_id not in summary_accum:
+            new_q_entry: _RolledUpQuestionSummaryAccumulatorDict = {
                 "total_executed_blocks": 0,
                 "reported_blocks_count": 0,
                 "educational_attempted": 0,
@@ -434,7 +431,11 @@ def rollup_telemetry_to_subjects(
                 "total_attempted": 0,
                 "total_correct": 0,
             }
-            summary_accum[target_subject_id] = q_entry
+            summary_accum[target_subject_id] = new_q_entry
+
+        q_entry: _RolledUpQuestionSummaryAccumulatorDict = summary_accum[
+            target_subject_id
+        ]
 
         q_entry["total_executed_blocks"] += qs.total_executed_blocks
         q_entry["reported_blocks_count"] += qs.reported_blocks_count
@@ -624,7 +625,7 @@ def hydrate_section_snapshots(
 
 def calculate_representative_weekly_study_volume(
     daily_study_minutes: Mapping[dt.date, int],
-    total_study_minutes: int = 0,
+    total_study_minutes: int,
 ) -> tuple[int, bool, str | None]:
     """
     Calculates representative weekly study volume across the 14-day cycle.
@@ -1717,6 +1718,7 @@ def extract_section_baseline_metrics(
     return error_count, error_rate
 
 
+# TODO - I have to check these optional parameters later again.
 def build_hierarchical_course_groups(
     *,
     sections: Sequence[types.InsightReportSection],
@@ -1733,9 +1735,8 @@ def build_hierarchical_course_groups(
     sections_by_course: dict[types.CatalogId, list[types.InsightReportSection]] = {}
 
     for sec in sections:
-        if sec.subject_id is not None:
-            parent_id = sec.subject_id
-        elif catalog_to_parent_course is not None:
+        parent_id = sec.subject_id
+        if catalog_to_parent_course is not None:
             parent_id = catalog_to_parent_course.get(sec.catalog_id, sec.catalog_id)
         else:
             parent_id = sec.catalog_id
@@ -2036,6 +2037,7 @@ def evaluate_period_clinical_outcomes(
                     exam_tested_sections.add(types.CatalogId(UUID(str(raw_sid))))
                 except (ValueError, TypeError):
                     pass
+
             for sec in s["sections"]:
                 try:
                     exam_tested_sections.add(
@@ -2069,6 +2071,7 @@ def evaluate_period_clinical_outcomes(
         ):
             curr_err_count = current["poor_time_count"]
             curr_err_rate = current["poor_time_rate"]
+        # TODO: This part related to ebbinghaus decay, Later when we add other patterns we have to fix this part to be more generic.
         else:
             curr_err_count = current["forgotten_count"]
             curr_err_rate = current["forgotten_rate"]

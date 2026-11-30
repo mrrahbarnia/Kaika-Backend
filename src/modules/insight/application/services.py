@@ -15,6 +15,7 @@ from src.modules.learning_directory.application import (
     CatalogItemLookup,
     CurriculumLookup,
 )
+from src.shared.const import DBLock
 
 from .. import domain
 from ..infra import PostgresInsightRepository
@@ -144,7 +145,8 @@ class InsightSchedulerService:
         run_id: domain.GenerationRunId,
         batch_size: int = 50,
     ) -> int:
-        """Executes or resumes an admin-triggered Insight generation run chunk by chunk.
+        """
+        Executes or resumes an admin-triggered Insight generation run chunk by chunk.
 
         Commits each chunk's InsightReports, Segment 2 nudges, and `last_processed_student_id`
         cursor in one short atomic transaction so mid-batch worker crashes resume cleanly
@@ -273,6 +275,7 @@ class InsightSchedulerService:
                 )
                 if final_run is None:
                     return 0
+
                 final_run.mark_completed(self._clock())
                 await self._repo.update_generation_run(session, run=final_run)
                 return final_run.reports_created_count
@@ -288,6 +291,7 @@ class InsightSchedulerService:
                         at=self._clock(),
                     )
                     await self._repo.update_generation_run(fail_session, run=failed_run)
+
             raise
 
     async def auto_release_expired_reports(
@@ -353,9 +357,9 @@ class InsightWorkerService:
     async def process_synthesis_batch(
         self,
         *,
-        batch_size: int = 6,
-        lease_seconds: float = 240.0,
-        max_concurrency: int = 3,
+        batch_size: int,
+        lease_seconds: float,
+        max_concurrency: int,
     ) -> int:
         now = self._clock()
         stale_before = now - timedelta(seconds=lease_seconds)
@@ -367,6 +371,7 @@ class InsightWorkerService:
                 batch_size=batch_size,
                 now=now,
                 stale_before=stale_before,
+                db_lock=DBLock(is_active=True, timeout_second=2, skip_locked=True),
             )
 
         if not claimed_ids:
@@ -382,6 +387,7 @@ class InsightWorkerService:
                         models.SynthesizeReportNarrativeCommand(report_id=report_id)
                     )
                     return True
+
                 except Exception:
                     logger.exception(
                         "Report narrative synthesis failed",
@@ -447,6 +453,7 @@ class InsightWorkerService:
                         subj_uuid = UUID(str(s["subject_id"]))
                     except (ValueError, TypeError):
                         continue
+
                     subj_id = domain.CatalogId(subj_uuid)
                     relevant_catalog_ids.add(subj_uuid)
                     section_to_subject[subj_id] = subj_id
@@ -456,6 +463,7 @@ class InsightWorkerService:
                             sec_uuid = UUID(str(raw_sid))
                         except (ValueError, TypeError):
                             continue
+
                         sec_id = domain.CatalogId(sec_uuid)
                         relevant_catalog_ids.add(sec_uuid)
                         tested_section_ids_set.add(sec_id)
@@ -466,6 +474,7 @@ class InsightWorkerService:
                             sec_uuid = UUID(str(sec["section_id"]))
                         except (ValueError, TypeError):
                             continue
+
                         sec_id = domain.CatalogId(sec_uuid)
                         relevant_catalog_ids.add(sec_uuid)
                         tested_section_ids_set.add(sec_id)
@@ -486,6 +495,7 @@ class InsightWorkerService:
                 and p.compliance_status is domain.ComplianceStatus.PENDING
                 for p in ledger.prescriptions
             )
+
             exam_dates = tuple(e.exam_date for e in exam_records)
             raw_anchor_review_by_date: dict[date, dict[domain.CatalogId, int]] = {}
             if has_pending_anchor and exam_dates:
@@ -493,7 +503,6 @@ class InsightWorkerService:
                     await self._repo.get_pre_exam_review_minutes_by_date_map(
                         session,
                         student_id=report.student_id,
-                        catalog_ids=None,
                         exam_dates=exam_dates,
                         window_days=domain.PRE_EXAM_REVIEW_WINDOW_DAYS,
                     )
@@ -511,15 +520,45 @@ class InsightWorkerService:
                     exam_records,
                     key=lambda e: (e.exam_date, str(e.exam_analysis_id)),
                 )
-                recent_providers = await self._repo.get_recent_exam_providers(
-                    session,
-                    student_id=report.student_id,
-                    exam_season_id=latest_exam.exam_season_id,
-                    start_date=report.period_start_date - timedelta(days=30),
-                    end_date=report.period_end_date,
-                )
-                active_providers = recent_providers | frozenset(
+                # TODO: exam_records are only exams which the student passed for this specefic report which we are working on, Maybe admin users trigger generating reports just after 4 days and student only have one exam in that period, But typically the student attends on both maze and ghalamchi.
+                current_providers: frozenset[domain.InsightExamProvider] = frozenset(
                     e.provider for e in exam_records
+                )
+                current_provider_values: frozenset[str] = frozenset(
+                    provider.value for provider in current_providers
+                )
+                # Fetch each provider's last N scheduled exams (by count, not days) to
+                # keep active providers across short periods or schedule breaks, while
+                # dropping a provider once the student misses N consecutive exams.
+                recent_scheduled_by_provider = await self._schedule_lookup.get_recent_scheduled_exam_ids_per_provider(
+                    session,
+                    curriculum_id=UUID(str(latest_exam.curriculum_id)),
+                    exam_season_id=UUID(str(latest_exam.exam_season_id)),
+                    up_to_date=report.period_end_date,
+                    limit_per_provider=domain.ACTIVE_PROVIDER_RECENT_EXAMS_LOOKBACK,
+                )
+                # Only check recent exams of providers not already in this report;
+                # empty when all providers are already known, skipping the DB query.
+                candidate_scheduled_exam_ids: frozenset[domain.ScheduledExamId] = (
+                    frozenset(
+                        domain.ScheduledExamId(sched_id)
+                        for provider_value, sched_ids in recent_scheduled_by_provider.items()
+                        if provider_value not in current_provider_values
+                        for sched_id in sched_ids
+                    )
+                )
+                recent_providers: frozenset[domain.InsightExamProvider] = frozenset()
+                if candidate_scheduled_exam_ids:
+                    recent_providers = (
+                        await self._repo.get_completed_providers_for_scheduled_exams(
+                            session,
+                            student_id=report.student_id,
+                            exam_season_id=latest_exam.exam_season_id,
+                            scheduled_exam_ids=candidate_scheduled_exam_ids,
+                        )
+                    )
+                active_providers: frozenset[domain.InsightExamProvider] = (
+                    current_providers | recent_providers
                 )
                 upcoming_syllabi = await self._schedule_lookup.get_next_scheduled_exams(
                     session,

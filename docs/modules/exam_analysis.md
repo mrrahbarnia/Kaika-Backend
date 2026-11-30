@@ -148,6 +148,7 @@ Completed analyses maintain a lean denormalized read projection joined by PK wit
   - `ExamAnalysisReadByCounselor(exam_analysis_id=...)`: Defined for first counselor report read notifications.
 - Public Application Contract (`ScheduledExamScheduleLookup`):
   - Exam Analysis exposes an explicitly approved narrow read-only `ScheduledExamScheduleLookup` Protocol (implemented by `PostgresScheduledExamScheduleLookup`) returning `UpcomingScheduledExamSyllabus` records using stdlib/UUID primitives only (`scheduled_exam_id`, `provider`, `curriculum_id`, `exam_season_id`, `exam_date`, `title`, `subject_sections`).
+  - `get_recent_scheduled_exam_ids_per_provider(session, *, curriculum_id, exam_season_id, up_to_date, limit_per_provider)` returns up to `limit_per_provider` most recent scheduled exam IDs per provider with `exam_date <= up_to_date` (ranked by `exam_date DESC, id DESC`) so `insight` can infer active providers by missed scheduled exams rather than calendar days.
   - `get_next_scheduled_exams(session, *, curriculum_id, exam_season_id, providers, after_date)` returns at most one next upcoming `ScheduledExam` per requested provider (`DISTINCT ON (provider)` ordered by `exam_date ASC`) so `insight` can determine repeating sections and trigger proactive backlog wake-ups without reading `exam_analysis` tables directly.
 - Exam Analysis is explicitly approved to call:
   - Identity's `StudentCurriculumLookup` (to resolve the student's active curriculum when listing available scheduled exams, reading scheduled exam details, and creating a draft).

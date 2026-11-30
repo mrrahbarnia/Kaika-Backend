@@ -852,3 +852,389 @@ def test_dual_track_maze_ghalamchi_divergence_shared_credit_and_backlog_wakeup(
             await engine.dispose()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.e2e
+def test_active_provider_inference_survives_long_break_and_drops_after_two_missed_exams(
+    insight_containers: ContainerEndpoints,
+) -> None:
+    """Verifies schedule-aware active provider inference (K=2 scheduled exams per provider).
+
+    1. 45-day provider break survival: Ghalamchi pauses 45 days (Oct 1 -> Nov 16) while
+       student takes Maze on Nov 12; Ghalamchi stays active and its Nov 16 syllabus keeps
+       MATH_SEC_1 ACTIVE.
+    2. 1 missed exam tolerance: Student skips Ghalamchi Nov 16 exam; in Cycle 2 (Nov 28),
+       1 of the last 2 Ghalamchi exams was completed, so Ghalamchi stays active and its
+       Dec 2 syllabus keeps MATH_SEC_2 ACTIVE.
+    3. Drop after 2 consecutive missed exams: Student skips Ghalamchi Dec 2 exam too; in
+       Cycle 3 (Dec 12), 0 of the last 2 Ghalamchi exams were completed, so Ghalamchi is
+       dropped and MATH_SEC_3 (only in Ghalamchi Dec 18) parks in DORMANT_BACKLOG.
+    """
+    configure_environment(insight_containers)
+
+    async def scenario() -> None:
+        engine, session_maker = create_session_maker()
+        redis_client = Redis(
+            host=insight_containers.redis_host,
+            port=insight_containers.redis_port,
+        )
+        try:
+            await ensure_directory_seeded(session_maker)
+            curriculum_id, math_subject_id, _ = get_official_curriculum_and_subjects()
+
+            t_c1 = datetime(2032, 11, 14, 18, 0, tzinfo=UTC)
+            t_c2 = datetime(2032, 11, 28, 18, 0, tzinfo=UTC)
+            t_c3 = datetime(2032, 12, 12, 18, 0, tzinfo=UTC)
+
+            student_id = domain.UserId(uuid4())
+            season_id = exam_domain.ExamSeasonId(uuid4())
+
+            sched_g0 = exam_domain.ScheduledExamId(uuid4())
+            sched_g1 = exam_domain.ScheduledExamId(uuid4())
+            sched_g2 = exam_domain.ScheduledExamId(uuid4())
+            sched_g3 = exam_domain.ScheduledExamId(uuid4())
+
+            sched_m1 = exam_domain.ScheduledExamId(uuid4())
+            sched_m2 = exam_domain.ScheduledExamId(uuid4())
+            sched_m3 = exam_domain.ScheduledExamId(uuid4())
+            sched_m4 = exam_domain.ScheduledExamId(uuid4())
+
+            async with session_maker.begin() as session:
+                await seed_student_account_and_profile(
+                    session,
+                    student_id=student_id,
+                    curriculum_id=curriculum_id,
+                    first_name="سارا",
+                    last_name="کاظمی",
+                    phone_number=f"+98912{uuid4().int % 10000000:07d}",
+                    at=t_c1,
+                )
+
+                season_values: dict[Any, Any] = {
+                    ExamSeasonModel.id: season_id,
+                    ExamSeasonModel.kind: exam_domain.ExamSeasonKind.ACADEMIC_YEAR,
+                    ExamSeasonModel.jalali_year: 1449,
+                    ExamSeasonModel.is_active: False,
+                    ExamSeasonModel.created_at: t_c1,
+                    ExamSeasonModel.updated_at: t_c1,
+                }
+                await session.execute(sa.insert(ExamSeasonModel).values(season_values))
+
+                # Ghalamchi schedule with a 46-day break (Oct 1 -> Nov 16)
+                ghalamchi_schedule: tuple[
+                    tuple[
+                        exam_domain.ScheduledExamId,
+                        date,
+                        tuple[domain.CatalogId, ...],
+                    ],
+                    ...,
+                ] = (
+                    (sched_g0, date(2032, 10, 1), (MATH_SEC_4,)),
+                    (sched_g1, date(2032, 11, 16), (MATH_SEC_1,)),
+                    (sched_g2, date(2032, 12, 2), (MATH_SEC_2,)),
+                    (sched_g3, date(2032, 12, 18), (MATH_SEC_3,)),
+                )
+                for sched_id, exam_dt, sec_ids in ghalamchi_schedule:
+                    await _seed_scheduled_exam(
+                        session,
+                        scheduled_exam_id=sched_id,
+                        provider=exam_domain.ExamProvider.GHALAMCHI,
+                        curriculum_id=UUID(str(curriculum_id)),
+                        exam_season_id=season_id,
+                        exam_date=exam_dt,
+                        subject_id=math_subject_id,
+                        total_questions=20,
+                        section_ids=sec_ids,
+                        at=t_c1,
+                    )
+
+                # Maze schedule (each next Maze exam intentionally omits the previous
+                # cycle's weak section so only Ghalamchi's syllabus can mark it repeating)
+                maze_schedule: tuple[
+                    tuple[
+                        exam_domain.ScheduledExamId,
+                        date,
+                        tuple[domain.CatalogId, ...],
+                    ],
+                    ...,
+                ] = (
+                    (sched_m1, date(2032, 11, 12), (MATH_SEC_1, MATH_SEC_4)),
+                    (sched_m2, date(2032, 11, 26), (MATH_SEC_2, MATH_SEC_4)),
+                    (sched_m3, date(2032, 12, 10), (MATH_SEC_3, MATH_SEC_4)),
+                    (sched_m4, date(2032, 12, 24), (MATH_SEC_4,)),
+                )
+                for sched_id, exam_dt, sec_ids in maze_schedule:
+                    await _seed_scheduled_exam(
+                        session,
+                        scheduled_exam_id=sched_id,
+                        provider=exam_domain.ExamProvider.MAZE,
+                        curriculum_id=UUID(str(curriculum_id)),
+                        exam_season_id=season_id,
+                        exam_date=exam_dt,
+                        subject_id=math_subject_id,
+                        total_questions=20,
+                        section_ids=sec_ids,
+                        at=t_c1,
+                    )
+
+                # Verify PostgresScheduledExamScheduleLookup.get_recent_scheduled_exam_ids_per_provider directly
+                schedule_lookup = PostgresScheduledExamScheduleLookup()
+                recent_at_c1 = (
+                    await schedule_lookup.get_recent_scheduled_exam_ids_per_provider(
+                        session,
+                        curriculum_id=UUID(str(curriculum_id)),
+                        exam_season_id=UUID(str(season_id)),
+                        up_to_date=date(2032, 11, 14),
+                        limit_per_provider=domain.ACTIVE_PROVIDER_RECENT_EXAMS_LOOKBACK,
+                    )
+                )
+                assert recent_at_c1["ghalamchi"] == frozenset({UUID(str(sched_g0))})
+                assert recent_at_c1["maze"] == frozenset({UUID(str(sched_m1))})
+
+                recent_at_c2 = (
+                    await schedule_lookup.get_recent_scheduled_exam_ids_per_provider(
+                        session,
+                        curriculum_id=UUID(str(curriculum_id)),
+                        exam_season_id=UUID(str(season_id)),
+                        up_to_date=date(2032, 11, 28),
+                        limit_per_provider=domain.ACTIVE_PROVIDER_RECENT_EXAMS_LOOKBACK,
+                    )
+                )
+                assert recent_at_c2["ghalamchi"] == frozenset(
+                    {UUID(str(sched_g0)), UUID(str(sched_g1))}
+                )
+
+                recent_at_c3 = (
+                    await schedule_lookup.get_recent_scheduled_exam_ids_per_provider(
+                        session,
+                        curriculum_id=UUID(str(curriculum_id)),
+                        exam_season_id=UUID(str(season_id)),
+                        up_to_date=date(2032, 12, 12),
+                        limit_per_provider=domain.ACTIVE_PROVIDER_RECENT_EXAMS_LOOKBACK,
+                    )
+                )
+                assert recent_at_c3["ghalamchi"] == frozenset(
+                    {UUID(str(sched_g1)), UUID(str(sched_g2))}
+                )
+
+            handler_ctx = EventHandlerContext(
+                session_maker=session_maker, redis_client=redis_client
+            )
+            repo = PostgresInsightRepository()
+
+            # Pre-break Ghalamchi exam (Oct 1, 2032) completed by student
+            empty_reasons: dict[exam_domain.QuestionReason, int] = {}
+            await event_handlers.handle_exam_analysis_completed(
+                exam_domain.ExamAnalysisCompleted(
+                    exam_analysis_id=exam_domain.ExamAnalysisId(uuid4()),
+                    student_id=exam_domain.UserId(UUID(str(student_id))),
+                    scheduled_exam_id=sched_g0,
+                    provider=exam_domain.ExamProvider.GHALAMCHI,
+                    curriculum_id=exam_domain.CurriculumId(UUID(str(curriculum_id))),
+                    exam_season_id=season_id,
+                    exam_title=exam_domain.format_exam_title(
+                        exam_domain.ExamProvider.GHALAMCHI, date(2032, 10, 1)
+                    ),
+                    exam_date=date(2032, 10, 1),
+                    subjects=(
+                        exam_domain.ExamSubjectScorePayload(
+                            subject_id=exam_domain.SubjectId(
+                                UUID(str(math_subject_id))
+                            ),
+                            score_percentage=70.0,
+                            total_questions=20,
+                            correct_count=14,
+                            wrong_count=0,
+                            unanswered_count=6,
+                            reasons_count=empty_reasons,
+                            tested_section_ids=(
+                                exam_domain.SectionId(UUID(str(MATH_SEC_4))),
+                            ),
+                            sections=(),
+                        ),
+                    ),
+                ),
+                handler_ctx,
+            )
+
+            async def _complete_maze_exam_with_section_error(
+                *,
+                scheduled_exam_id: exam_domain.ScheduledExamId,
+                exam_date: date,
+                weak_section_id: domain.CatalogId,
+            ) -> domain.ExamAnalysisId:
+                exam_id = exam_domain.ExamAnalysisId(uuid4())
+                subj_reasons: dict[exam_domain.QuestionReason, int] = {
+                    exam_domain.QuestionReason.POOR_TIME_MANAGEMENT: 3,
+                }
+                sec_reasons: dict[exam_domain.QuestionReason, int] = {
+                    exam_domain.QuestionReason.POOR_TIME_MANAGEMENT: 3,
+                }
+                sec_understanding: dict[exam_domain.SolutionUnderstanding, int] = {
+                    exam_domain.SolutionUnderstanding.SELF_UNDERSTOOD: 3,
+                }
+                await event_handlers.handle_exam_analysis_completed(
+                    exam_domain.ExamAnalysisCompleted(
+                        exam_analysis_id=exam_id,
+                        student_id=exam_domain.UserId(UUID(str(student_id))),
+                        scheduled_exam_id=scheduled_exam_id,
+                        provider=exam_domain.ExamProvider.MAZE,
+                        curriculum_id=exam_domain.CurriculumId(
+                            UUID(str(curriculum_id))
+                        ),
+                        exam_season_id=season_id,
+                        exam_title=exam_domain.format_exam_title(
+                            exam_domain.ExamProvider.MAZE, exam_date
+                        ),
+                        exam_date=exam_date,
+                        subjects=(
+                            exam_domain.ExamSubjectScorePayload(
+                                subject_id=exam_domain.SubjectId(
+                                    UUID(str(math_subject_id))
+                                ),
+                                score_percentage=55.0,
+                                total_questions=20,
+                                correct_count=12,
+                                wrong_count=3,
+                                unanswered_count=5,
+                                reasons_count=subj_reasons,
+                                tested_section_ids=(
+                                    exam_domain.SectionId(UUID(str(weak_section_id))),
+                                    exam_domain.SectionId(UUID(str(MATH_SEC_4))),
+                                ),
+                                sections=(
+                                    exam_domain.ExamSectionReasonsPayload(
+                                        section_id=exam_domain.SectionId(
+                                            UUID(str(weak_section_id))
+                                        ),
+                                        wrong_count=3,
+                                        unanswered_count=0,
+                                        uncertain_correct_count=0,
+                                        reasons_count=sec_reasons,
+                                        solution_understanding_counts=sec_understanding,
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    handler_ctx,
+                )
+                return domain.ExamAnalysisId(UUID(str(exam_id)))
+
+            # Cycle 1 (Nov 1 - Nov 14): 44 days after Ghalamchi Oct 1 -> still active!
+            m1_id = await _complete_maze_exam_with_section_error(
+                scheduled_exam_id=sched_m1,
+                exam_date=date(2032, 11, 12),
+                weak_section_id=MATH_SEC_1,
+            )
+            c1_report_id = domain.InsightReportId(uuid4())
+            async with session_maker.begin() as session:
+                await seed_insight_report(
+                    session,
+                    id=c1_report_id,
+                    student_id=student_id,
+                    period_start_date=date(2032, 11, 1),
+                    period_end_date=date(2032, 11, 14),
+                    status=domain.InsightReportStatus.GENERATING,
+                    report_content=make_empty_report_content(has_habit=False),
+                    has_habit_telemetry=False,
+                    exam_analysis_ids=(m1_id,),
+                )
+            prepared_c1 = await make_worker_service(
+                session_maker, repo, t_c1, synthesizer=MockNarrativeSynthesizer()
+            ).prepare_report_signals(c1_report_id)
+
+            c1_sec1_cards = [
+                s
+                for s in prepared_c1.sections
+                if s.catalog_scope is domain.CatalogScope.SECTION
+                and s.catalog_id == MATH_SEC_1
+            ]
+            assert len(c1_sec1_cards) == 1
+            g1_title = exam_domain.format_exam_title(
+                exam_domain.ExamProvider.GHALAMCHI, date(2032, 11, 16)
+            )
+            assert c1_sec1_cards[0].evidence.metrics.diagnostic_facts.get(
+                "upcoming_exam_titles"
+            ) == [g1_title]
+            assert all(
+                b.signal.catalog_id != MATH_SEC_1
+                for b in prepared_c1.backlogged_section_signals
+            )
+
+            # Cycle 2 (Nov 15 - Nov 28): student skipped Ghalamchi g1 (1 miss) -> still active!
+            m2_id = await _complete_maze_exam_with_section_error(
+                scheduled_exam_id=sched_m2,
+                exam_date=date(2032, 11, 26),
+                weak_section_id=MATH_SEC_2,
+            )
+            c2_report_id = domain.InsightReportId(uuid4())
+            async with session_maker.begin() as session:
+                await seed_insight_report(
+                    session,
+                    id=c2_report_id,
+                    student_id=student_id,
+                    period_start_date=date(2032, 11, 15),
+                    period_end_date=date(2032, 11, 28),
+                    status=domain.InsightReportStatus.GENERATING,
+                    report_content=make_empty_report_content(has_habit=False),
+                    has_habit_telemetry=False,
+                    exam_analysis_ids=(m2_id,),
+                )
+            prepared_c2 = await make_worker_service(
+                session_maker, repo, t_c2, synthesizer=MockNarrativeSynthesizer()
+            ).prepare_report_signals(c2_report_id)
+
+            c2_sec2_cards = [
+                s
+                for s in prepared_c2.sections
+                if s.catalog_scope is domain.CatalogScope.SECTION
+                and s.catalog_id == MATH_SEC_2
+            ]
+            assert len(c2_sec2_cards) == 1
+            g2_title = exam_domain.format_exam_title(
+                exam_domain.ExamProvider.GHALAMCHI, date(2032, 12, 2)
+            )
+            assert c2_sec2_cards[0].evidence.metrics.diagnostic_facts.get(
+                "upcoming_exam_titles"
+            ) == [g2_title]
+
+            # Cycle 3 (Nov 29 - Dec 12): student skipped Ghalamchi g2 too (2 misses) -> dropped!
+            m3_id = await _complete_maze_exam_with_section_error(
+                scheduled_exam_id=sched_m3,
+                exam_date=date(2032, 12, 10),
+                weak_section_id=MATH_SEC_3,
+            )
+            c3_report_id = domain.InsightReportId(uuid4())
+            async with session_maker.begin() as session:
+                await seed_insight_report(
+                    session,
+                    id=c3_report_id,
+                    student_id=student_id,
+                    period_start_date=date(2032, 11, 29),
+                    period_end_date=date(2032, 12, 12),
+                    status=domain.InsightReportStatus.GENERATING,
+                    report_content=make_empty_report_content(has_habit=False),
+                    has_habit_telemetry=False,
+                    exam_analysis_ids=(m3_id,),
+                )
+            prepared_c3 = await make_worker_service(
+                session_maker, repo, t_c3, synthesizer=MockNarrativeSynthesizer()
+            ).prepare_report_signals(c3_report_id)
+
+            c3_sec3_cards = [
+                s
+                for s in prepared_c3.sections
+                if s.catalog_scope is domain.CatalogScope.SECTION
+                and s.catalog_id == MATH_SEC_3
+            ]
+            assert c3_sec3_cards == []
+            assert any(
+                b.signal.catalog_id == MATH_SEC_3
+                for b in prepared_c3.backlogged_section_signals
+            )
+        finally:
+            await redis_client.aclose()
+            await engine.dispose()
+
+    asyncio.run(scenario())

@@ -49,6 +49,7 @@ class InsightGenerationRun(AggregateRoot):
             raise errors.InvalidPeriodWindowError(
                 "period start date must be before or equal to period end date"
             )
+
         inclusive_days = (period_end_date - period_start_date).days + 1
         if inclusive_days < types.MIN_REPORT_PERIOD_DAYS:
             raise errors.InvalidPeriodWindowError(
@@ -110,6 +111,7 @@ class InsightGenerationRun(AggregateRoot):
     def mark_running(self, at: datetime) -> None:
         if self.status is types.GenerationRunStatus.COMPLETED:
             return
+
         self.status = types.GenerationRunStatus.RUNNING
         if self.started_at is None:
             self.started_at = at

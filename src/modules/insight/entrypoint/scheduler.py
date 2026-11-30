@@ -32,10 +32,6 @@ def build_insight_scheduler_service() -> InsightSchedulerService:
     )
 
 
-# Backward-compatible alias
-build_insight_service = build_insight_scheduler_service
-
-
 def register_insight_jobs(
     scheduler: AsyncIOScheduler, service: InsightSchedulerService
 ) -> None:
@@ -58,7 +54,7 @@ def register_insight_jobs(
 
 
 async def run_scheduler() -> None:
-    service = build_insight_service()
+    service = build_insight_scheduler_service()
     scheduler = AsyncIOScheduler(timezone=TEHRAN_TIMEZONE)
     register_insight_jobs(scheduler, service)
     scheduler.start()

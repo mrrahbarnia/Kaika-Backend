@@ -71,6 +71,7 @@ from .tracker import (
     is_prescription_complied,
 )
 from .types import (
+    ACTIVE_PROVIDER_RECENT_EXAMS_LOOKBACK,
     EBBINGHAUS_DECAY_MIN_ERRORS,
     MAX_ACTIVE_REPEATING_SECTIONS_PER_SUBJECT,
     MIN_REPORT_PERIOD_DAYS,
@@ -155,6 +156,7 @@ from .types import (
 )
 
 __all__ = [
+    "ACTIVE_PROVIDER_RECENT_EXAMS_LOOKBACK",
     "ALL_PATTERNS",
     "EBBINGHAUS_DECAY_MIN_ERRORS",
     "MAX_ACTIVE_REPEATING_SECTIONS_PER_SUBJECT",

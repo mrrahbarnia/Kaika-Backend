@@ -11,6 +11,7 @@ TEHRAN = ZoneInfo(TEHRAN_TIMEZONE)
 
 MIN_REPORT_PERIOD_DAYS: int = 3
 MAX_ACTIVE_REPEATING_SECTIONS_PER_SUBJECT: int = 2
+ACTIVE_PROVIDER_RECENT_EXAMS_LOOKBACK: int = 2
 SPEED_DEFICIT_MIN_ERRORS: int = 1
 EBBINGHAUS_DECAY_MIN_ERRORS: int = 2
 
@@ -441,8 +442,8 @@ class InsightReportSection:
     narrative: str
     evidence: EvidenceCard
     recommendation: RecommendationCard
-    catalog_scope: CatalogScope = CatalogScope.SUBJECT
-    subject_id: CatalogId | None = None
+    catalog_scope: CatalogScope
+    subject_id: CatalogId
 
 
 @dataclass(frozen=True, kw_only=True)

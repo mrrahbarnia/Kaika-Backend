@@ -19,6 +19,16 @@ class UpcomingScheduledExamSyllabus:
 
 
 class ScheduledExamScheduleLookup(Protocol):
+    async def get_recent_scheduled_exam_ids_per_provider(
+        self,
+        session: AsyncSession,
+        *,
+        curriculum_id: UUID,
+        exam_season_id: UUID,
+        up_to_date: date,
+        limit_per_provider: int,
+    ) -> Mapping[str, frozenset[UUID]]: ...
+
     async def get_next_scheduled_exams(
         self,
         session: AsyncSession,
