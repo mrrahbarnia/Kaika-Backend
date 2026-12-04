@@ -308,6 +308,7 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
         snapshots={subject.catalog_id: subject},
         habit_summaries={subject.catalog_id: summary},
         catalog_names={subject.catalog_id: ("زیست‌شناسی", None)},
+        period_days=14,
     )
     speed_sigs = [
         s for s in signals_e2e if s.pattern_type is domain.PatternType.SPEED_DEFICIT

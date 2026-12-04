@@ -276,51 +276,81 @@ def test_curate_primary_bottlenecks_sorting_across_catalogs() -> None:
     assert curated[2].mark_impact == 3.0
 
 
-def test_calculate_representative_weekly_study_volume() -> None:
-    # 1. Balanced study across 2 weeks
-    balanced_days: dict[date, int] = {
-        date(2026, 10, i): 50 for i in range(1, 15)
-    }  # W1: 350 min, W2: 350 min
-    vol, var_detected, note = domain.calculate_representative_weekly_study_volume(
-        balanced_days
+def test_calculate_weekly_study_minutes() -> None:
+    # 1. Standard 14-day period -> exact weekly mean
+    assert (
+        domain.calculate_weekly_study_minutes(
+            total_study_minutes=700,
+            period_days=14,
+        )
+        == 350
     )
-    assert vol == 350
-    assert var_detected is False
-    assert note is None
 
-    # 2. Empty daily study map with fallback total minutes
-    vol_fallback, var_fallback, note_fallback = (
-        domain.calculate_representative_weekly_study_volume({}, total_study_minutes=600)
+    # 2. Exact 7-day period -> unchanged
+    assert (
+        domain.calculate_weekly_study_minutes(
+            total_study_minutes=420,
+            period_days=7,
+        )
+        == 420
     )
-    assert vol_fallback == 300
-    assert var_fallback is False
-    assert note_fallback is None
 
-    # 3. Asymmetric: Week 1 normal (500 min), Week 2 slump (100 min)
-    asymmetric_w2_drop: dict[date, int] = {
-        date(2026, 10, 1): 500,
-        date(2026, 10, 8): 100,
-    }
-    vol_w1, var_w1, note_w1 = domain.calculate_representative_weekly_study_volume(
-        asymmetric_w2_drop
+    # 3. Short admin-triggered period (3 days) -> linear 7-day normalization
+    assert (
+        domain.calculate_weekly_study_minutes(
+            total_study_minutes=120,
+            period_days=3,
+        )
+        == 280
     )
-    assert vol_w1 == 500
-    assert var_w1 is True
-    assert note_w1 is not None
-    assert "هفته دوم" in note_w1
 
-    # 4. Asymmetric: Week 1 slump (80 min), Week 2 normal (450 min)
-    asymmetric_w1_drop: dict[date, int] = {
-        date(2026, 10, 2): 80,
-        date(2026, 10, 10): 450,
-    }
-    vol_w2, var_w2, note_w2 = domain.calculate_representative_weekly_study_volume(
-        asymmetric_w1_drop
+    # 4. Intermediate period (10 days) -> linear 7-day normalization
+    assert (
+        domain.calculate_weekly_study_minutes(
+            total_study_minutes=300,
+            period_days=10,
+        )
+        == 210
     )
-    assert vol_w2 == 450
-    assert var_w2 is True
-    assert note_w2 is not None
-    assert "هفته اول" in note_w2
+
+    # 5. Long period (21 days and 30 days) -> linear 7-day normalization
+    assert (
+        domain.calculate_weekly_study_minutes(
+            total_study_minutes=1050,
+            period_days=21,
+        )
+        == 350
+    )
+    assert (
+        domain.calculate_weekly_study_minutes(
+            total_study_minutes=900,
+            period_days=30,
+        )
+        == 210
+    )
+
+    # 6. Zero / non-positive guards
+    assert (
+        domain.calculate_weekly_study_minutes(
+            total_study_minutes=0,
+            period_days=14,
+        )
+        == 0
+    )
+    assert (
+        domain.calculate_weekly_study_minutes(
+            total_study_minutes=300,
+            period_days=0,
+        )
+        == 0
+    )
+    assert (
+        domain.calculate_weekly_study_minutes(
+            total_study_minutes=-60,
+            period_days=14,
+        )
+        == 0
+    )
 
 
 @dataclass(frozen=True)
@@ -1367,7 +1397,7 @@ def test_intra_period_trajectory_improving_consolidation_and_chronological_sort(
         exam_title="آزمون اول (خطا)",
         exam_date=date(2026, 10, 6),
     )
-    # Weekly study volume = 330m -> 18% = 59.4 -> 60m weekly -> 120m 2-week target.
+    # Weekly study volume = 660 * 7 / 14 = 330m -> 18% = 59.4 -> 60m weekly -> 120m 2-week target.
     # Because trajectory is IMPROVING (clean on final exam), consolidation cuts 120m -> 60m!
     habit = domain.HabitTelemetrySnapshot(
         catalog_id=cat_bio,
@@ -1378,10 +1408,6 @@ def test_intra_period_trajectory_improving_consolidation_and_chronological_sort(
         video_minutes=0,
         timed_question_minutes=0,
         practice_question_minutes=0,
-        daily_study_minutes={
-            date(2026, 10, 2): 330,
-            date(2026, 10, 10): 330,
-        },
         daily_review_minutes={},
     )
 
@@ -1390,6 +1416,7 @@ def test_intra_period_trajectory_improving_consolidation_and_chronological_sort(
         snapshots={cat_bio: [snap_later_clean, snap_earlier_triggered]},
         habit_summaries={},
         catalog_names={cat_bio: ("زیست‌شناسی", None)},
+        period_days=14,
     )
     ebb = next(
         s for s in signals if s.pattern_type is domain.PatternType.EBBINGHAUS_DECAY
@@ -1417,10 +1444,6 @@ def test_intra_period_trajectory_regressing_and_volatile() -> None:
         video_minutes=0,
         timed_question_minutes=0,
         practice_question_minutes=0,
-        daily_study_minutes={
-            date(2026, 10, 2): 330,
-            date(2026, 10, 10): 330,
-        },
     )
 
     # 1. REGRESSING: Exam 1 clean (Oct 6) -> Exam 2 triggered (Oct 13)
@@ -1452,6 +1475,7 @@ def test_intra_period_trajectory_regressing_and_volatile() -> None:
         snapshots={cat_math: [snap_e1_clean, snap_e2_triggered]},
         habit_summaries={},
         catalog_names={cat_math: ("ریاضی", None)},
+        period_days=14,
     )
     reg_sig = next(
         s for s in reg_signals if s.pattern_type is domain.PatternType.SPEED_DEFICIT
@@ -1504,6 +1528,7 @@ def test_intra_period_trajectory_regressing_and_volatile() -> None:
         snapshots={cat_math: [snap_v1, snap_v2, snap_v3]},
         habit_summaries={},
         catalog_names={cat_math: ("ریاضی", None)},
+        period_days=14,
     )
     vol_sig = next(
         s for s in vol_signals if s.pattern_type is domain.PatternType.SPEED_DEFICIT

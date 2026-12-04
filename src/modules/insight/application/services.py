@@ -665,12 +665,14 @@ class InsightWorkerService:
         )
 
         # 2. Calculate parent SUBJECT scores & detect Sustained Mastery (>= 80%)
+        period_days = report.period_days
         course_scores = domain.calculate_period_course_scores(exam_tuples)
         mastery_sections_map = domain.detect_sustained_mastery_courses(
             course_scores,
             catalog_names=catalog_names,
             habits=subject_habits,
             habit_summaries=subject_summaries,
+            period_days=period_days,
         )
         mastery_course_ids = set(mastery_sections_map.keys())
         suppressed_catalogs: set[domain.CatalogId] = {
@@ -708,6 +710,7 @@ class InsightWorkerService:
             grade_ordinal=grade_ordinal,
             track_code=track_code,
             catalog_names=catalog_names,
+            period_days=period_days,
         )
         curated_subject_signals = domain.curate_primary_bottlenecks_per_catalog(
             detected_subject_signals,
@@ -734,6 +737,7 @@ class InsightWorkerService:
             grade_ordinal=grade_ordinal,
             track_code=track_code,
             catalog_names=catalog_names,
+            period_days=period_days,
         )
         curated_section_signals = domain.curate_primary_bottlenecks_per_catalog(
             detected_section_signals,

@@ -37,9 +37,7 @@ class EbbinghausDecayDiagnostics(TypedDict):
     forgotten_errors: int
     prescribed_target_minutes: int
     discipline: str
-    weekly_variance_detected: bool
     pre_exam_review_ratio: NotRequired[float]
-    variance_note: NotRequired[str]
 
 
 def evaluate_ebbinghaus_decay(
@@ -48,8 +46,6 @@ def evaluate_ebbinghaus_decay(
     *,
     subject_name: str | None = None,
     weekly_study_minutes: int,
-    weekly_variance_detected: bool = False,
-    variance_note: str | None = None,
 ) -> types.EvaluatedSignal | None:
     forgotten_errors = subject.reasons_count.get("FORGOTTEN", 0)
     if forgotten_errors < types.EBBINGHAUS_DECAY_MIN_ERRORS:
@@ -182,12 +178,9 @@ def evaluate_ebbinghaus_decay(
         "forgotten_errors": forgotten_errors,
         "prescribed_target_minutes": prescribed_target_minutes,
         "discipline": discipline_str,
-        "weekly_variance_detected": weekly_variance_detected,
     }
     if pre_exam_ratio is not None:
         diag["pre_exam_review_ratio"] = pre_exam_ratio
-    if variance_note is not None:
-        diag["variance_note"] = variance_note
 
     return types.EvaluatedSignal(
         category=types.InsightCategory.BOTTLENECK,
@@ -249,8 +242,6 @@ class EbbinghausDecayEvaluator:
             habit=ctx.habit,
             subject_name=ctx.subject_name,
             weekly_study_minutes=ctx.subject_weekly_minutes,
-            weekly_variance_detected=ctx.weekly_variance_detected,
-            variance_note=ctx.variance_note,
         )
         return EvaluationOutcome(signal=sig, is_clean=forgotten == 0)
 

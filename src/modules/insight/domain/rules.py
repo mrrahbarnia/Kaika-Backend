@@ -1,7 +1,7 @@
 import datetime as dt
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
-from typing import Any, Literal, TypedDict
+from typing import Literal, TypedDict
 from uuid import UUID
 
 from . import types
@@ -269,7 +269,6 @@ class _RolledUpHabitAccumulatorDict(TypedDict):
     question_blocks_executed_count: int
     pre_exam_review_minutes: int
     daily_review_minutes: dict[dt.date, int]
-    daily_study_minutes: dict[dt.date, int]
 
 
 class _RolledUpQuestionSummaryAccumulatorDict(TypedDict):
@@ -303,7 +302,6 @@ def rollup_telemetry_to_subjects(
         target_subject_id = section_to_subject.get(h.catalog_id, h.catalog_id)
         if target_subject_id not in habit_accum:
             daily_rev: dict[dt.date, int] = {}
-            daily_stu: dict[dt.date, int] = {}
             new_entry: _RolledUpHabitAccumulatorDict = {
                 "planned_minutes": 0,
                 "actual_minutes": 0,
@@ -319,7 +317,6 @@ def rollup_telemetry_to_subjects(
                 "question_blocks_executed_count": 0,
                 "pre_exam_review_minutes": 0,
                 "daily_review_minutes": daily_rev,
-                "daily_study_minutes": daily_stu,
             }
             habit_accum[target_subject_id] = new_entry
 
@@ -340,9 +337,6 @@ def rollup_telemetry_to_subjects(
         daily_review_minutes: dict[dt.date, int] = entry["daily_review_minutes"]
         for d, mins in h.daily_review_minutes.items():
             daily_review_minutes[d] = daily_review_minutes.get(d, 0) + mins
-        daily_study_minutes: dict[dt.date, int] = entry["daily_study_minutes"]
-        for d, mins in h.daily_study_minutes.items():
-            daily_study_minutes[d] = daily_study_minutes.get(d, 0) + mins
 
     subject_habits: list[types.HabitTelemetrySnapshot] = [
         types.HabitTelemetrySnapshot(
@@ -361,7 +355,6 @@ def rollup_telemetry_to_subjects(
             question_blocks_executed_count=acc["question_blocks_executed_count"],
             pre_exam_review_minutes=acc["pre_exam_review_minutes"],
             daily_review_minutes=acc["daily_review_minutes"],
-            daily_study_minutes=acc["daily_study_minutes"],
         )
         for subj_id, acc in habit_accum.items()
     ]
@@ -561,51 +554,16 @@ def hydrate_section_snapshots(
     return snapshots
 
 
-def calculate_representative_weekly_study_volume(
-    daily_study_minutes: Mapping[dt.date, int],
+def calculate_weekly_study_minutes(
+    *,
     total_study_minutes: int,
-) -> tuple[int, bool, str | None]:
-    """
-    Calculates representative weekly study volume across the 14-day cycle.
+    period_days: int,
+) -> int:
+    """Normalizes total catalog study minutes over an evaluation period to a 7-day weekly rate."""
+    if total_study_minutes <= 0 or period_days <= 0:
+        return 0
 
-    If daily telemetry is available, checks for meaningful variance between Week 1 (first 7 days)
-    and Week 2 (second 7 days). If one week has less than 50% of the study volume of the other
-    (or difference > 120 minutes), the normal/higher week is used as the baseline capacity,
-    and a note is produced for counselor empathy grounding.
-    """
-    if not daily_study_minutes:
-        return max(0, total_study_minutes // 2), False, None
-
-    sorted_dates = sorted(daily_study_minutes.keys())
-    first_date = sorted_dates[0]
-    midpoint_date = first_date + dt.timedelta(days=7)
-
-    week1_mins = sum(
-        mins for d, mins in daily_study_minutes.items() if d < midpoint_date
-    )
-    week2_mins = sum(
-        mins for d, mins in daily_study_minutes.items() if d >= midpoint_date
-    )
-
-    if (week1_mins <= 0) and (week2_mins <= 0):
-        return 0, False, None
-
-    max_week = max(week1_mins, week2_mins)
-    min_week = min(week1_mins, week2_mins)
-    diff = max_week - min_week
-
-    # Meaningful difference: min week is less than 50% of max week, or difference > 120 minutes
-    if (min_week < 0.5 * max_week) or diff > 120:
-        weaker_label = "اول" if week1_mins < week2_mins else "دوم"
-        active_label = "دوم" if week1_mins < week2_mins else "اول"
-        note = (
-            f"افت مطالعه در هفته {weaker_label} لحاظ شد و دوز برنامه بر مبنای توان هفتگی فعال شما "
-            f"(هفته {active_label}) تنظیم گردید."
-        )
-        return max_week, True, note
-
-    # Balanced weeks: standard arithmetic mean
-    return (week1_mins + week2_mins) // 2, False, None
+    return round(total_study_minutes * 7 / period_days)
 
 
 def evaluate_pattern_timeline(
@@ -617,9 +575,7 @@ def evaluate_pattern_timeline(
     grade_ordinal: int | None,
     track_code: AcademicTrack | None,
     subject_name: str | None,
-    subject_weekly_minutes: int = 0,
-    weekly_variance_detected: bool = False,
-    variance_note: str | None = None,
+    subject_weekly_minutes: int,
 ) -> EvaluatedSignal | None:
     """Evaluates a specific pattern against a chronological timeline of exam snapshots for a subject/topic.
 
@@ -655,8 +611,6 @@ def evaluate_pattern_timeline(
             track_code=track_code,
             subject_name=subject_name,
             subject_weekly_minutes=subject_weekly_minutes,
-            weekly_variance_detected=weekly_variance_detected,
-            variance_note=variance_note,
         )
         outcome = evaluator.evaluate(ctx)
         exam_label = snap.exam_title or "آزمون"
@@ -780,6 +734,7 @@ def detect_pattern_signals(
     ),
     habit_summaries: Mapping[types.CatalogId, types.QuestionBlockTelemetrySummary],
     catalog_names: Mapping[types.CatalogId, tuple[str, str | None]],
+    period_days: int,
     grade_ordinal: int | None = None,
     track_code: AcademicTrack | None = None,
 ) -> list[EvaluatedSignal]:
@@ -844,11 +799,9 @@ def detect_pattern_signals(
             if h is not None
             else 0
         )
-        daily_study: Mapping[dt.date, int] | dict[Any, Any] = (
-            h.daily_study_minutes if h is not None else {}
-        )
-        subject_weekly_minutes, variance_detected, variance_note = (
-            calculate_representative_weekly_study_volume(daily_study, total_study_mins)
+        subject_weekly_minutes = calculate_weekly_study_minutes(
+            total_study_minutes=total_study_mins,
+            period_days=period_days,
         )
 
         # Run each registered pattern evaluator over the multi-exam timeline for this catalog
@@ -862,8 +815,6 @@ def detect_pattern_signals(
                 track_code=track_code,
                 subject_name=subject_name,
                 subject_weekly_minutes=subject_weekly_minutes,
-                weekly_variance_detected=variance_detected,
-                variance_note=variance_note,
             )
             if sig is not None:
                 detected_signals.append(sig)
@@ -1083,6 +1034,7 @@ def detect_sustained_mastery_courses(
     catalog_names: Mapping[types.CatalogId, tuple[str, str | None]],
     habits: Sequence[types.HabitTelemetrySnapshot],
     habit_summaries: Mapping[types.CatalogId, types.QuestionBlockTelemetrySummary],
+    period_days: int,
 ) -> dict[types.CatalogId, types.InsightReportSection]:
     """
     Identifies parent courses with score >= 80% and constructs SUSTAINED_MASTERY sections.
@@ -1126,11 +1078,9 @@ def detect_sustained_mastery_courses(
             + exam_question_minutes
             + review_question_minutes
         )
-        daily_study: Mapping[dt.date, int] = (
-            habit.daily_study_minutes if habit is not None else {}
-        )
-        weekly_study_minutes, _, _ = calculate_representative_weekly_study_volume(
-            daily_study, total_study_minutes
+        weekly_study_minutes = calculate_weekly_study_minutes(
+            total_study_minutes=total_study_minutes,
+            period_days=period_days,
         )
         summary = habit_summaries.get(course_id)
         total_questions = summary.total_attempted if summary is not None else 0

@@ -53,8 +53,6 @@ class EvaluationContext:
     track_code: AcademicTrack | None = None
     subject_name: str | None = None
     subject_weekly_minutes: int = 0
-    weekly_variance_detected: bool = False
-    variance_note: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

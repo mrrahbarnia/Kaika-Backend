@@ -1595,7 +1595,6 @@ class PostgresInsightRepository:
             domain.CatalogId | None, _CatalogTelemetryTotalsDict
         ] = {}
         daily_reviews_by_catalog: dict[domain.CatalogId | None, dict[date, int]] = {}
-        daily_study_by_catalog: dict[domain.CatalogId | None, dict[date, int]] = {}
 
         for row in rows:
             cat_id = row.catalog_id
@@ -1635,19 +1634,6 @@ class PostgresInsightRepository:
             if day_review > 0:
                 daily_reviews_by_catalog.setdefault(cat_id, {})[row.date] = day_review
 
-            day_study = (
-                row.study_minutes
-                + row.review_minutes
-                + row.video_minutes
-                + row.timed_question_minutes
-                + row.practice_question_minutes
-                + row.educational_question_minutes
-                + row.exam_question_minutes
-                + row.review_question_minutes
-            )
-            if day_study > 0:
-                daily_study_by_catalog.setdefault(cat_id, {})[row.date] = day_study
-
         return [
             domain.HabitTelemetrySnapshot(
                 catalog_id=cat_id,
@@ -1664,7 +1650,6 @@ class PostgresInsightRepository:
                 review_question_minutes=totals["review_question_minutes"],
                 question_blocks_executed_count=totals["question_blocks_executed_count"],
                 daily_review_minutes=daily_reviews_by_catalog.get(cat_id, {}),
-                daily_study_minutes=daily_study_by_catalog.get(cat_id, {}),
             )
             for cat_id, totals in totals_by_catalog.items()
         ]

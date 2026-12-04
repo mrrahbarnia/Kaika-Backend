@@ -44,7 +44,6 @@ def test_rollup_telemetry_to_subjects_and_anchor_review_without_double_counting(
             practice_question_minutes=0,
             question_blocks_executed_count=1,
             daily_review_minutes={d1: 15},
-            daily_study_minutes={d1: 50},
         ),
         domain.HabitTelemetrySnapshot(
             catalog_id=sec_2,
@@ -57,7 +56,6 @@ def test_rollup_telemetry_to_subjects_and_anchor_review_without_double_counting(
             practice_question_minutes=0,
             question_blocks_executed_count=2,
             daily_review_minutes={d1: 5, d2: 5},
-            daily_study_minutes={d1: 20, d2: 20},
         ),
         # Direct SUBJECT row must be summed once, never double-counted
         domain.HabitTelemetrySnapshot(
@@ -71,7 +69,6 @@ def test_rollup_telemetry_to_subjects_and_anchor_review_without_double_counting(
             practice_question_minutes=0,
             question_blocks_executed_count=0,
             daily_review_minutes={},
-            daily_study_minutes={d2: 30},
         ),
     ]
     summaries: dict[domain.CatalogId, domain.QuestionBlockTelemetrySummary] = {
@@ -112,7 +109,6 @@ def test_rollup_telemetry_to_subjects_and_anchor_review_without_double_counting(
     assert rolled.timed_question_minutes == 35
     assert rolled.question_blocks_executed_count == 3
     assert rolled.daily_review_minutes == {d1: 20, d2: 5}
-    assert rolled.daily_study_minutes == {d1: 70, d2: 50}
 
     rolled_q = subj_summaries[subj_physics]
     assert rolled_q.relevant_attempted == 25
@@ -211,6 +207,7 @@ def test_maze_ghalamchi_divergent_section_budgets_never_fabricate_clean_exams() 
         snapshots=sec_snaps,
         habit_summaries={},
         catalog_names=catalog_names,
+        period_days=14,
     )
     assert len(sec_signals) == 1
     sig_a = sec_signals[0]

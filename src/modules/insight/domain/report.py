@@ -73,6 +73,10 @@ class InsightReport(AggregateRoot):
         self.created_at = created_at
         self.updated_at = updated_at
 
+    @property
+    def period_days(self) -> int:
+        return (self.period_end_date - self.period_start_date).days + 1
+
     @classmethod
     def create(
         cls,

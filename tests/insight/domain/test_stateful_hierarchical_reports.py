@@ -105,10 +105,6 @@ def test_detect_sustained_mastery_courses_threshold_and_suppression() -> None:
             educational_question_minutes=25,
             exam_question_minutes=5,
             review_question_minutes=5,
-            daily_study_minutes={
-                date(2026, 10, 1): 120,
-                date(2026, 10, 8): 110,
-            },
         )
     ]
     habit_summaries: dict[domain.CatalogId, domain.QuestionBlockTelemetrySummary] = {
@@ -128,6 +124,7 @@ def test_detect_sustained_mastery_courses_threshold_and_suppression() -> None:
         catalog_names=names,
         habits=habits,
         habit_summaries=habit_summaries,
+        period_days=14,
     )
 
     # Math (84.5 >= 80) must be detected as sustained mastery with full winning habit blueprint
@@ -155,12 +152,41 @@ def test_detect_sustained_mastery_courses_threshold_and_suppression() -> None:
     # Bio (78.0 < 80) must NOT have a sustained mastery section
     assert cat_bio not in mastery_sections
 
+    # Flexible period normalization: 230 minutes across a 7-day period = 230 min/week; across 21 days = 77 min/week
+    weekly_mastery = domain.detect_sustained_mastery_courses(
+        {cat_math: 84.5},
+        catalog_names=names,
+        habits=habits,
+        habit_summaries=habit_summaries,
+        period_days=7,
+    )
+    assert (
+        weekly_mastery[cat_math].evidence.metrics.diagnostic_facts[
+            "weekly_study_minutes"
+        ]
+        == 230
+    )
+    three_week_mastery = domain.detect_sustained_mastery_courses(
+        {cat_math: 84.5},
+        catalog_names=names,
+        habits=habits,
+        habit_summaries=habit_summaries,
+        period_days=21,
+    )
+    assert (
+        three_week_mastery[cat_math].evidence.metrics.diagnostic_facts[
+            "weekly_study_minutes"
+        ]
+        == 77
+    )
+
     # Cold-start mastery (score >= 80% with no habit telemetry) freezes zeroed blueprint cleanly
     cold_start_mastery = domain.detect_sustained_mastery_courses(
         {cat_math: 88.0},
         catalog_names=names,
         habits=[],
         habit_summaries={},
+        period_days=14,
     )
     assert cat_math in cold_start_mastery
     cold_facts = cold_start_mastery[cat_math].evidence.metrics.diagnostic_facts

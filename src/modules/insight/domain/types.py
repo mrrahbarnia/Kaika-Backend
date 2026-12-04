@@ -197,9 +197,6 @@ class HabitTelemetrySnapshot:
     daily_review_minutes: Mapping[dt.date, int] = field(
         default_factory=dict[dt.date, int]
     )
-    daily_study_minutes: Mapping[dt.date, int] = field(
-        default_factory=dict[dt.date, int]
-    )
 
 
 class ReasonsCountDict(TypedDict, total=False):
@@ -283,8 +280,6 @@ type DiagnosticKey = Literal[
     "standard_review_dosage",
     "forgotten_errors",
     "discipline",
-    "weekly_variance_detected",
-    "variance_note",
     # Winning Formula diagnostics
     "accuracy_rate",
     "is_breakthrough",

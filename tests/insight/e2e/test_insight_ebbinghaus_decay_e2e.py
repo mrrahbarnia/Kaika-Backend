@@ -227,9 +227,8 @@ def test_ebbinghaus_decay_severe_deficit_claim_lifecycle(
             assert (
                 ebbinghaus_sig.diagnostic_facts.get("discipline") == "computational"
             )
-            assert (
-                ebbinghaus_sig.diagnostic_facts.get("weekly_variance_detected") is False
-            )
+            assert "weekly_variance_detected" not in ebbinghaus_sig.diagnostic_facts
+            assert "variance_note" not in ebbinghaus_sig.diagnostic_facts
 
             assert ebbinghaus_sig.chart is not None
             assert ebbinghaus_sig.chart.chart_type is domain.ChartType.RATIO_COMPARISON
@@ -987,28 +986,27 @@ def test_ebbinghaus_decay_multi_exam_timeline_independent_windows(
 
 
 @pytest.mark.e2e
-def test_ebbinghaus_decay_two_week_variance_handling(
+def test_ebbinghaus_decay_flexible_period_weekly_volume_normalization(
     insight_containers: ContainerEndpoints,
 ) -> None:
-    """Scenario 6: Two-week study volume slump handling and capacity-grounded prescription dosage.
+    """Scenario 6: Flexible-period weekly study volume normalization for adaptive review dosage.
 
     Clinical Pattern Detection Rationale:
     ------------------------------------
-    1. Study Volume Telemetry Evidence:
-       - Week 1 (Oct 1 to Oct 7): Student logged 600 minutes of Mathematics study.
-       - Week 2 (Oct 8 to Oct 14): Student experienced a study slump, logging only 100 minutes.
-       - Because Week 2 (100 min) is less than 50% of Week 1 (600 min), and the difference (500 min) > 120 min,
-         `calculate_representative_weekly_study_volume` detects significant weekly variance (`weekly_variance_detected = True`).
-       - To preserve clinical safety and counselor empathy, the representative capacity is set to the student's
-         demonstrated active capacity (600 min), avoiding penalizing or under-dosing the student due to temporary disruption.
+    1. Study Volume Telemetry Evidence (21-day reporting period: Oct 1 to Oct 21):
+       - Oct 3: Student logged 600 minutes of Mathematics study (500 study + 100 timed questions).
+       - Oct 11: Student logged 300 minutes of Mathematics study.
+       - Oct 19: Student logged 150 minutes of Mathematics study.
+       - Total study across the 21-day window = 1050 minutes.
+       - `calculate_weekly_study_minutes` normalizes linearly to a 7-day rate:
+         round(1050 * 7 / 21) = 350 min/week (rather than dividing by 2 or bucketing into 2 weeks).
     2. Prescription Recommendation Rationale:
        - Review Target Dosage Calculation:
-         * 18% of 600 minutes = 108 minutes -> rounded to 15-minute increment = 105 min -> bounded to maximum 90 minutes.
-         * Total 2-week prescribed target = 90 * 2 = 180 minutes.
-       - Empathy Note:
-         "افت مطالعه در هفته دوم لحاظ شد و دوز برنامه بر مبنای توان هفتگی فعال شما (هفته اول) تنظیم گردید."
-       - Action Text embeds `format_prescription_target_text(180)`:
-         "اختصاص 90 دقیقه در هر هفته (در مجموع 180 دقیقه برای دو هفته آینده)"
+         * 18% of 350 minutes = 63 minutes -> rounded to 15-minute increment = 60 min weekly.
+         * Total 2-week prescribed target = 60 * 2 = 120 minutes.
+       - Action Text embeds `format_prescription_target_text(120)`:
+         "اختصاص 60 دقیقه در هر هفته (در مجموع 120 دقیقه برای دو هفته آینده)"
+       - No legacy `weekly_variance_detected` or `variance_note` keys are emitted.
     """
     configure_environment(insight_containers)
 
@@ -1021,7 +1019,7 @@ def test_ebbinghaus_decay_two_week_variance_handling(
             student_id = domain.UserId(uuid4())
             now = datetime.now(UTC)
             start_date = date(2026, 10, 1)
-            end_date = date(2026, 10, 14)
+            end_date = date(2026, 10, 21)
 
             async with session_maker.begin() as session:
                 await seed_student_account_and_profile(
@@ -1036,7 +1034,7 @@ def test_ebbinghaus_decay_two_week_variance_handling(
 
             repo = PostgresInsightRepository()
             async with session_maker.begin() as session:
-                # Week 1 on Oct 3: 500 min study + 100 min timed question practice = 600 min total
+                # Week 1 on Oct 3: 500 min study + 100 min timed question practice = 600 min
                 await repo.upsert_daily_telemetry(
                     session,
                     id=domain.DailyTelemetryId(uuid4()),
@@ -1050,14 +1048,28 @@ def test_ebbinghaus_decay_two_week_variance_handling(
                     question_blocks_executed_count=3,
                 )
 
-                # Week 2 on Oct 10: 100 min study volume (slump!)
+                # Week 2 on Oct 11: 300 min study
                 await repo.upsert_daily_telemetry(
                     session,
                     id=domain.DailyTelemetryId(uuid4()),
                     student_id=student_id,
-                    date=date(2026, 10, 10),
+                    date=date(2026, 10, 11),
                     catalog_id=math_catalog_id,
-                    study_minutes=100,
+                    study_minutes=300,
+                    review_minutes=0,
+                    timed_question_minutes=0,
+                    practice_question_minutes=0,
+                    question_blocks_executed_count=1,
+                )
+
+                # Week 3 on Oct 19: 150 min study (Total over 21 days = 1050 min -> 350 min/week)
+                await repo.upsert_daily_telemetry(
+                    session,
+                    id=domain.DailyTelemetryId(uuid4()),
+                    student_id=student_id,
+                    date=date(2026, 10, 19),
+                    catalog_id=math_catalog_id,
+                    study_minutes=150,
                     review_minutes=0,
                     timed_question_minutes=0,
                     practice_question_minutes=0,
@@ -1074,7 +1086,7 @@ def test_ebbinghaus_decay_two_week_variance_handling(
                     curriculum_id=domain.CurriculumId(curriculum_id),
                     exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="آزمون نهایی دوره",
-                    exam_date=date(2026, 10, 14),
+                    exam_date=date(2026, 10, 21),
                     subjects=[
                         {
                             "subject_id": str(math_catalog_id),
@@ -1104,26 +1116,20 @@ def test_ebbinghaus_decay_two_week_variance_handling(
                 )
 
             worker_service = make_worker_service(session_maker, repo, now)
-            prepared = await worker_service.prepare_report_signals(
-                report_id
-            )
+            prepared = await worker_service.prepare_report_signals(report_id)
 
             sig = next(
                 s
                 for s in prepared.detected_signals
                 if s.pattern_type is domain.PatternType.EBBINGHAUS_DECAY
             )
-            assert sig.target_minutes == 180
-            assert sig.diagnostic_facts.get("weekly_variance_detected") is True
-            expected_note = (
-                "افت مطالعه در هفته دوم لحاظ شد و دوز برنامه بر مبنای توان هفتگی فعال شما "
-                "(هفته اول) تنظیم گردید."
-            )
-            assert sig.diagnostic_facts.get("variance_note") == expected_note
-            assert sig.diagnostic_facts.get("standard_review_dosage") == 90
-            assert sig.diagnostic_facts.get("prescribed_target_minutes") == 180
-            assert "اختصاص 90 دقیقه در هر هفته" in sig.action_text
-            assert "در مجموع 180 دقیقه برای دو هفته آینده" in sig.action_text
+            assert sig.target_minutes == 120
+            assert "weekly_variance_detected" not in sig.diagnostic_facts
+            assert "variance_note" not in sig.diagnostic_facts
+            assert sig.diagnostic_facts.get("standard_review_dosage") == 60
+            assert sig.diagnostic_facts.get("prescribed_target_minutes") == 120
+            assert "اختصاص 60 دقیقه در هر هفته" in sig.action_text
+            assert "در مجموع 120 دقیقه برای دو هفته آینده" in sig.action_text
         finally:
             await engine.dispose()
 
