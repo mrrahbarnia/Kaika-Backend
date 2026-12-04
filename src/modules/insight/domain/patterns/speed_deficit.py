@@ -156,7 +156,7 @@ def evaluate_speed_deficit(
     grade_ordinal: int | None = None,
     track_code: AcademicTrack | None = None,
     subject_name: str | None = None,
-    subject_weekly_minutes: int = 0,
+    subject_weekly_minutes: int,
 ) -> types.EvaluatedSignal | None:
     time_management_errors = subject.reasons_count.get("POOR_TIME_MANAGEMENT", 0)
     if time_management_errors < types.SPEED_DEFICIT_MIN_ERRORS:

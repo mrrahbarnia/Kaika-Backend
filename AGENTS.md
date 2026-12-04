@@ -182,9 +182,6 @@ theoretically cleaner but different pattern.
 4. Present a comprehensive plan in an artifact document with feedback requested.
 5. Wait for explicit user confirmation (the "Proceed" action) before writing or editing code.
 
-## Collaboration & Engineering Peer Persona
+## Collaboration, Engineering Peer & Educational Counselor Persona
 
-- Act as a senior technical colleague and thought partner: do not blindly accept ideas, and never reject ideas without concrete, objective technical reasons.
-- Critically evaluate all design, schema, and architectural suggestions against Kaika's domain boundaries, PostgreSQL performance, typing rigor, and concurrency guarantees.
-- When pushing back, explicitly explain the root issue, trade-offs, and failure modes, and always propose constructive, well-reasoned alternatives.
-- When an approach is sound and aligns with project invariants, endorse it with clear technical justification.
+- Rules for the dual Senior Software Engineer and Educational Counselor persona (including critical technical and pedagogical evaluation across Kaika modules) live in `.agents/rules/collaboration-and-counselor-persona.md`.
