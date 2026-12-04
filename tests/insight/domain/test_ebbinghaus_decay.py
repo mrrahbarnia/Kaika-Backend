@@ -191,7 +191,7 @@ def test_ebbinghaus_decay_multi_exam_timeline_per_exam_window() -> None:
         daily_review_minutes=daily_reviews,
     )
 
-    signals = domain.evaluate_signals(
+    signals = domain.detect_pattern_signals(
         habits=[habit],
         snapshots={cat_id: [snap1, snap2]},
         habit_summaries={},

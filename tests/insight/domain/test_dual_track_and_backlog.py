@@ -206,7 +206,7 @@ def test_maze_ghalamchi_divergent_section_budgets_never_fabricate_clean_exams() 
         sec_b: ("زیست‌شناسی", "گفتار ۲"),
         sec_c: ("زیست‌شناسی", "گفتار ۳"),
     }
-    sec_signals = domain.evaluate_signals(
+    sec_signals = domain.detect_pattern_signals(
         habits=[],
         snapshots=sec_snaps,
         habit_summaries={},
@@ -313,12 +313,10 @@ def test_select_active_top2_cap_backlog_wakeup_and_shared_credit_flag() -> None:
     subject_active_prescriptions: dict[
         domain.CatalogId, domain.PrescriptionType | None
     ] = {subj_phys: domain.PrescriptionType.ADD_TIMED_TESTS}
-    empty_locks: dict[
-        domain.CatalogId, tuple[domain.PatternType, domain.ClinicalFollowUpData]
-    ] = {}
+    empty_locks: dict[domain.CatalogId, domain.ClinicalContinuityLock] = {}
     empty_occ: dict[tuple[domain.PatternType, domain.CatalogId], int] = {}
 
-    selection = domain.select_active_and_backlogged_sections(
+    selection = domain.select_upcoming_section_bottlenecks(
         curated_section_signals=curated_section_signals,
         subject_active_prescriptions=subject_active_prescriptions,
         ledger=ledger,
@@ -451,7 +449,7 @@ def test_shared_compliance_credit_dormant_preservation_and_cross_month_retest_cu
     ]
     empty_anchor: dict[date, dict[domain.CatalogId, int]] = {}
     assert (
-        domain.evaluate_period_clinical_outcomes(
+        domain.apply_period_clinical_outcomes(
             ledger=ledger,
             current_exams=[(exam_date, recovery_subjects)],
             anchor_review_minutes_by_date=empty_anchor,
@@ -524,9 +522,12 @@ def test_curate_syncs_prescribed_target_minutes_after_micro_dosing_adaptation() 
         cat_id: ("فیزیک", None)
     }
     active_patterns: dict[domain.CatalogId, domain.PatternType] = {}
-    unresolved_locks: dict[
-        domain.CatalogId, tuple[domain.PatternType, domain.ClinicalFollowUpData]
-    ] = {cat_id: (domain.PatternType.SPEED_DEFICIT, follow_up)}
+    unresolved_locks: dict[domain.CatalogId, domain.ClinicalContinuityLock] = {
+        cat_id: domain.ClinicalContinuityLock(
+            pattern_type=domain.PatternType.SPEED_DEFICIT,
+            follow_up=follow_up,
+        )
+    }
 
     curated = domain.curate_primary_bottlenecks_per_catalog(
         [sig],

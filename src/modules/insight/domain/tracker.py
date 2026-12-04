@@ -73,12 +73,12 @@ class StudentPattern:
         ):
             self.status = types.PatternStatus.CONFIRMED
 
-    def record_clean_exam(self, at: datetime) -> bool:
+    def record_clean_period(self, at: datetime) -> bool:
         if self.status is types.PatternStatus.RESOLVED:
             return False
 
         self.consecutive_clean_count += 1
-        # 2 clean exams resolves the pattern
+        # 2 consecutive clean periods resolve the pattern
         if self.consecutive_clean_count >= 2:
             self.status = types.PatternStatus.RESOLVED
             self.resolved_at = at
@@ -213,7 +213,7 @@ class StudentPrescription:
             target_minutes=self.target_minutes,
         )
 
-    def evaluate_outcome(
+    def record_outcome(
         self,
         *,
         status: types.OutcomeStatus,
@@ -319,7 +319,7 @@ class StudentHabitLedger(AggregateRoot):
 
         return pattern
 
-    def record_clean_exam(
+    def record_clean_period(
         self,
         *,
         pattern_type: types.PatternType,
@@ -329,7 +329,7 @@ class StudentHabitLedger(AggregateRoot):
         key = (pattern_type, catalog_id)
         existing = self._patterns.get(key)
         if existing is not None:
-            return existing.record_clean_exam(at)
+            return existing.record_clean_period(at)
 
         return False
 
@@ -475,7 +475,7 @@ class StudentHabitLedger(AggregateRoot):
                 and p.target_catalog_id not in tested_catalog_ids
                 and p.outcome_status is types.OutcomeStatus.PENDING
             ):
-                p.evaluate_outcome(
+                p.record_outcome(
                     status=types.OutcomeStatus.NOT_EVALUATED, at=stamp_at
                 )
             changed.append(p)
@@ -501,7 +501,7 @@ class StudentHabitLedger(AggregateRoot):
             if p.compliance_status is types.ComplianceStatus.PENDING:
                 p.evaluate_compliance(at)
             if p.outcome_status is types.OutcomeStatus.PENDING:
-                p.evaluate_outcome(status=types.OutcomeStatus.NOT_EVALUATED, at=at)
+                p.record_outcome(status=types.OutcomeStatus.NOT_EVALUATED, at=at)
             superseded.append(p)
 
         return superseded

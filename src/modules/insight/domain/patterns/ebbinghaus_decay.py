@@ -43,7 +43,7 @@ class EbbinghausDecayDiagnostics(TypedDict):
 
 
 def evaluate_ebbinghaus_decay(
-    subject: types.ExamSubjectSnapshot,
+    subject: types.ExamCatalogSnapshot,
     habit: types.HabitTelemetrySnapshot | None = None,
     *,
     subject_name: str | None = None,

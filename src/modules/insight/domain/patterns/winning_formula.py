@@ -14,7 +14,7 @@
 #
 #
 # def evaluate_winning_formula(
-#     subject: types.ExamSubjectSnapshot,
+#     subject: types.ExamCatalogSnapshot,
 #     habit: types.HabitTelemetrySnapshot | None,
 #     baseline_accuracy: float | None = None,
 # ) -> types.EvaluatedSignal | None:

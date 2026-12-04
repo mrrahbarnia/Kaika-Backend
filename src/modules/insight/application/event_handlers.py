@@ -219,7 +219,7 @@ async def handle_study_block_session_completed(
             question_blocks_executed_count=breakdown.question_blocks_executed_count,
         )
 
-        prescription_type = domain.resolve_prescription_remedy(
+        prescription_type = domain.resolve_credited_prescription_type(
             block_kind=domain_block_kind,
             question_mode=domain_question_mode,
         )

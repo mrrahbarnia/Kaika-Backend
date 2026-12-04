@@ -69,7 +69,7 @@ def test_pattern_2_clean_exam_resolution() -> None:
     assert p.occurrences_count == 2
 
     # Clean exam 1 -> still not resolved
-    resolved = ledger.record_clean_exam(
+    resolved = ledger.record_clean_period(
         pattern_type=domain.PatternType.SPEED_DEFICIT,
         catalog_id=cat_id,
         at=NOW,
@@ -78,7 +78,7 @@ def test_pattern_2_clean_exam_resolution() -> None:
     assert p.consecutive_clean_count == 1
 
     # Clean exam 2 -> RESOLVED!
-    resolved = ledger.record_clean_exam(
+    resolved = ledger.record_clean_period(
         pattern_type=domain.PatternType.SPEED_DEFICIT,
         catalog_id=cat_id,
         at=NOW,
@@ -101,7 +101,7 @@ def test_pattern_clean_exam_streak_reset() -> None:
         at=NOW,
     )
     # Clean exam 1
-    ledger.record_clean_exam(
+    ledger.record_clean_period(
         pattern_type=domain.PatternType.SPEED_DEFICIT,
         catalog_id=cat_id,
         at=NOW,
@@ -144,12 +144,12 @@ def test_pattern_resolved_relapse_reactivation() -> None:
     assert p.occurrences_count == 2
 
     # Two clean exams resolve it
-    ledger.record_clean_exam(
+    ledger.record_clean_period(
         pattern_type=domain.PatternType.SPEED_DEFICIT,
         catalog_id=cat_id,
         at=NOW,
     )
-    ledger.record_clean_exam(
+    ledger.record_clean_period(
         pattern_type=domain.PatternType.SPEED_DEFICIT,
         catalog_id=cat_id,
         at=NOW,
@@ -174,8 +174,8 @@ def test_pattern_resolved_relapse_reactivation() -> None:
     assert relapsed_p.resolved_at is None
 
     # Relapse reactivation verification via register_occurrence
-    relapsed_p.record_clean_exam(NOW)
-    relapsed_p.record_clean_exam(NOW)
+    relapsed_p.record_clean_period(NOW)
+    relapsed_p.record_clean_period(NOW)
     status_after_clean: domain.PatternStatus = relapsed_p.status
     assert status_after_clean is domain.PatternStatus.RESOLVED
 
@@ -277,10 +277,10 @@ def test_prescription_lifecycle_domain_transitions() -> None:
     assert p2.evaluated_at == NOW
 
     # Case 3: Outcome evaluation -> IMPROVED, PARTIALLY_IMPROVED, and UNRESOLVED
-    p2.evaluate_outcome(status=domain.OutcomeStatus.IMPROVED, at=NOW)
+    p2.record_outcome(status=domain.OutcomeStatus.IMPROVED, at=NOW)
     assert p2.outcome_status is domain.OutcomeStatus.IMPROVED
 
-    p1.evaluate_outcome(status=domain.OutcomeStatus.UNRESOLVED, at=NOW)
+    p1.record_outcome(status=domain.OutcomeStatus.UNRESOLVED, at=NOW)
     assert p1.outcome_status is domain.OutcomeStatus.UNRESOLVED
 
     # Case 4: classify_prescription_outcome policy
@@ -370,58 +370,58 @@ def test_prescription_lifecycle_domain_transitions() -> None:
     assert p3.outcome_status is domain.OutcomeStatus.NOT_EVALUATED
 
 
-def test_resolve_prescription_remedy_mappings() -> None:
+def test_resolve_credited_prescription_type_mappings() -> None:
     assert (
-        domain.resolve_prescription_remedy(
+        domain.resolve_credited_prescription_type(
             block_kind=domain.TelemetryBlockKind.QUESTIONS,
             question_mode=domain.TelemetryQuestionMode.TIMED,
         )
         is domain.PrescriptionType.ADD_TIMED_TESTS
     )
     assert (
-        domain.resolve_prescription_remedy(
+        domain.resolve_credited_prescription_type(
             block_kind=domain.TelemetryBlockKind.QUESTIONS,
             question_mode=domain.TelemetryQuestionMode.EDUCATIONAL,
         )
         is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
     )
     assert (
-        domain.resolve_prescription_remedy(
+        domain.resolve_credited_prescription_type(
             block_kind=domain.TelemetryBlockKind.QUESTIONS,
             question_mode=domain.TelemetryQuestionMode.PRACTICE,
         )
         is domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE
     )
     assert (
-        domain.resolve_prescription_remedy(
+        domain.resolve_credited_prescription_type(
             block_kind=domain.TelemetryBlockKind.QUESTIONS,
             question_mode=domain.TelemetryQuestionMode.EXAM,
         )
         is None
     )
     assert (
-        domain.resolve_prescription_remedy(
+        domain.resolve_credited_prescription_type(
             block_kind=domain.TelemetryBlockKind.QUESTIONS,
             question_mode=None,
         )
         is None
     )
     assert (
-        domain.resolve_prescription_remedy(
+        domain.resolve_credited_prescription_type(
             block_kind=domain.TelemetryBlockKind.REVIEW,
             question_mode=None,
         )
         is domain.PrescriptionType.INCREASE_REVIEW_DOSAGE
     )
     assert (
-        domain.resolve_prescription_remedy(
+        domain.resolve_credited_prescription_type(
             block_kind=domain.TelemetryBlockKind.STUDY,
             question_mode=None,
         )
         is None
     )
     assert (
-        domain.resolve_prescription_remedy(
+        domain.resolve_credited_prescription_type(
             block_kind=domain.TelemetryBlockKind.VIDEO,
             question_mode=None,
         )
@@ -448,7 +448,7 @@ def test_strengthen_foundational_practice_compliance_progress() -> None:
         at=NOW,
     )
 
-    remedy = domain.resolve_prescription_remedy(
+    remedy = domain.resolve_credited_prescription_type(
         block_kind=domain.TelemetryBlockKind.QUESTIONS,
         question_mode=domain.TelemetryQuestionMode.EDUCATIONAL,
     )
@@ -695,14 +695,14 @@ def test_prescription_progress_lock_once_complied_or_ignored() -> None:
     prescription.increment_progress(30, NOW)
     assert prescription.current_completed_minutes == 54
 
-    prescription.evaluate_outcome(status=domain.OutcomeStatus.IMPROVED, at=NOW)
+    prescription.record_outcome(status=domain.OutcomeStatus.IMPROVED, at=NOW)
     assert prescription.outcome_status is domain.OutcomeStatus.IMPROVED
 
-    prescription.evaluate_outcome(status=domain.OutcomeStatus.UNRESOLVED, at=NOW)
+    prescription.record_outcome(status=domain.OutcomeStatus.UNRESOLVED, at=NOW)
     assert prescription.outcome_status is domain.OutcomeStatus.IMPROVED
 
 
-def test_evaluate_period_clinical_outcomes() -> None:
+def test_apply_period_clinical_outcomes() -> None:
     student_id = domain.UserId(uuid4())
     cat_id = domain.CatalogId(uuid4())
     report_id = domain.InsightReportId(uuid4())
@@ -784,7 +784,7 @@ def test_evaluate_period_clinical_outcomes() -> None:
 
     p_time.increment_progress(30, NOW)
 
-    updated = domain.evaluate_period_clinical_outcomes(
+    updated = domain.apply_period_clinical_outcomes(
         ledger=ledger,
         current_exams=[
             (exam_date, current_exam1_subjects),
@@ -849,7 +849,7 @@ def test_evaluate_period_clean_resolution() -> None:
     exam_date = date(2026, 11, 14)
     empty_anchor: dict[date, dict[domain.CatalogId, int]] = {}
 
-    domain.evaluate_period_clinical_outcomes(
+    domain.apply_period_clinical_outcomes(
         ledger=ledger,
         current_exams=[(exam_date, clean_subjects)],
         anchor_review_minutes_by_date=empty_anchor,
@@ -862,7 +862,7 @@ def test_evaluate_period_clean_resolution() -> None:
     assert pat.consecutive_clean_count == 1
     assert pat.status is domain.PatternStatus.CONFIRMED
 
-    domain.evaluate_period_clinical_outcomes(
+    domain.apply_period_clinical_outcomes(
         ledger=ledger,
         current_exams=[(exam_date, clean_subjects)],
         anchor_review_minutes_by_date=empty_anchor,
@@ -940,7 +940,7 @@ def test_evaluate_period_anchor_pre_exam_review_multi_exam_clamped_averaging() -
         (fri_date, fri_subjects),
     ]
 
-    updated = domain.evaluate_period_clinical_outcomes(
+    updated = domain.apply_period_clinical_outcomes(
         ledger=ledger,
         current_exams=current_exams,
         anchor_review_minutes_by_date=anchor_by_date,
@@ -1020,7 +1020,7 @@ def test_evaluate_period_anchor_pre_exam_review_compliance_gated_improvement() -
         (fri_date, fri_subjects),
     ]
 
-    updated = domain.evaluate_period_clinical_outcomes(
+    updated = domain.apply_period_clinical_outcomes(
         ledger=ledger,
         current_exams=current_exams,
         anchor_review_minutes_by_date=anchor_by_date,
@@ -1085,7 +1085,7 @@ def test_evaluate_period_anchor_pre_exam_review_non_compliance_unresolved_errors
         (exam_date, current_subjects),
     ]
 
-    domain.evaluate_period_clinical_outcomes(
+    domain.apply_period_clinical_outcomes(
         ledger=ledger,
         current_exams=current_exams,
         anchor_review_minutes_by_date=anchor_by_date,
@@ -1161,7 +1161,7 @@ def test_evaluate_period_anchor_pre_exam_review_same_day_exams() -> None:
         (exam_date, exam2_subjects),
     ]
 
-    domain.evaluate_period_clinical_outcomes(
+    domain.apply_period_clinical_outcomes(
         ledger=ledger,
         current_exams=current_exams,
         anchor_review_minutes_by_date=anchor_by_date,
@@ -1269,7 +1269,7 @@ def test_evaluate_period_anchor_unique_exam_date_deduplication() -> None:
         fri_date: {cat_id: 60},
     }
 
-    domain.evaluate_period_clinical_outcomes(
+    domain.apply_period_clinical_outcomes(
         ledger=ledger,
         current_exams=[
             (wed_date, clean_subjects),
@@ -1359,7 +1359,7 @@ def test_evaluate_period_anchor_zero_minutes_improved_vs_unresolved() -> None:
     ]
     empty_anchor: dict[date, dict[domain.CatalogId, int]] = {}
 
-    domain.evaluate_period_clinical_outcomes(
+    domain.apply_period_clinical_outcomes(
         ledger=ledger,
         current_exams=[(exam_date, exam_subjects)],
         anchor_review_minutes_by_date=empty_anchor,
@@ -1379,14 +1379,20 @@ def test_evaluate_period_anchor_zero_minutes_improved_vs_unresolved() -> None:
         cat_improved: ("زیست‌شناسی", None),
         cat_unresolved: ("فیزیک", None),
     }
-    milestones, locks = domain.extract_stateful_prescription_signals(
+    follow_ups = domain.resolve_prescription_follow_ups(
         ledger, catalog_names=catalog_names, current_stats=curr_stats
     )
-    assert milestones == []
-    assert cat_improved not in locks
-    assert cat_unresolved in locks
-    assert locks[cat_unresolved][1].compliance_status is domain.ComplianceStatus.IGNORED
-    assert locks[cat_unresolved][1].outcome_status is domain.OutcomeStatus.UNRESOLVED
+    assert follow_ups.milestone_sections == []
+    assert cat_improved not in follow_ups.unresolved_locks
+    assert cat_unresolved in follow_ups.unresolved_locks
+    assert (
+        follow_ups.unresolved_locks[cat_unresolved].follow_up.compliance_status
+        is domain.ComplianceStatus.IGNORED
+    )
+    assert (
+        follow_ups.unresolved_locks[cat_unresolved].follow_up.outcome_status
+        is domain.OutcomeStatus.UNRESOLVED
+    )
 
 
 def test_evaluate_period_skips_pre_creation_exams_and_anchor_48h_grace() -> None:
@@ -1464,7 +1470,7 @@ def test_evaluate_period_skips_pre_creation_exams_and_anchor_48h_grace() -> None
 
     # Oct 26 is BEFORE created_at (Oct 27); Oct 28 is only +1 day (< 2-day anchor grace window)
     empty_anchor: dict[date, dict[domain.CatalogId, int]] = {}
-    domain.evaluate_period_clinical_outcomes(
+    domain.apply_period_clinical_outcomes(
         ledger=ledger,
         current_exams=[(date(2026, 10, 26), bad_subjects)],
         anchor_review_minutes_by_date=empty_anchor,
@@ -1474,7 +1480,7 @@ def test_evaluate_period_skips_pre_creation_exams_and_anchor_48h_grace() -> None
     assert p_anchor.outcome_status is domain.OutcomeStatus.PENDING
 
     # Oct 28 grades p_timed (>= Oct 27) while skipping p_anchor (< Oct 27 + 2 days = Oct 29)
-    domain.evaluate_period_clinical_outcomes(
+    domain.apply_period_clinical_outcomes(
         ledger=ledger,
         current_exams=[(date(2026, 10, 28), clean_subjects)],
         anchor_review_minutes_by_date=empty_anchor,
@@ -1489,7 +1495,7 @@ def test_evaluate_period_skips_pre_creation_exams_and_anchor_48h_grace() -> None
     anchor_map: dict[date, dict[domain.CatalogId, int]] = {
         date(2026, 10, 29): {cat_id: 45}
     }
-    domain.evaluate_period_clinical_outcomes(
+    domain.apply_period_clinical_outcomes(
         ledger=ledger,
         current_exams=[(date(2026, 10, 29), clean_subjects)],
         anchor_review_minutes_by_date=anchor_map,
@@ -1501,7 +1507,9 @@ def test_evaluate_period_skips_pre_creation_exams_and_anchor_48h_grace() -> None
     assert anchor_outcome_after is domain.OutcomeStatus.IMPROVED
 
 
-def test_extract_stateful_signals_skips_not_evaluated_without_shadowing() -> None:
+def test_resolve_prescription_follow_ups_skips_not_evaluated_without_shadowing() -> (
+    None
+):
     student_id = domain.UserId(uuid4())
     cat_id = domain.CatalogId(uuid4())
     report_id = domain.InsightReportId(uuid4())
@@ -1526,7 +1534,7 @@ def test_extract_stateful_signals_skips_not_evaluated_without_shadowing() -> Non
         at=NOW,
     )
     p_milestone.record_anchor_progress(45, NOW + timedelta(days=5))
-    p_milestone.evaluate_outcome(
+    p_milestone.record_outcome(
         status=domain.OutcomeStatus.IMPROVED, at=NOW + timedelta(days=5)
     )
 
@@ -1557,9 +1565,9 @@ def test_extract_stateful_signals_skips_not_evaluated_without_shadowing() -> Non
             "forgotten_rate": 0.0,
         }
     }
-    milestones, locks = domain.extract_stateful_prescription_signals(
+    follow_ups = domain.resolve_prescription_follow_ups(
         ledger, catalog_names=catalog_names, current_stats=curr_stats
     )
-    assert len(milestones) == 1
-    assert milestones[0].catalog_id == cat_id
-    assert locks == {}
+    assert len(follow_ups.milestone_sections) == 1
+    assert follow_ups.milestone_sections[0].catalog_id == cat_id
+    assert follow_ups.unresolved_locks == {}

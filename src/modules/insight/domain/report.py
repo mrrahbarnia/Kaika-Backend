@@ -123,7 +123,7 @@ class InsightReport(AggregateRoot):
         ):
             raise errors.ReportImmutableError()
 
-    def attach_narrative(
+    def complete_synthesis(
         self,
         *,
         payload: types.StructuredReportPayload,

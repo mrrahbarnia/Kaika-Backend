@@ -224,7 +224,7 @@ class SolutionUnderstandingCountsDict(TypedDict, total=False):
 
 
 @dataclass(frozen=True, kw_only=True)
-class ExamSubjectSnapshot:
+class ExamCatalogSnapshot:
     catalog_id: CatalogId
     total_questions: int
     correct_count: int
@@ -436,6 +436,18 @@ class ClinicalFollowUpData:
     outcome_status: OutcomeStatus
     previous_error_rate: float | None = None
     current_error_rate: float | None = None
+
+
+@dataclass(frozen=True, kw_only=True)
+class ClinicalContinuityLock:
+    pattern_type: PatternType
+    follow_up: ClinicalFollowUpData
+
+
+@dataclass(frozen=True, kw_only=True)
+class PrescriptionFollowUpResult:
+    milestone_sections: list[InsightReportSection]
+    unresolved_locks: dict[CatalogId, ClinicalContinuityLock]
 
 
 @dataclass(frozen=True, kw_only=True)

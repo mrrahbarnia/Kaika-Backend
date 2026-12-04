@@ -46,7 +46,7 @@ def test_create_report_validates_invariants() -> None:
         )
 
 
-def test_report_lifecycle_attach_narrative_with_counselor() -> None:
+def test_report_lifecycle_complete_synthesis_with_counselor() -> None:
     student_id = domain.UserId(uuid4())
     report_id = domain.InsightReportId(uuid4())
     run_id = domain.GenerationRunId(uuid4())
@@ -63,7 +63,7 @@ def test_report_lifecycle_attach_narrative_with_counselor() -> None:
         at=NOW,
     )
     payload = make_structured_payload()
-    report.attach_narrative(payload=payload, has_assigned_counselor=True, at=NOW)
+    report.complete_synthesis(payload=payload, has_assigned_counselor=True, at=NOW)
 
     assert report.status is domain.InsightReportStatus.PENDING_COUNSELOR_REVIEW
     assert report.general_narrative == payload.general_narrative
@@ -76,7 +76,7 @@ def test_report_lifecycle_attach_narrative_with_counselor() -> None:
     assert events[0].report_id == report_id
 
 
-def test_report_lifecycle_attach_narrative_unassigned_student() -> None:
+def test_report_lifecycle_complete_synthesis_unassigned_student() -> None:
     student_id = domain.UserId(uuid4())
     report_id = domain.InsightReportId(uuid4())
     run_id = domain.GenerationRunId(uuid4())
@@ -94,7 +94,7 @@ def test_report_lifecycle_attach_narrative_unassigned_student() -> None:
     )
 
     payload = make_structured_payload()
-    report.attach_narrative(payload=payload, has_assigned_counselor=False, at=NOW)
+    report.complete_synthesis(payload=payload, has_assigned_counselor=False, at=NOW)
 
     assert report.status is domain.InsightReportStatus.PUBLISHED
     assert report.published_at == NOW

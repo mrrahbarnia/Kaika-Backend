@@ -19,8 +19,8 @@ def make_subject_snapshot(
     exam_analysis_id: domain.ExamAnalysisId | None = None,
     exam_title: str = "Test Exam",
     exam_date: date = START_DATE,
-) -> domain.ExamSubjectSnapshot:
-    return domain.ExamSubjectSnapshot(
+) -> domain.ExamCatalogSnapshot:
+    return domain.ExamCatalogSnapshot(
         catalog_id=catalog_id or domain.CatalogId(uuid4()),
         total_questions=total_questions,
         correct_count=correct_count,

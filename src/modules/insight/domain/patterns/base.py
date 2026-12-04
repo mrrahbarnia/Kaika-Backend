@@ -46,7 +46,7 @@ def is_computational_subject(subject_name: str | None) -> bool:
 
 @dataclass(frozen=True, kw_only=True)
 class EvaluationContext:
-    snapshot: types.ExamSubjectSnapshot
+    snapshot: types.ExamCatalogSnapshot
     habit: types.HabitTelemetrySnapshot | None = None
     habit_summary: types.QuestionBlockTelemetrySummary | None = None
     grade_ordinal: int | None = None

@@ -618,7 +618,7 @@ class InsightWorkerService:
             #    finalizes compliance, and closes outcomes for every prescription with an
             #    eligible post-creation exam in this period).
             current_exams_batches = [(e.exam_date, e.subjects) for e in exam_records]
-            outcomes_evaluated = domain.evaluate_period_clinical_outcomes(
+            outcomes_evaluated = domain.apply_period_clinical_outcomes(
                 # Ledger passed with only PENDING prescription compliance status "OR" PENDING prescription outcome status.
                 ledger=ledger,
                 current_exams=current_exams_batches,
@@ -666,7 +666,7 @@ class InsightWorkerService:
 
         # 2. Calculate parent SUBJECT scores & detect Sustained Mastery (>= 80%)
         course_scores = domain.calculate_period_course_scores(exam_tuples)
-        mastery_sections_map = domain.detect_sustained_mastery_sections(
+        mastery_sections_map = domain.detect_sustained_mastery_courses(
             course_scores,
             catalog_names=catalog_names,
             habits=subject_habits,
@@ -680,16 +680,14 @@ class InsightWorkerService:
         }
         suppressed_catalogs.update(mastery_course_ids)
 
-        # 3. Extract stateful prescription feedback (Milestones & Unresolved Continuity Locks)
+        # 3. Resolve stateful prescription follow-ups (Milestones & Unresolved Continuity Locks)
         curr_stats = domain.aggregate_catalog_exam_stats(
             [e.subjects for e in exam_records]
         )
-        milestone_sections, unresolved_locks = (
-            domain.extract_stateful_prescription_signals(
-                ledger,
-                catalog_names=catalog_names,
-                current_stats=curr_stats,
-            )
+        prescription_follow_ups = domain.resolve_prescription_follow_ups(
+            ledger,
+            catalog_names=catalog_names,
+            current_stats=curr_stats,
         )
 
         active_patterns_by_catalog: dict[domain.CatalogId, domain.PatternType] = {
@@ -702,8 +700,8 @@ class InsightWorkerService:
         }
 
         # 4. Track 1: SUBJECT-level Habit Detection (using rolled-up SECTION -> SUBJECT telemetry)
-        subject_snapshots = domain.hydrate_catalog_snapshots(exam_tuples)
-        detected_subject_signals = domain.evaluate_signals(
+        subject_snapshots = domain.hydrate_subject_snapshots(exam_tuples)
+        detected_subject_signals = domain.detect_pattern_signals(
             habits=subject_habits,
             snapshots=subject_snapshots,
             habit_summaries=subject_summaries,
@@ -715,7 +713,7 @@ class InsightWorkerService:
             detected_subject_signals,
             catalog_names=catalog_names,
             active_patterns_by_catalog=active_patterns_by_catalog,
-            unresolved_locks=unresolved_locks,
+            unresolved_locks=prescription_follow_ups.unresolved_locks,
             suppressed_catalogs=suppressed_catalogs,
         )
         subject_bottleneck_sections = domain.build_report_sections(
@@ -729,7 +727,7 @@ class InsightWorkerService:
 
         # 5. Track 2: SECTION-level Surgical Gap Detection + Backlog Wake-Up + Top-2 Cap
         section_snapshots = domain.hydrate_section_snapshots(exam_tuples)
-        detected_section_signals = domain.evaluate_signals(
+        detected_section_signals = domain.detect_pattern_signals(
             habits=habits,
             snapshots=section_snapshots,
             habit_summaries=question_summaries,
@@ -741,16 +739,16 @@ class InsightWorkerService:
             detected_section_signals,
             catalog_names=catalog_names,
             active_patterns_by_catalog=active_patterns_by_catalog,
-            unresolved_locks=unresolved_locks,
+            unresolved_locks=prescription_follow_ups.unresolved_locks,
             suppressed_catalogs=suppressed_catalogs,
         )
-        section_selection = domain.select_active_and_backlogged_sections(
+        section_selection = domain.select_upcoming_section_bottlenecks(
             curated_section_signals=curated_section_signals,
             subject_active_prescriptions=subject_active_prescriptions,
             ledger=ledger,
             upcoming_context=upcoming_context,
             suppressed_catalogs=suppressed_catalogs,
-            unresolved_locks=unresolved_locks,
+            unresolved_locks=prescription_follow_ups.unresolved_locks,
             pattern_occurrences=pattern_occurrences,
             catalog_names=catalog_names,
         )
@@ -758,7 +756,7 @@ class InsightWorkerService:
         # 6. Combine all active report sections (Mastery + Milestones + SUBJECT + Top-2 SECTION)
         all_sections: list[domain.InsightReportSection] = (
             list(mastery_sections_map.values())
-            + milestone_sections
+            + prescription_follow_ups.milestone_sections
             + subject_bottleneck_sections
             + section_selection.active_sections
         )
@@ -837,7 +835,7 @@ class InsightWorkerService:
             )
             has_assigned_counselor = assigned_counselor_id is not None
 
-            re_report.attach_narrative(
+            re_report.complete_synthesis(
                 payload=structured_payload,
                 has_assigned_counselor=has_assigned_counselor,
                 at=now,
@@ -879,7 +877,7 @@ class InsightWorkerService:
 
                 if sec.recommendation.prescription_type is not None:
                     baseline_err_count, baseline_err_rate = (
-                        domain.extract_section_baseline_metrics(sec)
+                        domain.extract_report_section_baseline_metrics(sec)
                     )
                     ledger.supersede_pending_prescriptions_for_pattern(pat.id, at=now)
                     ledger.add_prescription(

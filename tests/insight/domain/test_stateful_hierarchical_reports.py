@@ -79,7 +79,7 @@ def test_calculate_period_course_scores_single_and_multi_exam() -> None:
     assert scores[cat_phys] == 70.0
 
 
-def test_detect_sustained_mastery_sections_threshold_and_suppression() -> None:
+def test_detect_sustained_mastery_courses_threshold_and_suppression() -> None:
     cat_math = domain.CatalogId(uuid4())
     cat_bio = domain.CatalogId(uuid4())
 
@@ -123,7 +123,7 @@ def test_detect_sustained_mastery_sections_threshold_and_suppression() -> None:
         )
     }
 
-    mastery_sections = domain.detect_sustained_mastery_sections(
+    mastery_sections = domain.detect_sustained_mastery_courses(
         scores,
         catalog_names=names,
         habits=habits,
@@ -156,7 +156,7 @@ def test_detect_sustained_mastery_sections_threshold_and_suppression() -> None:
     assert cat_bio not in mastery_sections
 
     # Cold-start mastery (score >= 80% with no habit telemetry) freezes zeroed blueprint cleanly
-    cold_start_mastery = domain.detect_sustained_mastery_sections(
+    cold_start_mastery = domain.detect_sustained_mastery_courses(
         {cat_math: 88.0},
         catalog_names=names,
         habits=[],
@@ -269,7 +269,7 @@ def test_rate_based_outcome_evaluation_in_tracker() -> None:
     assert outcome_count_fallback is domain.OutcomeStatus.PARTIALLY_IMPROVED
 
 
-def test_extract_stateful_prescription_signals_milestone_liberation() -> None:
+def test_resolve_prescription_follow_ups_milestone_liberation() -> None:
     student_id = domain.UserId(uuid4())
     ledger_id = domain.StudentHabitLedgerId(uuid4())
     empty_patterns: dict[
@@ -324,15 +324,15 @@ def test_extract_stateful_prescription_signals_milestone_liberation() -> None:
         }
     }
 
-    milestones, unresolved_locks = domain.extract_stateful_prescription_signals(
+    follow_ups = domain.resolve_prescription_follow_ups(
         ledger,
         catalog_names=catalog_names,
         current_stats=current_stats,
     )
 
     # Must generate a milestone section liberating the catalog
-    assert len(milestones) == 1
-    m_sec = milestones[0]
+    assert len(follow_ups.milestone_sections) == 1
+    m_sec = follow_ups.milestone_sections[0]
     assert m_sec.category is domain.InsightCategory.PRESCRIPTION_MILESTONE
     assert m_sec.catalog_id == cat_math
     assert m_sec.recommendation.prescription_type is None
@@ -340,10 +340,10 @@ def test_extract_stateful_prescription_signals_milestone_liberation() -> None:
     assert m_sec.evidence.chart.data_points == (0.0, 30.0)
 
     # Must NOT lock the catalog
-    assert cat_math not in unresolved_locks
+    assert cat_math not in follow_ups.unresolved_locks
 
 
-def test_extract_stateful_prescription_signals_continuity_lock_and_ignored_adjustment() -> (
+def test_resolve_prescription_follow_ups_continuity_lock_and_ignored_adjustment() -> (
     None
 ):
     student_id = domain.UserId(uuid4())
@@ -393,18 +393,19 @@ def test_extract_stateful_prescription_signals_continuity_lock_and_ignored_adjus
 
     empty_current_stats: dict[domain.CatalogId, domain.AggregatedCatalogExamStats] = {}
 
-    milestones, unresolved_locks = domain.extract_stateful_prescription_signals(
+    follow_ups = domain.resolve_prescription_follow_ups(
         ledger,
         catalog_names=catalog_names,
         current_stats=empty_current_stats,
     )
+    unresolved_locks = follow_ups.unresolved_locks
 
-    assert len(milestones) == 0
+    assert len(follow_ups.milestone_sections) == 0
     assert cat_bio in unresolved_locks
-    locked_pattern, follow_up = unresolved_locks[cat_bio]
-    assert locked_pattern is domain.PatternType.EBBINGHAUS_DECAY
-    assert follow_up.compliance_status is domain.ComplianceStatus.IGNORED
-    assert follow_up.outcome_status is domain.OutcomeStatus.UNRESOLVED
+    lock = unresolved_locks[cat_bio]
+    assert lock.pattern_type is domain.PatternType.EBBINGHAUS_DECAY
+    assert lock.follow_up.compliance_status is domain.ComplianceStatus.IGNORED
+    assert lock.follow_up.outcome_status is domain.OutcomeStatus.UNRESOLVED
 
     # Now verify Clinical Continuity Lock inside curate_primary_bottlenecks_per_catalog
     dummy_chart = domain.ChartPayload(

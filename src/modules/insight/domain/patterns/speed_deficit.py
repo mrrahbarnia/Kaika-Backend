@@ -150,7 +150,7 @@ def calculate_prescribed_target_minutes(
 
 
 def evaluate_speed_deficit(
-    subject: types.ExamSubjectSnapshot,
+    subject: types.ExamCatalogSnapshot,
     *,
     habit_summary: types.QuestionBlockTelemetrySummary | None = None,
     grade_ordinal: int | None = None,

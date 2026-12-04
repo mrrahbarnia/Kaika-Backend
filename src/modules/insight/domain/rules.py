@@ -108,7 +108,7 @@ def curate_primary_bottlenecks_per_catalog(
         types.CatalogId, types.PatternType
     ],  # Catalogs with active unresolved patterns
     unresolved_locks: Mapping[
-        types.CatalogId, tuple[types.PatternType, types.ClinicalFollowUpData]
+        types.CatalogId, types.ClinicalContinuityLock
     ],  # Catalogs which had a prescription before but the outcome of it is unresolved
     suppressed_catalogs: set[types.CatalogId],  # Catalogs more than 80% accuracy
 ) -> list[EvaluatedSignal]:
@@ -152,7 +152,9 @@ def curate_primary_bottlenecks_per_catalog(
 
         # Step 0: Clinical Continuity Lock (for UNRESOLVED prior prescriptions)
         if cat_id in unresolved_locks:
-            locked_pattern, follow_up = unresolved_locks[cat_id]
+            lock = unresolved_locks[cat_id]
+            locked_pattern = lock.pattern_type
+            follow_up = lock.follow_up
             locked_match = next(
                 (c for c in candidates if c.pattern_type is locked_pattern),
                 None,
@@ -422,7 +424,7 @@ def rollup_date_catalog_minutes_to_subjects(
     return result
 
 
-def hydrate_catalog_snapshots(
+def hydrate_subject_snapshots(
     exam_records: Iterable[
         tuple[
             str,
@@ -431,9 +433,9 @@ def hydrate_catalog_snapshots(
             dt.date,
         ]
     ],
-) -> dict[types.CatalogId, list[types.ExamSubjectSnapshot]]:
+) -> dict[types.CatalogId, list[types.ExamCatalogSnapshot]]:
     """Hydrates all exam subject snapshots grouped by SUBJECT catalog item preserving exam attribution."""
-    snapshots: dict[types.CatalogId, list[types.ExamSubjectSnapshot]] = {}
+    snapshots: dict[types.CatalogId, list[types.ExamCatalogSnapshot]] = {}
 
     for record in exam_records:
         exam_title, exam_id, subjects, exam_date = record
@@ -448,7 +450,7 @@ def hydrate_catalog_snapshots(
                 int(sec["solution_understanding_counts"].get("STILL_NOT_UNDERSTOOD", 0))
                 for sec in s_dict["sections"]
             )
-            snap = types.ExamSubjectSnapshot(
+            snap = types.ExamCatalogSnapshot(
                 catalog_id=catalog_id,
                 total_questions=int(s_dict["total_questions"]),
                 correct_count=int(s_dict["correct_count"]),
@@ -476,7 +478,7 @@ def hydrate_section_snapshots(
             dt.date,
         ]
     ],
-) -> dict[types.CatalogId, list[types.ExamSubjectSnapshot]]:
+) -> dict[types.CatalogId, list[types.ExamCatalogSnapshot]]:
     """
     Hydrates exam snapshots grouped by leaf SECTION strictly for exams where that section was tested.
 
@@ -486,7 +488,7 @@ def hydrate_section_snapshots(
     while sections absent from an exam's tested_section_ids (e.g. divergent Maze vs Ghalamchi
     budgets) are omitted and never fabricated as clean exams.
     """
-    snapshots: dict[types.CatalogId, list[types.ExamSubjectSnapshot]] = {}
+    snapshots: dict[types.CatalogId, list[types.ExamCatalogSnapshot]] = {}
 
     for exam_title, exam_id, subjects, exam_date in exam_records:
         for s_dict in subjects:
@@ -538,7 +540,7 @@ def hydrate_section_snapshots(
                     reasons_count = {}
                     still_not_understood = 0
 
-                snap = types.ExamSubjectSnapshot(
+                snap = types.ExamCatalogSnapshot(
                     catalog_id=section_id,
                     total_questions=subject_total_q,
                     correct_count=max(
@@ -608,7 +610,7 @@ def calculate_representative_weekly_study_volume(
 
 def evaluate_pattern_timeline(
     evaluator: PatternEvaluator,
-    subject_snaps: Sequence[types.ExamSubjectSnapshot],
+    subject_snaps: Sequence[types.ExamCatalogSnapshot],
     *,
     habit: types.HabitTelemetrySnapshot | None,
     habit_summary: types.QuestionBlockTelemetrySummary | None,
@@ -769,12 +771,12 @@ def evaluate_pattern_timeline(
     )
 
 
-def evaluate_signals(
+def detect_pattern_signals(
     *,
     habits: list[types.HabitTelemetrySnapshot],
     snapshots: (
-        Mapping[types.CatalogId, types.ExamSubjectSnapshot]
-        | Mapping[types.CatalogId, Sequence[types.ExamSubjectSnapshot]]
+        Mapping[types.CatalogId, types.ExamCatalogSnapshot]
+        | Mapping[types.CatalogId, Sequence[types.ExamCatalogSnapshot]]
     ),
     habit_summaries: Mapping[types.CatalogId, types.QuestionBlockTelemetrySummary],
     catalog_names: Mapping[types.CatalogId, tuple[str, str | None]],
@@ -813,9 +815,9 @@ def evaluate_signals(
             continue
 
         # Normalize single-snapshot vs multi-exam timeline sequence into a uniform list
-        subject_snaps: Sequence[types.ExamSubjectSnapshot] = (
+        subject_snaps: Sequence[types.ExamCatalogSnapshot] = (
             [raw_snaps]
-            if isinstance(raw_snaps, types.ExamSubjectSnapshot)
+            if isinstance(raw_snaps, types.ExamCatalogSnapshot)
             else list(raw_snaps)
         )
         if not subject_snaps:
@@ -1075,7 +1077,7 @@ def calculate_period_course_scores(
     return scores
 
 
-def detect_sustained_mastery_sections(
+def detect_sustained_mastery_courses(
     course_scores: Mapping[types.CatalogId, float],
     *,
     catalog_names: Mapping[types.CatalogId, tuple[str, str | None]],
@@ -1191,17 +1193,12 @@ def detect_sustained_mastery_sections(
     return mastery_sections
 
 
-def extract_stateful_prescription_signals(
+def resolve_prescription_follow_ups(
     ledger: StudentHabitLedger,
     *,
     catalog_names: Mapping[types.CatalogId, tuple[str, str | None]],
     current_stats: Mapping[types.CatalogId, types.AggregatedCatalogExamStats],
-) -> tuple[
-    list[types.InsightReportSection],  # Milestone sections
-    dict[
-        types.CatalogId, tuple[types.PatternType, types.ClinicalFollowUpData]
-    ],  # Unresolved for clinical continuity
-]:
+) -> types.PrescriptionFollowUpResult:
     """
     Inspects recent evaluated prescriptions in the ledger to:
     1. Emit PRESCRIPTION_MILESTONE sections when adherence and outcome were positive (liberating the catalog).
@@ -1211,9 +1208,7 @@ def extract_stateful_prescription_signals(
     deferred SECTION retests have exact prior error rates without a preceding-period exam query.
     """
     milestone_sections: list[types.InsightReportSection] = []
-    unresolved_locks: dict[
-        types.CatalogId, tuple[types.PatternType, types.ClinicalFollowUpData]
-    ] = {}
+    unresolved_locks: dict[types.CatalogId, types.ClinicalContinuityLock] = {}
 
     sorted_prescriptions = sorted(
         ledger.prescriptions,
@@ -1276,16 +1271,16 @@ def extract_stateful_prescription_signals(
             current_error_rate=curr_rate,
         )
 
-        is_complied = p.compliance_status in (
+        is_compliance_complied = p.compliance_status in (
             types.ComplianceStatus.COMPLIED,
             types.ComplianceStatus.PARTIALLY_COMPLIED,
         )
-        is_improved = p.outcome_status in (
+        is_outcome_improved = p.outcome_status in (
             types.OutcomeStatus.IMPROVED,
             types.OutcomeStatus.PARTIALLY_IMPROVED,
         )
 
-        if is_complied and is_improved:
+        if is_compliance_complied and is_outcome_improved:
             curr_val = round(curr_rate * 100.0, 1) if curr_rate is not None else 0.0
             prev_val = round(prev_rate * 100.0, 1)
             labels: tuple[str, ...] = ("نرخ خطای آزمون جدید", "نرخ خطای دوره قبل")
@@ -1341,9 +1336,15 @@ def extract_stateful_prescription_signals(
             )
             milestone_sections.append(milestone_sec)
         elif p.outcome_status is types.OutcomeStatus.UNRESOLVED:
-            unresolved_locks[p.target_catalog_id] = (pat.pattern_type, follow_up)
+            unresolved_locks[p.target_catalog_id] = types.ClinicalContinuityLock(
+                pattern_type=pat.pattern_type,
+                follow_up=follow_up,
+            )
 
-    return milestone_sections, unresolved_locks
+    return types.PrescriptionFollowUpResult(
+        milestone_sections=milestone_sections,
+        unresolved_locks=unresolved_locks,
+    )
 
 
 def _format_wakeup_action_text(
@@ -1366,7 +1367,7 @@ def _format_wakeup_action_text(
     )
 
 
-def select_active_and_backlogged_sections(
+def select_upcoming_section_bottlenecks(
     *,
     curated_section_signals: Sequence[EvaluatedSignal],
     subject_active_prescriptions: Mapping[
@@ -1375,9 +1376,7 @@ def select_active_and_backlogged_sections(
     ledger: StudentHabitLedger,
     upcoming_context: types.UpcomingExamContext,
     suppressed_catalogs: set[types.CatalogId],
-    unresolved_locks: Mapping[
-        types.CatalogId, tuple[types.PatternType, types.ClinicalFollowUpData]
-    ],
+    unresolved_locks: Mapping[types.CatalogId, types.ClinicalContinuityLock],
     pattern_occurrences: Mapping[tuple[types.PatternType, types.CatalogId], int],
     catalog_names: Mapping[types.CatalogId, tuple[str, str | None]],
     max_active_per_subject: int = types.MAX_ACTIVE_REPEATING_SECTIONS_PER_SUBJECT,
@@ -1640,7 +1639,7 @@ def select_active_and_backlogged_sections(
     )
 
 
-def extract_section_baseline_metrics(
+def extract_report_section_baseline_metrics(
     section: types.InsightReportSection,
 ) -> tuple[int, float]:
     """Extracts (baseline_error_count, baseline_error_rate) from a bottleneck report section."""
@@ -1789,7 +1788,7 @@ def classify_block_telemetry(
     )
 
 
-def resolve_prescription_remedy(
+def resolve_credited_prescription_type(
     *,
     block_kind: types.TelemetryBlockKind,
     question_mode: types.TelemetryQuestionMode | None,
@@ -1871,7 +1870,8 @@ def normalize_exam_subjects(
 def aggregate_catalog_exam_stats(
     exam_subjects_batch: Iterable[Iterable[types.CompletedExamSubjectDict]],
 ) -> dict[types.CatalogId, types.AggregatedCatalogExamStats]:
-    """Aggregates question volume and reason counts across multiple exams in a period.
+    """
+    Aggregates question volume and reason counts across multiple exams in a period.
 
     Normalizes both SUBJECT and tested leaf SECTION breakdowns into a unified CatalogId mapping:
     - Each SUBJECT sums total_questions across exams containing that subject.
@@ -1986,7 +1986,7 @@ def _collect_unique_tested_dates_by_catalog(
     return tested_dates
 
 
-def evaluate_period_clinical_outcomes(
+def apply_period_clinical_outcomes(
     *,
     ledger: StudentHabitLedger,
     current_exams: Sequence[tuple[dt.date, Iterable[types.CompletedExamSubjectDict]]],
@@ -2133,11 +2133,9 @@ def evaluate_period_clinical_outcomes(
             p.compliance_status is types.ComplianceStatus.IGNORED
             and outcome is not types.OutcomeStatus.UNRESOLVED
         ):
-            p.evaluate_outcome(
-                status=types.OutcomeStatus.NOT_EVALUATED, at=evaluated_at
-            )
+            p.record_outcome(status=types.OutcomeStatus.NOT_EVALUATED, at=evaluated_at)
         else:
-            p.evaluate_outcome(status=outcome, at=evaluated_at)
+            p.record_outcome(status=outcome, at=evaluated_at)
         updated = True
 
     # 2. Update consecutive clean period counters for every tested catalog (SUBJECT & SECTION)
@@ -2150,7 +2148,7 @@ def evaluate_period_clinical_outcomes(
                 speed_pattern is not None
                 and speed_pattern.status is not types.PatternStatus.RESOLVED
             ):
-                ledger.record_clean_exam(
+                ledger.record_clean_period(
                     pattern_type=types.PatternType.SPEED_DEFICIT,
                     catalog_id=cat_id,
                     at=evaluated_at,
@@ -2171,7 +2169,7 @@ def evaluate_period_clinical_outcomes(
                 ebbinghaus_pattern is not None
                 and ebbinghaus_pattern.status is not types.PatternStatus.RESOLVED
             ):
-                ledger.record_clean_exam(
+                ledger.record_clean_period(
                     pattern_type=types.PatternType.EBBINGHAUS_DECAY,
                     catalog_id=cat_id,
                     at=evaluated_at,

@@ -997,7 +997,10 @@ def test_adapt_prescription_pending_unresolved_compliance_resolution() -> None:
         catalog_names={cat_math: ("ریاضی", None)},
         active_patterns_by_catalog={},
         unresolved_locks={
-            cat_math: (domain.PatternType.SPEED_DEFICIT, pending_partial)
+            cat_math: domain.ClinicalContinuityLock(
+                pattern_type=domain.PatternType.SPEED_DEFICIT,
+                follow_up=pending_partial,
+            )
         },
         suppressed_catalogs=set(),
     )
@@ -1022,7 +1025,7 @@ def test_adapt_prescription_speed_deficit_graduate_foundation_to_tier_2_and_tier
     None
 ):
     cat_bio = domain.CatalogId(uuid4())
-    exam_snap = domain.ExamSubjectSnapshot(
+    exam_snap = domain.ExamCatalogSnapshot(
         catalog_id=cat_bio,
         total_questions=30,
         correct_count=18,
@@ -1068,9 +1071,12 @@ def test_adapt_prescription_speed_deficit_graduate_foundation_to_tier_2_and_tier
     catalog_names: dict[domain.CatalogId, tuple[str, str | None]] = {
         cat_bio: ("زیست‌شناسی", None)
     }
-    unresolved_locks: dict[
-        domain.CatalogId, tuple[domain.PatternType, domain.ClinicalFollowUpData]
-    ] = {cat_bio: (domain.PatternType.SPEED_DEFICIT, follow_up_complied)}
+    unresolved_locks: dict[domain.CatalogId, domain.ClinicalContinuityLock] = {
+        cat_bio: domain.ClinicalContinuityLock(
+            pattern_type=domain.PatternType.SPEED_DEFICIT,
+            follow_up=follow_up_complied,
+        )
+    }
     curated = domain.curate_primary_bottlenecks_per_catalog(
         [tier2_sig],
         catalog_names=catalog_names,
@@ -1122,7 +1128,7 @@ def test_adapt_prescription_speed_deficit_educational_only_graduation_vs_unverif
     None
 ):
     cat_math = domain.CatalogId(uuid4())
-    exam_snap = domain.ExamSubjectSnapshot(
+    exam_snap = domain.ExamCatalogSnapshot(
         catalog_id=cat_math,
         total_questions=25,
         correct_count=14,
@@ -1235,7 +1241,7 @@ def test_adapt_prescription_speed_deficit_tier_3_holds_foundation_and_micro_dosi
     None
 ):
     cat_bio = domain.CatalogId(uuid4())
-    exam_snap = domain.ExamSubjectSnapshot(
+    exam_snap = domain.ExamCatalogSnapshot(
         catalog_id=cat_bio,
         total_questions=25,
         correct_count=12,
@@ -1339,7 +1345,7 @@ def test_intra_period_trajectory_improving_consolidation_and_chronological_sort(
 ):
     cat_bio = domain.CatalogId(uuid4())
     # Pass exams deliberately OUT OF ORDER (Exam 2 clean on Oct 13 BEFORE Exam 1 triggered on Oct 6)
-    snap_later_clean = domain.ExamSubjectSnapshot(
+    snap_later_clean = domain.ExamCatalogSnapshot(
         catalog_id=cat_bio,
         total_questions=20,
         correct_count=16,
@@ -1350,7 +1356,7 @@ def test_intra_period_trajectory_improving_consolidation_and_chronological_sort(
         exam_title="آزمون دوم (پاک)",
         exam_date=date(2026, 10, 13),
     )
-    snap_earlier_triggered = domain.ExamSubjectSnapshot(
+    snap_earlier_triggered = domain.ExamCatalogSnapshot(
         catalog_id=cat_bio,
         total_questions=20,
         correct_count=12,
@@ -1379,7 +1385,7 @@ def test_intra_period_trajectory_improving_consolidation_and_chronological_sort(
         daily_review_minutes={},
     )
 
-    signals = domain.evaluate_signals(
+    signals = domain.detect_pattern_signals(
         habits=[habit],
         snapshots={cat_bio: [snap_later_clean, snap_earlier_triggered]},
         habit_summaries={},
@@ -1418,7 +1424,7 @@ def test_intra_period_trajectory_regressing_and_volatile() -> None:
     )
 
     # 1. REGRESSING: Exam 1 clean (Oct 6) -> Exam 2 triggered (Oct 13)
-    snap_e1_clean = domain.ExamSubjectSnapshot(
+    snap_e1_clean = domain.ExamCatalogSnapshot(
         catalog_id=cat_math,
         total_questions=20,
         correct_count=16,
@@ -1429,7 +1435,7 @@ def test_intra_period_trajectory_regressing_and_volatile() -> None:
         exam_title="آزمون ۱",
         exam_date=date(2026, 10, 6),
     )
-    snap_e2_triggered = domain.ExamSubjectSnapshot(
+    snap_e2_triggered = domain.ExamCatalogSnapshot(
         catalog_id=cat_math,
         total_questions=20,
         correct_count=12,
@@ -1441,7 +1447,7 @@ def test_intra_period_trajectory_regressing_and_volatile() -> None:
         exam_date=date(2026, 10, 13),
     )
 
-    reg_signals = domain.evaluate_signals(
+    reg_signals = domain.detect_pattern_signals(
         habits=[habit],
         snapshots={cat_math: [snap_e1_clean, snap_e2_triggered]},
         habit_summaries={},
@@ -1460,7 +1466,7 @@ def test_intra_period_trajectory_regressing_and_volatile() -> None:
 
     # 2. VOLATILE: Exam 1 triggered (6 errors) -> Exam 2 clean -> Exam 3 triggered (3 errors)
     # Latest triggered exam (Exam 3, 3 errors) must be selected as representative evidence
-    snap_v1 = domain.ExamSubjectSnapshot(
+    snap_v1 = domain.ExamCatalogSnapshot(
         catalog_id=cat_math,
         total_questions=20,
         correct_count=10,
@@ -1471,7 +1477,7 @@ def test_intra_period_trajectory_regressing_and_volatile() -> None:
         exam_title="آزمون ۱",
         exam_date=date(2026, 10, 3),
     )
-    snap_v2 = domain.ExamSubjectSnapshot(
+    snap_v2 = domain.ExamCatalogSnapshot(
         catalog_id=cat_math,
         total_questions=20,
         correct_count=16,
@@ -1482,7 +1488,7 @@ def test_intra_period_trajectory_regressing_and_volatile() -> None:
         exam_title="آزمون ۲",
         exam_date=date(2026, 10, 8),
     )
-    snap_v3 = domain.ExamSubjectSnapshot(
+    snap_v3 = domain.ExamCatalogSnapshot(
         catalog_id=cat_math,
         total_questions=20,
         correct_count=14,
@@ -1493,7 +1499,7 @@ def test_intra_period_trajectory_regressing_and_volatile() -> None:
         exam_title="آزمون ۳",
         exam_date=date(2026, 10, 13),
     )
-    vol_signals = domain.evaluate_signals(
+    vol_signals = domain.detect_pattern_signals(
         habits=[habit],
         snapshots={cat_math: [snap_v1, snap_v2, snap_v3]},
         habit_summaries={},

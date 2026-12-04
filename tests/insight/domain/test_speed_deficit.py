@@ -302,8 +302,8 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
     )
     assert sig_foundational.chart.labels[0] == "درصد پاسخ درست کل در تست‌های این درس"
 
-    # 3. Verify end-to-end evaluation via evaluate_signals
-    signals_e2e = domain.evaluate_signals(
+    # 3. Verify end-to-end evaluation via detect_pattern_signals
+    signals_e2e = domain.detect_pattern_signals(
         habits=[],
         snapshots={subject.catalog_id: subject},
         habit_summaries={subject.catalog_id: summary},
