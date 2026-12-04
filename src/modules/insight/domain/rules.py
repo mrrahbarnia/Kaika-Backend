@@ -8,8 +8,10 @@ from . import types
 from .patterns import (
     ALL_PATTERNS,
     PATTERNS_BY_TYPE,
+    PRE_EXAM_REVIEW_WINDOW_DAYS,
     EvaluationContext,
     PatternEvaluator,
+    format_pre_exam_anchor_target_text,
     format_prescription_target_text,
     is_computational_subject,
 )
@@ -21,57 +23,6 @@ from .tracker import (
     classify_prescription_outcome,
 )
 from .types import AcademicTrack, EvaluatedSignal
-
-GRADE_12_KONKUR_WEIGHTS: dict[tuple[AcademicTrack | None, str], float] = {
-    # Experimental Sciences (تجربی)
-    ("experimental_sciences", "زیست"): 12.0,
-    ("experimental_sciences", "شیمی"): 9.0,
-    ("experimental_sciences", "فیزیک"): 7.0,
-    ("experimental_sciences", "ریاضی"): 7.0,
-    ("experimental_sciences", "زمین"): 1.0,
-    # Mathematics (ریاضی)
-    ("mathematics", "حسابان"): 12.0,
-    ("mathematics", "ریاضی"): 12.0,
-    ("mathematics", "هندسه"): 12.0,
-    ("mathematics", "گسسته"): 12.0,
-    ("mathematics", "فیزیک"): 9.0,
-    ("mathematics", "شیمی"): 7.0,
-    # Humanities (انسانی)
-    ("humanities", "ادبیات"): 8.0,
-    ("humanities", "فنون"): 8.0,
-    ("humanities", "ریاضی"): 6.0,
-    ("humanities", "عربی"): 5.0,
-    ("humanities", "جامعه"): 5.0,
-    ("humanities", "فلسفه"): 5.0,
-    ("humanities", "منطق"): 5.0,
-    ("humanities", "تاریخ"): 5.0,
-    ("humanities", "جغرافیا"): 5.0,
-    ("humanities", "اقتصاد"): 2.0,
-    ("humanities", "روان"): 2.0,
-}
-
-
-def get_subject_konkur_weight(
-    subject_name: str | None,
-    grade_ordinal: int | None,
-    track_code: AcademicTrack | None,
-) -> float:
-    """Returns Konkur coefficient for Grade 12 students; returns 1.0 for Grades 10 and 11."""
-    if grade_ordinal != 12 or not subject_name:
-        return 1.0
-
-    normalized = subject_name.strip().lower()
-    for (t, kw), weight in GRADE_12_KONKUR_WEIGHTS.items():
-        if (t is None or t == track_code) and kw in normalized:
-            return weight
-
-    return 1.0
-
-
-def get_signal_error_frequency(sig: EvaluatedSignal) -> int:
-    """Extracts the underlying error question frequency from an evaluated signal's diagnostics."""
-    return sig.error_frequency
-
 
 COMPUTATIONAL_BOTTLENECK_WEIGHTS: Mapping[types.PatternType, float] = {
     types.PatternType.SPEED_DEFICIT: 2.0,
@@ -322,10 +273,7 @@ class _RolledUpHabitAccumulatorDict(TypedDict):
 class _RolledUpQuestionSummaryAccumulatorDict(TypedDict):
     total_executed_blocks: int
     reported_blocks_count: int
-    educational_attempted: int
-    educational_correct: int
     relevant_attempted: int
-    relevant_correct: int
     relevant_seconds: int
     total_attempted: int
     total_correct: int
@@ -423,10 +371,7 @@ def rollup_telemetry_to_subjects(
             new_q_entry: _RolledUpQuestionSummaryAccumulatorDict = {
                 "total_executed_blocks": 0,
                 "reported_blocks_count": 0,
-                "educational_attempted": 0,
-                "educational_correct": 0,
                 "relevant_attempted": 0,
-                "relevant_correct": 0,
                 "relevant_seconds": 0,
                 "total_attempted": 0,
                 "total_correct": 0,
@@ -439,10 +384,7 @@ def rollup_telemetry_to_subjects(
 
         q_entry["total_executed_blocks"] += qs.total_executed_blocks
         q_entry["reported_blocks_count"] += qs.reported_blocks_count
-        q_entry["educational_attempted"] += qs.educational_attempted
-        q_entry["educational_correct"] += qs.educational_correct
         q_entry["relevant_attempted"] += qs.relevant_attempted
-        q_entry["relevant_correct"] += qs.relevant_correct
         q_entry["relevant_seconds"] += qs.relevant_seconds
         q_entry["total_attempted"] += qs.total_attempted
         q_entry["total_correct"] += qs.total_correct
@@ -452,10 +394,7 @@ def rollup_telemetry_to_subjects(
             catalog_id=subj_id,
             total_executed_blocks=acc["total_executed_blocks"],
             reported_blocks_count=acc["reported_blocks_count"],
-            educational_attempted=acc["educational_attempted"],
-            educational_correct=acc["educational_correct"],
             relevant_attempted=acc["relevant_attempted"],
-            relevant_correct=acc["relevant_correct"],
             relevant_seconds=acc["relevant_seconds"],
             total_attempted=acc["total_attempted"],
             total_correct=acc["total_correct"],
@@ -505,7 +444,6 @@ def hydrate_catalog_snapshots(
             except (ValueError, TypeError):
                 continue
 
-            accuracy_rate = round(float(s_dict["score_percentage"]) / 100.0, 4)
             still_not_understood = sum(
                 int(sec["solution_understanding_counts"].get("STILL_NOT_UNDERSTOOD", 0))
                 for sec in s_dict["sections"]
@@ -516,7 +454,6 @@ def hydrate_catalog_snapshots(
                 correct_count=int(s_dict["correct_count"]),
                 wrong_count=int(s_dict["wrong_count"]),
                 unanswered_count=int(s_dict["unanswered_count"]),
-                accuracy_rate=accuracy_rate,
                 reasons_count=s_dict["reasons_count"],
                 exam_analysis_id=exam_id,
                 exam_title=exam_title,
@@ -540,7 +477,8 @@ def hydrate_section_snapshots(
         ]
     ],
 ) -> dict[types.CatalogId, list[types.ExamSubjectSnapshot]]:
-    """Hydrates exam snapshots grouped by leaf SECTION strictly for exams where that section was tested.
+    """
+    Hydrates exam snapshots grouped by leaf SECTION strictly for exams where that section was tested.
 
     Uses each analyzed subject's total_questions as the error-rate denominator so every section's
     error rate reflects its true weight on the parent subject. Tested sections with zero logged
@@ -558,7 +496,6 @@ def hydrate_section_snapshots(
                 continue
 
             subject_total_q = int(s_dict["total_questions"])
-            subject_accuracy_rate = round(float(s_dict["score_percentage"]) / 100.0, 4)
 
             sections_by_id: dict[types.CatalogId, types.CompletedExamSectionDict] = {}
             for sec in s_dict["sections"]:
@@ -609,7 +546,6 @@ def hydrate_section_snapshots(
                     ),
                     wrong_count=wrong_count,
                     unanswered_count=unanswered_count,
-                    accuracy_rate=subject_accuracy_rate,
                     reasons_count=reasons_count,
                     exam_analysis_id=exam_id,
                     exam_title=exam_title,
@@ -793,9 +729,23 @@ def evaluate_pattern_timeline(
     action_text = representative_sig.action_text
 
     if intra_period_trend is types.IntraPeriodTrend.IMPROVING and target_minutes > 0:
-        consolidation_minutes = max(30, int(round((target_minutes * 0.5) / 15.0) * 15))
-        old_target_text = format_prescription_target_text(target_minutes)
-        new_target_text = format_prescription_target_text(consolidation_minutes)
+        is_anchor = (
+            representative_sig.prescription_type
+            is types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
+        )
+        # Anchor prescriptions are per-exam (30-90 min), so consolidation floors at 15 min
+        # rather than the 30-min 2-week cumulative floor used by other prescription types.
+        consolidation_floor = 15 if is_anchor else 30
+        consolidation_minutes = max(
+            consolidation_floor, int(round((target_minutes * 0.5) / 15.0) * 15)
+        )
+        format_target = (
+            format_pre_exam_anchor_target_text
+            if is_anchor
+            else format_prescription_target_text
+        )
+        old_target_text = format_target(target_minutes)
+        new_target_text = format_target(consolidation_minutes)
         if old_target_text in action_text:
             updated_action = action_text.replace(old_target_text, new_target_text)
         else:
@@ -1129,12 +1079,11 @@ def detect_sustained_mastery_sections(
     course_scores: Mapping[types.CatalogId, float],
     *,
     catalog_names: Mapping[types.CatalogId, tuple[str, str | None]],
-    habits: Sequence[types.HabitTelemetrySnapshot] = (),
-    habit_summaries: (
-        Mapping[types.CatalogId, types.QuestionBlockTelemetrySummary] | None
-    ) = None,
+    habits: Sequence[types.HabitTelemetrySnapshot],
+    habit_summaries: Mapping[types.CatalogId, types.QuestionBlockTelemetrySummary],
 ) -> dict[types.CatalogId, types.InsightReportSection]:
-    """Identifies parent courses with score >= 80% and constructs SUSTAINED_MASTERY sections.
+    """
+    Identifies parent courses with score >= 80% and constructs SUSTAINED_MASTERY sections.
 
     Courses in sustained mastery do NOT receive any remedial prescriptions; the section celebrates
     their stability and displays telemetry evidence of the study habits that sustained it.
@@ -1181,7 +1130,7 @@ def detect_sustained_mastery_sections(
         weekly_study_minutes, _, _ = calculate_representative_weekly_study_volume(
             daily_study, total_study_minutes
         )
-        summary = habit_summaries.get(course_id) if habit_summaries else None
+        summary = habit_summaries.get(course_id)
         total_questions = summary.total_attempted if summary is not None else 0
 
         mastery_facts: types.DiagnosticFactsDict = {
@@ -1283,6 +1232,12 @@ def extract_stateful_prescription_signals(
         ):
             continue
 
+        # Skip terminal NOT_EVALUATED prescriptions (cancelled, superseded, untested expired,
+        # or 0-minute unearned improvements) before recording seen_catalogs so they never
+        # shadow a real milestone or Clinical Continuity Lock for the same catalog.
+        if p.outcome_status is types.OutcomeStatus.NOT_EVALUATED:
+            continue
+
         seen_catalogs.add(p.target_catalog_id)
         pat = ledger.pattern_by_id(p.pattern_id)
         if pat is None:
@@ -1300,20 +1255,16 @@ def extract_stateful_prescription_signals(
         )
 
         curr_stat = current_stats.get(p.target_catalog_id)
-        prev_errors: int = p.baseline_error_count
         prev_rate: float = p.baseline_error_rate
         curr_rate: float | None
-        curr_errors: int | None
-        # TODO - Later when we add other patterns we have to extract related erros count and rate for it.
+        # TODO - Later when we add other patterns we have to extract related error rate for it.
         if p.prescription_type in (
             types.PrescriptionType.ADD_TIMED_TESTS,
             types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
         ):
             curr_rate = curr_stat["poor_time_rate"] if curr_stat else None
-            curr_errors = curr_stat["poor_time_count"] if curr_stat else None
         else:
             curr_rate = curr_stat["forgotten_rate"] if curr_stat else None
-            curr_errors = curr_stat["forgotten_count"] if curr_stat else None
 
         follow_up = types.ClinicalFollowUpData(
             prior_prescription_type=p.prescription_type,
@@ -1321,8 +1272,6 @@ def extract_stateful_prescription_signals(
             completed_minutes=p.current_completed_minutes,
             compliance_status=p.compliance_status,
             outcome_status=p.outcome_status,
-            previous_errors_count=prev_errors,
-            current_errors_count=curr_errors,
             previous_error_rate=prev_rate,
             current_error_rate=curr_rate,
         )
@@ -1401,13 +1350,17 @@ def _format_wakeup_action_text(
     prescription_type: types.PrescriptionType,
     target_minutes: int,
 ) -> str:
+    if prescription_type is types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW:
+        anchor_target_text = format_pre_exam_anchor_target_text(target_minutes)
+        return (
+            f"لنگر انداختن مرور این مبحث در بازه ۴۸ ساعت پیش از آزمون آینده "
+            f"({anchor_target_text})"
+        )
     target_text = format_prescription_target_text(target_minutes)
     if prescription_type is types.PrescriptionType.ADD_TIMED_TESTS:
         return f"اجرای تست‌های زمان‌دار هدفمند در این مبحث پیش از آزمون آینده ({target_text})"
     if prescription_type is types.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE:
         return f"حل تست‌های آموزشی و تمرینی بدون فشار زمان برای رفع ضعف پایه‌ای این مبحث پیش از آزمون آینده ({target_text})"
-    if prescription_type is types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW:
-        return f"لنگر انداختن مرور این مبحث در بازه ۴۸ ساعت پیش از آزمون آینده ({target_text})"
     return (
         f"مرور هدفمند نکات و تست‌های نشان‌دار این مبحث پیش از آزمون آینده ({target_text})"
     )
@@ -1735,7 +1688,6 @@ def build_hierarchical_course_groups(
     sections_by_course: dict[types.CatalogId, list[types.InsightReportSection]] = {}
 
     for sec in sections:
-        parent_id = sec.subject_id
         if catalog_to_parent_course is not None:
             parent_id = catalog_to_parent_course.get(sec.catalog_id, sec.catalog_id)
         else:
@@ -2000,34 +1952,16 @@ def aggregate_catalog_exam_stats(
     return result
 
 
-def evaluate_period_clinical_outcomes(
-    *,
-    ledger: StudentHabitLedger,
-    current_exams: Sequence[tuple[dt.date, Iterable[types.CompletedExamSubjectDict]]],
-    anchor_review_minutes_by_date: Mapping[dt.date, Mapping[types.CatalogId, int]],
-    evaluated_at: dt.datetime,
-) -> bool:
-    """Evaluates clinical outcomes and pattern resolution across the reporting period.
-
-    Compares each pending prescription against its own frozen (baseline_error_count, baseline_error_rate)
-    strictly when its target_catalog_id (SUBJECT or tested SECTION) was tested in current_exams:
-    - Updates prescription outcome status (IMPROVED if 0 errors, PARTIALLY_IMPROVED if rate decreased, UNRESOLVED otherwise).
-    - Advances pattern consecutive_clean_count if the period has 0 errors for that symptom (2 clean periods = RESOLVED).
-    - Increments ANCHOR_PRE_EXAM_REVIEW progress using clamped per-exam averaging across tested dates.
-    - Evaluates ANCHOR_PRE_EXAM_REVIEW outcome gated on compliance (preventing unearned clinical cure).
-    """
-    updated = False
-
-    exams_subjects_list: list[Iterable[types.CompletedExamSubjectDict]] = []
-    tested_dates_by_catalog: dict[types.CatalogId, list[dt.date]] = {}
-
-    for ex_date, subjects in current_exams:
-        subjects_tuple = tuple(subjects)
-        exams_subjects_list.append(subjects_tuple)
+def _collect_unique_tested_dates_by_catalog(
+    exams: Sequence[tuple[dt.date, tuple[types.CompletedExamSubjectDict, ...]]],
+) -> dict[types.CatalogId, set[dt.date]]:
+    """Maps every tested SUBJECT and SECTION catalog to its unique set of exam dates."""
+    tested_dates: dict[types.CatalogId, set[dt.date]] = {}
+    for ex_date, subjects_tuple in exams:
         for s in subjects_tuple:
             try:
                 subject_id = types.CatalogId(UUID(str(s["subject_id"])))
-                tested_dates_by_catalog.setdefault(subject_id, []).append(ex_date)
+                tested_dates.setdefault(subject_id, set()).add(ex_date)
             except (ValueError, TypeError):
                 pass
 
@@ -2047,21 +1981,103 @@ def evaluate_period_clinical_outcomes(
                     pass
 
             for sec_id in exam_tested_sections:
-                tested_dates_by_catalog.setdefault(sec_id, []).append(ex_date)
+                tested_dates.setdefault(sec_id, set()).add(ex_date)
 
-    if not exams_subjects_list:
+    return tested_dates
+
+
+def evaluate_period_clinical_outcomes(
+    *,
+    ledger: StudentHabitLedger,
+    current_exams: Sequence[tuple[dt.date, Iterable[types.CompletedExamSubjectDict]]],
+    anchor_review_minutes_by_date: Mapping[dt.date, Mapping[types.CatalogId, int]],
+    evaluated_at: dt.datetime,
+) -> bool:
+    """
+    Evaluates clinical outcomes and pattern resolution across the reporting period.
+
+    Compares each pending prescription against its own frozen (baseline_error_count, baseline_error_rate)
+    strictly across eligible post-creation exams testing its target_catalog_id (SUBJECT or SECTION):
+    - Skips exams dated before the prescription existed (and applies a full 48h grace window of
+      PRE_EXAM_REVIEW_WINDOW_DAYS for ANCHOR_PRE_EXAM_REVIEW).
+    - Records ANCHOR_PRE_EXAM_REVIEW progress idempotently (high-water mark) using clamped
+      averaging over unique eligible exam dates.
+    - Finalizes any still-PENDING compliance once an eligible exam has tested the catalog, then
+      closes clinical outcome immediately:
+      * COMPLIED / PARTIALLY_COMPLIED -> IMPROVED, PARTIALLY_IMPROVED, or UNRESOLVED.
+      * IGNORED + improved exam -> NOT_EVALUATED (prevents unearned clinical cure / zombies).
+      * IGNORED + persistent/worsened exam -> UNRESOLVED (preserves Continuity Lock & micro-dosing).
+    - Advances pattern consecutive_clean_count if the period has 0 errors for that symptom
+      (2 clean periods = RESOLVED).
+    """
+    updated = False
+
+    normalized_exams: list[
+        tuple[dt.date, tuple[types.CompletedExamSubjectDict, ...]]
+    ] = [(ex_date, tuple(subjects)) for ex_date, subjects in current_exams]
+
+    if not normalized_exams:
         return False
 
-    curr_stats = aggregate_catalog_exam_stats(exams_subjects_list)
+    curr_stats = aggregate_catalog_exam_stats([subs for _, subs in normalized_exams])
     if not curr_stats:
         return False
+
+    unique_tested_dates_by_catalog = _collect_unique_tested_dates_by_catalog(
+        normalized_exams
+    )
+    min_exam_date = min(ex_date for ex_date, _ in normalized_exams)
+    filtered_stats_cache: dict[
+        dt.date,
+        tuple[
+            dict[types.CatalogId, types.AggregatedCatalogExamStats],  # eligible_stats
+            dict[types.CatalogId, set[dt.date]],  # eligible_dates_map
+        ],
+    ] = {}
 
     # 1. Evaluate every pending prescription against its own frozen baseline
     for p in ledger.prescriptions:
         if p.outcome_status is not types.OutcomeStatus.PENDING:
             continue
 
-        current = curr_stats.get(p.target_catalog_id)
+        p_created_date = p.created_at.astimezone(types.TEHRAN).date()
+        # ANCHOR_PRE_EXAM_REVIEW needs a full 48h window (2 calendar days) after creation
+        # before an exam can fairly grade pre-exam anchoring; other prescriptions simply
+        # exclude exams that took place before the prescription existed.
+        min_eligible_date = (
+            p_created_date + dt.timedelta(days=PRE_EXAM_REVIEW_WINDOW_DAYS)
+            if p.prescription_type is types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
+            else p_created_date
+        )
+
+        if min_eligible_date <= min_exam_date:
+            # In this condition every exam in the current period is eligible for grading this prescription, so we can reuse the already-aggregated stats and unique tested dates.
+            eligible_stats = curr_stats
+            eligible_dates_map = unique_tested_dates_by_catalog
+        else:
+            cached = filtered_stats_cache.get(min_eligible_date)
+            if cached is None:
+                eligible_exams = [
+                    item for item in normalized_exams if item[0] >= min_eligible_date
+                ]
+                if eligible_exams:
+                    cached = (
+                        aggregate_catalog_exam_stats(
+                            [subs for _, subs in eligible_exams]
+                        ),
+                        _collect_unique_tested_dates_by_catalog(eligible_exams),
+                    )
+                else:
+                    empty_stats: dict[
+                        types.CatalogId, types.AggregatedCatalogExamStats
+                    ] = {}
+                    empty_dates: dict[types.CatalogId, set[dt.date]] = {}
+                    cached = (empty_stats, empty_dates)
+                filtered_stats_cache[min_eligible_date] = cached
+
+            eligible_stats, eligible_dates_map = cached
+
+        current = eligible_stats.get(p.target_catalog_id)
         if current is None:
             continue
 
@@ -2083,41 +2099,46 @@ def evaluate_period_clinical_outcomes(
             current_error_rate=curr_err_rate,
         )
 
-        if p.prescription_type is types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW:
-            if p.compliance_status is types.ComplianceStatus.PENDING:
-                rep_pre_exam_mins = 0
-                dates_tested = tested_dates_by_catalog.get(p.target_catalog_id, [])
-                if dates_tested:
-                    exam_minutes_list: list[int] = [
-                        min(
-                            anchor_review_minutes_by_date.get(ed, {}).get(
-                                p.target_catalog_id, 0
-                            ),
-                            p.target_minutes,
-                        )
-                        for ed in dates_tested
-                    ]
-                    if exam_minutes_list:
-                        rep_pre_exam_mins = round(
-                            sum(exam_minutes_list) / len(exam_minutes_list)
-                        )
-
-                if rep_pre_exam_mins > 0:
-                    p.increment_progress(rep_pre_exam_mins, evaluated_at)
-                    updated = True
-
-            # Pedagogical Invariant: Compliance-Gated Clinical Outcome Evaluation
-            if p.compliance_status is types.ComplianceStatus.COMPLIED:
-                p.evaluate_outcome(status=outcome, at=evaluated_at)
-                updated = True
-            elif outcome is types.OutcomeStatus.UNRESOLVED:
-                p.evaluate_outcome(
-                    status=types.OutcomeStatus.UNRESOLVED, at=evaluated_at
+        if (
+            p.prescription_type is types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
+            and p.compliance_status is types.ComplianceStatus.PENDING
+        ):
+            # Average clamped per-exam 48h minutes over UNIQUE eligible exam dates so
+            # multiple exams on the same day never double-weight a single review session.
+            unique_dates = eligible_dates_map.get(p.target_catalog_id, set())
+            if unique_dates:
+                exam_minutes_list: list[int] = [
+                    min(
+                        anchor_review_minutes_by_date.get(ed, {}).get(
+                            p.target_catalog_id, 0
+                        ),
+                        p.target_minutes,
+                    )
+                    for ed in unique_dates
+                ]
+                rep_pre_exam_mins = round(
+                    sum(exam_minutes_list) / len(exam_minutes_list)
                 )
-                updated = True
+                # High-water mark update keeps repeated evaluations and retries idempotent.
+                p.record_anchor_progress(rep_pre_exam_mins, evaluated_at)
+
+        # An eligible post-creation exam has now tested this catalog, so finalize any still-PENDING
+        # compliance before grading clinical outcome (prevents lingering PENDING compliance).
+        if p.compliance_status is types.ComplianceStatus.PENDING:
+            p.evaluate_compliance(evaluated_at)
+
+        # Prevent unearned clinical cures on 0-minute IGNORED prescriptions while keeping
+        # (IGNORED, UNRESOLVED) intact so Clinical Continuity Lock & MICRO_DOSING_RESTART work.
+        if (
+            p.compliance_status is types.ComplianceStatus.IGNORED
+            and outcome is not types.OutcomeStatus.UNRESOLVED
+        ):
+            p.evaluate_outcome(
+                status=types.OutcomeStatus.NOT_EVALUATED, at=evaluated_at
+            )
         else:
             p.evaluate_outcome(status=outcome, at=evaluated_at)
-            updated = True
+        updated = True
 
     # 2. Update consecutive clean period counters for every tested catalog (SUBJECT & SECTION)
     for cat_id, current in curr_stats.items():

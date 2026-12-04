@@ -89,12 +89,12 @@ EBBINGHAUS_DECAY_SCENARIO_B_EXAMPLE: dict[str, object] = {
             "pre_exam_review_ratio": 0.1667,
             "forgotten_errors": 3,
             "total_wrong_count": 5,
-            "prescribed_target_minutes": 90,
+            "prescribed_target_minutes": 45,
             "discipline": "memorizing",
             "weekly_variance_detected": False,
         },
-        "action_prescription": "انتقال واحدهای مطالعاتی مرور به بازه ۴۸ ساعت پیش از آزمون با روش بازیابی سریع در درس زیست‌شناسی (اختصاص ۴۵ دقیقه در هر هفته، در مجموع ۹۰ دقیقه برای دو هفته آینده)",
-        "target_minutes": 90,
+        "action_prescription": "انتقال واحدهای مطالعاتی مرور به بازه ۴۸ ساعت پیش از آزمون با روش بازیابی سریع در درس زیست‌شناسی (اختصاص 45 دقیقه در ۴۸ ساعت پیش از هر آزمون)",
+        "target_minutes": 45,
     },
     "sample_counselor_narrative": (
         "علی جان، در درس زیست‌شناسی و مبحث گوارش، آمارها نشان می‌دهد در هفته قبل از آزمون مجموعاً ۶۰ دقیقه مرور داشتی "

@@ -1137,6 +1137,7 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
                     report_id=prev_report_id,
                     prescription_type=domain.PrescriptionType.STRENGTHEN_FOUNDATIONAL_PRACTICE,
                     target_minutes=90,
+                    prescribed_at=datetime(2026, 10, 8, 12, 0, tzinfo=UTC),
                 )
 
                 # Total study 125 mins (weekly 62 mins)

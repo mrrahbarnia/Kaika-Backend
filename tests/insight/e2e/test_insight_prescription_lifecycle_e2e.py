@@ -366,6 +366,7 @@ def test_prescription_becomes_inactive_ignored_on_cycle_expiration_zero_study(
                 )
                 assert rec is not None
                 assert rec.compliance_status is domain.ComplianceStatus.IGNORED
+                assert rec.outcome_status is domain.OutcomeStatus.NOT_EVALUATED
                 assert rec.evaluated_at is not None
                 assert rec.current_completed_minutes == 0
 
@@ -519,6 +520,7 @@ def test_prescription_becomes_inactive_partially_complied_on_cycle_expiration(
                 assert (
                     rec.compliance_status is domain.ComplianceStatus.PARTIALLY_COMPLIED
                 )
+                assert rec.outcome_status is domain.OutcomeStatus.IMPROVED
                 assert rec.evaluated_at is not None
                 assert rec.current_completed_minutes == 25
 
@@ -658,6 +660,7 @@ def test_prescription_becomes_inactive_superseded_by_new_cycle_prescription(
                     rec_a.compliance_status
                     is domain.ComplianceStatus.PARTIALLY_COMPLIED
                 )
+                assert rec_a.outcome_status is domain.OutcomeStatus.NOT_EVALUATED
                 assert rec_a.evaluated_at == supersede_time
 
                 rec_b = await fetch_prescription_by_id(
@@ -918,7 +921,13 @@ def test_prescription_becomes_inactive_when_counselor_rejects_report(
                 )
                 assert rec is not None
                 assert rec.compliance_status is domain.ComplianceStatus.IGNORED
+                assert rec.outcome_status is domain.OutcomeStatus.NOT_EVALUATED
                 assert rec.evaluated_at is not None
+
+                ledger_after = await repo.get_habit_ledger(
+                    session, student_id=student_id
+                )
+                assert all(p.id != prescription_id for p in ledger_after.prescriptions)
 
                 active_after = await fetch_active_prescriptions(
                     session, student_id=student_id

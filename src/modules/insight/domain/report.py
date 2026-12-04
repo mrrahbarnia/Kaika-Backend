@@ -123,18 +123,6 @@ class InsightReport(AggregateRoot):
         ):
             raise errors.ReportImmutableError()
 
-    def begin_synthesizing(self, at: datetime) -> None:
-        self._check_mutable()
-        if self.status is types.InsightReportStatus.SYNTHESIZING:
-            self.updated_at = at
-            return
-
-        if self.status is not types.InsightReportStatus.GENERATING:
-            raise errors.InvalidReportStatusTransitionError()
-
-        self.status = types.InsightReportStatus.SYNTHESIZING
-        self.updated_at = at
-
     def attach_narrative(
         self,
         *,

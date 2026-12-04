@@ -118,19 +118,6 @@ class InsightGenerationRun(AggregateRoot):
         self.error_message = None
         self.updated_at = at
 
-    def record_chunk_progress(
-        self,
-        *,
-        last_processed_student_id: types.UserId,
-        reports_created_delta: int,
-        nudges_emitted_delta: int,
-        at: datetime,
-    ) -> None:
-        self.last_processed_student_id = last_processed_student_id
-        self.reports_created_count += max(0, reports_created_delta)
-        self.nudges_emitted_count += max(0, nudges_emitted_delta)
-        self.updated_at = at
-
     def mark_completed(self, at: datetime) -> None:
         self.status = types.GenerationRunStatus.COMPLETED
         self.completed_at = at

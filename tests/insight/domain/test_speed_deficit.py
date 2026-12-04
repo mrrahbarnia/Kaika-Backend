@@ -6,9 +6,7 @@ from .support import make_subject_snapshot
 
 
 def test_evaluate_speed_deficit_triggered() -> None:
-    subject = make_subject_snapshot(
-        reasons_count={"POOR_TIME_MANAGEMENT": 3}, subject_weight=2.0
-    )
+    subject = make_subject_snapshot(reasons_count={"POOR_TIME_MANAGEMENT": 3})
 
     signal = domain.evaluate_speed_deficit(subject)
     assert signal is not None
@@ -29,10 +27,7 @@ def test_evaluate_speed_deficit_difficulty_gap_when_home_pace_is_fast_or_standar
         catalog_id=subject.catalog_id,
         total_executed_blocks=2,
         reported_blocks_count=2,
-        educational_attempted=0,
-        educational_correct=0,
         relevant_attempted=20,
-        relevant_correct=15,
         relevant_seconds=1000,
         total_attempted=20,
         total_correct=15,
@@ -66,10 +61,7 @@ def test_evaluate_speed_deficit_difficulty_gap_when_home_pace_is_fast_or_standar
         catalog_id=subject.catalog_id,
         total_executed_blocks=2,
         reported_blocks_count=2,
-        educational_attempted=0,
-        educational_correct=0,
         relevant_attempted=20,
-        relevant_correct=16,
         relevant_seconds=1200,
         total_attempted=20,
         total_correct=16,
@@ -90,16 +82,12 @@ def test_evaluate_speed_deficit_difficulty_gap_when_home_pace_is_fast_or_standar
 
 
 def test_speed_deficit_unreported_blocks_triggers_encouragement() -> None:
-    subject = make_subject_snapshot(
-        reasons_count={"POOR_TIME_MANAGEMENT": 4}, subject_weight=1.0
-    )
+    subject = make_subject_snapshot(reasons_count={"POOR_TIME_MANAGEMENT": 4})
     # Student completed 3 blocks but reported question counts for only 1 block
     summary = domain.QuestionBlockTelemetrySummary(
         catalog_id=subject.catalog_id,
         total_executed_blocks=3,
         reported_blocks_count=1,
-        educational_attempted=0,
-        educational_correct=0,
         relevant_attempted=5,
         relevant_seconds=300,
     )
@@ -112,17 +100,12 @@ def test_speed_deficit_unreported_blocks_triggers_encouragement() -> None:
 
 
 def test_speed_deficit_low_educational_accuracy_overrules_timed_tests() -> None:
-    subject = make_subject_snapshot(
-        reasons_count={"POOR_TIME_MANAGEMENT": 5}, subject_weight=1.0
-    )
+    subject = make_subject_snapshot(reasons_count={"POOR_TIME_MANAGEMENT": 5})
     summary = domain.QuestionBlockTelemetrySummary(
         catalog_id=subject.catalog_id,
         total_executed_blocks=2,
         reported_blocks_count=2,
-        educational_attempted=0,
-        educational_correct=0,
         relevant_attempted=20,
-        relevant_correct=6,
         relevant_seconds=1800,
         total_attempted=20,
         total_correct=6,
@@ -148,19 +131,14 @@ def test_speed_deficit_low_educational_accuracy_overrules_timed_tests() -> None:
 
 
 def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
-    subject = make_subject_snapshot(
-        reasons_count={"POOR_TIME_MANAGEMENT": 3}, subject_weight=1.0
-    )
+    subject = make_subject_snapshot(reasons_count={"POOR_TIME_MANAGEMENT": 3})
     # Subject: biology -> standard pace = 60s
     # Case Tier 1: 20 questions in 1400s -> 70s/q (70/60 = 1.17x -> Tier 1)
     tier1_summary = domain.QuestionBlockTelemetrySummary(
         catalog_id=subject.catalog_id,
         total_executed_blocks=2,
         reported_blocks_count=2,
-        educational_attempted=0,
-        educational_correct=0,
         relevant_attempted=20,
-        relevant_correct=16,
         relevant_seconds=1400,
         total_attempted=20,
         total_correct=16,
@@ -186,10 +164,7 @@ def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
         catalog_id=subject.catalog_id,
         total_executed_blocks=2,
         reported_blocks_count=2,
-        educational_attempted=0,
-        educational_correct=0,
         relevant_attempted=20,
-        relevant_correct=16,
         relevant_seconds=1800,
         total_attempted=20,
         total_correct=16,
@@ -216,10 +191,7 @@ def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
         catalog_id=subject.catalog_id,
         total_executed_blocks=2,
         reported_blocks_count=2,
-        educational_attempted=0,
-        educational_correct=0,
         relevant_attempted=20,
-        relevant_correct=16,
         relevant_seconds=2400,
         total_attempted=20,
         total_correct=16,
@@ -249,10 +221,7 @@ def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
         catalog_id=subject.catalog_id,
         total_executed_blocks=2,
         reported_blocks_count=2,
-        educational_attempted=0,
-        educational_correct=0,
         relevant_attempted=20,
-        relevant_correct=16,
         relevant_seconds=3200,
         total_attempted=20,
         total_correct=16,
@@ -278,9 +247,7 @@ def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
 def test_speed_deficit_foundational_mastery_progression_with_previous_prescription() -> (
     None
 ):
-    subject = make_subject_snapshot(
-        reasons_count={"POOR_TIME_MANAGEMENT": 3}, subject_weight=1.0
-    )
+    subject = make_subject_snapshot(reasons_count={"POOR_TIME_MANAGEMENT": 3})
     # Student had pending STRENGTHEN_FOUNDATIONAL_PRACTICE.
     # Educational: 20 attempted, 18 correct (90%).
     # Timed/Practice: 20 attempted, 8 correct (40%).
@@ -290,10 +257,7 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
         catalog_id=subject.catalog_id,
         total_executed_blocks=3,
         reported_blocks_count=3,
-        educational_attempted=20,
-        educational_correct=18,
         relevant_attempted=20,
-        relevant_correct=8,
         relevant_seconds=1600,
         total_attempted=40,
         total_correct=26,
@@ -316,10 +280,7 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
         catalog_id=subject.catalog_id,
         total_executed_blocks=3,
         reported_blocks_count=3,
-        educational_attempted=10,
-        educational_correct=6,
         relevant_attempted=20,
-        relevant_correct=4,
         relevant_seconds=1600,
         total_attempted=30,
         total_correct=10,
@@ -358,9 +319,7 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
 def test_speed_deficit_foundational_gate_counts_all_modes_and_requires_20_questions() -> (
     None
 ):
-    subject = make_subject_snapshot(
-        reasons_count={"POOR_TIME_MANAGEMENT": 4}, subject_weight=1.0
-    )
+    subject = make_subject_snapshot(reasons_count={"POOR_TIME_MANAGEMENT": 4})
 
     # First-time detection (no pending prescriptions) must count EDUCATIONAL alongside TIMED/PRACTICE/EXAM:
     # 12 educational (3 correct) + 10 timed (5 correct) -> 22 total attempted, 8 correct (36.4% < 50%)
@@ -368,10 +327,7 @@ def test_speed_deficit_foundational_gate_counts_all_modes_and_requires_20_questi
         catalog_id=subject.catalog_id,
         total_executed_blocks=2,
         reported_blocks_count=2,
-        educational_attempted=12,
-        educational_correct=3,
         relevant_attempted=10,
-        relevant_correct=5,
         relevant_seconds=900,
         total_attempted=22,
         total_correct=8,
@@ -399,10 +355,7 @@ def test_speed_deficit_foundational_gate_counts_all_modes_and_requires_20_questi
         catalog_id=subject.catalog_id,
         total_executed_blocks=2,
         reported_blocks_count=2,
-        educational_attempted=10,
-        educational_correct=3,
         relevant_attempted=5,
-        relevant_correct=2,
         relevant_seconds=450,
         total_attempted=15,
         total_correct=5,
@@ -421,9 +374,7 @@ def test_speed_deficit_foundational_gate_counts_all_modes_and_requires_20_questi
 def test_speed_deficit_educational_only_high_accuracy_falls_back_to_timed_tests() -> (
     None
 ):
-    subject = make_subject_snapshot(
-        reasons_count={"POOR_TIME_MANAGEMENT": 4}, subject_weight=1.0
-    )
+    subject = make_subject_snapshot(reasons_count={"POOR_TIME_MANAGEMENT": 4})
     # 25 educational questions (20 correct = 80% >= 50%), 0 timed/practice/exam questions
     # EDUCATIONAL is excluded from pace (relevant_attempted=0, relevant_seconds=0),
     # so the student passes the foundational gate and receives fallback ADD_TIMED_TESTS.
@@ -431,10 +382,7 @@ def test_speed_deficit_educational_only_high_accuracy_falls_back_to_timed_tests(
         catalog_id=subject.catalog_id,
         total_executed_blocks=2,
         reported_blocks_count=2,
-        educational_attempted=25,
-        educational_correct=20,
         relevant_attempted=0,
-        relevant_correct=0,
         relevant_seconds=0,
         total_attempted=25,
         total_correct=20,

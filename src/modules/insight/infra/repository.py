@@ -331,10 +331,7 @@ class _CatalogTelemetryTotalsDict(TypedDict):
 
 class _CatalogBlockReportStatsDict(TypedDict):
     reported_blocks: int
-    educational_attempted: int
-    educational_correct: int
     relevant_attempted: int
-    relevant_correct: int
     total_attempted: int
     total_correct: int
 
@@ -1103,56 +1100,6 @@ class PostgresInsightRepository:
 
         return result
 
-    async def get_preceding_period_completed_exams(
-        self,
-        session: AsyncSession,
-        *,
-        student_id: domain.UserId,
-        period_start_date: date,
-        window_days: int = 14,
-    ) -> list[CompletedExamRecord]:
-        primary_start = period_start_date - timedelta(days=window_days)
-        anchor = (
-            sa.select(
-                sa.func.max(CompletedExamProjectionModel.exam_date).label("latest_date")
-            )
-            .where(
-                CompletedExamProjectionModel.student_id == student_id,
-                CompletedExamProjectionModel.exam_date < period_start_date,
-            )
-            .cte("anchor")
-        )
-        stmt = (
-            sa.select(CompletedExamProjectionModel)
-            .join(anchor, anchor.c.latest_date.is_not(None))
-            .where(
-                CompletedExamProjectionModel.student_id == student_id,
-                CompletedExamProjectionModel.exam_date <= anchor.c.latest_date,
-                CompletedExamProjectionModel.exam_date
-                >= sa.case(
-                    (anchor.c.latest_date >= primary_start, primary_start),
-                    else_=anchor.c.latest_date - sa.literal(window_days),
-                ),
-            )
-            .order_by(CompletedExamProjectionModel.exam_date.asc())
-        )
-        models = (await session.execute(stmt)).scalars().all()
-        return [
-            CompletedExamRecord(
-                exam_analysis_id=m.exam_analysis_id,
-                student_id=m.student_id,
-                scheduled_exam_id=m.scheduled_exam_id,
-                provider=m.provider,
-                curriculum_id=m.curriculum_id,
-                exam_season_id=m.exam_season_id,
-                exam_title=m.exam_title,
-                exam_date=m.exam_date,
-                subjects=list(m.subjects or []),
-                created_at=m.created_at,
-            )
-            for m in models
-        ]
-
     async def cancel_prescriptions_for_report(
         self,
         session: AsyncSession,
@@ -1160,21 +1107,45 @@ class PostgresInsightRepository:
         report_id: domain.InsightReportId,
         at: datetime,
     ) -> None:
+        # Close both pending compliance and pending outcome so counselor-rejected
+        # prescriptions are never reloaded or evaluated on subsequent exams.
+        values_dict: dict[Any, Any] = {
+            StudentPrescriptionModel.compliance_status: sa.case(
+                (
+                    StudentPrescriptionModel.compliance_status
+                    == domain.ComplianceStatus.PENDING,
+                    sa.literal(
+                        domain.ComplianceStatus.IGNORED,
+                        type_=StudentPrescriptionModel.compliance_status.type,
+                    ),
+                ),
+                else_=StudentPrescriptionModel.compliance_status,
+            ),
+            StudentPrescriptionModel.outcome_status: sa.case(
+                (
+                    StudentPrescriptionModel.outcome_status
+                    == domain.OutcomeStatus.PENDING,
+                    sa.literal(
+                        domain.OutcomeStatus.NOT_EVALUATED,
+                        type_=StudentPrescriptionModel.outcome_status.type,
+                    ),
+                ),
+                else_=StudentPrescriptionModel.outcome_status,
+            ),
+            StudentPrescriptionModel.evaluated_at: at,
+        }
         stmt = (
             sa.update(StudentPrescriptionModel)
             .where(
                 StudentPrescriptionModel.report_id == report_id,
-                StudentPrescriptionModel.compliance_status
-                == domain.ComplianceStatus.PENDING,
+                sa.or_(
+                    StudentPrescriptionModel.compliance_status
+                    == domain.ComplianceStatus.PENDING,
+                    StudentPrescriptionModel.outcome_status
+                    == domain.OutcomeStatus.PENDING,
+                ),
             )
-            .values(
-                {
-                    StudentPrescriptionModel.compliance_status: (
-                        domain.ComplianceStatus.IGNORED
-                    ),
-                    StudentPrescriptionModel.evaluated_at: at,
-                }
-            )
+            .values(values_dict)
         )
         await session.execute(stmt)
 
@@ -1798,10 +1769,7 @@ class PostgresInsightRepository:
                 catalog_id,
                 {
                     "reported_blocks": 0,
-                    "educational_attempted": 0,
-                    "educational_correct": 0,
                     "relevant_attempted": 0,
-                    "relevant_correct": 0,
                     "total_attempted": 0,
                     "total_correct": 0,
                 },
@@ -1809,16 +1777,12 @@ class PostgresInsightRepository:
             stats["reported_blocks"] += reported_blocks
             stats["total_attempted"] += attempted
             stats["total_correct"] += correct
-            if question_mode is domain.TelemetryQuestionMode.EDUCATIONAL:
-                stats["educational_attempted"] += attempted
-                stats["educational_correct"] += correct
             if question_mode in (
                 domain.TelemetryQuestionMode.TIMED,
                 domain.TelemetryQuestionMode.PRACTICE,
                 domain.TelemetryQuestionMode.EXAM,
             ):
                 stats["relevant_attempted"] += attempted
-                stats["relevant_correct"] += correct
 
         all_catalog_ids = set(telemetry_map.keys()) | set(cat_reports.keys())
         summaries: dict[domain.CatalogId, domain.QuestionBlockTelemetrySummary] = {}
@@ -1829,10 +1793,7 @@ class PostgresInsightRepository:
                 cid,
                 {
                     "reported_blocks": 0,
-                    "educational_attempted": 0,
-                    "educational_correct": 0,
                     "relevant_attempted": 0,
-                    "relevant_correct": 0,
                     "total_attempted": 0,
                     "total_correct": 0,
                 },
@@ -1841,10 +1802,7 @@ class PostgresInsightRepository:
                 catalog_id=cid,
                 total_executed_blocks=t_exec,
                 reported_blocks_count=r_stats["reported_blocks"],
-                educational_attempted=r_stats["educational_attempted"],
-                educational_correct=r_stats["educational_correct"],
                 relevant_attempted=r_stats["relevant_attempted"],
-                relevant_correct=r_stats["relevant_correct"],
                 relevant_seconds=t_rel_mins * 60,
                 total_attempted=r_stats["total_attempted"],
                 total_correct=r_stats["total_correct"],

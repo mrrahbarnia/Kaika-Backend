@@ -79,10 +79,7 @@ def test_rollup_telemetry_to_subjects_and_anchor_review_without_double_counting(
             catalog_id=sec_1,
             total_executed_blocks=1,
             reported_blocks_count=1,
-            educational_attempted=0,
-            educational_correct=0,
             relevant_attempted=15,
-            relevant_correct=12,
             relevant_seconds=1500,
             total_attempted=15,
             total_correct=12,
@@ -91,10 +88,7 @@ def test_rollup_telemetry_to_subjects_and_anchor_review_without_double_counting(
             catalog_id=sec_2,
             total_executed_blocks=2,
             reported_blocks_count=2,
-            educational_attempted=0,
-            educational_correct=0,
             relevant_attempted=10,
-            relevant_correct=8,
             relevant_seconds=1200,
             total_attempted=10,
             total_correct=8,
@@ -308,11 +302,6 @@ def test_select_active_top2_cap_backlog_wakeup_and_shared_credit_flag() -> None:
             sec_wakeup: ("ماز ۱ آبان",),
             sec_overflow: ("قلم‌چی ۳ آبان",),
         },
-        upcoming_exam_dates_by_section={
-            sec_dual: date(2026, 10, 23),
-            sec_wakeup: date(2026, 10, 23),
-            sec_overflow: date(2026, 10, 25),
-        },
     )
     catalog_names: dict[domain.CatalogId, tuple[str, str | None]] = {
         subj_phys: ("فیزیک", None),
@@ -473,19 +462,20 @@ def test_shared_compliance_credit_dormant_preservation_and_cross_month_retest_cu
     # sec_id was retested 6 weeks later with 0 errors -> IMPROVED!
     assert p_sec.outcome_status is domain.OutcomeStatus.IMPROVED
     assert pat_sec.consecutive_clean_count == 1
-    # subj_id dropped from 5/30 (0.1667) to 1/30 (0.0333) -> PARTIALLY_IMPROVED!
+    # subj_id dropped from 5/30 (0.1667) to 1/30 (0.0333) with 45/60m logged -> PARTIALLY_COMPLIED + PARTIALLY_IMPROVED!
+    subj_status: domain.ComplianceStatus = p_subj.compliance_status
+    assert subj_status is domain.ComplianceStatus.PARTIALLY_COMPLIED
     assert p_subj.outcome_status is domain.OutcomeStatus.PARTIALLY_IMPROVED
     # sec_untested was NOT tested -> outcome remains PENDING!
     assert p_untested.outcome_status is domain.OutcomeStatus.PENDING
 
-    # 3. Scope-aware cycle close: subj expires to PARTIALLY_COMPLIED; untested ACTIVE section defers to DORMANT_BACKLOG!
+    # 3. Scope-aware cycle close: untested ACTIVE section defers to DORMANT_BACKLOG!
     changed = ledger.close_expired_prescriptions_before(
         cutoff_at=NOW - timedelta(days=1),
-        tested_section_ids=frozenset({sec_id}),
+        evaluated_at=NOW,
+        tested_catalog_ids=frozenset({subj_id, sec_id}),
     )
-    assert p_subj in changed
-    subj_status: domain.ComplianceStatus = p_subj.compliance_status
-    assert subj_status is domain.ComplianceStatus.PARTIALLY_COMPLIED
+    assert p_subj not in changed
     assert p_untested in changed
     assert p_untested.compliance_status is domain.ComplianceStatus.PENDING
     assert (
@@ -527,8 +517,6 @@ def test_curate_syncs_prescribed_target_minutes_after_micro_dosing_adaptation() 
         completed_minutes=0,
         compliance_status=domain.ComplianceStatus.IGNORED,
         outcome_status=domain.OutcomeStatus.UNRESOLVED,
-        previous_errors_count=4,
-        current_errors_count=4,
         previous_error_rate=0.1333,
         current_error_rate=0.1333,
     )

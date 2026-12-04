@@ -6,6 +6,7 @@ from .base import (
     EvaluationContext,
     EvaluationOutcome,
     PatternEvaluator,
+    format_pre_exam_anchor_target_text,
     format_prescription_target_text,
     is_computational_subject,
 )
@@ -61,6 +62,7 @@ __all__ = [
     "evaluate_ebbinghaus_decay",
     "evaluate_speed_deficit",
     # "evaluate_winning_formula",
+    "format_pre_exam_anchor_target_text",
     "format_prescription_target_text",
     "get_standard_pace_seconds",
     "is_computational_subject",

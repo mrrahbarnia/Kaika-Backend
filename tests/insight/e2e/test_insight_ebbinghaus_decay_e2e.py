@@ -291,9 +291,9 @@ def test_ebbinghaus_decay_premature_review_temporal_decay(
     Prescription Recommendation Rationale:
     --------------------------------------
     1. Prescribed Remedy: `PrescriptionType.ANCHOR_PRE_EXAM_REVIEW`.
-    2. Target: 60 minutes (`target_minutes = 60`).
+    2. Target: 30 minutes per exam (`target_minutes = 30`, matching `standard_review_dosage = 30`).
     3. Action Text (Computational Discipline):
-       "انتقال واحدهای مطالعاتی مرور به ۴۸ ساعت پیش از آزمون و بازخوانی فرمول‌ها (اختصاص 30 دقیقه در هر هفته (در مجموع 60 دقیقه برای دو هفته آینده))"
+       "انتقال واحدهای مطالعاتی مرور به ۴۸ ساعت پیش از آزمون و بازخوانی فرمول‌ها (اختصاص 30 دقیقه در ۴۸ ساعت پیش از هر آزمون)"
     4. Headline: "فاصله زمانی زیاد آخرین مرور تا روز آزمون و محو الگوها".
     5. Chart: Ratio comparison in PERCENT comparing student's 14.3% pre-exam review share against the 25.0% threshold.
     """
@@ -439,7 +439,9 @@ def test_ebbinghaus_decay_premature_review_temporal_decay(
             assert sig.diagnostic_facts.get("pre_exam_review_minutes") == 10
             assert sig.diagnostic_facts.get("pre_exam_review_ratio") == 0.1429
             assert sig.diagnostic_facts.get("standard_review_dosage") == 30
-            assert sig.diagnostic_facts.get("prescribed_target_minutes") == 60
+            assert sig.diagnostic_facts.get("prescribed_target_minutes") == 30
+            assert sig.target_minutes == 30
+            assert domain.format_pre_exam_anchor_target_text(30) in sig.action_text
             assert sig.diagnostic_facts.get("discipline") == "computational"
             assert sig.diagnostic_facts.get("forgotten_errors") == 3
         finally:

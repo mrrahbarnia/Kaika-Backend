@@ -438,13 +438,14 @@ class InsightWorkerService:
 
             student_name: str = student_profile.first_name
 
+            # Load patterns and prescriptions for the student with only PENDING prescription compliance status "OR" PENDING prescription outcome status.
             ledger = await self._repo.get_habit_ledger(
                 session, student_id=report.student_id
             )
 
-            # Build initial relevant catalog IDs & tested section IDs
+            # Build initial relevant catalog IDs & tested catalog IDs (SUBJECT + SECTION)
             relevant_catalog_ids: set[UUID] = set()
-            tested_section_ids_set: set[domain.CatalogId] = set()
+            tested_catalog_ids_set: set[domain.CatalogId] = set()
             section_to_subject: dict[domain.CatalogId, domain.CatalogId] = {}
 
             for exam in exam_records:
@@ -456,6 +457,7 @@ class InsightWorkerService:
 
                     subj_id = domain.CatalogId(subj_uuid)
                     relevant_catalog_ids.add(subj_uuid)
+                    tested_catalog_ids_set.add(subj_id)
                     section_to_subject[subj_id] = subj_id
 
                     for raw_sid in s["tested_section_ids"]:
@@ -466,7 +468,7 @@ class InsightWorkerService:
 
                         sec_id = domain.CatalogId(sec_uuid)
                         relevant_catalog_ids.add(sec_uuid)
-                        tested_section_ids_set.add(sec_id)
+                        tested_catalog_ids_set.add(sec_id)
                         section_to_subject[sec_id] = subj_id
 
                     for sec in s["sections"]:
@@ -477,7 +479,7 @@ class InsightWorkerService:
 
                         sec_id = domain.CatalogId(sec_uuid)
                         relevant_catalog_ids.add(sec_uuid)
-                        tested_section_ids_set.add(sec_id)
+                        tested_catalog_ids_set.add(sec_id)
                         section_to_subject[sec_id] = subj_id
 
             for h in habits:
@@ -513,7 +515,6 @@ class InsightWorkerService:
 
             # Infer active exam provider(s) & fetch upcoming scheduled exam syllabi
             upcoming_exams_lists: dict[domain.CatalogId, list[str]] = {}
-            upcoming_dates_map: dict[domain.CatalogId, date] = {}
 
             if exam_records:
                 latest_exam = max(
@@ -582,16 +583,12 @@ class InsightWorkerService:
                             titles_for_sec = upcoming_exams_lists.setdefault(sec_id, [])
                             if syllabus.title not in titles_for_sec:
                                 titles_for_sec.append(syllabus.title)
-                            existing_dt = upcoming_dates_map.get(sec_id)
-                            if existing_dt is None or syllabus.exam_date < existing_dt:
-                                upcoming_dates_map[sec_id] = syllabus.exam_date
 
             upcoming_context = domain.UpcomingExamContext(
                 upcoming_exams_by_section={
                     sec_id: tuple(titles)
                     for sec_id, titles in upcoming_exams_lists.items()
                 },
-                upcoming_exam_dates_by_section=upcoming_dates_map,
             )
 
             # Hydrate catalog item details (names & authoritative root subject_id)
@@ -617,26 +614,31 @@ class InsightWorkerService:
                 raw_anchor_review_by_date, section_to_subject
             )
 
-            # 1) Evaluate period clinical outcomes FIRST (so woken/dormant ANCHOR_PRE_EXAM_REVIEW
-            #    prescriptions receive pre-exam review credit before expiration check).
+            # 1) Evaluate period clinical outcomes FIRST (records idempotent anchor progress,
+            #    finalizes compliance, and closes outcomes for every prescription with an
+            #    eligible post-creation exam in this period).
             current_exams_batches = [(e.exam_date, e.subjects) for e in exam_records]
             outcomes_evaluated = domain.evaluate_period_clinical_outcomes(
+                # Ledger passed with only PENDING prescription compliance status "OR" PENDING prescription outcome status.
                 ledger=ledger,
                 current_exams=current_exams_batches,
                 anchor_review_minutes_by_date=anchor_review_by_date,
                 evaluated_at=now,
             )
 
-            # 2) Close expired SUBJECT / tested SECTION prescriptions and defer untested SECTIONs
+            # 2) Close expired untested SUBJECT prescriptions (fixed 30d calendar horizon for
+            #    ANCHOR_PRE_EXAM_REVIEW; period_start cutoff for others) and defer untested SECTIONs.
             cutoff_at = datetime.combine(
                 report.period_start_date, time.min, tzinfo=domain.TEHRAN
             )
             stale_prescriptions = ledger.close_expired_prescriptions_before(
                 cutoff_at=cutoff_at,
-                tested_section_ids=frozenset(tested_section_ids_set),
+                evaluated_at=now,
+                tested_catalog_ids=frozenset(tested_catalog_ids_set),
             )
 
             if stale_prescriptions or outcomes_evaluated:
+                # TODO - What if the prepare report signal function calls two times?
                 await self._repo.save_habit_ledger(session, ledger=ledger)
 
             academic_context = await self._curriculum_lookup.get_academic_context(
@@ -698,9 +700,6 @@ class InsightWorkerService:
         pattern_occurrences: dict[tuple[domain.PatternType, domain.CatalogId], int] = {
             k: p.occurrences_count for k, p in ledger.patterns.items()
         }
-        pattern_ids: dict[
-            tuple[domain.PatternType, domain.CatalogId], domain.PatternTrackerId
-        ] = {k: p.id for k, p in ledger.patterns.items()}
 
         # 4. Track 1: SUBJECT-level Habit Detection (using rolled-up SECTION -> SUBJECT telemetry)
         subject_snapshots = domain.hydrate_catalog_snapshots(exam_tuples)
@@ -781,9 +780,6 @@ class InsightWorkerService:
             curated_signals=curated_subject_signals + curated_section_signals,
             sections=all_sections,
             courses=courses,
-            course_scores=course_scores,
-            existing_pattern_occurrences=pattern_occurrences,
-            existing_pattern_ids=pattern_ids,
             backlogged_section_signals=section_selection.backlogged_signals,
             woken_prescription_ids=section_selection.woken_prescription_ids,
         )

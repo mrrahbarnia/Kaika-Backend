@@ -5,6 +5,7 @@ from .. import types
 from .base import (
     EvaluationContext,
     EvaluationOutcome,
+    format_pre_exam_anchor_target_text,
     format_prescription_target_text,
     is_computational_subject,
 )
@@ -87,7 +88,7 @@ def evaluate_ebbinghaus_decay(
 
     weekly_dosage = calculate_prescribed_review_target(weekly_study_minutes)
     standard_dosage = weekly_dosage
-    prescribed_target_minutes = weekly_dosage * 2
+    two_week_target_minutes = weekly_dosage * 2
 
     pre_exam_ratio: float | None = (
         round(pre_exam_review_minutes / prior_7d_review_minutes, 4)
@@ -98,10 +99,10 @@ def evaluate_ebbinghaus_decay(
     is_computational = is_computational_subject(subject_name)
     discipline_str = "computational" if is_computational else "memorizing"
 
-    target_text = format_prescription_target_text(prescribed_target_minutes)
-
     # Clinical Scenario A: Severe review deficit in the week leading to exam
     if prior_7d_review_minutes < standard_dosage:
+        prescribed_target_minutes = two_week_target_minutes
+        target_text = format_prescription_target_text(prescribed_target_minutes)
         student_val = float(prior_7d_review_minutes)
         recommended_val = float(standard_dosage)
         headline = "افت ماندگاری مطالب به دلیل مرور ناکافی پیش از آزمون"
@@ -125,6 +126,10 @@ def evaluate_ebbinghaus_decay(
 
     # Clinical Scenario B: Premature review / temporal decay (pre_exam_ratio < 0.25)
     elif (pre_exam_ratio is None) or (pre_exam_ratio < 0.25):
+        # ANCHOR_PRE_EXAM_REVIEW is evaluated per exam inside each exam's 48h window, so its
+        # target_minutes represents the single-exam dosage (weekly_dosage, 30-90 min).
+        prescribed_target_minutes = weekly_dosage
+        target_text = format_pre_exam_anchor_target_text(prescribed_target_minutes)
         student_pct = round((pre_exam_ratio or 0.0) * 100.0, 1)
         recommended_pct = 25.0
         headline = "فاصله زمانی زیاد آخرین مرور تا روز آزمون و محو الگوها"
@@ -148,6 +153,8 @@ def evaluate_ebbinghaus_decay(
 
     # Clinical Scenario C: Passive review illusion (high review & timely, but forgotten errors dominant)
     else:
+        prescribed_target_minutes = two_week_target_minutes
+        target_text = format_prescription_target_text(prescribed_target_minutes)
         student_val = float(prior_7d_review_minutes)
         recommended_val = float(standard_dosage)
         headline = "نیاز به تغییر روش مرور از روخوانی به بازیابی فعال"
@@ -198,6 +205,38 @@ def evaluate_ebbinghaus_decay(
     )
 
 
+def _resolve_anchor_per_exam_target(candidate: types.EvaluatedSignal) -> int:
+    """Converts a candidate signal's dosage into the per-exam 48h anchor unit.
+
+    When pivoting from a 2-week `INCREASE_REVIEW_DOSAGE` candidate to `ANCHOR_PRE_EXAM_REVIEW`,
+    extracts the single-week `standard_review_dosage` (or halves `target_minutes`) so the anchor
+    prescription never demands a full 2-week dosage inside a single 48h pre-exam window.
+    """
+    if candidate.prescription_type is types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW:
+        return candidate.target_minutes
+
+    raw_standard = candidate.diagnostic_facts.get("standard_review_dosage")
+    if (
+        isinstance(raw_standard, int)
+        and not isinstance(raw_standard, bool)
+        and raw_standard > 0
+    ):
+        return raw_standard
+
+    if candidate.target_minutes > 0:
+        return max(15, round(candidate.target_minutes / 2))
+
+    return 0
+
+
+def _resolve_dosage_two_week_target(candidate: types.EvaluatedSignal) -> int:
+    """Converts a candidate signal's dosage into the 2-week cumulative review unit."""
+    if candidate.prescription_type is types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW:
+        return candidate.target_minutes * 2
+
+    return candidate.target_minutes
+
+
 class EbbinghausDecayEvaluator:
     @property
     def pattern_type(self) -> types.PatternType:
@@ -226,11 +265,6 @@ class EbbinghausDecayEvaluator:
         prior_compliance = follow_up.compliance_status
         prior_outcome = follow_up.outcome_status
         is_computational = is_computational_subject(subject_name)
-        target_suffix = (
-            f" ({format_prescription_target_text(candidate.target_minutes)})"
-            if candidate.target_minutes > 0
-            else ""
-        )
 
         # 1. Tactical Pivot (Complied or Partially Complied with Unresolved Outcome)
         if (
@@ -241,22 +275,29 @@ class EbbinghausDecayEvaluator:
             )
             and prior_outcome is types.OutcomeStatus.UNRESOLVED
         ):
+            anchor_target = _resolve_anchor_per_exam_target(candidate)
+            anchor_suffix = (
+                f" ({format_pre_exam_anchor_target_text(anchor_target)})"
+                if anchor_target > 0
+                else ""
+            )
+
             if prior_type is types.PrescriptionType.INCREASE_REVIEW_DOSAGE:
                 action_text = (
                     (
                         "تغییر استراتژی: لنگر انداختن واحدهای مرور به بازه ۴۸ ساعت پیش از آزمون "
-                        f"با تمرکز بر بازخوانی فرمول‌ها و حل مجدد تست‌های نشان‌دار{target_suffix}"
+                        f"با تمرکز بر بازخوانی فرمول‌ها و حل مجدد تست‌های نشان‌دار{anchor_suffix}"
                     )
                     if is_computational
                     else (
                         "تغییر استراتژی: لنگر انداختن واحدهای مرور به بازه ۴۸ ساعت پیش از آزمون "
-                        f"با بازیابی سریع نکات کلیدی و مرور تست‌های نشان‌دار{target_suffix}"
+                        f"با بازیابی سریع نکات کلیدی و مرور تست‌های نشان‌دار{anchor_suffix}"
                     )
                 )
                 return types.AdaptedPrescription(
                     headline="تغییر استراتژی مرور و لنگر انداختن آن به ۴۸ ساعت پیش از آزمون",
                     prescription_type=types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
-                    target_minutes=candidate.target_minutes,
+                    target_minutes=anchor_target,
                     action_text=action_text,
                     adaptation_reason="PIVOT_DOSAGE_TO_PRE_EXAM_QUESTION_REVIEW",
                 )
@@ -265,18 +306,18 @@ class EbbinghausDecayEvaluator:
                 action_text = (
                     (
                         "تغییر روش مرور ۴۸ ساعت پیش از آزمون از روخوانی جزوه و پاسخ‌نامه به "
-                        f"بازیابی فعال و حل مستقل تست‌های نشان‌دار بدون نگاه به پاسخ{target_suffix}"
+                        f"بازیابی فعال و حل مستقل تست‌های نشان‌دار بدون نگاه به پاسخ{anchor_suffix}"
                     )
                     if is_computational
                     else (
                         "تغییر روش مرور ۴۸ ساعت پیش از آزمون از روخوانی متن به بازیابی فعال "
-                        f"با حل تست‌های مروری و یادآوری نکات پیش از دیدن پاسخ{target_suffix}"
+                        f"با حل تست‌های مروری و یادآوری نکات پیش از دیدن پاسخ{anchor_suffix}"
                     )
                 )
                 return types.AdaptedPrescription(
                     headline="تغییر روش مرور ۴۸ ساعت پیش از آزمون به بازیابی فعال با حل تست",
                     prescription_type=types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
-                    target_minutes=candidate.target_minutes,
+                    target_minutes=anchor_target,
                     action_text=action_text,
                     adaptation_reason="PIVOT_PASSIVE_TO_ACTIVE_QUESTION_REVIEW",
                 )
@@ -286,9 +327,10 @@ class EbbinghausDecayEvaluator:
             prior_compliance is types.ComplianceStatus.IGNORED
             and prior_outcome is types.OutcomeStatus.UNRESOLVED
         ):
-            micro_minutes = max(15, round(candidate.target_minutes * 0.5))
-            target_text = format_prescription_target_text(micro_minutes)
             if prior_type is types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW:
+                base_anchor_target = _resolve_anchor_per_exam_target(candidate)
+                micro_minutes = max(15, round(base_anchor_target * 0.5))
+                target_text = format_pre_exam_anchor_target_text(micro_minutes)
                 action_text = (
                     (
                         "بازگشت آرام به ریتم مرور: اختصاص واحدهای کوتاه مرور فرمول‌ها و چند تست نشان‌دار "
@@ -301,6 +343,9 @@ class EbbinghausDecayEvaluator:
                     )
                 )
             else:
+                base_dosage_target = _resolve_dosage_two_week_target(candidate)
+                micro_minutes = max(15, round(base_dosage_target * 0.5))
+                target_text = format_prescription_target_text(micro_minutes)
                 action_text = (
                     (
                         "بازگشت آرام به ریتم مطالعه: مرور سبک با حل چند تست نشان‌دار "

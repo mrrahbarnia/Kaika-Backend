@@ -6,9 +6,10 @@ from src.shared.const import AggregateRoot
 
 from . import errors, types
 
-# Event-anchored prescriptions (ANCHOR_PRE_EXAM_REVIEW) have an extended horizon (2 cycles / ~30 days)
-# to accommodate national mock exam calendar gaps and midterm pauses
-ANCHOR_PRE_EXAM_REVIEW_EXTRA_HORIZON = timedelta(days=14)
+# Event-anchored prescriptions (ANCHOR_PRE_EXAM_REVIEW) use a fixed 30-day calendar
+# horizon independent of admin-triggered report period lengths (e.g., 4-day vs 14-day runs)
+# so untested prescriptions survive exam calendar gaps without expiring prematurely.
+ANCHOR_PRE_EXAM_REVIEW_MAX_AGE = timedelta(days=30)
 
 
 class StudentPattern:
@@ -169,6 +170,38 @@ class StudentPrescription:
                     types.PrescriptionActivationStatus.AWAITING_RETEST
                 )
 
+    def record_anchor_progress(self, minutes: int, at: datetime) -> bool:
+        """
+        Idempotently records representative per-exam 48h review minutes (high-water mark).
+
+        Unlike `increment_progress` (which sums individual study sessions), anchor progress is
+        derived from period exam windows. Taking `max(...)` prevents worker retries or repeated
+        evaluations from double-counting the same exam window, and leaves `activation_status`
+        unchanged because outcome grading runs immediately after on the same retest exam.
+        """
+        if self.compliance_status is not types.ComplianceStatus.PENDING:
+            return False
+
+        if minutes <= 0:
+            return False
+
+        new_completed = max(self.current_completed_minutes, minutes)
+        reached_compliance = is_prescription_complied(
+            completed_minutes=new_completed,
+            target_minutes=self.target_minutes,
+        )
+        if new_completed == self.current_completed_minutes and not reached_compliance:
+            return False
+
+        self.current_completed_minutes = new_completed
+        self.updated_at = at
+
+        if reached_compliance:
+            self.compliance_status = types.ComplianceStatus.COMPLIED
+            self.evaluated_at = at
+
+        return True
+
     def evaluate_compliance(self, at: datetime) -> None:
         if self.compliance_status is not types.ComplianceStatus.PENDING:
             return
@@ -194,10 +227,7 @@ class StudentPrescription:
         self.updated_at = at
 
     def activate_from_backlog(self, at: datetime) -> None:
-        if (
-            self.activation_status
-            is types.PrescriptionActivationStatus.DORMANT_BACKLOG
-        ):
+        if self.activation_status is types.PrescriptionActivationStatus.DORMANT_BACKLOG:
             self.activation_status = types.PrescriptionActivationStatus.ACTIVE
             self.updated_at = at
 
@@ -211,8 +241,15 @@ class StudentPrescription:
         self.updated_at = at
 
     def cancel(self, at: datetime) -> None:
+        """Cancels a prescription across both compliance and outcome so it never leaks into later cycles."""
+        changed = False
         if self.compliance_status is types.ComplianceStatus.PENDING:
             self.compliance_status = types.ComplianceStatus.IGNORED
+            changed = True
+        if self.outcome_status is types.OutcomeStatus.PENDING:
+            self.outcome_status = types.OutcomeStatus.NOT_EVALUATED
+            changed = True
+        if changed:
             self.evaluated_at = at
             self.updated_at = at
 
@@ -242,7 +279,9 @@ class StudentHabitLedger(AggregateRoot):
     def prescriptions(self) -> list[StudentPrescription]:
         return self._prescriptions
 
-    def pattern_by_id(self, pattern_id: types.PatternTrackerId) -> StudentPattern | None:
+    def pattern_by_id(
+        self, pattern_id: types.PatternTrackerId
+    ) -> StudentPattern | None:
         for pat in self._patterns.values():
             if pat.id == pattern_id:
                 return pat
@@ -362,26 +401,6 @@ class StudentHabitLedger(AggregateRoot):
 
         return updated
 
-    def evaluate_prescription_outcome(
-        self,
-        *,
-        target_catalog_id: types.CatalogId,
-        prescription_type: types.PrescriptionType,
-        outcome_status: types.OutcomeStatus,
-        at: datetime,
-    ) -> bool:
-        updated = False
-        for p in self._prescriptions:
-            if (
-                p.target_catalog_id == target_catalog_id
-                and p.prescription_type is prescription_type
-                and p.outcome_status is types.OutcomeStatus.PENDING
-            ):
-                p.evaluate_outcome(status=outcome_status, at=at)
-                updated = True
-
-        return updated
-
     def wake_up_backlog_prescription(
         self,
         *,
@@ -402,20 +421,23 @@ class StudentHabitLedger(AggregateRoot):
         self,
         cutoff_at: datetime,
         *,
-        tested_section_ids: frozenset[types.CatalogId],
+        evaluated_at: datetime,
+        tested_catalog_ids: frozenset[types.CatalogId],
     ) -> list[StudentPrescription]:
         """Finalizes or defers older PENDING-compliance prescriptions at cycle close.
 
-        - SUBJECT-level prescriptions expire normally when created before effective_cutoff.
-        - SECTION-level prescriptions that were tested in this period finalize compliance
-          (even if previously DORMANT_BACKLOG or AWAITING_RETEST) so outcome evaluation
-          uses accurate compliance.
-        - SECTION-level prescriptions NOT tested in this period are never falsely expired:
-          ACTIVE ones defer to AWAITING_RETEST/DORMANT_BACKLOG, while already dormant/awaiting
-          ones remain untouched until a future exam tests that section.
+        - Non-anchor SUBJECT prescriptions expire when created before `cutoff_at`.
+        - Untested ANCHOR_PRE_EXAM_REVIEW prescriptions expire only after a fixed 30-day
+          calendar horizon from `evaluated_at` (`ANCHOR_PRE_EXAM_REVIEW_MAX_AGE`), keeping
+          them alive across short admin-triggered periods (e.g., 4-day runs) when no exam
+          has tested that subject yet.
+        - Untested expired SUBJECT prescriptions that finalize to IGNORED also close
+          `outcome_status = NOT_EVALUATED` so zero-effort expired rows never linger as zombies.
+        - SECTION prescriptions that were tested finalize compliance; untested ACTIVE ones
+          defer to AWAITING_RETEST/DORMANT_BACKLOG until a future exam tests that section.
         """
         changed: list[StudentPrescription] = []
-        anchor_cutoff = cutoff_at - ANCHOR_PRE_EXAM_REVIEW_EXTRA_HORIZON
+        anchor_cutoff = evaluated_at - ANCHOR_PRE_EXAM_REVIEW_MAX_AGE
         patterns_by_id: dict[types.PatternTrackerId, StudentPattern] = {
             pat.id: pat for pat in self._patterns.values()
         }
@@ -424,28 +446,38 @@ class StudentHabitLedger(AggregateRoot):
             if p.compliance_status is not types.ComplianceStatus.PENDING:
                 continue
 
-            effective_cutoff = (
-                anchor_cutoff
-                if p.prescription_type is types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
-                else cutoff_at
+            is_anchor = (
+                p.prescription_type is types.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
             )
+            effective_cutoff = anchor_cutoff if is_anchor else cutoff_at
             if p.created_at >= effective_cutoff:
                 continue
+
+            stamp_at = evaluated_at if is_anchor else cutoff_at
 
             pat = patterns_by_id.get(p.pattern_id)
             is_section_scope = (
                 pat is not None and pat.catalog_scope is types.CatalogScope.SECTION
             )
             if is_section_scope:
-                if p.target_catalog_id in tested_section_ids:
-                    p.evaluate_compliance(effective_cutoff)
+                if p.target_catalog_id in tested_catalog_ids:
+                    p.evaluate_compliance(stamp_at)
                     changed.append(p)
                 elif p.activation_status is types.PrescriptionActivationStatus.ACTIVE:
                     p.defer_untested(cutoff_at)
                     changed.append(p)
                 continue
 
-            p.evaluate_compliance(effective_cutoff)
+            p.evaluate_compliance(stamp_at)
+            final_compliance: types.ComplianceStatus = p.compliance_status
+            if (
+                final_compliance is types.ComplianceStatus.IGNORED
+                and p.target_catalog_id not in tested_catalog_ids
+                and p.outcome_status is types.OutcomeStatus.PENDING
+            ):
+                p.evaluate_outcome(
+                    status=types.OutcomeStatus.NOT_EVALUATED, at=stamp_at
+                )
             changed.append(p)
 
         return changed
@@ -455,14 +487,22 @@ class StudentHabitLedger(AggregateRoot):
         pattern_id: types.PatternTrackerId,
         at: datetime,
     ) -> list[StudentPrescription]:
+        """Closes any pending compliance or outcome on older prescriptions being replaced."""
         superseded: list[StudentPrescription] = []
         for p in self._prescriptions:
+            if p.pattern_id != pattern_id:
+                continue
             if (
-                p.pattern_id == pattern_id
-                and p.compliance_status is types.ComplianceStatus.PENDING
+                p.compliance_status is not types.ComplianceStatus.PENDING
+                and p.outcome_status is not types.OutcomeStatus.PENDING
             ):
+                continue
+
+            if p.compliance_status is types.ComplianceStatus.PENDING:
                 p.evaluate_compliance(at)
-                superseded.append(p)
+            if p.outcome_status is types.OutcomeStatus.PENDING:
+                p.evaluate_outcome(status=types.OutcomeStatus.NOT_EVALUATED, at=at)
+            superseded.append(p)
 
         return superseded
 
@@ -508,10 +548,7 @@ def classify_prescription_outcome(
     if current_error_rate < previous_error_rate:
         return types.OutcomeStatus.PARTIALLY_IMPROVED
 
-    if (
-        previous_error_rate == 0.0
-        and current_error_count < previous_error_count
-    ):
+    if previous_error_rate == 0.0 and current_error_count < previous_error_count:
         return types.OutcomeStatus.PARTIALLY_IMPROVED
 
     return types.OutcomeStatus.UNRESOLVED

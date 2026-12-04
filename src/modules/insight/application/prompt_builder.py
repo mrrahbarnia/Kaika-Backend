@@ -124,9 +124,6 @@ def build_narrative_user_prompt(
     courses: tuple[domain.InsightCourseGroup, ...] = (),
     exam_titles: tuple[str, ...] = (),
     catalog_names: (Mapping[domain.CatalogId, tuple[str, str | None]] | None) = None,
-    course_telemetry_summaries: (
-        Mapping[domain.CatalogId, dict[str, object]] | None
-    ) = None,
 ) -> str:
     """Builds structured JSON user prompt payload for LLM narrative synthesis."""
     targeted_examples: list[dict[str, object]] = []
@@ -155,8 +152,6 @@ def build_narrative_user_prompt(
             "sections_count": len(c.sections),
             "section_ids": [s.section_id for s in c.sections],
         }
-        if course_telemetry_summaries and c.course_id in course_telemetry_summaries:
-            c_entry["activity_telemetry"] = course_telemetry_summaries[c.course_id]
         courses_data.append(c_entry)
 
     sections_data: list[dict[str, object]] = []

@@ -9,7 +9,7 @@ from .support import make_habit_snapshot, make_subject_snapshot
 
 
 def test_evaluate_ebbinghaus_decay_triggered() -> None:
-    subject = make_subject_snapshot(reasons_count={"FORGOTTEN": 4}, subject_weight=1.5)
+    subject = make_subject_snapshot(reasons_count={"FORGOTTEN": 4})
     habit = make_habit_snapshot(review_minutes=15)  # < 45 min
 
     signal = domain.evaluate_ebbinghaus_decay(subject, habit, weekly_study_minutes=0)
@@ -47,7 +47,7 @@ def test_evaluate_ebbinghaus_decay_minimum_threshold() -> None:
 
 
 def test_evaluate_ebbinghaus_decay_scenario_a_severe_deficit() -> None:
-    subject = make_subject_snapshot(reasons_count={"FORGOTTEN": 4}, subject_weight=1.5)
+    subject = make_subject_snapshot(reasons_count={"FORGOTTEN": 4})
     habit = make_habit_snapshot(review_minutes=15)  # < 45 min standard dosage
 
     signal = domain.evaluate_ebbinghaus_decay(
@@ -62,7 +62,7 @@ def test_evaluate_ebbinghaus_decay_scenario_a_severe_deficit() -> None:
 
 
 def test_evaluate_ebbinghaus_decay_scenario_b_premature_decay() -> None:
-    subject = make_subject_snapshot(reasons_count={"FORGOTTEN": 3}, subject_weight=1.0)
+    subject = make_subject_snapshot(reasons_count={"FORGOTTEN": 3})
     # Adequate overall review (60 min >= 45 min), but only 10 min (16.7% < 25%) in 48h pre-exam window
     habit = domain.HabitTelemetrySnapshot(
         catalog_id=subject.catalog_id,
@@ -81,6 +81,8 @@ def test_evaluate_ebbinghaus_decay_scenario_b_premature_decay() -> None:
     )
     assert signal is not None
     assert signal.prescription_type is domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
+    assert signal.target_minutes == 45
+    assert signal.diagnostic_facts["prescribed_target_minutes"] == 45
     assert signal.headline == "فاصله زمانی زیاد آخرین مرور تا روز آزمون و محو الگوها"
     assert signal.chart.unit == "PERCENT"
     assert signal.chart.student_value == 16.7
@@ -89,11 +91,12 @@ def test_evaluate_ebbinghaus_decay_scenario_b_premature_decay() -> None:
         "حداقل سهم مرور متصل به آزمون",
     )
     assert "انتقال واحدهای مطالعاتی مرور به ۴۸ ساعت پیش از آزمون" in signal.action_text
+    assert domain.format_pre_exam_anchor_target_text(45) in signal.action_text
     assert signal.diagnostic_facts["discipline"] == "computational"
 
 
 def test_evaluate_ebbinghaus_decay_scenario_c_passive_re_reading() -> None:
-    subject = make_subject_snapshot(reasons_count={"FORGOTTEN": 4}, subject_weight=1.0)
+    subject = make_subject_snapshot(reasons_count={"FORGOTTEN": 4})
     # High review (75 min) AND timely (45 min in 48h window = 60% >= 25%), yet forgot 4 questions
     habit = domain.HabitTelemetrySnapshot(
         catalog_id=subject.catalog_id,
@@ -205,12 +208,15 @@ def test_ebbinghaus_decay_multi_exam_timeline_per_exam_window() -> None:
     # Exam 2 was clean
     assert sig.clean_exams == ("آزمون جامع ۲",)
     # Stability across multi-exam timeline is FLUCTUATING with IMPROVING trajectory
+    # Per-exam anchor target (30m) consolidates by 50% with 15m anchor floor
     assert sig.stability is domain.PatternStability.FLUCTUATING
     assert sig.diagnostic_facts.get("intra_period_trend") == (
         domain.IntraPeriodTrend.IMPROVING.value
     )
-    assert sig.target_minutes == 30
+    assert sig.prescription_type is domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
+    assert sig.target_minutes == 15
     assert "تثبیت روند رو به بهبود اخیر" in sig.action_text
+    assert domain.format_pre_exam_anchor_target_text(15) in sig.action_text
 
 
 def test_ebbinghaus_decay_prior_7d_review_horizon() -> None:

@@ -67,13 +67,6 @@ class PreparedReportSignals:
     curated_signals: list[domain.EvaluatedSignal]
     sections: list[domain.InsightReportSection]
     courses: tuple[domain.InsightCourseGroup, ...] = ()
-    course_scores: dict[domain.CatalogId, float] = field(
-        default_factory=dict[domain.CatalogId, float]
-    )
-    existing_pattern_occurrences: dict[tuple[domain.PatternType, domain.CatalogId], int]
-    existing_pattern_ids: dict[
-        tuple[domain.PatternType, domain.CatalogId], domain.PatternTrackerId
-    ]
     backlogged_section_signals: list[domain.BackloggedSectionSignal] = field(
         default_factory=list[domain.BackloggedSectionSignal]
     )
@@ -144,15 +137,3 @@ class StudentPatternSummaryView:
     first_detected_at: datetime
     last_detected_at: datetime
     resolved_at: datetime | None
-
-
-@dataclass(frozen=True, kw_only=True)
-class PrescriptionDetailView:
-    id: domain.PrescriptionId
-    pattern_id: domain.PatternTrackerId
-    prescription_type: domain.PrescriptionType
-    target_catalog_id: domain.CatalogId
-    target_minutes: int
-    current_completed_minutes: int
-    compliance_status: domain.ComplianceStatus
-    outcome_status: domain.OutcomeStatus

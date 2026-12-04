@@ -33,13 +33,5 @@ class InvalidPrescriptionTargetError(InsightDomainError):
     default_message = "prescription target block count must be greater than zero"
 
 
-class PatternAlreadyResolvedError(InsightDomainError):
-    default_message = "a resolved pattern cannot be modified"
-
-
-class InvalidReportEvidenceError(InsightDomainError):
-    default_message = "report evidence payload is invalid"
-
-
 class InvalidPatternScopeSubjectError(InsightDomainError):
     default_message = "pattern subject identifier is inconsistent with its catalog scope"

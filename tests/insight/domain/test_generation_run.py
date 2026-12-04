@@ -96,7 +96,7 @@ def test_generation_run_rejects_invalid_period_windows() -> None:
     assert run_tehran_next_day.period_end_date == date(2026, 10, 16)
 
 
-def test_generation_run_lifecycle_and_chunk_cursor_progress() -> None:
+def test_generation_run_lifecycle() -> None:
     run = domain.InsightGenerationRun.request(
         id=domain.GenerationRunId(uuid4()),
         period_start_date=date(2026, 10, 1),
@@ -107,24 +107,6 @@ def test_generation_run_lifecycle_and_chunk_cursor_progress() -> None:
     run.mark_running(NOW_UTC)
     assert run.status is domain.GenerationRunStatus.RUNNING
     assert run.started_at == NOW_UTC
-
-    s1 = domain.UserId(uuid4())
-    s2 = domain.UserId(uuid4())
-    run.record_chunk_progress(
-        last_processed_student_id=s1,
-        reports_created_delta=35,
-        nudges_emitted_delta=15,
-        at=NOW_UTC,
-    )
-    run.record_chunk_progress(
-        last_processed_student_id=s2,
-        reports_created_delta=10,
-        nudges_emitted_delta=5,
-        at=NOW_UTC,
-    )
-    assert run.last_processed_student_id == s2
-    assert run.reports_created_count == 45
-    assert run.nudges_emitted_count == 20
 
     run.mark_completed(NOW_UTC)
     completed_status: domain.GenerationRunStatus = run.status

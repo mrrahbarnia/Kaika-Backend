@@ -107,6 +107,7 @@ class OutcomeStatus(StrEnum):
     IMPROVED = auto()
     PARTIALLY_IMPROVED = auto()
     UNRESOLVED = auto()
+    NOT_EVALUATED = auto()
 
 
 class InsightCategory(StrEnum):
@@ -201,15 +202,6 @@ class HabitTelemetrySnapshot:
     )
 
 
-@dataclass(frozen=True, kw_only=True)
-class QuestionModeMetricsSnapshot:
-    question_mode: TelemetryQuestionMode
-    attempted_count: int
-    correct_count: int
-    wrong_count: int
-    unanswered_count: int
-
-
 class ReasonsCountDict(TypedDict, total=False):
     NOT_STUDIED: int
     INCOMPLETE_LEARNING: int
@@ -225,29 +217,10 @@ class ReasonsCountDict(TypedDict, total=False):
     POOR_PHYSICAL_CONDITION: int
 
 
-type ExamReasonKey = Literal[
-    "NOT_STUDIED",
-    "INCOMPLETE_LEARNING",
-    "FORGOTTEN",
-    "INSUFFICIENT_TEST_MASTERY",
-    "TIME_SHORTAGE",
-    "POOR_TIME_MANAGEMENT",
-    "QUESTION_READING_OR_COMPREHENSION_ERROR",
-    "SOLVING_OR_CALCULATION_ERROR",
-    "HESITATION_BETWEEN_OPTIONS",
-    "STRESS_OR_ANXIETY",
-    "DISTRACTION_OR_LOW_FOCUS",
-    "POOR_PHYSICAL_CONDITION",
-]
-
-
 class SolutionUnderstandingCountsDict(TypedDict, total=False):
     SELF_UNDERSTOOD: int
     UNDERSTOOD_WITH_SOLUTION: int
     STILL_NOT_UNDERSTOOD: int
-
-
-ReasonsCount = ReasonsCountDict
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -257,12 +230,10 @@ class ExamSubjectSnapshot:
     correct_count: int
     wrong_count: int
     unanswered_count: int
-    accuracy_rate: float
     reasons_count: ReasonsCountDict
     exam_analysis_id: ExamAnalysisId
     exam_title: str
     exam_date: dt.date
-    subject_weight: float = 1.0
     catalog_scope: CatalogScope = CatalogScope.SUBJECT
     subject_id: CatalogId | None = None
     still_not_understood_count: int = 0
@@ -271,7 +242,6 @@ class ExamSubjectSnapshot:
 @dataclass(frozen=True, kw_only=True)
 class UpcomingExamContext:
     upcoming_exams_by_section: Mapping[CatalogId, tuple[str, ...]]
-    upcoming_exam_dates_by_section: Mapping[CatalogId, dt.date]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -289,10 +259,7 @@ class QuestionBlockTelemetrySummary:
     catalog_id: CatalogId
     total_executed_blocks: int
     reported_blocks_count: int
-    educational_attempted: int
-    educational_correct: int
     relevant_attempted: int
-    relevant_correct: int = 0
     relevant_seconds: int
     total_attempted: int = 0
     total_correct: int = 0
@@ -381,7 +348,8 @@ class EvaluatedSignal:
 
     @property
     def computed_error_rate(self) -> float:
-        """Returns normalized error rate relative to total section questions.
+        """
+        Returns normalized error rate relative to total section questions.
 
         Falls back to raw error frequency if total_questions is zero/unpopulated.
         """
@@ -466,8 +434,6 @@ class ClinicalFollowUpData:
     completed_minutes: int
     compliance_status: ComplianceStatus
     outcome_status: OutcomeStatus
-    previous_errors_count: int | None = None
-    current_errors_count: int | None = None
     previous_error_rate: float | None = None
     current_error_rate: float | None = None
 
@@ -539,18 +505,6 @@ class EvidenceCardDict(TypedDict):
     chart: ChartPayloadDict
     metrics: EvidenceMetricsDict
     historical_comparison: str | None
-
-
-class ClinicalFollowUpDict(TypedDict):
-    prior_prescription_type: str
-    target_minutes: int
-    completed_minutes: int
-    compliance_status: str
-    outcome_status: str
-    previous_errors_count: NotRequired[int | None]
-    current_errors_count: NotRequired[int | None]
-    previous_error_rate: NotRequired[float | None]
-    current_error_rate: NotRequired[float | None]
 
 
 class RecommendationCardDict(TypedDict):

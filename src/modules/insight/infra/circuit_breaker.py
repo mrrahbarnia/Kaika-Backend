@@ -68,7 +68,6 @@ class KeyCircuitState:
         self.state = CircuitBreakerState.CLOSED
         self.consecutive_failures = 0
         self.consecutive_slow_requests = 0
-        self.last_latency_seconds = 0.0
         self.tripped_at: datetime | None = None
         self.trial_in_progress = False
         self.name = name if name is not None else f"{self.provider}:{self.masked_key}"
@@ -116,17 +115,11 @@ class MultiKeyCircuitBreaker:
                 )
                 for i, k in enumerate(api_keys)
             ]
-        self._default_provider = default_provider
-        self._default_model = default_model
         self._failure_threshold = failure_threshold
         self._cooldown_seconds = cooldown_seconds
         self._max_acceptable_latency_seconds = max_acceptable_latency_seconds
         self._slow_threshold = slow_threshold
         self._rr_index = 0
-
-    @property
-    def keys(self) -> list[KeyCircuitState]:
-        return self._keys
 
     def _select_active_key_state(self, now: datetime) -> KeyCircuitState:
         # Check expired cooldowns and update OPEN -> HALF_OPEN
@@ -175,9 +168,6 @@ class MultiKeyCircuitBreaker:
     def get_active_key_config(self, now: datetime) -> LLMKeyConfig:
         return self._select_active_key_state(now).config
 
-    def get_active_key(self, now: datetime) -> str:
-        return self._select_active_key_state(now).api_key
-
     def record_success(
         self,
         api_key: str,
@@ -188,8 +178,6 @@ class MultiKeyCircuitBreaker:
         key_state = self._find_key(api_key)
         if key_state is None:
             return
-
-        key_state.last_latency_seconds = latency_seconds
 
         # Evaluate latency criteria
         if latency_seconds > self._max_acceptable_latency_seconds:

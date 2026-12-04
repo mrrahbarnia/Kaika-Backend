@@ -475,6 +475,7 @@ async def seed_student_prescription(
     ),
     baseline_error_count: int = 4,
     baseline_error_rate: float = 0.20,
+    prescribed_at: datetime | None = None,
 ) -> None:
     presc_values: dict[Any, Any] = {
         StudentPrescriptionModel.id: id,
@@ -489,6 +490,8 @@ async def seed_student_prescription(
         StudentPrescriptionModel.baseline_error_count: baseline_error_count,
         StudentPrescriptionModel.baseline_error_rate: baseline_error_rate,
     }
+    if prescribed_at is not None:
+        presc_values[StudentPrescriptionModel.prescribed_at] = prescribed_at
     await session.execute(pg_insert(StudentPrescriptionModel).values(presc_values))
 
 

@@ -55,9 +55,11 @@ def test_anchor_pre_exam_review_multi_exam_clamped_averaging_e2e(
     4. Verification:
        - Without clamping/per-exam separation, a naive sum would be 100 mins (exceeding 60 mins).
        - With clamped per-exam averaging: (60 + 20) / 2 = 40 minutes.
-       - Compliance remains PENDING (40 < 54 mins / 90% threshold).
-       - Even though FORGOTTEN errors drop to 0 on both exams, clinical outcome remains PENDING
-         (compliance-gated outcome prevents 'unearned cure').
+       - Compliance finalizes to PARTIALLY_COMPLIED (40 < 54 mins / 90% threshold) once the
+         post-creation exams are graded.
+       - Because the student logged partial review effort (40 min > 0) and FORGOTTEN errors
+         dropped to 0 on both exams, outcome transitions immediately to IMPROVED (earning a
+         PRESCRIPTION_MILESTONE) without leaving a lingering zombie prescription in the ledger.
     """
     configure_environment(insight_containers)
 
@@ -124,6 +126,7 @@ def test_anchor_pre_exam_review_multi_exam_clamped_averaging_e2e(
                     report_id=baseline_report_id,
                     prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
                     target_minutes=60,
+                    prescribed_at=now - timedelta(days=14),
                 )
 
             # Ingest baseline preceding exam with 4 FORGOTTEN errors
@@ -264,21 +267,28 @@ def test_anchor_pre_exam_review_multi_exam_clamped_averaging_e2e(
 
             # Verify persisted ledger state
             async with session_maker.begin() as session:
-                ledger = await repo.get_habit_ledger(session, student_id=student_id)
-                persisted_pr = next(
-                    p for p in ledger.prescriptions if p.id == prescription_id
+                persisted_pr = await fetch_prescription_by_id(
+                    session, prescription_id=prescription_id
                 )
+                assert persisted_pr is not None
 
                 # 1. Clamped per-exam averaging: (min(80, 60) + min(20, 60)) / 2 = 40 minutes
                 assert persisted_pr.current_completed_minutes == 40
                 assert (
                     persisted_pr.compliance_status
-                    is domain.ComplianceStatus.PENDING
+                    is domain.ComplianceStatus.PARTIALLY_COMPLIED
                 )
 
-                # 2. Compliance gating: Because compliance is PENDING, outcome stays PENDING
-                # even though forgotten errors were 0 on both exams
-                assert persisted_pr.outcome_status is domain.OutcomeStatus.PENDING
+                # 2. Partial compliance + 0 forgotten errors -> IMPROVED (milestone eligible)
+                #    and closed cleanly so get_habit_ledger no longer reloads it.
+                assert persisted_pr.outcome_status is domain.OutcomeStatus.IMPROVED
+                ledger = await repo.get_habit_ledger(session, student_id=student_id)
+                assert all(p.id != prescription_id for p in ledger.prescriptions)
+                assert any(
+                    sec.category is domain.InsightCategory.PRESCRIPTION_MILESTONE
+                    and sec.catalog_id == physics_catalog_id
+                    for sec in prepared.sections
+                )
 
         finally:
             await engine.dispose()
@@ -367,6 +377,7 @@ def test_anchor_pre_exam_review_same_day_exams_e2e(
                     report_id=baseline_report_id,
                     prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
                     target_minutes=60,
+                    prescribed_at=now - timedelta(days=14),
                 )
 
             # Baseline preceding exam with 4 forgotten errors
@@ -587,6 +598,7 @@ def test_anchor_pre_exam_review_compliance_gated_outcomes_e2e(
                     target_minutes=60,
                     baseline_error_count=3,
                     baseline_error_rate=0.15,
+                    prescribed_at=now - timedelta(days=14),
                 )
 
             # Baseline preceding exam with 3 forgotten errors (3/20 = 15%)
@@ -681,22 +693,25 @@ def test_anchor_pre_exam_review_compliance_gated_outcomes_e2e(
             await worker_service.prepare_report_signals(report_id)
 
             async with session_maker.begin() as session:
-                ledger = await repo.get_habit_ledger(session, student_id=student_id)
-                persisted_pr = next(
-                    p for p in ledger.prescriptions if p.id == prescription_id
+                persisted_pr = await fetch_prescription_by_id(
+                    session, prescription_id=prescription_id
                 )
+                assert persisted_pr is not None
+                ledger = await repo.get_habit_ledger(session, student_id=student_id)
                 pat = ledger.patterns[(domain.PatternType.EBBINGHAUS_DECAY, physics_catalog_id)]
 
                 assert persisted_pr.current_completed_minutes == 15
+                # Compliance finalizes alongside UNRESOLVED outcome so it never lingers as PENDING
                 assert (
                     persisted_pr.compliance_status
-                    is domain.ComplianceStatus.PENDING
+                    is domain.ComplianceStatus.PARTIALLY_COMPLIED
                 )
                 # Failed compliance + persistent/worsened errors -> UNRESOLVED
                 assert (
                     persisted_pr.outcome_status
                     is domain.OutcomeStatus.UNRESOLVED
                 )
+                assert all(p.id != prescription_id for p in ledger.prescriptions)
                 assert pat.consecutive_clean_count == 0
 
         finally:
@@ -948,6 +963,7 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
             )
             assert math_sig.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
             assert phys_sig.prescription_type is domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
+            assert phys_sig.target_minutes == 30
 
             # Register prescriptions in ledger for Cycle 2
             math_pr_id = domain.PrescriptionId(uuid4())
@@ -985,7 +1001,7 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
                     report_id=report_c1_id,
                     prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
                     target_catalog_id=physics_catalog_id,
-                    target_minutes=60,
+                    target_minutes=phys_sig.target_minutes,
                     activation_status=domain.PrescriptionActivationStatus.ACTIVE,
                     baseline_error_count=5,
                     baseline_error_rate=0.20,
@@ -1013,8 +1029,8 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
                 )
                 await event_handlers.handle_study_block_session_completed(timed_ev, context)
 
-            # 2. Physics Remediation: Pre-exam review within 48h of both exams:
-            # - 60 mins review on 2026-10-25 (within 48h of Wed 2026-10-26)
+            # 2. Physics Remediation: Per-exam 48h review matching per-exam target (30m each):
+            # - 30 mins review on 2026-10-25 (within 48h of Wed 2026-10-26)
             phys_rev1 = study_planning_domain.StudyBlockSessionCompleted(
                 session_id=study_planning_domain.SessionId(uuid4()),
                 plan_id=study_planning_domain.PlanId(uuid4()),
@@ -1024,12 +1040,12 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
                 catalog_id=study_planning_domain.CatalogId(physics_catalog_id),
                 block_kind=study_planning_domain.BlockKind.REVIEW,
                 question_mode=None,
-                duration_minutes=60,
+                duration_minutes=30,
                 occurred_at=datetime(2026, 10, 25, 17, 0, tzinfo=UTC),
             )
             await event_handlers.handle_study_block_session_completed(phys_rev1, context)
 
-            # - 60 mins review questions on 2026-10-27 (within 48h of Fri 2026-10-28)
+            # - 30 mins review questions on 2026-10-27 (within 48h of Fri 2026-10-28)
             phys_rev2 = study_planning_domain.StudyBlockSessionCompleted(
                 session_id=study_planning_domain.SessionId(uuid4()),
                 plan_id=study_planning_domain.PlanId(uuid4()),
@@ -1039,7 +1055,7 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
                 catalog_id=study_planning_domain.CatalogId(physics_catalog_id),
                 block_kind=study_planning_domain.BlockKind.QUESTIONS,
                 question_mode=study_planning_domain.QuestionMode.REVIEW,
-                duration_minutes=60,
+                duration_minutes=30,
                 occurred_at=datetime(2026, 10, 27, 18, 0, tzinfo=UTC),
             )
             await event_handlers.handle_study_block_session_completed(phys_rev2, context)
@@ -1161,12 +1177,217 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
                 assert pr_math_final.outcome_status is domain.OutcomeStatus.IMPROVED
                 assert pat_math_final.consecutive_clean_count == 1
 
-                # Physics: Anchored pre-exam review complied via multi-exam average (60+60)/2 = 60m
-                assert pr_phys_final.current_completed_minutes == 60
+                # Physics: Anchored pre-exam review complied via per-exam average (30+30)/2 = 30m
+                assert pr_phys_final.current_completed_minutes == 30
                 assert pr_phys_final.compliance_status is domain.ComplianceStatus.COMPLIED
                 assert pr_phys_final.outcome_status is domain.OutcomeStatus.IMPROVED
                 assert pat_phys_final.consecutive_clean_count == 1
 
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.e2e
+def test_anchor_zero_minutes_not_evaluated_retry_idempotency_and_short_period_horizon_e2e(
+    insight_containers: ContainerEndpoints,
+) -> None:
+    """Scenario 5: Zero-minute anchor unearned-cure closure, retry idempotency, 48h grace, and 30d horizon.
+
+    Verifies end-to-end against PostgreSQL + Alembic:
+    1. An active ANCHOR_PRE_EXAM_REVIEW (Physics, created 10 days earlier) with 0 pre-exam review
+       minutes and 0 FORGOTTEN errors closes immediately to (IGNORED, NOT_EVALUATED) — no unearned
+       cure, no PRESCRIPTION_MILESTONE, and not reloaded as a zombie by get_habit_ledger.
+    2. Re-running prepare_report_signals (simulating an LLM synthesis retry) is idempotent on
+       prescription compliance/outcome state.
+    3. A second ANCHOR_PRE_EXAM_REVIEW (Math) created 1 day before an exam is protected by the
+       2-day grace window AND survives a short 4-day admin-triggered period (< 30d fixed horizon).
+    """
+    configure_environment(insight_containers)
+
+    async def scenario() -> None:
+        engine, session_maker = create_session_maker()
+        try:
+            await ensure_directory_seeded(session_maker)
+            curriculum_id, math_catalog_id, physics_catalog_id = (
+                get_official_curriculum_and_subjects()
+            )
+
+            student_id = domain.UserId(uuid4())
+            # Short 4-day admin-triggered period: Oct 15 - Oct 18
+            period_start = date(2026, 10, 15)
+            period_end = date(2026, 10, 18)
+            now = datetime(2026, 10, 18, 20, 0, tzinfo=UTC)
+            exam_date = date(2026, 10, 17)
+
+            phys_pat_id = domain.PatternTrackerId(uuid4())
+            phys_pr_id = domain.PrescriptionId(uuid4())
+            math_pat_id = domain.PatternTrackerId(uuid4())
+            math_pr_id = domain.PrescriptionId(uuid4())
+
+            redis_client = Redis.from_url(ENVS.REDIS.get_url)  # # type: ignore
+            context = EventHandlerContext(
+                session_maker=session_maker, redis_client=redis_client
+            )
+            repo = PostgresInsightRepository()
+
+            async with session_maker.begin() as session:
+                await seed_student_account_and_profile(
+                    session,
+                    student_id=student_id,
+                    curriculum_id=curriculum_id,
+                    first_name="مهسا",
+                    last_name="موسوی",
+                    phone_number=f"+98912{uuid4().int % 10000000:07d}",
+                    at=now,
+                )
+
+                baseline_report_id = domain.InsightReportId(uuid4())
+                await seed_insight_report(
+                    session,
+                    id=baseline_report_id,
+                    student_id=student_id,
+                    period_start_date=date(2026, 10, 1),
+                    period_end_date=date(2026, 10, 14),
+                    status=domain.InsightReportStatus.PUBLISHED,
+                    report_content=make_empty_report_content(has_habit=True),
+                    has_habit_telemetry=True,
+                    exam_analysis_ids=(),
+                )
+                await seed_student_pattern(
+                    session,
+                    id=phys_pat_id,
+                    student_id=student_id,
+                    pattern_type=domain.PatternType.EBBINGHAUS_DECAY,
+                    catalog_id=physics_catalog_id,
+                    status=domain.PatternStatus.CONFIRMED,
+                    detected_at=datetime(2026, 10, 8, 12, 0, tzinfo=UTC),
+                )
+                await seed_student_prescription(
+                    session,
+                    id=phys_pr_id,
+                    pattern_id=phys_pat_id,
+                    report_id=baseline_report_id,
+                    prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
+                    target_minutes=45,
+                    baseline_error_count=4,
+                    baseline_error_rate=0.20,
+                    prescribed_at=datetime(2026, 10, 8, 12, 0, tzinfo=UTC),
+                )
+
+                # Math anchor created Oct 16 (only 1 day before Oct 17 exam -> inside 48h grace window)
+                await seed_student_pattern(
+                    session,
+                    id=math_pat_id,
+                    student_id=student_id,
+                    pattern_type=domain.PatternType.EBBINGHAUS_DECAY,
+                    catalog_id=math_catalog_id,
+                    status=domain.PatternStatus.CONFIRMED,
+                    detected_at=datetime(2026, 10, 16, 12, 0, tzinfo=UTC),
+                )
+                await seed_student_prescription(
+                    session,
+                    id=math_pr_id,
+                    pattern_id=math_pat_id,
+                    report_id=baseline_report_id,
+                    prescription_type=domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW,
+                    target_minutes=45,
+                    baseline_error_count=4,
+                    baseline_error_rate=0.20,
+                    prescribed_at=datetime(2026, 10, 16, 12, 0, tzinfo=UTC),
+                )
+
+            # Student takes Oct 17 exam with 0 FORGOTTEN errors in both subjects and 0 pre-exam review
+            exam_id = exam_domain.ExamAnalysisId(uuid4())
+            exam_ev = exam_domain.ExamAnalysisCompleted(
+                exam_analysis_id=exam_id,
+                student_id=exam_domain.UserId(student_id),
+                scheduled_exam_id=exam_domain.ScheduledExamId(uuid4()),
+                provider=exam_domain.ExamProvider.MAZE,
+                curriculum_id=exam_domain.CurriculumId(curriculum_id),
+                exam_season_id=exam_domain.ExamSeasonId(uuid4()),
+                exam_title="آزمون چهارروزه مهر",
+                exam_date=exam_date,
+                subjects=(
+                    exam_domain.ExamSubjectScorePayload(
+                        subject_id=exam_domain.SubjectId(physics_catalog_id),
+                        score_percentage=85.0,
+                        total_questions=20,
+                        correct_count=17,
+                        wrong_count=2,
+                        unanswered_count=1,
+                        reasons_count={},
+                        tested_section_ids=(),
+                    ),
+                    exam_domain.ExamSubjectScorePayload(
+                        subject_id=exam_domain.SubjectId(math_catalog_id),
+                        score_percentage=85.0,
+                        total_questions=20,
+                        correct_count=17,
+                        wrong_count=2,
+                        unanswered_count=1,
+                        reasons_count={},
+                        tested_section_ids=(),
+                    ),
+                ),
+            )
+            await event_handlers.handle_exam_analysis_completed(exam_ev, context)
+
+            report_id = domain.InsightReportId(uuid4())
+            async with session_maker.begin() as session:
+                await seed_insight_report(
+                    session,
+                    id=report_id,
+                    student_id=student_id,
+                    period_start_date=period_start,
+                    period_end_date=period_end,
+                    status=domain.InsightReportStatus.GENERATING,
+                    report_content=make_empty_report_content(has_habit=True),
+                    has_habit_telemetry=True,
+                    exam_analysis_ids=(domain.ExamAnalysisId(exam_id),),
+                )
+
+            worker_service = make_worker_service(
+                session_maker=session_maker, repo=repo, clock=now
+            )
+            prepared_1 = await worker_service.prepare_report_signals(report_id)
+            # Simulate retry after LLM timeout
+            prepared_2 = await worker_service.prepare_report_signals(report_id)
+
+            assert not any(
+                sec.category is domain.InsightCategory.PRESCRIPTION_MILESTONE
+                for sec in prepared_1.sections
+            )
+            assert not any(
+                sec.category is domain.InsightCategory.PRESCRIPTION_MILESTONE
+                for sec in prepared_2.sections
+            )
+
+            async with session_maker.begin() as session:
+                phys_rec = await fetch_prescription_by_id(
+                    session, prescription_id=phys_pr_id
+                )
+                assert phys_rec is not None
+                assert phys_rec.current_completed_minutes == 0
+                assert phys_rec.compliance_status is domain.ComplianceStatus.IGNORED
+                assert phys_rec.outcome_status is domain.OutcomeStatus.NOT_EVALUATED
+
+                # Math anchor was inside 48h grace window -> skipped & kept alive for 30d horizon
+                math_rec = await fetch_prescription_by_id(
+                    session, prescription_id=math_pr_id
+                )
+                assert math_rec is not None
+                assert math_rec.compliance_status is domain.ComplianceStatus.PENDING
+                assert math_rec.outcome_status is domain.OutcomeStatus.PENDING
+
+                # get_habit_ledger reloads only pending Math anchor, never closed Physics zombie
+                ledger = await repo.get_habit_ledger(session, student_id=student_id)
+                reloaded_ids = {p.id for p in ledger.prescriptions}
+                assert phys_pr_id not in reloaded_ids
+                assert math_pr_id in reloaded_ids
+
+            await redis_client.aclose()
         finally:
             await engine.dispose()
 

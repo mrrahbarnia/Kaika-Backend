@@ -30,6 +30,11 @@ def format_prescription_target_text(target_minutes: int) -> str:
     return f"اختصاص {weekly_str} دقیقه در هر هفته (در مجموع {target_minutes} دقیقه برای دو هفته آینده)"
 
 
+def format_pre_exam_anchor_target_text(target_minutes: int) -> str:
+    """Formats per-exam 48h pre-exam review anchor dosage text."""
+    return f"اختصاص {target_minutes} دقیقه در ۴۸ ساعت پیش از هر آزمون"
+
+
 def is_computational_subject(subject_name: str | None) -> bool:
     """Classifies whether the subject is computational/problem-solving based on keyword matching."""
     if not subject_name:
@@ -78,6 +83,7 @@ __all__ = [
     "EvaluationContext",
     "EvaluationOutcome",
     "PatternEvaluator",
+    "format_pre_exam_anchor_target_text",
     "format_prescription_target_text",
     "is_computational_subject",
 ]

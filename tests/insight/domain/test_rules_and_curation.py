@@ -323,32 +323,6 @@ def test_calculate_representative_weekly_study_volume() -> None:
     assert "هفته اول" in note_w2
 
 
-def test_get_subject_konkur_weight() -> None:
-    # Grade 12 Experimental track weights
-    assert (
-        domain.get_subject_konkur_weight("زیست‌شناسی", 12, "experimental_sciences")
-        == 12.0
-    )
-    assert (
-        domain.get_subject_konkur_weight("شیمی دوازدهم", 12, "experimental_sciences")
-        == 9.0
-    )
-    assert (
-        domain.get_subject_konkur_weight("زمین‌شناسی", 12, "experimental_sciences")
-        == 1.0
-    )
-
-    # Grade 11 has uniform weight 1.0
-    assert (
-        domain.get_subject_konkur_weight("زیست‌شناسی", 11, "experimental_sciences")
-        == 1.0
-    )
-    assert (
-        domain.get_subject_konkur_weight("زمین‌شناسی", 11, "experimental_sciences")
-        == 1.0
-    )
-
-
 @dataclass(frozen=True)
 class DummyExamSectionInput:
     section_id: UUID | str
@@ -768,7 +742,8 @@ def test_adapt_prescription_ebbinghaus_dosage_to_pre_exam_question_review() -> N
         adapted_bio.headline
         == "تغییر استراتژی مرور و لنگر انداختن آن به ۴۸ ساعت پیش از آزمون"
     )
-    assert adapted_bio.target_minutes == 90
+    # 2-week 90m dosage pivots to per-exam 45m 48h anchor dosage
+    assert adapted_bio.target_minutes == 45
     assert adapted_bio.adaptation_reason == "PIVOT_DOSAGE_TO_PRE_EXAM_QUESTION_REVIEW"
     assert (
         "لنگر انداختن واحدهای مرور به بازه ۴۸ ساعت پیش از آزمون"
@@ -776,7 +751,7 @@ def test_adapt_prescription_ebbinghaus_dosage_to_pre_exam_question_review() -> N
     )
     assert "بازیابی سریع نکات کلیدی" in adapted_bio.action_text
     assert "تست‌های نشان‌دار" in adapted_bio.action_text
-    assert domain.format_prescription_target_text(90) in adapted_bio.action_text
+    assert domain.format_pre_exam_anchor_target_text(45) in adapted_bio.action_text
 
     # Computational discipline -> formula recall + re-solving marked questions in 48h window
     adapted_phys = domain.adapt_prescription_from_clinical_history(
@@ -787,8 +762,9 @@ def test_adapt_prescription_ebbinghaus_dosage_to_pre_exam_question_review() -> N
     assert (
         adapted_phys.prescription_type is domain.PrescriptionType.ANCHOR_PRE_EXAM_REVIEW
     )
+    assert adapted_phys.target_minutes == 45
     assert "بازخوانی فرمول‌ها و حل مجدد تست‌های نشان‌دار" in adapted_phys.action_text
-    assert domain.format_prescription_target_text(90) in adapted_phys.action_text
+    assert domain.format_pre_exam_anchor_target_text(45) in adapted_phys.action_text
 
 
 def test_adapt_prescription_ebbinghaus_active_question_review_pivot() -> None:
@@ -831,7 +807,7 @@ def test_adapt_prescription_ebbinghaus_active_question_review_pivot() -> None:
     assert adapted_chem.adaptation_reason == "PIVOT_PASSIVE_TO_ACTIVE_QUESTION_REVIEW"
     assert "۴۸ ساعت پیش از آزمون" in adapted_chem.action_text
     assert "روخوانی متن به بازیابی فعال" in adapted_chem.action_text
-    assert domain.format_prescription_target_text(60) in adapted_chem.action_text
+    assert domain.format_pre_exam_anchor_target_text(60) in adapted_chem.action_text
 
     # Computational discipline -> independent solving of marked questions instead of reading solutions
     adapted_math = domain.adapt_prescription_from_clinical_history(
@@ -845,7 +821,7 @@ def test_adapt_prescription_ebbinghaus_active_question_review_pivot() -> None:
     )
     assert "روخوانی جزوه و پاسخ‌نامه" in adapted_math.action_text
     assert "حل مستقل تست‌های نشان‌دار" in adapted_math.action_text
-    assert domain.format_prescription_target_text(60) in adapted_math.action_text
+    assert domain.format_pre_exam_anchor_target_text(60) in adapted_math.action_text
 
 
 def test_adapt_prescription_micro_dosing_when_ignored() -> None:
@@ -921,7 +897,9 @@ def test_adapt_prescription_micro_dosing_when_ignored() -> None:
     assert adapted_anchor_phys.adaptation_reason == "MICRO_DOSING_RESTART"
     assert "۴۸ ساعت پیش از آزمون" in adapted_anchor_phys.action_text
     assert "مرور فرمول‌ها و چند تست نشان‌دار" in adapted_anchor_phys.action_text
-    assert domain.format_prescription_target_text(30) in adapted_anchor_phys.action_text
+    assert (
+        domain.format_pre_exam_anchor_target_text(30) in adapted_anchor_phys.action_text
+    )
     assert "۱۰ دقیقه" not in adapted_anchor_phys.action_text
 
     # Memorizing ANCHOR_PRE_EXAM_REVIEW ignored -> low-friction key-notes/summaries in 48h window
@@ -932,7 +910,9 @@ def test_adapt_prescription_micro_dosing_when_ignored() -> None:
     )
     assert "مرور نکات کلیدی و خلاصه‌ها" in adapted_anchor_bio.action_text
     assert "۴۸ ساعت پیش از آزمون" in adapted_anchor_bio.action_text
-    assert domain.format_prescription_target_text(30) in adapted_anchor_bio.action_text
+    assert (
+        domain.format_pre_exam_anchor_target_text(30) in adapted_anchor_bio.action_text
+    )
 
     # Ebbinghaus INCREASE_REVIEW_DOSAGE ignored -> discipline-tailored low-friction restart
     dosage_candidate = domain.EvaluatedSignal(
@@ -1048,7 +1028,6 @@ def test_adapt_prescription_speed_deficit_graduate_foundation_to_tier_2_and_tier
         correct_count=18,
         wrong_count=8,
         unanswered_count=4,
-        accuracy_rate=0.60,
         reasons_count={"POOR_TIME_MANAGEMENT": 5},
         exam_analysis_id=domain.ExamAnalysisId(uuid4()),
         exam_title="آزمون جامع",
@@ -1070,10 +1049,7 @@ def test_adapt_prescription_speed_deficit_graduate_foundation_to_tier_2_and_tier
         catalog_id=cat_bio,
         total_executed_blocks=3,
         reported_blocks_count=3,
-        educational_attempted=10,
-        educational_correct=8,
         relevant_attempted=20,
-        relevant_correct=13,
         relevant_seconds=1800,
         total_attempted=30,
         total_correct=21,
@@ -1119,10 +1095,7 @@ def test_adapt_prescription_speed_deficit_graduate_foundation_to_tier_2_and_tier
         catalog_id=cat_bio,
         total_executed_blocks=2,
         reported_blocks_count=2,
-        educational_attempted=0,
-        educational_correct=0,
         relevant_attempted=24,
-        relevant_correct=18,
         relevant_seconds=1200,
         total_attempted=24,
         total_correct=18,
@@ -1155,7 +1128,6 @@ def test_adapt_prescription_speed_deficit_educational_only_graduation_vs_unverif
         correct_count=14,
         wrong_count=7,
         unanswered_count=4,
-        accuracy_rate=0.56,
         reasons_count={"POOR_TIME_MANAGEMENT": 4},
         exam_analysis_id=domain.ExamAnalysisId(uuid4()),
         exam_title="آزمون جامع",
@@ -1176,10 +1148,7 @@ def test_adapt_prescription_speed_deficit_educational_only_graduation_vs_unverif
         catalog_id=cat_math,
         total_executed_blocks=3,
         reported_blocks_count=3,
-        educational_attempted=25,
-        educational_correct=18,
         relevant_attempted=0,
-        relevant_correct=0,
         relevant_seconds=0,
         total_attempted=25,
         total_correct=18,
@@ -1210,10 +1179,7 @@ def test_adapt_prescription_speed_deficit_educational_only_graduation_vs_unverif
         catalog_id=cat_math,
         total_executed_blocks=3,
         reported_blocks_count=1,
-        educational_attempted=12,
-        educational_correct=8,
         relevant_attempted=0,
-        relevant_correct=0,
         relevant_seconds=0,
         total_attempted=12,
         total_correct=8,
@@ -1275,7 +1241,6 @@ def test_adapt_prescription_speed_deficit_tier_3_holds_foundation_and_micro_dosi
         correct_count=12,
         wrong_count=8,
         unanswered_count=5,
-        accuracy_rate=0.48,
         reasons_count={"POOR_TIME_MANAGEMENT": 5},
         exam_analysis_id=domain.ExamAnalysisId(uuid4()),
         exam_title="آزمون جامع",
@@ -1287,10 +1252,7 @@ def test_adapt_prescription_speed_deficit_tier_3_holds_foundation_and_micro_dosi
         catalog_id=cat_bio,
         total_executed_blocks=3,
         reported_blocks_count=3,
-        educational_attempted=0,
-        educational_correct=0,
         relevant_attempted=20,
-        relevant_correct=14,
         relevant_seconds=2400,  # 120s/q on 60s Bio -> 2.0x Tier 3
         total_attempted=20,
         total_correct=14,
@@ -1332,10 +1294,7 @@ def test_adapt_prescription_speed_deficit_tier_3_holds_foundation_and_micro_dosi
         catalog_id=cat_bio,
         total_executed_blocks=2,
         reported_blocks_count=2,
-        educational_attempted=10,
-        educational_correct=3,
         relevant_attempted=15,
-        relevant_correct=6,
         relevant_seconds=1200,
         total_attempted=25,
         total_correct=9,  # 36% < 50%
@@ -1386,7 +1345,6 @@ def test_intra_period_trajectory_improving_consolidation_and_chronological_sort(
         correct_count=16,
         wrong_count=4,
         unanswered_count=0,
-        accuracy_rate=0.80,
         reasons_count={"FORGOTTEN": 0},
         exam_analysis_id=domain.ExamAnalysisId(uuid4()),
         exam_title="آزمون دوم (پاک)",
@@ -1398,7 +1356,6 @@ def test_intra_period_trajectory_improving_consolidation_and_chronological_sort(
         correct_count=12,
         wrong_count=6,
         unanswered_count=2,
-        accuracy_rate=0.60,
         reasons_count={"FORGOTTEN": 5},
         exam_analysis_id=domain.ExamAnalysisId(uuid4()),
         exam_title="آزمون اول (خطا)",
@@ -1467,7 +1424,6 @@ def test_intra_period_trajectory_regressing_and_volatile() -> None:
         correct_count=16,
         wrong_count=4,
         unanswered_count=0,
-        accuracy_rate=0.80,
         reasons_count={"POOR_TIME_MANAGEMENT": 0},
         exam_analysis_id=domain.ExamAnalysisId(uuid4()),
         exam_title="آزمون ۱",
@@ -1479,7 +1435,6 @@ def test_intra_period_trajectory_regressing_and_volatile() -> None:
         correct_count=12,
         wrong_count=6,
         unanswered_count=2,
-        accuracy_rate=0.60,
         reasons_count={"POOR_TIME_MANAGEMENT": 4},
         exam_analysis_id=domain.ExamAnalysisId(uuid4()),
         exam_title="آزمون ۲",
@@ -1511,7 +1466,6 @@ def test_intra_period_trajectory_regressing_and_volatile() -> None:
         correct_count=10,
         wrong_count=8,
         unanswered_count=2,
-        accuracy_rate=0.50,
         reasons_count={"POOR_TIME_MANAGEMENT": 6},
         exam_analysis_id=domain.ExamAnalysisId(uuid4()),
         exam_title="آزمون ۱",
@@ -1523,7 +1477,6 @@ def test_intra_period_trajectory_regressing_and_volatile() -> None:
         correct_count=16,
         wrong_count=4,
         unanswered_count=0,
-        accuracy_rate=0.80,
         reasons_count={"POOR_TIME_MANAGEMENT": 0},
         exam_analysis_id=domain.ExamAnalysisId(uuid4()),
         exam_title="آزمون ۲",
@@ -1535,7 +1488,6 @@ def test_intra_period_trajectory_regressing_and_volatile() -> None:
         correct_count=14,
         wrong_count=5,
         unanswered_count=1,
-        accuracy_rate=0.70,
         reasons_count={"POOR_TIME_MANAGEMENT": 3},
         exam_analysis_id=domain.ExamAnalysisId(uuid4()),
         exam_title="آزمون ۳",

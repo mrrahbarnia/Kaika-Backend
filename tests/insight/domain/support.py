@@ -15,11 +15,9 @@ def make_subject_snapshot(
     correct_count: int = 15,
     wrong_count: int = 4,
     unanswered_count: int = 1,
-    accuracy_rate: float = 0.75,
     reasons_count: domain.ReasonsCountDict | None = None,
     exam_analysis_id: domain.ExamAnalysisId | None = None,
     exam_title: str = "Test Exam",
-    subject_weight: float = 1.0,
     exam_date: date = START_DATE,
 ) -> domain.ExamSubjectSnapshot:
     return domain.ExamSubjectSnapshot(
@@ -28,11 +26,9 @@ def make_subject_snapshot(
         correct_count=correct_count,
         wrong_count=wrong_count,
         unanswered_count=unanswered_count,
-        accuracy_rate=accuracy_rate,
         reasons_count=reasons_count if reasons_count is not None else {},
         exam_analysis_id=exam_analysis_id or domain.ExamAnalysisId(uuid4()),
         exam_title=exam_title,
-        subject_weight=subject_weight,
         exam_date=exam_date,
     )
 

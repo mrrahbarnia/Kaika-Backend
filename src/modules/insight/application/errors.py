@@ -29,7 +29,3 @@ class CounselorUnauthorized(InsightApplicationError):
 
 class StudentProfileNotFound(InsightApplicationError):
     default_message = "active student profile was not found"
-
-
-class LLMSynthesisError(InsightApplicationError):
-    default_message = "failed to synthesize report narrative"
