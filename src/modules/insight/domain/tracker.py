@@ -491,6 +491,7 @@ class StudentHabitLedger(AggregateRoot):
         for p in self._prescriptions:
             if p.pattern_id != pattern_id:
                 continue
+
             if (
                 p.compliance_status is not types.ComplianceStatus.PENDING
                 and p.outcome_status is not types.OutcomeStatus.PENDING
