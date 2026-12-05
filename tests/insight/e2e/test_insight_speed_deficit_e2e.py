@@ -1497,7 +1497,7 @@ def test_speed_deficit_difficulty_gap_fast_home_pace_with_exam_time_loss(
                 period_end=end_date,
                 sections=tuple(prepared.sections),
                 has_habit_telemetry=True,
-                courses=prepared.courses,
+                subjects=prepared.subjects,
                 exam_titles=prepared.exam_titles,
                 catalog_names=prepared.catalog_names,
             )

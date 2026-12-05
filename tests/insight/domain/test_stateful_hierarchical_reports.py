@@ -1,4 +1,4 @@
-"""Tests for stateful closed-loop intelligence and hierarchical course reporting."""
+"""Tests for stateful closed-loop intelligence and hierarchical subject reporting."""
 
 from datetime import UTC, date, datetime
 from uuid import uuid4
@@ -10,7 +10,7 @@ EXAM_DATE_1 = date(2026, 11, 5)
 EXAM_DATE_2 = date(2026, 11, 12)
 
 
-def test_calculate_period_course_scores_single_and_multi_exam() -> None:
+def test_calculate_period_subject_scores_single_and_multi_exam() -> None:
     cat_math = domain.CatalogId(uuid4())
     cat_phys = domain.CatalogId(uuid4())
 
@@ -71,7 +71,7 @@ def test_calculate_period_course_scores_single_and_multi_exam() -> None:
         ),
     ]
 
-    scores = domain.calculate_period_course_scores(exam_records)
+    scores = domain.calculate_period_subject_scores(exam_records)
 
     # Math: (90.0 * 20 + 60.0 * 10) / 30 = (1800 + 600) / 30 = 80.0
     assert scores[cat_math] == 80.0
@@ -79,7 +79,7 @@ def test_calculate_period_course_scores_single_and_multi_exam() -> None:
     assert scores[cat_phys] == 70.0
 
 
-def test_detect_sustained_mastery_courses_threshold_and_suppression() -> None:
+def test_detect_sustained_mastery_subjects_threshold_and_suppression() -> None:
     cat_math = domain.CatalogId(uuid4())
     cat_bio = domain.CatalogId(uuid4())
 
@@ -88,8 +88,8 @@ def test_detect_sustained_mastery_courses_threshold_and_suppression() -> None:
         cat_bio: 78.0,
     }
     names: dict[domain.CatalogId, tuple[str, str | None]] = {
-        cat_math: ("ریاضی ۳", None),
-        cat_bio: ("زیست‌شناسی ۳", None),
+        cat_math: ("ریاضی", None),
+        cat_bio: ("زیست‌شناسی", None),
     }
 
     habits = [
@@ -119,7 +119,7 @@ def test_detect_sustained_mastery_courses_threshold_and_suppression() -> None:
         )
     }
 
-    mastery_sections = domain.detect_sustained_mastery_courses(
+    mastery_sections = domain.detect_sustained_mastery_subjects(
         scores,
         catalog_names=names,
         habits=habits,
@@ -153,7 +153,7 @@ def test_detect_sustained_mastery_courses_threshold_and_suppression() -> None:
     assert cat_bio not in mastery_sections
 
     # Flexible period normalization: 230 minutes across a 7-day period = 230 min/week; across 21 days = 77 min/week
-    weekly_mastery = domain.detect_sustained_mastery_courses(
+    weekly_mastery = domain.detect_sustained_mastery_subjects(
         {cat_math: 84.5},
         catalog_names=names,
         habits=habits,
@@ -166,7 +166,7 @@ def test_detect_sustained_mastery_courses_threshold_and_suppression() -> None:
         ]
         == 230
     )
-    three_week_mastery = domain.detect_sustained_mastery_courses(
+    three_week_mastery = domain.detect_sustained_mastery_subjects(
         {cat_math: 84.5},
         catalog_names=names,
         habits=habits,
@@ -181,7 +181,7 @@ def test_detect_sustained_mastery_courses_threshold_and_suppression() -> None:
     )
 
     # Cold-start mastery (score >= 80% with no habit telemetry) freezes zeroed blueprint cleanly
-    cold_start_mastery = domain.detect_sustained_mastery_courses(
+    cold_start_mastery = domain.detect_sustained_mastery_subjects(
         {cat_math: 88.0},
         catalog_names=names,
         habits=[],
@@ -414,7 +414,7 @@ def test_resolve_prescription_follow_ups_continuity_lock_and_ignored_adjustment(
     ledger._prescriptions.append(p)
 
     catalog_names: dict[domain.CatalogId, tuple[str, str | None]] = {
-        cat_bio: ("زیست‌شناسی ۳", "گوارش")
+        cat_bio: ("زیست‌شناسی", "گوارش")
     }
 
     empty_current_stats: dict[domain.CatalogId, domain.AggregatedCatalogExamStats] = {}
@@ -532,8 +532,8 @@ def test_curate_primary_bottlenecks_suppression_for_sustained_mastery() -> None:
     )
 
     catalog_names: dict[domain.CatalogId, tuple[str, str | None]] = {
-        cat_math: ("ریاضی ۳", None),
-        cat_bio: ("زیست‌شناسی ۳", None),
+        cat_math: ("ریاضی", None),
+        cat_bio: ("زیست‌شناسی", None),
     }
 
     # Math is suppressed because it reached Sustained Mastery >= 80%
@@ -549,25 +549,25 @@ def test_curate_primary_bottlenecks_suppression_for_sustained_mastery() -> None:
     assert curated[0].catalog_id == cat_bio
 
 
-def test_build_hierarchical_course_groups_with_silent_filter() -> None:
-    cat_course_math = domain.CatalogId(uuid4())
-    cat_course_bio = domain.CatalogId(uuid4())
+def test_build_hierarchical_subject_groups_with_silent_filter() -> None:
+    cat_subject_math = domain.CatalogId(uuid4())
+    cat_subject_bio = domain.CatalogId(uuid4())
     cat_topic_ecology = domain.CatalogId(uuid4())
-    cat_course_phys = domain.CatalogId(uuid4())
+    cat_subject_phys = domain.CatalogId(uuid4())
 
     names: dict[domain.CatalogId, tuple[str, str | None]] = {
-        cat_course_math: ("ریاضی ۳", None),
-        cat_course_bio: ("زیست‌شناسی ۳", None),
-        cat_topic_ecology: ("زیست‌شناسی ۳", "اکولوژی"),
-        cat_course_phys: ("فیزیک ۳", None),
+        cat_subject_math: ("ریاضی", None),
+        cat_subject_bio: ("زیست‌شناسی", None),
+        cat_topic_ecology: ("زیست‌شناسی", "اکولوژی"),
+        cat_subject_phys: ("فیزیک", None),
     }
-    course_scores: dict[domain.CatalogId, float] = {
-        cat_course_math: 85.0,
-        cat_course_bio: 72.0,
-        cat_course_phys: 65.0,
+    subject_scores: dict[domain.CatalogId, float] = {
+        cat_subject_math: 85.0,
+        cat_subject_bio: 72.0,
+        cat_subject_phys: 65.0,
     }
-    topic_to_course: dict[domain.CatalogId, domain.CatalogId] = {
-        cat_topic_ecology: cat_course_bio,
+    topic_to_subject: dict[domain.CatalogId, domain.CatalogId] = {
+        cat_topic_ecology: cat_subject_bio,
     }
 
     dummy_chart = domain.ChartPayload(
@@ -594,7 +594,7 @@ def test_build_hierarchical_course_groups_with_silent_filter() -> None:
         section_id="math_mastery",
         category=domain.InsightCategory.SUSTAINED_MASTERY,
         pattern_type=domain.PatternType.WINNING_FORMULA,
-        catalog_id=cat_course_math,
+        catalog_id=cat_subject_math,
         headline="تسلط در ریاضی",
         narrative="",
         evidence=domain.EvidenceCard(
@@ -602,7 +602,7 @@ def test_build_hierarchical_course_groups_with_silent_filter() -> None:
         ),
         recommendation=dummy_rec,
         catalog_scope=domain.CatalogScope.SUBJECT,
-        subject_id=cat_course_math,
+        subject_id=cat_subject_math,
     )
     sec_bio_bottleneck = domain.InsightReportSection(
         section_id="bio_bottleneck",
@@ -616,32 +616,32 @@ def test_build_hierarchical_course_groups_with_silent_filter() -> None:
         ),
         recommendation=dummy_rec,
         catalog_scope=domain.CatalogScope.SECTION,
-        subject_id=cat_course_bio,
+        subject_id=cat_subject_bio,
     )
 
-    course_groups = domain.build_hierarchical_course_groups(
+    subject_groups = domain.build_hierarchical_subject_groups(
         sections=[sec_math_mastery, sec_bio_bottleneck],
-        course_scores=course_scores,
+        subject_scores=subject_scores,
         catalog_names=names,
-        catalog_to_parent_course=topic_to_course,
+        catalog_to_parent_subject=topic_to_subject,
     )
 
     # Silent filter: Physics has 0 sections, so it must be omitted!
-    assert len(course_groups) == 2
-    cg_ids = {cg.course_id for cg in course_groups}
-    assert cat_course_math in cg_ids
-    assert cat_course_bio in cg_ids
-    assert cat_course_phys not in cg_ids
+    assert len(subject_groups) == 2
+    sg_ids = {sg.subject_id for sg in subject_groups}
+    assert cat_subject_math in sg_ids
+    assert cat_subject_bio in sg_ids
+    assert cat_subject_phys not in sg_ids
 
-    # Ecology section is nested under Biology course group
-    bio_cg = next(cg for cg in course_groups if cg.course_id == cat_course_bio)
-    assert len(bio_cg.sections) == 1
-    assert bio_cg.sections[0].section_id == "bio_bottleneck"
-    assert bio_cg.score_percentage == 72.0
+    # Ecology section is nested under Biology subject group
+    bio_sg = next(sg for sg in subject_groups if sg.subject_id == cat_subject_bio)
+    assert len(bio_sg.sections) == 1
+    assert bio_sg.sections[0].section_id == "bio_bottleneck"
+    assert bio_sg.score_percentage == 72.0
 
 
 def test_assemble_structured_report_hierarchical_integration() -> None:
-    cat_course = domain.CatalogId(uuid4())
+    cat_subject = domain.CatalogId(uuid4())
     dummy_chart = domain.ChartPayload(
         chart_type=domain.ChartType.RATIO_COMPARISON, student_value=1.0
     )
@@ -666,7 +666,7 @@ def test_assemble_structured_report_hierarchical_integration() -> None:
         section_id="sec_1",
         category=domain.InsightCategory.BOTTLENECK,
         pattern_type=domain.PatternType.SPEED_DEFICIT,
-        catalog_id=cat_course,
+        catalog_id=cat_subject,
         headline="مدیریت زمان",
         narrative="",
         evidence=domain.EvidenceCard(
@@ -674,13 +674,13 @@ def test_assemble_structured_report_hierarchical_integration() -> None:
         ),
         recommendation=dummy_rec,
         catalog_scope=domain.CatalogScope.SUBJECT,
-        subject_id=cat_course,
+        subject_id=cat_subject,
     )
     sec_milestone = domain.InsightReportSection(
         section_id="sec_2",
         category=domain.InsightCategory.PRESCRIPTION_MILESTONE,
         pattern_type=domain.PatternType.EBBINGHAUS_DECAY,
-        catalog_id=cat_course,
+        catalog_id=cat_subject,
         headline="دستاورد مرور",
         narrative="",
         evidence=domain.EvidenceCard(
@@ -688,13 +688,13 @@ def test_assemble_structured_report_hierarchical_integration() -> None:
         ),
         recommendation=dummy_rec,
         catalog_scope=domain.CatalogScope.SUBJECT,
-        subject_id=cat_course,
+        subject_id=cat_subject,
     )
     sec_mastery = domain.InsightReportSection(
         section_id="sec_3",
         category=domain.InsightCategory.SUSTAINED_MASTERY,
         pattern_type=domain.PatternType.WINNING_FORMULA,
-        catalog_id=cat_course,
+        catalog_id=cat_subject,
         headline="تسلط کامل",
         narrative="",
         evidence=domain.EvidenceCard(
@@ -702,12 +702,12 @@ def test_assemble_structured_report_hierarchical_integration() -> None:
         ),
         recommendation=dummy_rec,
         catalog_scope=domain.CatalogScope.SUBJECT,
-        subject_id=cat_course,
+        subject_id=cat_subject,
     )
 
-    course_group = domain.InsightCourseGroup(
-        course_id=cat_course,
-        course_name="شیمی ۳",
+    subject_group = domain.InsightSubjectGroup(
+        subject_id=cat_subject,
+        subject_name="شیمی",
         score_percentage=82.0,
         overview_narrative="",
         sections=(sec_bottleneck, sec_milestone, sec_mastery),
@@ -722,15 +722,15 @@ def test_assemble_structured_report_hierarchical_integration() -> None:
             "sec_3": "تحلیل تسلط",
         },
         has_habit_telemetry=True,
-        courses=[course_group],
-        course_overviews={str(cat_course): "عملکرد درخشان در شیمی ۳"},
+        subjects=[subject_group],
+        subject_overviews={str(cat_subject): "عملکرد درخشان در شیمی"},
     )
 
     assert report_payload.general_narrative == "گزارش جامع تحلیلی دوره"
     assert report_payload.summary.total_bottlenecks == 1
     assert report_payload.summary.total_milestones == 1
     assert report_payload.summary.total_masteries == 1
-    assert len(report_payload.courses) == 1
-    assert report_payload.courses[0].overview_narrative == "عملکرد درخشان در شیمی ۳"
-    assert len(report_payload.courses[0].sections) == 3
-    assert report_payload.courses[0].sections[0].narrative == "تحلیل زمان"
+    assert len(report_payload.subjects) == 1
+    assert report_payload.subjects[0].overview_narrative == "عملکرد درخشان در شیمی"
+    assert len(report_payload.subjects[0].sections) == 3
+    assert report_payload.subjects[0].sections[0].narrative == "تحلیل زمان"

@@ -12,15 +12,15 @@ class SynthesizedSectionNarrative(BaseModel):
     narrative: str
 
 
-class SynthesizedCourseOverview(BaseModel):
-    course_id: str
+class SynthesizedSubjectOverview(BaseModel):
+    subject_id: str
     overview_narrative: str
 
 
 class SynthesizedReportPayload(BaseModel):
     general_narrative: str
-    courses: list[SynthesizedCourseOverview] = Field(
-        default_factory=list[SynthesizedCourseOverview]
+    subjects: list[SynthesizedSubjectOverview] = Field(
+        default_factory=list[SynthesizedSubjectOverview]
     )
     sections: list[SynthesizedSectionNarrative] = Field(
         default_factory=list[SynthesizedSectionNarrative]
@@ -66,7 +66,7 @@ class PreparedReportSignals:
     detected_signals: list[domain.EvaluatedSignal]
     curated_signals: list[domain.EvaluatedSignal]
     sections: list[domain.InsightReportSection]
-    courses: tuple[domain.InsightCourseGroup, ...] = ()
+    subjects: tuple[domain.InsightSubjectGroup, ...] = ()
     backlogged_section_signals: list[domain.BackloggedSectionSignal] = field(
         default_factory=list[domain.BackloggedSectionSignal]
     )

@@ -547,10 +547,10 @@ def test_dual_track_maze_ghalamchi_divergence_shared_credit_and_backlog_wakeup(
             }
             assert backlogged_ids == {MATH_SEC_3, MATH_SEC_4}
 
-            # Verify all SUBJECT + SECTION cards are grouped inside Math's course group
-            assert len(prepared_c1.courses) == 1
-            assert prepared_c1.courses[0].course_id == math_subject_id
-            assert len(prepared_c1.courses[0].sections) == 3
+            # Verify all SUBJECT + SECTION cards are grouped inside Math's subject group
+            assert len(prepared_c1.subjects) == 1
+            assert prepared_c1.subjects[0].subject_id == math_subject_id
+            assert len(prepared_c1.subjects[0].sections) == 3
 
             # Persist Cycle 1 synthesis
             await worker_c1.synthesize_report_narrative(

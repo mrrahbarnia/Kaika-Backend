@@ -415,6 +415,7 @@ class StudentHabitLedger(AggregateRoot):
             ):
                 p.activate_from_backlog(at)
                 return True
+
         return False
 
     def close_expired_prescriptions_before(
@@ -475,9 +476,7 @@ class StudentHabitLedger(AggregateRoot):
                 and p.target_catalog_id not in tested_catalog_ids
                 and p.outcome_status is types.OutcomeStatus.PENDING
             ):
-                p.record_outcome(
-                    status=types.OutcomeStatus.NOT_EVALUATED, at=stamp_at
-                )
+                p.record_outcome(status=types.OutcomeStatus.NOT_EVALUATED, at=stamp_at)
             changed.append(p)
 
         return changed

@@ -463,9 +463,9 @@ class AdaptedPrescription:
 
 
 @dataclass(frozen=True, kw_only=True)
-class InsightCourseGroup:
-    course_id: CatalogId
-    course_name: str
+class InsightSubjectGroup:
+    subject_id: CatalogId
+    subject_name: str
     score_percentage: float | None
     overview_narrative: str
     sections: tuple[InsightReportSection, ...]
@@ -486,7 +486,7 @@ class StructuredReportPayload:
     general_narrative: str
     summary: ReportSummaryPayload
     sections: tuple[InsightReportSection, ...]
-    courses: tuple[InsightCourseGroup, ...] = ()
+    subjects: tuple[InsightSubjectGroup, ...] = ()
 
 
 class ChartPayloadDict(TypedDict):
@@ -543,9 +543,9 @@ class ReportSummaryDict(TypedDict):
     total_masteries: NotRequired[int]
 
 
-class ReportCourseGroupDict(TypedDict):
-    course_id: str
-    course_name: str
+class ReportSubjectGroupDict(TypedDict):
+    subject_id: str
+    subject_name: str
     score_percentage: float | None
     overview_narrative: str
     sections: list[ReportSectionDict]
@@ -555,7 +555,7 @@ class ReportContentDict(TypedDict):
     general_narrative: str
     summary: ReportSummaryDict
     sections: list[ReportSectionDict]
-    courses: NotRequired[list[ReportCourseGroupDict]]
+    subjects: NotRequired[list[ReportSubjectGroupDict]]
 
 
 class CompletedExamSectionDict(TypedDict):

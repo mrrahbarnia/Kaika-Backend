@@ -121,7 +121,7 @@ def build_narrative_user_prompt(
     period_end: date,
     sections: tuple[domain.InsightReportSection, ...],
     has_habit_telemetry: bool,
-    courses: tuple[domain.InsightCourseGroup, ...] = (),
+    subjects: tuple[domain.InsightSubjectGroup, ...] = (),
     exam_titles: tuple[str, ...] = (),
     catalog_names: (Mapping[domain.CatalogId, tuple[str, str | None]] | None) = None,
 ) -> str:
@@ -143,16 +143,16 @@ def build_narrative_user_prompt(
 
     primary_exam = exam_titles[0] if exam_titles else None
 
-    courses_data: list[dict[str, object]] = []
-    for c in courses:
-        c_entry: dict[str, object] = {
-            "course_id": str(c.course_id),
-            "course_name": c.course_name,
-            "score_percentage": c.score_percentage,
-            "sections_count": len(c.sections),
-            "section_ids": [s.section_id for s in c.sections],
+    subjects_data: list[dict[str, object]] = []
+    for sg in subjects:
+        s_entry: dict[str, object] = {
+            "subject_id": str(sg.subject_id),
+            "subject_name": sg.subject_name,
+            "score_percentage": sg.score_percentage,
+            "sections_count": len(sg.sections),
+            "section_ids": [s.section_id for s in sg.sections],
         }
-        courses_data.append(c_entry)
+        subjects_data.append(s_entry)
 
     sections_data: list[dict[str, object]] = []
     for s in sections:
@@ -260,7 +260,7 @@ def build_narrative_user_prompt(
         "period_end": str(period_end),
         "time_window": time_window,
         "has_habit_telemetry": has_habit_telemetry,
-        "courses": courses_data,
+        "subjects": subjects_data,
         "sections": sections_data,
         "targeted_few_shot_examples": targeted_examples,
     }

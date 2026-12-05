@@ -907,8 +907,8 @@ def assemble_structured_report(
     general_narrative: str,
     section_narratives: Mapping[str, str],
     has_habit_telemetry: bool,
-    courses: Sequence[types.InsightCourseGroup] = (),
-    course_overviews: Mapping[str, str] | None = None,
+    subjects: Sequence[types.InsightSubjectGroup] = (),
+    subject_overviews: Mapping[str, str] | None = None,
 ) -> types.StructuredReportPayload:
     final_sections: list[types.InsightReportSection] = []
     for sec in sections:
@@ -929,24 +929,24 @@ def assemble_structured_report(
         )
 
     sections_by_id = {s.section_id: s for s in final_sections}
-    final_courses: list[types.InsightCourseGroup] = []
-    for cg in courses:
-        cg_id_str = str(cg.course_id)
+    final_subjects: list[types.InsightSubjectGroup] = []
+    for sg in subjects:
+        sg_id_str = str(sg.subject_id)
         overview = (
-            course_overviews.get(cg_id_str, cg.overview_narrative)
-            if course_overviews is not None
-            else cg.overview_narrative
+            subject_overviews.get(sg_id_str, sg.overview_narrative)
+            if subject_overviews is not None
+            else sg.overview_narrative
         )
         child_sections = tuple(
             sections_by_id[s.section_id]
-            for s in cg.sections
+            for s in sg.sections
             if s.section_id in sections_by_id
         )
-        final_courses.append(
-            types.InsightCourseGroup(
-                course_id=cg.course_id,
-                course_name=cg.course_name,
-                score_percentage=cg.score_percentage,
+        final_subjects.append(
+            types.InsightSubjectGroup(
+                subject_id=sg.subject_id,
+                subject_name=sg.subject_name,
+                score_percentage=sg.score_percentage,
                 overview_narrative=overview,
                 sections=child_sections,
             )
@@ -979,11 +979,11 @@ def assemble_structured_report(
             total_masteries=masteries_count,
         ),
         sections=tuple(final_sections),
-        courses=tuple(final_courses),
+        subjects=tuple(final_subjects),
     )
 
 
-def calculate_period_course_scores(
+def calculate_period_subject_scores(
     exam_records: Sequence[
         tuple[
             str,
@@ -993,7 +993,7 @@ def calculate_period_course_scores(
         ]
     ],
 ) -> dict[types.CatalogId, float]:
-    """Calculates the weighted Konkur score percentage for each parent subject/course across all exams in the period."""
+    """Calculates the weighted Konkur score percentage for each parent subject across all exams in the period."""
     accum: dict[types.CatalogId, dict[str, float]] = {}
 
     for _, _, subjects, _ in exam_records:
@@ -1028,8 +1028,8 @@ def calculate_period_course_scores(
     return scores
 
 
-def detect_sustained_mastery_courses(
-    course_scores: Mapping[types.CatalogId, float],
+def detect_sustained_mastery_subjects(
+    subject_scores: Mapping[types.CatalogId, float],
     *,
     catalog_names: Mapping[types.CatalogId, tuple[str, str | None]],
     habits: Sequence[types.HabitTelemetrySnapshot],
@@ -1037,21 +1037,21 @@ def detect_sustained_mastery_courses(
     period_days: int,
 ) -> dict[types.CatalogId, types.InsightReportSection]:
     """
-    Identifies parent courses with score >= 80% and constructs SUSTAINED_MASTERY sections.
+    Identifies parent subjects with score >= 80% and constructs SUSTAINED_MASTERY sections.
 
-    Courses in sustained mastery do NOT receive any remedial prescriptions; the section celebrates
+    Subjects in sustained mastery do NOT receive any remedial prescriptions; the section celebrates
     their stability and displays telemetry evidence of the study habits that sustained it.
     """
     mastery_sections: dict[types.CatalogId, types.InsightReportSection] = {}
 
-    for course_id, score in course_scores.items():
+    for subject_id, score in subject_scores.items():
         if score < 80.0:
             continue
 
-        cat_info = catalog_names.get(course_id)
+        cat_info = catalog_names.get(subject_id)
         subject_name = cat_info[0] if cat_info else "این درس"
 
-        habit = next((h for h in habits if h.catalog_id == course_id), None)
+        habit = next((h for h in habits if h.catalog_id == subject_id), None)
         study_minutes = habit.study_minutes if habit is not None else 0
         review_minutes = habit.review_minutes if habit is not None else 0
         video_minutes = habit.video_minutes if habit is not None else 0
@@ -1082,7 +1082,7 @@ def detect_sustained_mastery_courses(
             total_study_minutes=total_study_minutes,
             period_days=period_days,
         )
-        summary = habit_summaries.get(course_id)
+        summary = habit_summaries.get(subject_id)
         total_questions = summary.total_attempted if summary is not None else 0
 
         mastery_facts: types.DiagnosticFactsDict = {
@@ -1102,12 +1102,12 @@ def detect_sustained_mastery_courses(
         }
 
         section = types.InsightReportSection(
-            section_id=f"sustained_mastery_{course_id}",
+            section_id=f"sustained_mastery_{subject_id}",
             category=types.InsightCategory.SUSTAINED_MASTERY,
             pattern_type=types.PatternType.WINNING_FORMULA,
-            catalog_id=course_id,
+            catalog_id=subject_id,
             catalog_scope=types.CatalogScope.SUBJECT,
-            subject_id=course_id,
+            subject_id=subject_id,
             headline=f"تسلط و پایداری در نقطه مطلوب ({subject_name})",
             narrative="",
             evidence=types.EvidenceCard(
@@ -1138,7 +1138,7 @@ def detect_sustained_mastery_courses(
                 target_minutes=0,
             ),
         )
-        mastery_sections[course_id] = section
+        mastery_sections[subject_id] = section
 
     return mastery_sections
 
@@ -1397,6 +1397,8 @@ def select_upcoming_section_bottlenecks(
     )
     seen_dormant_sections: set[types.CatalogId] = set()
     for p in sorted_prescriptions:
+        # Only wake unworked, open debts: closing compliance or outcome leaves
+        # activation_status as DORMANT_BACKLOG, so require both to be PENDING.
         if (
             p.activation_status
             is not types.PrescriptionActivationStatus.DORMANT_BACKLOG
@@ -1404,6 +1406,7 @@ def select_upcoming_section_bottlenecks(
             or p.outcome_status is not types.OutcomeStatus.PENDING
         ):
             continue
+
         if (
             p.target_catalog_id in current_detected_section_ids
             or p.target_catalog_id in seen_dormant_sections
@@ -1413,11 +1416,13 @@ def select_upcoming_section_bottlenecks(
         pat = ledger.pattern_by_id(p.pattern_id)
         if pat is None or pat.catalog_scope is not types.CatalogScope.SECTION:
             continue
+
         if pat.status in (
             types.PatternStatus.RESOLVED,
             types.PatternStatus.DISMISSED,
         ):
             continue
+
         if (
             pat.catalog_id in suppressed_catalogs
             or pat.subject_id in suppressed_catalogs
@@ -1528,6 +1533,7 @@ def select_upcoming_section_bottlenecks(
                     "is_dual_provider_repeat": is_dual_provider,
                     "shared_credit_with_subject": shared_credit,
                 }
+                # TODO - If other patterns are added, we may need to extract their baseline error counts too.
                 if pat_wake.pattern_type is types.PatternType.SPEED_DEFICIT:
                     wakeup_facts["time_management_errors"] = p_wake.baseline_error_count
                 elif pat_wake.pattern_type is types.PatternType.EBBINGHAUS_DECAY:
@@ -1620,29 +1626,24 @@ def extract_report_section_baseline_metrics(
     return error_count, error_rate
 
 
-# TODO - I have to check these optional parameters later again.
-def build_hierarchical_course_groups(
+def build_hierarchical_subject_groups(
     *,
     sections: Sequence[types.InsightReportSection],
-    course_scores: Mapping[types.CatalogId, float],
+    subject_scores: Mapping[types.CatalogId, float],
     catalog_names: Mapping[types.CatalogId, tuple[str, str | None]],
-    catalog_to_parent_course: Mapping[types.CatalogId, types.CatalogId] | None = None,
-) -> tuple[types.InsightCourseGroup, ...]:
+    catalog_to_parent_subject: Mapping[types.CatalogId, types.CatalogId],
+) -> tuple[types.InsightSubjectGroup, ...]:
     """
-    Groups sections under their parent CourseGroup (SUBJECT) and applies the Silent Filter.
+    Groups sections under their parent SubjectGroup (SUBJECT) and applies the Silent Filter.
 
-    Courses with zero active sections (neither Sustained Mastery, nor Milestone, nor Bottleneck)
+    Subjects with zero active sections (neither Sustained Mastery, nor Milestone, nor Bottleneck)
     are completely omitted from the resulting tuple.
     """
-    sections_by_course: dict[types.CatalogId, list[types.InsightReportSection]] = {}
+    sections_by_subject: dict[types.CatalogId, list[types.InsightReportSection]] = {}
 
     for sec in sections:
-        if catalog_to_parent_course is not None:
-            parent_id = catalog_to_parent_course.get(sec.catalog_id, sec.catalog_id)
-        else:
-            parent_id = sec.catalog_id
-
-        sections_by_course.setdefault(parent_id, []).append(sec)
+        parent_id = catalog_to_parent_subject.get(sec.catalog_id, sec.catalog_id)
+        sections_by_subject.setdefault(parent_id, []).append(sec)
 
     def _section_order_key(sec: types.InsightReportSection) -> tuple[int, int]:
         if sec.category is types.InsightCategory.SUSTAINED_MASTERY:
@@ -1653,26 +1654,26 @@ def build_hierarchical_course_groups(
             return (2, 0)
         return (3, 0)
 
-    course_groups: list[types.InsightCourseGroup] = []
+    subject_groups: list[types.InsightSubjectGroup] = []
 
-    for course_id, course_sections in sections_by_course.items():
-        cat_info = catalog_names.get(course_id)
-        course_name = cat_info[0] if cat_info else "درس"
-        score = course_scores.get(course_id)
-        ordered_sections = sorted(course_sections, key=_section_order_key)
+    for subject_id, subject_sections in sections_by_subject.items():
+        cat_info = catalog_names.get(subject_id)
+        subject_name = cat_info[0] if cat_info else "درس"
+        score = subject_scores.get(subject_id)
+        ordered_sections = sorted(subject_sections, key=_section_order_key)
 
-        course_groups.append(
-            types.InsightCourseGroup(
-                course_id=course_id,
-                course_name=course_name,
+        subject_groups.append(
+            types.InsightSubjectGroup(
+                subject_id=subject_id,
+                subject_name=subject_name,
                 score_percentage=score,
                 overview_narrative="",
                 sections=tuple(ordered_sections),
             )
         )
-    course_groups.sort(key=lambda cg: cg.course_name)
+    subject_groups.sort(key=lambda sg: sg.subject_name)
 
-    return tuple(course_groups)
+    return tuple(subject_groups)
 
 
 def evaluate_student_cadence(

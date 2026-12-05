@@ -666,21 +666,21 @@ class InsightWorkerService:
 
         # 2. Calculate parent SUBJECT scores & detect Sustained Mastery (>= 80%)
         period_days = report.period_days
-        course_scores = domain.calculate_period_course_scores(exam_tuples)
-        mastery_sections_map = domain.detect_sustained_mastery_courses(
-            course_scores,
+        subject_scores = domain.calculate_period_subject_scores(exam_tuples)
+        mastery_sections_map = domain.detect_sustained_mastery_subjects(
+            subject_scores,
             catalog_names=catalog_names,
             habits=subject_habits,
             habit_summaries=subject_summaries,
             period_days=period_days,
         )
-        mastery_course_ids = set(mastery_sections_map.keys())
+        mastery_subject_ids = set(mastery_sections_map.keys())
         suppressed_catalogs: set[domain.CatalogId] = {
             cat_id
             for cat_id, parent_id in section_to_subject.items()
-            if parent_id in mastery_course_ids
+            if parent_id in mastery_subject_ids
         }
-        suppressed_catalogs.update(mastery_course_ids)
+        suppressed_catalogs.update(mastery_subject_ids)
 
         # 3. Resolve stateful prescription follow-ups (Milestones & Unresolved Continuity Locks)
         curr_stats = domain.aggregate_catalog_exam_stats(
@@ -765,12 +765,12 @@ class InsightWorkerService:
             + section_selection.active_sections
         )
 
-        # 7. Group into hierarchical SUBJECT Course Groups with Silent Filter
-        courses = domain.build_hierarchical_course_groups(
+        # 7. Group into hierarchical SUBJECT Groups with Silent Filter
+        subjects = domain.build_hierarchical_subject_groups(
             sections=all_sections,
-            course_scores=course_scores,
+            subject_scores=subject_scores,
             catalog_names=catalog_names,
-            catalog_to_parent_course=section_to_subject,
+            catalog_to_parent_subject=section_to_subject,
         )
 
         return models.PreparedReportSignals(
@@ -781,7 +781,7 @@ class InsightWorkerService:
             detected_signals=detected_subject_signals + detected_section_signals,
             curated_signals=curated_subject_signals + curated_section_signals,
             sections=all_sections,
-            courses=courses,
+            subjects=subjects,
             backlogged_section_signals=section_selection.backlogged_signals,
             woken_prescription_ids=section_selection.woken_prescription_ids,
         )
@@ -801,7 +801,7 @@ class InsightWorkerService:
             period_end=prepared.report.period_end_date,
             sections=tuple(prepared.sections),
             has_habit_telemetry=prepared.report.has_habit_telemetry,
-            courses=prepared.courses,
+            subjects=prepared.subjects,
             exam_titles=prepared.exam_titles,
             catalog_names=prepared.catalog_names,
         )
@@ -814,16 +814,16 @@ class InsightWorkerService:
         section_narratives: dict[str, str] = {
             s.section_id: s.narrative for s in synth_result.sections
         }
-        course_overviews: dict[str, str] = {
-            c.course_id: c.overview_narrative for c in synth_result.courses
+        subject_overviews: dict[str, str] = {
+            s.subject_id: s.overview_narrative for s in synth_result.subjects
         }
         structured_payload = domain.assemble_structured_report(
             sections=prepared.sections,
             general_narrative=synth_result.general_narrative,
             section_narratives=section_narratives,
             has_habit_telemetry=prepared.report.has_habit_telemetry,
-            courses=prepared.courses,
-            course_overviews=course_overviews,
+            subjects=prepared.subjects,
+            subject_overviews=subject_overviews,
         )
 
         # --- Phase 3: Short Atomic Write Transaction (< 5ms) ---
@@ -859,6 +859,7 @@ class InsightWorkerService:
             for sec in structured_payload.sections:
                 if sec.category is not domain.InsightCategory.BOTTLENECK:
                     continue
+
                 if (
                     sec.evidence.metrics.diagnostic_facts.get("is_backlog_wakeup")
                     is True

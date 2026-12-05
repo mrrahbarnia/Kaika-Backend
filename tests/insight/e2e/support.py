@@ -204,15 +204,15 @@ class MockNarrativeSynthesizer:
         user_prompt: str,
     ) -> application.SynthesizedReportPayload:
         sections: list[application.SynthesizedSectionNarrative] = []
-        courses: list[application.SynthesizedCourseOverview] = []
+        subjects: list[application.SynthesizedSubjectOverview] = []
         with suppress(Exception):
             data: dict[str, Any] = json.loads(user_prompt)
-            for c in data.get("courses", []):
-                course_id = str(c.get("course_id", ""))
-                courses.append(
-                    application.SynthesizedCourseOverview(
-                        course_id=course_id,
-                        overview_narrative=f"روایت اجمالی درس {course_id}",
+            for sg in data.get("subjects", []):
+                subject_id = str(sg.get("subject_id", ""))
+                subjects.append(
+                    application.SynthesizedSubjectOverview(
+                        subject_id=subject_id,
+                        overview_narrative=f"روایت اجمالی درس {subject_id}",
                     )
                 )
             for s in data.get("sections", []):
@@ -225,7 +225,7 @@ class MockNarrativeSynthesizer:
                 )
         return application.SynthesizedReportPayload(
             general_narrative="روایت کلی عملکرد دوهفته‌ای موک",
-            courses=courses,
+            subjects=subjects,
             sections=sections,
         )
 

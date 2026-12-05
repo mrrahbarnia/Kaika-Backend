@@ -16,7 +16,7 @@ class InsightReport(AggregateRoot):
     general_narrative: str
     summary: types.ReportSummaryPayload
     sections: tuple[types.InsightReportSection, ...]
-    courses: tuple[types.InsightCourseGroup, ...]
+    subjects: tuple[types.InsightSubjectGroup, ...]
     has_habit_telemetry: bool
     reviewed_by_user_id: types.UserId | None
     counselor_reviewed_at: datetime | None
@@ -41,7 +41,7 @@ class InsightReport(AggregateRoot):
         has_habit_telemetry: bool,
         created_at: datetime,
         updated_at: datetime,
-        courses: tuple[types.InsightCourseGroup, ...] = (),
+        subjects: tuple[types.InsightSubjectGroup, ...] = (),
         reviewed_by_user_id: types.UserId | None = None,
         counselor_reviewed_at: datetime | None = None,
         counselor_read_at: datetime | None = None,
@@ -64,7 +64,7 @@ class InsightReport(AggregateRoot):
         self.general_narrative = general_narrative
         self.summary = summary
         self.sections = sections
-        self.courses = courses
+        self.subjects = subjects
         self.has_habit_telemetry = has_habit_telemetry
         self.reviewed_by_user_id = reviewed_by_user_id
         self.counselor_reviewed_at = counselor_reviewed_at
@@ -91,7 +91,7 @@ class InsightReport(AggregateRoot):
         general_narrative: str = "",
         summary: types.ReportSummaryPayload | None = None,
         sections: tuple[types.InsightReportSection, ...] = (),
-        courses: tuple[types.InsightCourseGroup, ...] = (),
+        subjects: tuple[types.InsightSubjectGroup, ...] = (),
         at: datetime,
     ) -> "InsightReport":
         return cls(
@@ -113,7 +113,7 @@ class InsightReport(AggregateRoot):
                 )
             ),
             sections=sections,
-            courses=courses,
+            subjects=subjects,
             has_habit_telemetry=has_habit_telemetry,
             created_at=at,
             updated_at=at,
@@ -144,7 +144,7 @@ class InsightReport(AggregateRoot):
         self.general_narrative = payload.general_narrative
         self.summary = payload.summary
         self.sections = payload.sections
-        self.courses = payload.courses
+        self.subjects = payload.subjects
         self.updated_at = at
 
         if has_assigned_counselor:

@@ -20,9 +20,9 @@ from .models import (
     StudentPatternSummaryView,
     StudentReportDetailView,
     StudentReportSummaryView,
-    SynthesizedCourseOverview,
     SynthesizedReportPayload,
     SynthesizedSectionNarrative,
+    SynthesizedSubjectOverview,
     SynthesizeReportNarrativeCommand,
 )
 from .queries import InsightQueryService
@@ -55,7 +55,7 @@ __all__ = [
     "StudentReportDetailView",
     "StudentReportSummaryView",
     "SynthesizeReportNarrativeCommand",
-    "SynthesizedCourseOverview",
     "SynthesizedReportPayload",
     "SynthesizedSectionNarrative",
+    "SynthesizedSubjectOverview",
 ]
