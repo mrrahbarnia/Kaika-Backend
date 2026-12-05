@@ -28,4 +28,4 @@ class _ENVS(BaseSettings):
     # COURSE: schemas.Course
 
 
-ENVS = _ENVS()  # type: ignore
+ENVS = _ENVS()

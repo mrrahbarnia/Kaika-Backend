@@ -101,7 +101,7 @@ def adapt_prescription_from_clinical_history(
 def curate_primary_bottlenecks_per_catalog(
     signals: Sequence[
         EvaluatedSignal
-    ],  # All detected signals across catalogs for prior period
+    ],  # All detected signals across catalogs(SUBJECT/SECTION) for prior period
     *,
     catalog_names: Mapping[types.CatalogId, tuple[str, str | None]],
     active_patterns_by_catalog: Mapping[
@@ -530,7 +530,7 @@ def hydrate_section_snapshots(
                 else:
                     wrong_count = 0
                     unanswered_count = 0
-                    reasons_count = {}
+                    reasons_count: types.ReasonsCountDict = {}
                     still_not_understood = 0
 
                 snap = types.ExamCatalogSnapshot(
@@ -1771,7 +1771,7 @@ def normalize_exam_subjects(
         for k, v in s.reasons_count.items():
             reason_key = (k.name if hasattr(k, "name") else str(k)).upper()
             if reason_key in types.ReasonsCountDict.__annotations__:
-                reasons_dict[reason_key] = v  # type: ignore[literal-required]
+                reasons_dict[reason_key] = v  # ty: ignore[invalid-typed-dict-key]
 
         tested_section_ids: list[str] = [str(sid) for sid in s.tested_section_ids]
 
@@ -1781,13 +1781,13 @@ def normalize_exam_subjects(
             for sk, sv in sec.reasons_count.items():
                 sec_reason_key = (sk.name if hasattr(sk, "name") else str(sk)).upper()
                 if sec_reason_key in types.ReasonsCountDict.__annotations__:
-                    sec_reasons[sec_reason_key] = sv  # type: ignore[literal-required]
+                    sec_reasons[sec_reason_key] = sv  # ty: ignore[invalid-typed-dict-key]
 
             sec_understanding: types.SolutionUnderstandingCountsDict = {}
             for uk, uv in sec.solution_understanding_counts.items():
                 u_key = (uk.name if hasattr(uk, "name") else str(uk)).upper()
                 if u_key in types.SolutionUnderstandingCountsDict.__annotations__:
-                    sec_understanding[u_key] = uv  # type: ignore[literal-required]
+                    sec_understanding[u_key] = uv  # ty: ignore[invalid-typed-dict-key]
 
             sections_list.append(
                 {

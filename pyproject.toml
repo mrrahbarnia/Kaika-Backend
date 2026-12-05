@@ -21,7 +21,7 @@ dependencies = [
     "pytest>=9.1.1",
     "redis>=7.1.0",
     "httpx>=0.28.1",
-    "mypy>=1.17.1",
+    "ty>=1.0.0",
     "ruff>=0.12.8",
     "testcontainers[postgres]>=4.13.2",
     "apscheduler==3.11.3",
@@ -39,20 +39,25 @@ markers = [
     "eval: live LLM evaluation tests producing qualitative review documentation",
 ]
 
-[tool.mypy]
-python_version = "3.12"
-strict = true
-disallow_untyped_defs = true
-disallow_incomplete_defs = true
-warn_return_any = true
-warn_unused_ignores = true
-warn_redundant_casts = true
-explicit_package_bases = true
-
 [tool.ruff.lint]
-ignore = ["UP046", "UP047", "RUF012", "BLE001"]
+extend-select = ["ANN"]
+ignore = ["UP046", "UP047", "RUF012", "BLE001", "ANN401"]
 
-[tool.pyrefly]
-search-path = ["."]
-disable-search-path-heuristics = true
+[tool.ty.src]
+include = ["src", "alembic", "tests"]
+
+[tool.ty.environment]
+root = ["."]
+python-version = "3.12"
+
+[tool.ty.rules]
+blanket-ignore-comment = "error"
+dynamic-function-decorator-return = "error"
+missing-type-argument = "error"
+redundant-cast = "error"
+unknown-rule-in-ignore-comment = "error"
+unsound-return = "error"
+unsupported-dynamic-base = "error"
+unused-ignore-comment = "error"
+unused-type-ignore-comment = "error"
 

@@ -84,7 +84,7 @@ def test_out_of_order_projection_ranking_access_and_api(
             )
         )
         load_handler_modules()
-        redis_client = Redis.from_url(  # # type: ignore
+        redis_client = Redis.from_url(
             ENVS.REDIS.get_url, decode_responses=False
         )
         consumer = EventConsumer(

@@ -155,7 +155,7 @@ def test_study_room_join_notifications_route_through_outbox(
     session_maker = _configure(notifications_containers)
 
     async def scenario() -> None:
-        redis_client = Redis.from_url(  # # type: ignore
+        redis_client = Redis.from_url(
             ENVS.REDIS.get_url, decode_responses=False
         )
         app.dependency_overrides[get_session_maker] = lambda: session_maker

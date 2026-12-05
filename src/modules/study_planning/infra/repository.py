@@ -194,7 +194,7 @@ def _expect_keys(details: Mapping[str, object], keys: set[str]) -> None:
 def _is_string_list(value: object) -> TypeGuard[list[str]]:
     if not isinstance(value, list):
         return False
-    values: list[object] = value  # # type: ignore
+    values: list[object] = value
     return all(isinstance(item, str) for item in values)
 
 
@@ -1262,7 +1262,9 @@ class StudyPlanReportRepo:
         value = sa.cast(payload, JSONB)
         created_at = sa.func.coalesce(column["created_at"], value["created_at"])
         path = sa.cast(["created_at"], sa.ARRAY(sa.Text()))
-        return sa.func.jsonb_set(value, path, created_at, True)
+        return cast(
+            sa.ColumnElement[object], sa.func.jsonb_set(value, path, created_at, True)
+        )
 
     @staticmethod
     def _replace_report_facet(
@@ -1285,7 +1287,9 @@ class StudyPlanReportRepo:
             sa.cast({"learning": None, "question_result": None}, JSONB),
         )
         path = sa.cast([facet], sa.ARRAY(sa.Text()))
-        return sa.func.jsonb_set(base, path, value, True)
+        return cast(
+            sa.ColumnElement[object], sa.func.jsonb_set(base, path, value, True)
+        )
 
     async def upsert_todo(
         self, session: AsyncSession, report: domain.TodoReport

@@ -11,6 +11,7 @@ from src.core.config import ENVS
 from src.modules.counselor_relations.infra import PostgresCounselorAssignmentLookup
 from src.modules.events import OutboxWriter
 from src.modules.events.infrastructure import PostgresEventRepo
+from src.modules.exam_analysis.infra import PostgresScheduledExamScheduleLookup
 from src.modules.identity.infra import PostgresActiveStudentProfileLookup
 from src.modules.insight import application, domain
 from src.modules.insight.application import models
@@ -254,5 +255,6 @@ def make_eval_worker_service(
         student_lookup=PostgresActiveStudentProfileLookup(),
         catalog_lookup=PostgresCatalogItemLookup(),
         curriculum_lookup=CurriculumLookupService(),
+        schedule_lookup=PostgresScheduledExamScheduleLookup(),
         clock=lambda: clock,
     )

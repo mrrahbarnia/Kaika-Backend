@@ -8,35 +8,35 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from alembic import context
 from src.core.config import ENVS
 from src.modules.counselor_relations.infra import (
-    db_models as counselor_relations_db_models,  # noqa: F401 # type: ignore
+    db_models as counselor_relations_db_models,  # noqa: F401
 )
 from src.modules.events.infrastructure import (
-    db_models as events_db_models,  # noqa: F401 # type: ignore
+    db_models as events_db_models,  # noqa: F401
 )
 from src.modules.exam_analysis.infra import (
-    db_models as exam_analysis_db_models,  # noqa: F401 # type: ignore
+    db_models as exam_analysis_db_models,  # noqa: F401
 )
 from src.modules.feedback.infra import (
-    db_models as feedback_db_models,  # noqa: F401 # type: ignore
+    db_models as feedback_db_models,  # noqa: F401
 )
 from src.modules.gamification.infra import (
-    db_models as gamification_db_models,  # noqa: F401 # type: ignore
+    db_models as gamification_db_models,  # noqa: F401
 )
-from src.modules.identity.infra import db_models  # noqa: F401 # type: ignore
+from src.modules.identity.infra import db_models  # noqa: F401
 from src.modules.learning_directory.infra import (
-    db_models as learning_directory_db_models,  # noqa: F401 # type: ignore
+    db_models as learning_directory_db_models,  # noqa: F401
 )
 from src.modules.notifications.infra import (
-    db_models as notifications_db_models,  # noqa: F401 # type: ignore
+    db_models as notifications_db_models,  # noqa: F401
 )
 from src.modules.ranking.infra import (
-    db_models as ranking_db_models,  # noqa: F401 # type: ignore
+    db_models as ranking_db_models,  # noqa: F401
 )
 from src.modules.study.infra import (
-    db_models as study_db_models,  # noqa: F401 # type: ignore
+    db_models as study_db_models,  # noqa: F401
 )
 from src.modules.study_planning.infra import (
-    db_models as study_planning_db_models,  # noqa: F401 # type: ignore
+    db_models as study_planning_db_models,  # noqa: F401
 )
 from src.shared.infra import BaseModel
 

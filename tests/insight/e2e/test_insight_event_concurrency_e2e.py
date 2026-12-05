@@ -52,7 +52,7 @@ def test_concurrent_study_block_session_completed_idempotency(
 
     async def scenario() -> None:
         engine, session_maker = create_session_maker()
-        redis_client = Redis.from_url(ENVS.REDIS.get_url)  # # type: ignore
+        redis_client = Redis.from_url(ENVS.REDIS.get_url)
         try:
             await ensure_directory_seeded(session_maker)
             curriculum_id, math_catalog_id, _ = get_official_curriculum_and_subjects()
@@ -190,7 +190,7 @@ def test_handle_study_session_completed_live_stopwatch_concurrency(
 
     async def scenario() -> None:
         engine, session_maker = create_session_maker()
-        redis_client = Redis.from_url(ENVS.REDIS.get_url)  # # type: ignore
+        redis_client = Redis.from_url(ENVS.REDIS.get_url)
         try:
             await ensure_directory_seeded(session_maker)
             curriculum_id, math_catalog_id, _ = get_official_curriculum_and_subjects()
@@ -279,7 +279,7 @@ def test_handle_question_report_submitted_concurrency(
 
     async def scenario() -> None:
         engine, session_maker = create_session_maker()
-        redis_client = Redis.from_url(ENVS.REDIS.get_url)  # # type: ignore
+        redis_client = Redis.from_url(ENVS.REDIS.get_url)
         try:
             await ensure_directory_seeded(session_maker)
             curriculum_id, math_catalog_id, _ = get_official_curriculum_and_subjects()
@@ -373,7 +373,7 @@ def test_anchor_pre_exam_review_compliance_pre_exam_window(
 
     async def scenario() -> None:
         engine, session_maker = create_session_maker()
-        redis_client = Redis.from_url(ENVS.REDIS.get_url)  # # type: ignore
+        redis_client = Redis.from_url(ENVS.REDIS.get_url)
         try:
             await ensure_directory_seeded(session_maker)
             curriculum_id, math_catalog_id, _ = get_official_curriculum_and_subjects()
@@ -523,7 +523,7 @@ def test_study_plan_lifecycle_sync_idempotency_and_out_of_order_guards(
 
     async def scenario() -> None:
         engine, session_maker = create_session_maker()
-        redis_client = Redis.from_url(ENVS.REDIS.get_url)  # # type: ignore
+        redis_client = Redis.from_url(ENVS.REDIS.get_url)
         try:
             await ensure_directory_seeded(session_maker)
             curriculum_id, math_catalog_id, physics_catalog_id = (
@@ -842,7 +842,7 @@ def test_simultaneous_self_and_counselor_plans_and_disconnect_cleanup(
 
     async def scenario() -> None:
         engine, session_maker = create_session_maker()
-        redis_client = Redis.from_url(ENVS.REDIS.get_url)  # # type: ignore
+        redis_client = Redis.from_url(ENVS.REDIS.get_url)
         try:
             await ensure_directory_seeded(session_maker)
             curriculum_id, math_catalog_id, physics_catalog_id = (

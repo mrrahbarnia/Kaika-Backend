@@ -267,7 +267,7 @@ def test_activation_session_delivery_maintenance_and_profile_api(
         load_handler_modules()
         await _bootstrap_service(session_maker).seed_required_data()
         app.dependency_overrides[get_session_maker] = lambda: session_maker
-        redis_client = Redis.from_url(  # # type: ignore
+        redis_client = Redis.from_url(
             ENVS.REDIS.get_url, decode_responses=False
         )
         consumer = EventConsumer(
@@ -784,7 +784,7 @@ def test_xp_boundaries_late_delivery_achievements_and_monthly_refill(
         assert refilled.frozen_days == ENVS.GAMIFICATION.MAX_FROZEN_DAYS
 
         load_handler_modules()
-        redis_client = Redis.from_url(  # # type: ignore
+        redis_client = Redis.from_url(
             ENVS.REDIS.get_url, decode_responses=False
         )
         try:
@@ -1407,7 +1407,18 @@ def test_exam_analysis_completed_e2e_xp_and_streak(
                             exam_analysis_domain.ExamAnalysisCompleted(
                                 exam_analysis_id=exam_analysis_id,
                                 student_id=exam_analysis_domain.UserId(student_id),
+                                scheduled_exam_id=exam_analysis_domain.ScheduledExamId(
+                                    uuid4()
+                                ),
+                                provider=exam_analysis_domain.ExamProvider.MAZE,
+                                curriculum_id=exam_analysis_domain.CurriculumId(
+                                    uuid4()
+                                ),
+                                exam_season_id=exam_analysis_domain.ExamSeasonId(
+                                    uuid4()
+                                ),
                                 exam_title="Test Exam",
+                                exam_date=now.date(),
                                 occurred_at=now,
                             )
                         ],
@@ -1468,7 +1479,18 @@ def test_exam_analysis_completed_e2e_xp_and_streak(
                             exam_analysis_domain.ExamAnalysisCompleted(
                                 exam_analysis_id=counselor_analysis_id,
                                 student_id=exam_analysis_domain.UserId(counselor_id),
+                                scheduled_exam_id=exam_analysis_domain.ScheduledExamId(
+                                    uuid4()
+                                ),
+                                provider=exam_analysis_domain.ExamProvider.MAZE,
+                                curriculum_id=exam_analysis_domain.CurriculumId(
+                                    uuid4()
+                                ),
+                                exam_season_id=exam_analysis_domain.ExamSeasonId(
+                                    uuid4()
+                                ),
                                 exam_title="Test Exam",
+                                exam_date=now.date(),
                                 occurred_at=now,
                             )
                         ],

@@ -99,6 +99,8 @@ def make_structured_payload() -> domain.StructuredReportPayload:
         narrative="توضیحات عملکرد",
         evidence=evidence,
         recommendation=recommendation,
+        catalog_scope=domain.CatalogScope.SUBJECT,
+        subject_id=cat_id,
     )
     summary = domain.ReportSummaryPayload(
         total_superpowers=0,

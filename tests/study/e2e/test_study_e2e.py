@@ -161,7 +161,7 @@ def test_study_api_history_membership_sessions_and_outbox(
                     }
                 )
             )
-        redis_client = Redis.from_url(  # # type: ignore
+        redis_client = Redis.from_url(
             ENVS.REDIS.get_url, decode_responses=False
         )
         app.dependency_overrides[get_session_maker] = lambda: session_maker
@@ -1431,7 +1431,7 @@ def test_study_room_search_sort_projections_and_cursors(
         beta_admin_headers: dict[str, str] = {
             "Authorization": f"Bearer {_token(admin_id, identity_domain.PlatformRole.USER)}"
         }
-        redis_client = Redis.from_url(  # # type: ignore
+        redis_client = Redis.from_url(
             ENVS.REDIS.get_url, decode_responses=False
         )
         app.dependency_overrides[get_session_maker] = lambda: session_maker

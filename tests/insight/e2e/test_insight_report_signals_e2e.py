@@ -80,7 +80,7 @@ def test_anchor_pre_exam_review_multi_exam_clamped_averaging_e2e(
             wed_exam_date = date(2026, 10, 14)
             fri_exam_date = date(2026, 10, 16)
 
-            redis_client = Redis.from_url(ENVS.REDIS.get_url)  # # type: ignore
+            redis_client = Redis.from_url(ENVS.REDIS.get_url)
             context = EventHandlerContext(
                 session_maker=session_maker, redis_client=redis_client
             )
@@ -332,7 +332,7 @@ def test_anchor_pre_exam_review_same_day_exams_e2e(
             c1_end = date(2026, 10, 24)
             fri_exam_date = date(2026, 10, 16)
 
-            redis_client = Redis.from_url(ENVS.REDIS.get_url)  # # type: ignore
+            redis_client = Redis.from_url(ENVS.REDIS.get_url)
             context = EventHandlerContext(
                 session_maker=session_maker, redis_client=redis_client
             )
@@ -551,7 +551,7 @@ def test_anchor_pre_exam_review_compliance_gated_outcomes_e2e(
             c1_end = date(2026, 10, 24)
             exam_date = date(2026, 10, 16)
 
-            redis_client = Redis.from_url(ENVS.REDIS.get_url)  # # type: ignore
+            redis_client = Redis.from_url(ENVS.REDIS.get_url)
             context = EventHandlerContext(
                 session_maker=session_maker, redis_client=redis_client
             )
@@ -775,7 +775,7 @@ def test_multi_pattern_multi_exam_two_cycle_lifecycle_e2e(
             c2_start = date(2026, 10, 15)
             c2_end = date(2026, 10, 29)
 
-            redis_client = Redis.from_url(ENVS.REDIS.get_url)  # # type: ignore
+            redis_client = Redis.from_url(ENVS.REDIS.get_url)
             context = EventHandlerContext(
                 session_maker=session_maker, redis_client=redis_client
             )
@@ -1226,7 +1226,7 @@ def test_anchor_zero_minutes_not_evaluated_retry_idempotency_and_short_period_ho
             math_pat_id = domain.PatternTrackerId(uuid4())
             math_pr_id = domain.PrescriptionId(uuid4())
 
-            redis_client = Redis.from_url(ENVS.REDIS.get_url)  # # type: ignore
+            redis_client = Redis.from_url(ENVS.REDIS.get_url)
             context = EventHandlerContext(
                 session_maker=session_maker, redis_client=redis_client
             )

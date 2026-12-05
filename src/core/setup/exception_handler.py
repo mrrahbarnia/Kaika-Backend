@@ -50,13 +50,16 @@ async def app_base_exception_handler(
 
 
 def register_exception_handlers(app: FastAPI) -> None:
-    app.add_exception_handler(AppBaseException, app_base_exception_handler)  # type: ignore
+    app.add_exception_handler(
+        AppBaseException,
+        app_base_exception_handler,  # ty: ignore[invalid-argument-type]
+    )
 
     app.add_exception_handler(
         InvalidAccessToken,
-        invalid_access_tokens_exception_handler,  # type: ignore
+        invalid_access_tokens_exception_handler,  # ty: ignore[invalid-argument-type]
     )
     app.add_exception_handler(
         InvalidRefreshToken,
-        invalid_refresh_tokens_exception_handler,  # type: ignore
+        invalid_refresh_tokens_exception_handler,  # ty: ignore[invalid-argument-type]
     )

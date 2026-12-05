@@ -601,6 +601,8 @@ def test_build_hierarchical_course_groups_with_silent_filter() -> None:
             chart=dummy_chart, metrics=dummy_metrics, historical_comparison=""
         ),
         recommendation=dummy_rec,
+        catalog_scope=domain.CatalogScope.SUBJECT,
+        subject_id=cat_course_math,
     )
     sec_bio_bottleneck = domain.InsightReportSection(
         section_id="bio_bottleneck",
@@ -613,6 +615,8 @@ def test_build_hierarchical_course_groups_with_silent_filter() -> None:
             chart=dummy_chart, metrics=dummy_metrics, historical_comparison=""
         ),
         recommendation=dummy_rec,
+        catalog_scope=domain.CatalogScope.SECTION,
+        subject_id=cat_course_bio,
     )
 
     course_groups = domain.build_hierarchical_course_groups(
@@ -669,6 +673,8 @@ def test_assemble_structured_report_hierarchical_integration() -> None:
             chart=dummy_chart, metrics=dummy_metrics, historical_comparison=""
         ),
         recommendation=dummy_rec,
+        catalog_scope=domain.CatalogScope.SUBJECT,
+        subject_id=cat_course,
     )
     sec_milestone = domain.InsightReportSection(
         section_id="sec_2",
@@ -681,6 +687,8 @@ def test_assemble_structured_report_hierarchical_integration() -> None:
             chart=dummy_chart, metrics=dummy_metrics, historical_comparison=""
         ),
         recommendation=dummy_rec,
+        catalog_scope=domain.CatalogScope.SUBJECT,
+        subject_id=cat_course,
     )
     sec_mastery = domain.InsightReportSection(
         section_id="sec_3",
@@ -693,6 +701,8 @@ def test_assemble_structured_report_hierarchical_integration() -> None:
             chart=dummy_chart, metrics=dummy_metrics, historical_comparison=""
         ),
         recommendation=dummy_rec,
+        catalog_scope=domain.CatalogScope.SUBJECT,
+        subject_id=cat_course,
     )
 
     course_group = domain.InsightCourseGroup(

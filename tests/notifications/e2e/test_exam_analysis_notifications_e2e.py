@@ -120,7 +120,7 @@ def test_exam_analysis_completed_notification_lifecycle(
     session_maker = _configure(notifications_containers)
 
     async def scenario() -> None:
-        redis_client = Redis.from_url(  # # type: ignore
+        redis_client = Redis.from_url(
             ENVS.REDIS.get_url, decode_responses=False
         )
         app.dependency_overrides[get_session_maker] = lambda: session_maker
@@ -191,7 +191,12 @@ def test_exam_analysis_completed_notification_lifecycle(
             event_1 = exam_domain.ExamAnalysisCompleted(
                 exam_analysis_id=exam_analysis_id_1,
                 student_id=exam_domain.UserId(student_id),
+                scheduled_exam_id=exam_domain.ScheduledExamId(uuid4()),
+                provider=exam_domain.ExamProvider.MAZE,
+                curriculum_id=exam_domain.CurriculumId(uuid4()),
+                exam_season_id=exam_domain.ExamSeasonId(uuid4()),
                 exam_title="Test Exam",
+                exam_date=datetime.now(UTC).date(),
             )
             outbox_writer = OutboxWriter(PostgresEventRepo())
             async with session_maker.begin() as session:
@@ -206,7 +211,12 @@ def test_exam_analysis_completed_notification_lifecycle(
             event_2 = exam_domain.ExamAnalysisCompleted(
                 exam_analysis_id=exam_analysis_id_2,
                 student_id=exam_domain.UserId(unassigned_student_id),
+                scheduled_exam_id=exam_domain.ScheduledExamId(uuid4()),
+                provider=exam_domain.ExamProvider.MAZE,
+                curriculum_id=exam_domain.CurriculumId(uuid4()),
+                exam_season_id=exam_domain.ExamSeasonId(uuid4()),
                 exam_title="Test Exam",
+                exam_date=datetime.now(UTC).date(),
             )
             async with session_maker.begin() as session:
                 await outbox_writer.write(
@@ -276,7 +286,7 @@ def test_exam_analysis_completed_notification_lifecycle(
                 assert item["is_read"] is False
 
         finally:
-            await redis_client.aclose()  # # type: ignore
+            await redis_client.aclose()
             app.dependency_overrides.clear()
 
     asyncio.run(scenario())

@@ -140,7 +140,7 @@ def test_identity_lookup_and_counselor_relation_workflows(
     session_maker = _configure(counselor_relations_containers)
 
     async def scenario() -> None:
-        redis_client = Redis.from_url(  # # type: ignore
+        redis_client = Redis.from_url(
             ENVS.REDIS.get_url, decode_responses=False
         )
         app.dependency_overrides[get_session_maker] = lambda: session_maker

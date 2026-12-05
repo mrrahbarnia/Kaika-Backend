@@ -7,9 +7,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from apscheduler.schedulers.asyncio import (  # type: ignore[import-untyped]
-    AsyncIOScheduler,
-)
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from httpx import ASGITransport, AsyncClient
 from redis.asyncio import Redis
 

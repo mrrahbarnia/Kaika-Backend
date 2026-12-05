@@ -138,7 +138,7 @@ def test_prescription_becomes_inactive_when_target_minutes_complied(
                 assert active_list[0].current_completed_minutes == 0
 
             # 2. First study block: 40 minutes (Partial progress, still PENDING)
-            redis_client = Redis.from_url(ENVS.REDIS.get_url)  # # type: ignore
+            redis_client = Redis.from_url(ENVS.REDIS.get_url)
             context = EventHandlerContext(
                 session_maker=session_maker, redis_client=redis_client
             )
@@ -1107,7 +1107,7 @@ def test_prescription_outcome_finalization_improved_and_unresolved(
             # - Chemistry: 2 POOR_TIME_MANAGEMENT errors -> PARTIALLY_IMPROVED (7 -> 2)
             # - Physics: 3 POOR_TIME_MANAGEMENT errors -> UNRESOLVED (3 -> 3)
             exam_occurred_at = now + timedelta(days=7)
-            redis_client = Redis.from_url(ENVS.REDIS.get_url)  # # type: ignore
+            redis_client = Redis.from_url(ENVS.REDIS.get_url)
             context = EventHandlerContext(
                 session_maker=session_maker, redis_client=redis_client
             )

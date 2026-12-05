@@ -8,7 +8,7 @@ from .support import make_subject_snapshot
 def test_evaluate_speed_deficit_triggered() -> None:
     subject = make_subject_snapshot(reasons_count={"POOR_TIME_MANAGEMENT": 3})
 
-    signal = domain.evaluate_speed_deficit(subject)
+    signal = domain.evaluate_speed_deficit(subject, subject_weekly_minutes=0)
     assert signal is not None
     assert signal.category is domain.InsightCategory.BOTTLENECK
     assert signal.pattern_type is domain.PatternType.SPEED_DEFICIT
@@ -36,6 +36,7 @@ def test_evaluate_speed_deficit_difficulty_gap_when_home_pace_is_fast_or_standar
         subject,
         habit_summary=summary,
         subject_name="زیست‌شناسی",
+        subject_weekly_minutes=0,
     )
     assert signal is not None
     assert signal.category is domain.InsightCategory.BOTTLENECK
@@ -70,6 +71,7 @@ def test_evaluate_speed_deficit_difficulty_gap_when_home_pace_is_fast_or_standar
         subject,
         habit_summary=exact_boundary_summary,
         subject_name="زیست‌شناسی",
+        subject_weekly_minutes=0,
     )
     assert boundary_signal is not None
     assert boundary_signal.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
@@ -92,7 +94,9 @@ def test_speed_deficit_unreported_blocks_triggers_encouragement() -> None:
         relevant_seconds=300,
     )
 
-    signal = domain.evaluate_speed_deficit(subject, habit_summary=summary)
+    signal = domain.evaluate_speed_deficit(
+        subject, habit_summary=summary, subject_weekly_minutes=0
+    )
     assert signal is not None
     assert signal.diagnostic_facts.get("unreported_blocks_count") == 2
     assert signal.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
@@ -111,7 +115,9 @@ def test_speed_deficit_low_educational_accuracy_overrules_timed_tests() -> None:
         total_correct=6,
     )
 
-    signal = domain.evaluate_speed_deficit(subject, habit_summary=summary)
+    signal = domain.evaluate_speed_deficit(
+        subject, habit_summary=summary, subject_weekly_minutes=0
+    )
     assert signal is not None
     assert (
         signal.prescription_type
@@ -147,6 +153,7 @@ def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
         subject,
         habit_summary=tier1_summary,
         subject_name="زیست‌شناسی",
+        subject_weekly_minutes=0,
     )
     assert sig_t1 is not None
     assert sig_t1.diagnostic_facts.get("pace_ratio") == 1.17
@@ -173,6 +180,7 @@ def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
         subject,
         habit_summary=tier2_summary,
         subject_name="زیست‌شناسی",
+        subject_weekly_minutes=0,
     )
     assert sig_t2 is not None
     assert sig_t2.diagnostic_facts.get("pace_ratio") == 1.50
@@ -200,6 +208,7 @@ def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
         subject,
         habit_summary=tier3_summary,
         subject_name="زیست‌شناسی",
+        subject_weekly_minutes=0,
     )
     assert sig_t3 is not None
     assert sig_t3.diagnostic_facts.get("pace_ratio") == 2.0
@@ -230,6 +239,7 @@ def test_speed_deficit_tier1_tier2_tier3_classification() -> None:
         subject,
         habit_summary=tier3_comp_summary,
         subject_name="فیزیک",
+        subject_weekly_minutes=0,
     )
     assert sig_t3_comp is not None
     assert sig_t3_comp.diagnostic_facts.get("pace_ratio") == 2.0
@@ -269,6 +279,7 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
         subject,
         habit_summary=summary,
         subject_name="زیست‌شناسی",
+        subject_weekly_minutes=0,
     )
     assert sig_passed is not None
     assert sig_passed.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
@@ -289,6 +300,7 @@ def test_speed_deficit_foundational_mastery_progression_with_previous_prescripti
         subject,
         habit_summary=low_overall_summary,
         subject_name="زیست‌شناسی",
+        subject_weekly_minutes=0,
     )
     assert sig_foundational is not None
     assert (
@@ -337,6 +349,7 @@ def test_speed_deficit_foundational_gate_counts_all_modes_and_requires_20_questi
         subject,
         habit_summary=first_time_all_modes,
         subject_name="زیست‌شناسی",
+        subject_weekly_minutes=0,
     )
     assert sig_first is not None
     assert (
@@ -365,6 +378,7 @@ def test_speed_deficit_foundational_gate_counts_all_modes_and_requires_20_questi
         subject,
         habit_summary=below_threshold_active,
         subject_name="زیست‌شناسی",
+        subject_weekly_minutes=0,
     )
     assert sig_below is not None
     assert sig_below.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS
@@ -392,6 +406,7 @@ def test_speed_deficit_educational_only_high_accuracy_falls_back_to_timed_tests(
         subject,
         habit_summary=educational_only_summary,
         subject_name="ریاضی",
+        subject_weekly_minutes=0,
     )
     assert sig is not None
     assert sig.prescription_type is domain.PrescriptionType.ADD_TIMED_TESTS

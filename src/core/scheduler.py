@@ -3,9 +3,7 @@ import logging
 import signal
 from contextlib import suppress
 
-from apscheduler.schedulers.asyncio import (  # type: ignore[import-untyped]
-    AsyncIOScheduler,
-)
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from src.core.config import ENVS
 from src.modules.gamification.domain import STREAK_TIME_ZONE

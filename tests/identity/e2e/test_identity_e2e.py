@@ -260,9 +260,9 @@ def _inviter_token() -> str:
 async def _client_and_consumer(
     session_maker: async_sessionmaker[AsyncSession],
 ) -> AsyncIterator[tuple[AsyncClient, EventConsumer]]:
-    redis_client = Redis.from_url(  # # type: ignore
+    redis_client = Redis.from_url(
         ENVS.REDIS.get_url, decode_responses=False
-    )  # # type: ignore
+    )
     app.dependency_overrides[get_identity_session_maker] = lambda: session_maker
     app.dependency_overrides[get_redis_client] = partial(_provide_redis, redis_client)
 
@@ -463,7 +463,7 @@ def test_redis_unavailability_returns_service_unavailable(
 
             real_port = ENVS.REDIS.PORT
             ENVS.REDIS.PORT = 1
-            unavailable_redis = Redis.from_url(  # # type: ignore
+            unavailable_redis = Redis.from_url(
                 ENVS.REDIS.get_url, decode_responses=False
             )
             app.dependency_overrides[get_redis_client] = partial(
@@ -598,7 +598,7 @@ def test_otp_attempt_and_resend_limits_end_to_end(
             )
             assert limited.status_code == 429
 
-            redis = Redis.from_url(ENVS.REDIS.get_url)  # # type: ignore
+            redis = Redis.from_url(ENVS.REDIS.get_url)
             try:
                 challenge = client.cookies.get("registration_otp_challenge")
                 assert challenge is not None

@@ -128,11 +128,16 @@ def test_eval_multi_exam_conflict(
                 )
 
                 # 2. Exams:
+                season_id = domain.ExamSeasonId(uuid4())
                 # Exam 1: ماز ۵ مهر (Triggered in both Chemistry and Biology)
                 await repo.record_completed_exam(
                     session,
                     exam_analysis_id=exam_1,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=season_id,
                     exam_title="ماز ۵ مهر",
                     exam_date=date(2026, 10, 5),
                     subjects=[
@@ -144,6 +149,8 @@ def test_eval_multi_exam_conflict(
                             "wrong_count": 14,
                             "unanswered_count": 4,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 10},
+                            "tested_section_ids": [],
+                            "sections": [],
                         },
                         {
                             "subject_id": str(CATALOG_BIO_DIGESTION),
@@ -153,6 +160,8 @@ def test_eval_multi_exam_conflict(
                             "wrong_count": 10,
                             "unanswered_count": 4,
                             "reasons_count": {"FORGOTTEN": 6},
+                            "tested_section_ids": [],
+                            "sections": [],
                         },
                     ],
                 )
@@ -162,6 +171,10 @@ def test_eval_multi_exam_conflict(
                     session,
                     exam_analysis_id=exam_2,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.GHALAMCHI,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=season_id,
                     exam_title="قلم‌چی ۱۲ مهر",
                     exam_date=date(2026, 10, 12),
                     subjects=[
@@ -173,6 +186,8 @@ def test_eval_multi_exam_conflict(
                             "wrong_count": 3,
                             "unanswered_count": 1,
                             "reasons_count": {},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -182,6 +197,10 @@ def test_eval_multi_exam_conflict(
                     session,
                     exam_analysis_id=exam_3,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=season_id,
                     exam_title="سنجش ۱۹ مهر",
                     exam_date=date(2026, 10, 19),
                     subjects=[
@@ -193,6 +212,8 @@ def test_eval_multi_exam_conflict(
                             "wrong_count": 12,
                             "unanswered_count": 3,
                             "reasons_count": {"FORGOTTEN": 7},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -202,6 +223,10 @@ def test_eval_multi_exam_conflict(
                     session,
                     exam_analysis_id=exam_4,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.GHALAMCHI,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=season_id,
                     exam_title="گزینه‌دو ۲۶ مهر",
                     exam_date=date(2026, 10, 26),
                     subjects=[
@@ -213,6 +238,8 @@ def test_eval_multi_exam_conflict(
                             "wrong_count": 2,
                             "unanswered_count": 1,
                             "reasons_count": {},
+                            "tested_section_ids": [],
+                            "sections": [],
                         },
                         {
                             "subject_id": str(CATALOG_CHEM_KINETICS),
@@ -222,6 +249,8 @@ def test_eval_multi_exam_conflict(
                             "wrong_count": 13,
                             "unanswered_count": 4,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 9},
+                            "tested_section_ids": [],
+                            "sections": [],
                         },
                     ],
                 )
@@ -365,6 +394,10 @@ def test_eval_cold_start(
                     session,
                     exam_analysis_id=exam_1,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.MAZE,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="سنجش ۲ مهر",
                     exam_date=date(2026, 9, 24),
                     subjects=[
@@ -376,6 +409,8 @@ def test_eval_cold_start(
                             "wrong_count": 11,
                             "unanswered_count": 3,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 8},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )
@@ -526,6 +561,10 @@ def test_eval_extreme_boundary(
                     session,
                     exam_analysis_id=exam_1,
                     student_id=student_id,
+                    scheduled_exam_id=domain.ScheduledExamId(uuid4()),
+                    provider=domain.InsightExamProvider.GHALAMCHI,
+                    curriculum_id=domain.CurriculumId(curriculum_id),
+                    exam_season_id=domain.ExamSeasonId(uuid4()),
                     exam_title="قلم‌چی ۲ آبان",
                     exam_date=date(2026, 10, 23),
                     subjects=[
@@ -537,6 +576,8 @@ def test_eval_extreme_boundary(
                             "wrong_count": 15,
                             "unanswered_count": 3,
                             "reasons_count": {"POOR_TIME_MANAGEMENT": 15},
+                            "tested_section_ids": [],
+                            "sections": [],
                         }
                     ],
                 )

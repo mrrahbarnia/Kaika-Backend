@@ -93,7 +93,7 @@ src/modules/<module>/
 
 ### Python and import conventions
 
-- Target Python 3.12. Keep code compatible with the configured strict `mypy` checks and Ruff rules.
+- Target Python 3.12. Keep code compatible with the configured strict `ty` checks and Ruff rules (including `ANN` annotation rules).
 - Order imports in groups: standard library, third-party packages, absolute `src...` imports, then local relative imports. Do not use wildcard imports.
 - Use absolute imports for another bounded context or shared package, for example `from src.shared.const import DomainEvent`.
 - Use relative imports within the current package, for example `from . import errors, events, types` or `from .errors import DomainError`.
@@ -107,7 +107,7 @@ src/modules/<module>/
 - Do not make function parameters—especially in domain functions, policies, domain services, and aggregate methods—optional or nullable (e.g. `param: T | None = None` or `param: T | None`) without a strong, domain-justified reason. If a domain function depends on context, mappings, or collections to make decisions, require them as mandatory parameters. Empty collections (such as `{}` or `()`) must be passed explicitly by callers when no items exist, rather than defaulting to `None`, to preserve explicit domain contracts, avoid defensive branching, and eliminate ambiguity between an empty state and missing context.
 - Give every dictionary variable an explicit type annotation at its declaration, including dictionaries in tests. Do not rely on inferred dictionary types, especially for heterogeneous JSON payloads, query parameters, lookup maps, or dictionaries created with unpacking/comprehensions. When an inline heterogeneous dictionary causes ambiguous or overly narrow inference, first assign it to an explicitly annotated variable and pass that variable at the boundary; use `TypedDict` when a stable shape benefits from stronger checking.
 - Never return or type unbounded `dict[str, Any]` or `list[dict[str, Any]]` for domain aggregate methods, domain services, report generators, or domain error details. Define explicit, meaningful `TypedDict` shapes in the owning domain (such as `ExamReportDataDict` or `QuestionCountMismatchDict`) so all structured dictionary payloads provide strict compile-time safety and self-documenting contracts across boundaries.
-- Preserve every existing `# # type: ignore` comment exactly as written. Do not delete, rewrite, normalize, or replace one unless the project owner explicitly requests that specific change.
+- Avoid broad `# type: ignore` or blanket `# ty: ignore` suppressions. Only use targeted `# ty: ignore[<rule>]` comments at unavoidable external-library or typing-system boundaries, and remove unused ignores rather than leaving them behind.
 - Use `typing.NewType` around UUIDs for bounded-context identifiers, as in `RoomId = NewType("RoomId", UUID)`. Do not pass raw UUIDs when a domain-specific identifier exists.
 - Use `dataclass` for simple domain data. Domain events are `@dataclass(frozen=True, kw_only=True)` subclasses of `DomainEvent`; event fields should be explicitly typed.
 - Use `StrEnum` for all string-backed enums. Prefer `from enum import StrEnum, auto` with uppercase member names and `auto()` values unless a stable external value is required. Do not introduce new `class X(str, Enum)` declarations. Compare enum members with `is`/`is not`.

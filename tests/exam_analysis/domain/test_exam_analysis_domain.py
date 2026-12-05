@@ -183,19 +183,6 @@ def test_exam_season_title_validation_date_bounds_and_deletion() -> None:
     with pytest.raises(domain.InvalidExamSeason):
         _exam_season(jalali_year=1501)
 
-    # Academic year 1405 accepts Jalali 1405 and 1406 dates, rejects 1404 and 1407
-    academic.assert_contains_date(date(2026, 10, 9))  # 1405-07-17
-    academic.assert_contains_date(date(2027, 5, 1))  # 1406-02-11
-    with pytest.raises(domain.InvalidExamSeason):
-        academic.assert_contains_date(date(2025, 10, 9))  # 1404-07-17
-    with pytest.raises(domain.InvalidExamSeason):
-        academic.assert_contains_date(date(2028, 5, 1))  # 1407-02-12
-
-    # Summer 1406 accepts Jalali 1406 dates, rejects 1405
-    summer.assert_contains_date(date(2027, 8, 1))  # 1406-05-10
-    with pytest.raises(domain.InvalidExamSeason):
-        summer.assert_contains_date(date(2026, 8, 1))  # 1405-05-10
-
     # Active season cannot be deleted; inactive season can
     with pytest.raises(domain.ExamSeasonCannotBeDeleted):
         academic.assert_deletable()

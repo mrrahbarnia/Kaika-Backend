@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from uuid import UUID
 
 import jwt
@@ -46,7 +46,7 @@ class JWT:
             "type": "access",
         }
 
-        return jwt.encode(  # # type: ignore[attr-defined]
+        return jwt.encode(
             payload=payload,
             key=self._secret_key,
             algorithm=self._algorithm,
@@ -62,7 +62,7 @@ class JWT:
             "type": "refresh",
         }
 
-        return jwt.encode(  # # type: ignore[attr-defined]
+        return jwt.encode(
             payload=payload,
             key=self._secret_key,
             algorithm=self._algorithm,
@@ -76,7 +76,7 @@ class JWT:
             "exp": now + timedelta(days=self._refresh_expires_days),
             "type": "registration",
         }
-        return jwt.encode(  # # type: ignore[attr-defined]
+        return jwt.encode(
             payload=payload,
             key=self._secret_key,
             algorithm=self._algorithm,
@@ -119,9 +119,12 @@ class JWT:
             raise InvalidAccessToken from error
 
     def _decode(self, token: str) -> dict[str, object]:
-        return jwt.decode(  # # type: ignore[attr-defined]
-            token,
-            key=self._secret_key,
-            algorithms=[self._algorithm],
-            options={"verify_signature": True, "verify_exp": True},
+        return cast(
+            dict[str, object],
+            jwt.decode(
+                token,
+                key=self._secret_key,
+                algorithms=[self._algorithm],
+                options={"verify_signature": True, "verify_exp": True},
+            ),
         )

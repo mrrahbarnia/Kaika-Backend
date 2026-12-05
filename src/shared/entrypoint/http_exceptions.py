@@ -15,7 +15,7 @@ class AppBaseException(HTTPException):
         success: bool,
         status_code: int,
         data: T.Any | None = None,
-    ):
+    ) -> None:
         if (ENVS.ENVIRONMENT == Environment.PRODUCTION) and (status_code >= 500):
             self.data = None
         else:
@@ -30,7 +30,7 @@ class AppBaseException(HTTPException):
 class ServerError(AppBaseException):
     def __init__(
         self, data: str | dict[str, str] | None = None, message: str = "Server error"
-    ):
+    ) -> None:
         super().__init__(
             message=message,
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -44,7 +44,7 @@ class EntityNotFoundException(AppBaseException):
         self,
         data: str | dict[str, str] | None = None,
         message: str = "Entity not found",
-    ):
+    ) -> None:
         super().__init__(
             message=message,
             status_code=status.HTTP_404_NOT_FOUND,
@@ -58,7 +58,7 @@ class DuplicateEntityException(AppBaseException):
         self,
         data: str | dict[str, str] | None = None,
         message: str = "Duplicate entity",
-    ):
+    ) -> None:
         super().__init__(
             message=message,
             status_code=status.HTTP_409_CONFLICT,
@@ -70,7 +70,7 @@ class DuplicateEntityException(AppBaseException):
 class ForbiddenException(AppBaseException):
     def __init__(
         self, data: str | dict[str, str] | None = None, message: str = "Forbidden"
-    ):
+    ) -> None:
         super().__init__(
             message=message,
             status_code=status.HTTP_403_FORBIDDEN,
@@ -82,7 +82,7 @@ class ForbiddenException(AppBaseException):
 class BadRequestException(AppBaseException):
     def __init__(
         self, data: str | dict[str, str] | None = None, message: str = "Bad request"
-    ):
+    ) -> None:
         super().__init__(
             message=message,
             status_code=status.HTTP_400_BAD_REQUEST,

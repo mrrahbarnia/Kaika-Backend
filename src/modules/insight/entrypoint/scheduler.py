@@ -2,12 +2,8 @@ import asyncio
 import logging
 import signal
 
-from apscheduler.schedulers.asyncio import (  # type: ignore[import-untyped]
-    AsyncIOScheduler,
-)
-from apscheduler.triggers.interval import (  # type: ignore[import-untyped]
-    IntervalTrigger,
-)
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.interval import IntervalTrigger
 
 from src.core.config import ENVS
 from src.modules.events import OutboxWriter
@@ -42,7 +38,7 @@ def register_insight_jobs(
         if count > 0:
             logger.info("Auto-released expired insight reports", extra={"count": count})
 
-    scheduler.add_job(  # # type: ignore
+    scheduler.add_job(
         run_sla_auto_release,
         IntervalTrigger(minutes=30),
         id="insight-sla-auto-release",

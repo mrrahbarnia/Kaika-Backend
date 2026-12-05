@@ -1109,12 +1109,12 @@ async def test_study_query_service_statistics_authorization() -> None:
     )
 
     query_service = application.StudyQueryService(
-        room_repo=Any,  # type: ignore
-        read_repo=_DummyStudyReadRepo(),  # type: ignore
-        session_maker=_dummy_session_maker,  # type: ignore
+        room_repo=Any,  # ty: ignore[invalid-argument-type]
+        read_repo=_DummyStudyReadRepo(),  # ty: ignore[invalid-argument-type]
+        session_maker=_dummy_session_maker,  # ty: ignore[invalid-argument-type]
         max_open_session_minutes=180,
         timer_grace_minutes=10,
-        student_lookup=_DummyStudentLookup({student_id}),  # type: ignore
+        student_lookup=_DummyStudentLookup({student_id}),  # ty: ignore[invalid-argument-type]
     )
 
     with pytest.raises(application.StudyAccessDenied):
@@ -1140,12 +1140,12 @@ async def test_study_query_service_student_statistics_validation() -> None:
     non_student_id = uid()
 
     query_service = application.StudyQueryService(
-        room_repo=Any,  # type: ignore
-        read_repo=_DummyStudyReadRepo(),  # type: ignore
-        session_maker=_dummy_session_maker,  # type: ignore
+        room_repo=Any,  # ty: ignore[invalid-argument-type]
+        read_repo=_DummyStudyReadRepo(),  # ty: ignore[invalid-argument-type]
+        session_maker=_dummy_session_maker,  # ty: ignore[invalid-argument-type]
         max_open_session_minutes=180,
         timer_grace_minutes=10,
-        student_lookup=_DummyStudentLookup({student_id}),  # type: ignore
+        student_lookup=_DummyStudentLookup({student_id}),  # ty: ignore[invalid-argument-type]
     )
 
     with pytest.raises(application.StudyStudentNotFound):
@@ -1184,12 +1184,12 @@ async def test_study_query_service_weekly_statistics_aggregation() -> None:
     )
 
     query_service = application.StudyQueryService(
-        room_repo=Any,  # type: ignore
-        read_repo=read_repo,  # type: ignore
-        session_maker=_dummy_session_maker,  # type: ignore
+        room_repo=Any,  # ty: ignore[invalid-argument-type]
+        read_repo=read_repo,  # ty: ignore[invalid-argument-type]
+        session_maker=_dummy_session_maker,  # ty: ignore[invalid-argument-type]
         max_open_session_minutes=180,
         timer_grace_minutes=10,
-        student_lookup=_DummyStudentLookup({student_id}),  # type: ignore
+        student_lookup=_DummyStudentLookup({student_id}),  # ty: ignore[invalid-argument-type]
         clock=lambda: fixed_now,
     )
 
@@ -1231,12 +1231,12 @@ async def test_study_query_service_monthly_statistics_aggregation_with_year_roll
     )
 
     query_service = application.StudyQueryService(
-        room_repo=Any,  # type: ignore
-        read_repo=read_repo,  # type: ignore
-        session_maker=_dummy_session_maker,  # type: ignore
+        room_repo=Any,  # ty: ignore[invalid-argument-type]
+        read_repo=read_repo,  # ty: ignore[invalid-argument-type]
+        session_maker=_dummy_session_maker,  # ty: ignore[invalid-argument-type]
         max_open_session_minutes=180,
         timer_grace_minutes=10,
-        student_lookup=_DummyStudentLookup({student_id}),  # type: ignore
+        student_lookup=_DummyStudentLookup({student_id}),  # ty: ignore[invalid-argument-type]
         clock=lambda: fixed_now,
     )
 

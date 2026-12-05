@@ -67,7 +67,7 @@ def test_directory_reconciliation_and_etags(
     session_maker = _configure(learning_directory_containers)
 
     async def scenario() -> None:
-        redis_client = Redis.from_url(  # # type: ignore
+        redis_client = Redis.from_url(
             ENVS.REDIS.get_url, decode_responses=False
         )
         app.dependency_overrides[get_session_maker] = lambda: session_maker

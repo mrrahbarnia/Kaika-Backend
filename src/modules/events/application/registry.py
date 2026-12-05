@@ -19,7 +19,7 @@ def event_type_for(event_cls: type[DomainEvent]) -> str:
 
 
 def handler_name_for(handler: Callable[..., object]) -> str:
-    return f"{handler.__module__}:{handler.__qualname__}"
+    return f"{handler.__module__}:{handler.__qualname__}"  # ty: ignore[missing-attribute]
 
 
 class EventRegistry:
@@ -31,9 +31,7 @@ class EventRegistry:
         # Mapping
         self._handlers: dict[tuple[str, int], list[RegisteredHandler]] = {}
 
-    def event(
-        self, event_cls: type[DomainEvent], *, schema_version: int = 1
-    ) -> None:
+    def event(self, event_cls: type[DomainEvent], *, schema_version: int = 1) -> None:
         self._validate_event_class(event_cls)
         self._validate_version(schema_version)
         key = (event_type_for(event_cls), schema_version)
@@ -184,9 +182,7 @@ def register_handler(
     return DEFAULT_REGISTRY.handler(event_cls)
 
 
-def register_event(
-    event_cls: type[DomainEvent], *, schema_version: int = 1
-) -> None:
+def register_event(event_cls: type[DomainEvent], *, schema_version: int = 1) -> None:
     DEFAULT_REGISTRY.event(event_cls, schema_version=schema_version)
 
 

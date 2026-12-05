@@ -259,7 +259,7 @@ def test_daily_plans_and_planned_session_flow(
             other_counselor_id, identity_domain.PlatformRole.COUNSELOR
         )
         admin_headers = _headers(admin_id, identity_domain.PlatformRole.ADMIN)
-        redis_client = Redis.from_url(  # # type: ignore
+        redis_client = Redis.from_url(
             ENVS.REDIS.get_url, decode_responses=False
         )
         app.dependency_overrides[get_session_maker] = lambda: session_maker

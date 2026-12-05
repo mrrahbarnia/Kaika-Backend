@@ -3,10 +3,8 @@ import logging
 import signal
 from contextlib import suppress
 
-from apscheduler.schedulers.asyncio import (  # type: ignore[import-untyped]
-    AsyncIOScheduler,
-)
-from apscheduler.triggers.cron import CronTrigger  # type: ignore[import-untyped]
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
 
 from src.core.config import ENVS
 from src.modules.events import OutboxWriter
@@ -49,7 +47,7 @@ def register_gamification_jobs(
         )
         logger.info("Gamification maintenance completed", extra={"profiles": processed})
 
-    scheduler.add_job(  # # type: ignore
+    scheduler.add_job(
         run_maintenance,
         CronTrigger(
             hour=0,
